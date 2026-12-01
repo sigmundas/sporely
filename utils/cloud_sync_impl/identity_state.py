@@ -14,6 +14,7 @@ from utils.taxon_identity import TaxonIdentity
 from utils.cloud_sync_impl.reconciliation.identity import (
     _identification_key,
     _local_identity_is_claim,
+    _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
     _remote_identity_claim,
     _remote_name_snapshot,
@@ -182,6 +183,11 @@ IDENTITY_APPLY_UNCHANGED = 'unchanged'
 IDENTITY_APPLY_CONFLICT = 'conflict'
 
 
+#: The local proof resolves the cloud's own provider tuple: nothing written,
+#: the observation stays pending so the push upgrades the cloud row.
+IDENTITY_APPLY_UPGRADE_PENDING = 'upgrade_pending'
+
+
 def _apply_remote_identity_to_local(
     local_id: int,
     remote: dict,
@@ -222,6 +228,14 @@ def _apply_remote_identity_to_local(
                 ObservationDB.update_observation(int(local_id), allow_nulls=True, **columns)
                 return IDENTITY_APPLY_APPLIED
         return IDENTITY_APPLY_UNCHANGED
+    if (
+        fail_closed_on_local_claim
+        and _local_identity_resolves_remote_tuple(local_row, remote, claim)
+    ):
+        # The desktop resolved the cloud's own provider tuple: keep the
+        # stronger local proof; the push upgrades the cloud row (the same
+        # `local_only` the classifier gives the push).
+        return IDENTITY_APPLY_UPGRADE_PENDING
     if fail_closed_on_local_claim and claim.key and _local_identity_is_claim(local_row):
         return IDENTITY_APPLY_CONFLICT
     # A cloud row with no identity is not evidence that local evidence is

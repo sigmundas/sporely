@@ -370,6 +370,8 @@ from utils.cloud_sync_impl.reconciliation.identity import (  # noqa: F401  (faca
     _identification_key,
     _identity_sync_key,
     _local_identity_is_claim,
+    _installed_release_resolves_tuple,
+    _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
     _remote_identity_changed_since,
     _remote_identity_claim,
@@ -507,6 +509,7 @@ from utils.cloud_sync_impl.identity_state import (  # noqa: F401  (facade re-exp
     IDENTITY_APPLY_APPLIED,
     IDENTITY_APPLY_CONFLICT,
     IDENTITY_APPLY_UNCHANGED,
+    IDENTITY_APPLY_UPGRADE_PENDING,
     _apply_remote_identity_to_local,
     _installed_taxon_concept,
     _keeping_unverified_cloud_tuple,
@@ -12261,6 +12264,11 @@ def pull_all(
                         local_id, remote, identity_fail_closed=True,
                     )
                     identity_conflict = identity_outcome == IDENTITY_APPLY_CONFLICT
+                    identity_upgrade_pending = identity_outcome == IDENTITY_APPLY_UPGRADE_PENDING
+                    # identity_upgrade_pending: the local proof is kept and the
+                    # row stays pending; the baseline records the cloud's
+                    # tuple as observed, so the push upgrades it (local-only)
+                    # and a later cloud clear or change reads as a conflict.
                     if identity_conflict:
                         errors.append(_format_review_needed_error(
                             local_id, cloud_id,
@@ -12304,7 +12312,7 @@ def pull_all(
                     materialization_failed = bool(materialize_remote_images and remote_media_pending)
                     if (
                         measurement_result.get('conflict') or materialization_failed or identity_conflict
-                        or no_baseline_conflict_ids
+                        or identity_upgrade_pending or no_baseline_conflict_ids
                     ):
                         _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
                     else:

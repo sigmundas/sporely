@@ -1272,6 +1272,23 @@ is a local-only or conflicting field.
 
 1. Local key equals remote key → nothing (`shared` if both moved from the
    baseline).
+1a. **Desktop resolution of the cloud's own tuple** → **local-only**, when all
+   hold (`_local_identity_resolves_remote_tuple`): the cloud row holds only an
+   unresolved provider tuple; the local identity is proven by
+   `external_id_resolution` of exactly that persisted
+   `(source_system, namespace, external_id)`; local and cloud genus and species
+   are non-blank and equal; the installed release still maps the tuple to the
+   local ID (any failure: no); the identification is not edited locally; and
+   the local identity is not the one a known baseline records (the cloud moved
+   away from an unchanged desktop identity, so that cloud change wins below).
+   Both sides then name the same identification, the desktop with more
+   evidence, and the RPC upgrades the cloud row. The no-snapshot pull keeps the
+   local proof, stores the observed cloud row (tuple included) as baseline and
+   leaves the row pending for that push; a later cloud clear or change then
+   reads as a conflict. Anything else follows the rules below (2026-12-01: 33
+   observations whose old-release IDs the cloud had replaced with NorTaxa
+   tuples, and which the 30 October backfill resolved, looped dirty as false
+   conflicts).
 2. Unknown baseline:
    - local claim and a remote identity that differs → **conflict**;
    - proven local, nothing in the cloud → **local-only** (the RPC asserts it);
