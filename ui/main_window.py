@@ -1,4 +1,5 @@
 """Main application window with zoom, pan, and measurements table."""
+import threading
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                 QPushButton, QLabel, QFileDialog, QMessageBox,
                                 QGroupBox, QTableWidget, QTableWidgetItem,
@@ -36,6 +37,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     QTimer,
+    QObject,
     QThread,
     Signal,
     QPoint,
@@ -433,6 +435,60 @@ class _CloudOAuthLoginWorker(QThread):
             self.fail.emit(str(e))
         except Exception as e:
             self.fail.emit(str(e))
+
+
+class _CloudSignOutRelay(QObject):
+    """Carries a revocation result from its worker thread back to the UI thread."""
+
+    done = Signal(object)  # CloudSignOutResult
+
+    def release(self, _result=None) -> None:
+        _PENDING_CLOUD_SIGN_OUTS.discard(self)
+        self.deleteLater()
+
+
+# Relays whose revocation is still running; held so they are not collected.
+_PENDING_CLOUD_SIGN_OUTS: set[_CloudSignOutRelay] = set()
+
+
+def _start_cloud_sign_out_revocation(session, on_done) -> None:
+    """End ``session`` at Supabase on a daemon thread; ``on_done(result)`` runs on the UI thread.
+
+    Local credentials are already cleared. The thread is a daemon so quitting
+    the app never waits for, or aborts on, a slow request; ``on_done`` is
+    dropped if its object was destroyed meanwhile.
+    """
+    from utils.cloud_sync import CloudSignOutResult, revoke_cloud_sign_out_session
+
+    relay = _CloudSignOutRelay()
+    relay.done.connect(on_done)
+    relay.done.connect(relay.release)
+    _PENDING_CLOUD_SIGN_OUTS.add(relay)
+
+    def _run() -> None:
+        try:
+            result = revoke_cloud_sign_out_session(session)
+        except Exception as exc:
+            result = CloudSignOutResult(
+                status="failed", message=f"Could not end the session ({type(exc).__name__})."
+            )
+        try:
+            relay.done.emit(result)
+        except RuntimeError:  # Qt already tore the relay down (app quitting)
+            pass
+
+    thread = threading.Thread(target=_run, name="sporely-cloud-sign-out", daemon=True)
+    relay.thread_ref = thread
+    thread.start()
+
+
+def _wait_for_pending_cloud_sign_outs(timeout_s: float) -> None:
+    """On quit, give running revocations up to ``timeout_s`` in total to reach Supabase."""
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    for relay in list(_PENDING_CLOUD_SIGN_OUTS):
+        thread = getattr(relay, "thread_ref", None)
+        if thread is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
 
 
 class _NotifyingLabel(QLabel):
@@ -3971,14 +4027,42 @@ class ArtsobservasjonerSettingsDialog(QDialog):
         self._update_cloud_controls()
 
     def _logout_cloud(self) -> None:
+        # Explicit sign-out (audit F09): clear local credentials at once, then
+        # end the session at Supabase in the background and report the outcome.
         try:
-            from utils.cloud_sync import SporelyCloudClient
+            from utils.cloud_sync import begin_cloud_sign_out
 
-            SporelyCloudClient.clear_credentials()
-            update_app_settings({"cloud_user_email": None})
+            session = begin_cloud_sign_out()  # also clears cloud_user_email
         except Exception as exc:
             self._show_cloud_notice(self.tr("Could not sign out of Sporely Cloud."), "error", details=str(exc))
             return
+        try:
+            self._finish_cloud_logout()
+        finally:  # a UI refresh error must not leave the session alive at Supabase
+            _start_cloud_sign_out_revocation(session, self._on_cloud_sign_out_revoked)
+
+    def _on_cloud_sign_out_revoked(self, result) -> None:
+        status = str(getattr(result, "status", "") or "")
+        if status == "failed":
+            self._show_cloud_notice(
+                self.tr(
+                    "Signed out on this computer, but Sporely Cloud did not confirm "
+                    "that the session was ended."
+                ),
+                "warning",
+                details=str(getattr(result, "message", "") or "").strip() or None,
+            )
+        elif status == "not_supported":
+            self._show_cloud_notice(
+                self.tr(
+                    "Signed out on this computer. A browser sign-in cannot be ended "
+                    "from the desktop app; it stays valid at Sporely Cloud until it expires."
+                ),
+                "info",
+            )
+
+    def _finish_cloud_logout(self) -> None:
+        """Forget the signed-out account in this dialog, Preferanser and the main window."""
         self._cloud_client = None
         # Invalidate the parent's cached client *before* refreshing this
         # dialog's controls: _update_cloud_controls() reads through
@@ -4969,6 +5053,9 @@ class MainWindow(GeometryMixin, QMainWindow):
                 picker.shutdown()
             except Exception:
                 pass
+        # A sign-out may still be ending the session at Supabase: local
+        # credentials are already gone, so this is its only chance.
+        _wait_for_pending_cloud_sign_outs(5.0)
         # A cloud login worker may still be running if the user quits mid sign-in.
         # Join it with a bounded timeout so it is not destroyed while running.
         login_worker = getattr(self, "_cloud_login_worker", None)

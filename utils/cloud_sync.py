@@ -6546,75 +6546,107 @@ def _renew_access_token_for_sign_out(refresh_token: str) -> str:
         return str(SporelyCloudClient.refresh_login(refresh_token).access_token or '').strip()
 
 
-def sign_out_cloud_session() -> CloudSignOutResult:
-    """Explicit sign-out: revoke the stored session at Supabase, then clear it.
+@dataclass(frozen=True)
+class CloudSignOutSession:
+    """The stored session as it was when sign-out began (local state is already cleared)."""
 
-    Password sessions are revoked with ``POST /auth/v1/logout?scope=local``,
-    which ends only this device's session. The stored access token is used
-    while it is unexpired; a missing or expired token, or one Supabase
-    rejects with 401, is renewed once with the stored refresh token and the
-    logout retried. A token without a ``session_id`` claim is never sent,
-    because Supabase then signs out every session of the account.
+    access_token: str | None = None
+    refresh_token: str | None = None
+    auth_method: str = ''
+
+    def __repr__(self) -> str:  # never print tokens
+        return f'CloudSignOutSession(auth_method={self.auth_method!r})'
+
+
+def begin_cloud_sign_out() -> CloudSignOutSession:
+    """Explicit sign-out, local half: take the stored session, then clear it.
+
     Local credentials (``SporelyCloudClient.clear_credentials``) are cleared
-    whatever the outcome; the result says whether the revocation landed.
-
-    ``clear_credentials`` itself stays local-only for the account-reset path.
+    before any network request, so a slow or unreachable Supabase never keeps
+    this device signed in. Pass the returned session to
+    :func:`revoke_cloud_sign_out_session` (it may run on a worker thread).
     """
-    status = 'failed'
-    message = ''
     try:
         settings = get_app_settings()  # one snapshot for the method and the tokens
-        access = str(settings.get('cloud_access_token') or '').strip() or None
-        refresh = str(settings.get('cloud_refresh_token') or '').strip() or None
-        auth_method = str(settings.get('cloud_auth_method') or '').strip()
-        if not access and not refresh:
-            status = 'no_session'
-        elif auth_method == 'oauth':
-            status = 'not_supported'
-            message = 'Sporely Cloud has no supported call to end this sign-in session remotely.'
-        else:
-            renewed = False
-            if (not access or _jwt_expires_soon(access, leeway_seconds=0)) and refresh:
-                renewed = True
-                try:
-                    access = _renew_access_token_for_sign_out(refresh)
-                except Exception as exc:
-                    access = None
-                    message = f'Could not renew the session to end it ({type(exc).__name__}).'
-            while True:
-                if not access:
-                    status = 'failed'
-                    message = message or 'No usable session token to end the session with.'
-                    break
-                if not _decode_jwt_session_id(access):
-                    status = 'failed'
-                    message = 'The stored session token has no session id; it was not ended remotely.'
-                    break
-                try:
-                    response = _send_cloud_logout(access)
-                except Exception as exc:
-                    status = 'failed'
-                    message = f'Could not reach Sporely Cloud to end the session ({type(exc).__name__}).'
-                    break
-                code = int(getattr(response, 'status_code', 0) or 0)
-                if code in {200, 204} or _cloud_logout_session_already_ended(response):
-                    status = 'revoked'
-                    message = ''
-                    break
-                if code == 401 and refresh and not renewed:
-                    renewed = True
-                    try:
-                        access = _renew_access_token_for_sign_out(refresh)
-                    except Exception as exc:
-                        access = None
-                        message = f'Could not renew the session to end it ({type(exc).__name__}).'
-                    continue
-                status = 'failed'
-                message = f'Sporely Cloud did not confirm the sign-out (HTTP {code or "?"}).'
-                break
+        session = CloudSignOutSession(
+            access_token=str(settings.get('cloud_access_token') or '').strip() or None,
+            refresh_token=str(settings.get('cloud_refresh_token') or '').strip() or None,
+            auth_method=str(settings.get('cloud_auth_method') or '').strip(),
+        )
     finally:
         SporelyCloudClient.clear_credentials()
-    return CloudSignOutResult(status=status, message=message)
+    return session
+
+
+def revoke_cloud_sign_out_session(session: CloudSignOutSession) -> CloudSignOutResult:
+    """Explicit sign-out, remote half: end ``session`` at Supabase where possible.
+
+    Password sessions are revoked with ``POST /auth/v1/logout?scope=local``,
+    which ends only this device's session. The access token is used while it
+    is unexpired; a missing or expired token, or one Supabase rejects with
+    401, is renewed once with the refresh token and the logout retried. A
+    token without a ``session_id`` claim is never sent, because Supabase then
+    signs out every session of the account. Touches no stored settings.
+    """
+    access = session.access_token
+    refresh = session.refresh_token
+    if not access and not refresh:
+        return CloudSignOutResult(status='no_session')
+    if session.auth_method == 'oauth':
+        return CloudSignOutResult(
+            status='not_supported',
+            message='Sporely Cloud has no supported call to end this sign-in session remotely.',
+        )
+    message = ''
+    renewed = False
+    if (not access or _jwt_expires_soon(access, leeway_seconds=0)) and refresh:
+        renewed = True
+        try:
+            access = _renew_access_token_for_sign_out(refresh)
+        except Exception as exc:
+            access = None
+            message = f'Could not renew the session to end it ({type(exc).__name__}).'
+    while True:
+        if not access:
+            return CloudSignOutResult(
+                status='failed', message=message or 'No usable session token to end the session with.'
+            )
+        if not _decode_jwt_session_id(access):
+            return CloudSignOutResult(
+                status='failed',
+                message='The stored session token has no session id; it was not ended remotely.',
+            )
+        try:
+            response = _send_cloud_logout(access)
+        except Exception as exc:
+            return CloudSignOutResult(
+                status='failed',
+                message=f'Could not reach Sporely Cloud to end the session ({type(exc).__name__}).',
+            )
+        code = int(getattr(response, 'status_code', 0) or 0)
+        if code in {200, 204} or _cloud_logout_session_already_ended(response):
+            return CloudSignOutResult(status='revoked')
+        if code == 401 and refresh and not renewed:
+            renewed = True
+            try:
+                access = _renew_access_token_for_sign_out(refresh)
+            except Exception as exc:
+                access = None
+                message = f'Could not renew the session to end it ({type(exc).__name__}).'
+            continue
+        return CloudSignOutResult(
+            status='failed', message=f'Sporely Cloud did not confirm the sign-out (HTTP {code or "?"}).'
+        )
+
+
+def sign_out_cloud_session() -> CloudSignOutResult:
+    """Explicit sign-out in one call: clear local credentials, then revoke.
+
+    See :func:`begin_cloud_sign_out` and :func:`revoke_cloud_sign_out_session`;
+    the desktop UI calls them separately so the local half is immediate.
+    ``clear_credentials`` itself stays local-only for the account-reset path.
+    """
+    return revoke_cloud_sign_out_session(begin_cloud_sign_out())
 
 
 class SporelyCloudClient(
