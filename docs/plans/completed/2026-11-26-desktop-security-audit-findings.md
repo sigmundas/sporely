@@ -1,10 +1,63 @@
 # Findings from the 2026-11-26 desktop security audit
 
-Status: written 2026-11-26. Nothing is implemented. Update this line when a
-package lands; move the file to `completed/` when every package is done or
-explicitly dropped.
+Status: completed 2026-12-02. All seven packages (F01 to F26) are merged to
+`main`; see "Outcome". What the packages left open, the human checks still to
+run and the items held for the owner are listed under "Remaining after the
+packages". The rest of this file is the audit as written on 2026-11-26.
 
 Written for an agent that has not seen the session that produced it.
+
+## Outcome
+
+| Package | Findings | Pull request | Merge commit |
+|---|---|---|---|
+| A | F01, F02, F03, F04a | sigmundas/sporely-py#103 | `82859ca` |
+| B | F05, F06, F04b, F07, F08 | sigmundas/sporely-py#101 | `c5ade21` |
+| C | F09, F04c, F10 | sigmundas/sporely-py#102 | `3544f33` |
+| C follow-up | F09: Sign out calls the revoking sign-out | sigmundas/sporely-py#104 | `0450072` |
+| D | F11 to F15 | sigmundas/sporely-py#100 | `8da8cce` |
+| E | F16 to F24 | sigmundas/sporely-py#99 | `b2af718` |
+| F | F25 | sigmundas/sporely-py#97 | `083f22a` |
+| G | F26 | sigmundas/sporely-py#98 | `a26b93a` |
+
+The owner approved F06, F09 and F10 before they were implemented. Each pull
+request description records its deviations from the fixes described below.
+
+## Remaining after the packages
+
+Human checks not yet run:
+
+1. Release pipeline (F26, #98): run the release workflow by
+   `workflow_dispatch` with a draft tag. The four installers and
+   `SHA256SUMS` must appear in the draft, and `verify-draft` must be green.
+2. Artsobservasjoner mobile login (F19, #99): log in with a real account. The
+   code assumes the identity provider host is `useradmin-auth.slu.se`. If the
+   real host differs, login fails closed with "Refusing to contact ..." and
+   `ArtsObservasjonerMobileBffLogin.ALLOWED_HOSTS` needs that host.
+3. Sign out (F09, #104): sign out after a browser sign-in against the real
+   Supabase project. Expect the info notice, then "Not logged in".
+
+Left open by the packages, with the reason given in their pull requests:
+
+- RAW preview temp folders in `ui/live_lab_raw.py` still use shared temp
+  paths (outside package D's files, #100).
+- Cloud pull and backfill can still promote file paths from calibration
+  metadata into calibration asset path columns (#101). Backup still follows
+  image files and same-row sibling files named in calibration metadata,
+  because legitimate libraries need them.
+- A pending cloud delete recorded with an empty owner (database not linked at
+  delete time) is no longer retried, but still keeps pull from re-importing
+  that observation (#101). Owner decision.
+- Uncapped JSON readers in `utils/db_share.py` and the Species Plate dialog
+  (#101).
+- Legacy importer, pre-existing (#103): images take the source
+  `calibration_id` before calibrations are mapped; no size limit on the legacy
+  `extractall`; symlinks or junctions inside the destination images folder;
+  `exists()` on a stored UNC `folder_path` during an edit;
+  `original_filepath` not updated by a folder move.
+
+Still held for the owner: everything under "Held for the owner" below.
+Still unexamined: everything under "Not examined" below.
 
 ## Where this comes from
 
