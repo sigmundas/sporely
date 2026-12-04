@@ -61,7 +61,30 @@ def _remote(selected=None, *, genus="Conocybe", species="rugosa", state="unset",
     return row
 
 
+def _remote_nbic(external_id):
+    """A cloud row holding only an unresolved NorTaxa identifier."""
+    return _remote(
+        None, state="external_unresolved",
+        taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id",
+        taxon_identity_external_id=external_id,
+        taxon_identity_raw_external_id=f"NBIC:{external_id}",
+    )
+
+
 UNKNOWN = object()
+
+
+@pytest.fixture(autouse=True)
+def _installed_release_maps_nbic_53482(monkeypatch):
+    """The installed release maps NBIC:53482 to 626909 (no artifact needed)."""
+    monkeypatch.setattr(
+        cloud_sync, "_installed_release_resolves_tuple",
+        lambda source, namespace, external_id, sporely_id: (
+            (source, namespace, external_id, int(sporely_id))
+            == ("nortaxa", "nortaxa_taxon_id", "53482", 626909)
+        ),
+    )
 
 
 def _baseline(key=UNKNOWN):
@@ -100,6 +123,41 @@ def _classify(local, remote, baseline, *, names_owned=False):
     ("unconfirmable cloud id preserved: no perpetual diff",
      _local(TaxonIdentity.unresolved_external(source_system="sporely", namespace="sporely_taxon_id", external_id="999001")),
      _remote(999001), _baseline("sporely:999001"), False, None),
+    # The desktop resolved the very provider identifier the cloud holds
+    # (2026-12-01: 33 observations looped dirty as a false conflict).
+    ("desktop resolved the cloud's own tuple, unknown baseline",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), False, "local_only"),
+    ("desktop resolved the cloud's own tuple, baseline holds it",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline("external:nortaxa:nortaxa_taxon_id:53482"),
+     False, "local_only"),
+    ("a locally edited name keeps the resolution out (fail closed)",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), True, "conflict"),
+    ("cloud and desktop both moved from no identity to the same tuple",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(""), False, "local_only"),
+    ("both moved off an old-release id to the same tuple",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline("sporely:40673"), False, "local_only"),
+    ("a cloud rename beside the tuple is not paired with the old id",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482") | {"species": "tenera"}, _baseline("sporely:40673"),
+     False, "conflict"),
+    ("blank names never stand in for agreement",
+     _local(_NBIC.resolved_to(626909), genus=None, species=None),
+     _remote_nbic("53482") | {"genus": None, "species": None}, _baseline(), False, "conflict"),
+    ("the installed release no longer maps the tuple to the local id",
+     _local(_NBIC.resolved_to(12)), _remote_nbic("53482"), _baseline(), False, "conflict"),
+    ("cloud moved to the tuple since a known baseline: not reverted",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline("sporely:626909"), False, "remote_only"),
+    ("a proof with no persisted tuple never qualifies",
+     _local(_NBIC.resolved_to(626909), taxon_identity_external_id=None), _remote_nbic("626909"), _baseline(),
+     False, "conflict"),
+    ("resolved from a different tuple still conflicts",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("99999"), _baseline(), False, "conflict"),
+    ("artifact pick against a cloud tuple still conflicts",
+     _local(_proven(626909)), _remote_nbic("53482"), _baseline(), False, "conflict"),
+    ("resolved tuple never overrides a cloud-selected id",
+     _local(_NBIC.resolved_to(626909)), _remote(77, taxon_identity_source_system="nortaxa",
+                                                taxon_identity_namespace="nortaxa_taxon_id",
+                                                taxon_identity_external_id="53482"),
+     _baseline(), False, "conflict"),
 ])
 def test_identity_classification(label, local, remote, baseline, names_owned, expected):
     assert _classify(local, remote, baseline, names_owned=names_owned) == expected, label
@@ -318,3 +376,77 @@ def test_conflict_detail_fails_closed_on_a_no_baseline_identity_contradiction(mo
     assert rows[0]["local"] == "sporely:99" and rows[0]["remote"] == "sporely:77"
     assert detail["has_manual_conflicts"]
     assert all(d["field"] != F for d in detail["automatic_decisions"]["fields"])
+
+
+# ── Desktop resolution of the cloud's own provider tuple (2026-12-01) ────────
+
+
+def test_three_way_analysis_pushes_a_resolution_of_the_cloud_tuple():
+    """Pre-identity snapshot, cloud holds NBIC:53482 unresolved, desktop
+    resolved that tuple: local-only, so it is not a looping conflict."""
+    baseline = cloud_sync._baseline_observation_compare_payload(
+        {"id": "14", "genus": "Conocybe", "species": "rugosa"}
+    )
+    changes = cloud_sync._analyze_observation_field_changes(
+        _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), baseline,
+    )
+    assert F in changes["local_only_fields"]
+    assert F not in changes["conflict_fields"]
+
+
+def test_a_resolution_of_the_cloud_tuple_goes_out_through_the_guarded_rpc():
+    from utils.cloud_sync import SporelyCloudClient
+
+    client = object.__new__(SporelyCloudClient)
+    client.user_id = "00000000-0000-4000-8000-000000000001"
+    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "14"
+    patches: list[tuple] = []
+    rpcs: list[tuple] = []
+    client._patch = lambda *args, **kwargs: patches.append((args, kwargs))
+    client._rpc = lambda name, payload: rpcs.append((name, payload))
+
+    client.push_observation(_local(_NBIC.resolved_to(626909)), remote_obs=_remote_nbic("53482"))
+
+    assert [name for name, _ in rpcs] == ["set_observation_identification_v2"]
+    payload = rpcs[0][1]
+    assert payload["p_sporely_taxon_id"] == 626909
+    assert (payload["p_source_system"], payload["p_namespace"], payload["p_external_id"]) == (
+        "nortaxa", "nortaxa_taxon_id", "53482",
+    )
+    from utils.taxon_identity import IDENTITY_COLUMNS
+    for args, kwargs in patches:
+        body = next((a for a in args if isinstance(a, dict)), {})
+        assert not (set(body) & set(IDENTITY_COLUMNS))
+
+
+@pytest.mark.parametrize("remote_species, expected", [
+    ("rugosa", cloud_sync.IDENTITY_APPLY_UPGRADE_PENDING),
+    ("tenera", cloud_sync.IDENTITY_APPLY_CONFLICT),
+])
+def test_no_snapshot_pull_keeps_a_resolution_of_the_cloud_tuple_pending(real_db, remote_species, expected):
+    """Pull with no baseline mirrors the push: same names → keep the local
+    proof and stay pending (no false review); different names → review."""
+    local_id = models.ObservationDB.create_observation(
+        date="2026-09-15", genus="Conocybe", species="rugosa",
+        **_NBIC.resolved_to(626909).to_row(),
+    )
+    before = models.ObservationDB.get_observation(local_id)
+
+    outcome = cloud_sync._apply_remote_identity_to_local(
+        local_id, _remote_nbic("53482") | {"species": remote_species},
+        local_before=before, fail_closed_on_local_claim=True,
+    )
+
+    assert outcome == expected
+    after = TaxonIdentity.from_row(models.ObservationDB.get_observation(local_id))
+    assert after.is_proven_sporely and after.sporely_taxon_id == 626909
+
+
+def test_a_cloud_clear_after_a_no_snapshot_pending_upgrade_is_a_conflict():
+    """Round-2 review: the no-snapshot pull records the observed tuple as the
+    baseline, so a later cloud clear is never overwritten by the push."""
+    local = _local(_NBIC.resolved_to(626909))
+    stored = cloud_sync._cloud_observation_snapshot(_remote_nbic("53482"), [], [])
+    baseline = cloud_sync._baseline_observation_compare_payload(json.loads(stored)["observation"])
+    assert _classify(local, _remote_nbic("53482"), baseline) == "local_only"
+    assert _classify(local, _remote(None), baseline) == "conflict"

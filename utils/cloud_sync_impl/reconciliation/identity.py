@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from utils.taxon_identity import (
     IDENTITY_COLUMNS as _TAXON_IDENTITY_COLUMNS,
+    PROOF_EXTERNAL_ID_RESOLUTION,
     TaxonIdentity,
 )
 
@@ -221,6 +222,71 @@ def _local_identity_is_claim(local_obs: dict | None) -> bool:
     )
 
 
+def _installed_release_resolves_tuple(
+    source_system: str, namespace: str, external_id: str, sporely_taxon_id: int,
+) -> bool:
+    """Whether the installed taxonomy release still maps the provider tuple to
+    ``sporely_taxon_id`` (or to the association primary that id belongs to).
+
+    Any failure, a missing artifact or a different mapping is False: a proof
+    recorded under an older release is not re-asserted on its own say-so.
+    """
+    try:
+        from database.taxon_lookup import association_primary_id, resolve_installed_external_identity
+        from utils.vernacular_utils import resolve_vernacular_db_path
+        db_path = resolve_vernacular_db_path()
+        resolved = resolve_installed_external_identity(
+            db_path, source_system=source_system, namespace=namespace, external_id=external_id,
+        )
+        if resolved is None:
+            return False
+        accepted = {int(sporely_taxon_id), association_primary_id(db_path, int(sporely_taxon_id))}
+        return int(resolved.sporely_taxon_id) in accepted
+    except Exception:
+        return False
+
+
+def _local_identity_resolves_remote_tuple(
+    local_obs: dict | None,
+    remote_obs: dict | None,
+    claim: _RemoteIdentityClaim,
+) -> bool:
+    """A proven local ID the desktop resolved from the cloud's own external tuple.
+
+    Every condition must hold, or the ordinary rules (fail closed) apply:
+
+    - the cloud row holds only an unresolved tuple (no selected ID);
+    - the local proof is ``external_id_resolution`` of exactly that PERSISTED
+      ``(source_system, namespace, external_id)`` — not ``from_row``'s
+      defaults, which fill a missing tuple from the Sporely integer;
+    - local and cloud name the same, non-blank genus and species, so neither
+      a name dispute nor a blank name can stand in for agreement;
+    - the installed release still maps that tuple to the local ID.
+    """
+    if claim.kind != 'external':
+        return False
+    row = dict(local_obs or {})
+    persisted_tuple = tuple(
+        str(row.get(column) or '').strip()
+        for column in (
+            'taxon_identity_source_system',
+            'taxon_identity_namespace',
+            'taxon_identity_external_id',
+        )
+    )
+    if not all(persisted_tuple):
+        return False
+    if persisted_tuple != (claim.source_system, claim.namespace, claim.external_id):
+        return False
+    identity = TaxonIdentity.from_row(row)
+    if not (identity.is_proven_sporely and identity.identity_proof == PROOF_EXTERNAL_ID_RESOLUTION):
+        return False
+    local_names = _identification_key(row)
+    if not all(local_names) or local_names != _identification_key(dict(remote_obs or {})):
+        return False
+    return _installed_release_resolves_tuple(*persisted_tuple, identity.sporely_taxon_id)
+
+
 def _classify_identity_sync_change(
     local_obs: dict | None,
     remote_obs: dict | None,
@@ -252,6 +318,18 @@ def _classify_identity_sync_change(
         if baseline is not _IDENTITY_BASELINE_UNKNOWN and baseline != remote_key:
             return 'shared'
         return None
+    if (
+        not identification_locally_owned
+        and (baseline is _IDENTITY_BASELINE_UNKNOWN or baseline != local_key)
+        and _local_identity_resolves_remote_tuple(local_obs, remote_obs, claim)
+    ):
+        # The cloud holds only a provider identifier and the desktop resolved
+        # exactly that identifier to a Sporely ID: both sides name the same
+        # identification, the desktop with more evidence, so the RPC upgrades
+        # the cloud row. Excluded: a desktop identity unchanged since a known
+        # baseline (the cloud moved away from it, so the cloud change wins
+        # through the rules below) and a locally edited name.
+        return 'local_only'
     local_is_claim = _local_identity_is_claim(local_obs)
     local_is_proven = TaxonIdentity.from_row(local_obs).is_proven_sporely
     if baseline is _IDENTITY_BASELINE_UNKNOWN:
