@@ -165,6 +165,7 @@ Source: former `PLAN.md`.
 - Re-check whether old R2 migration notes are obsolete after the Supabase baseline reset.
 - Re-check whether old Phase 7 SQL notes are obsolete after the Supabase baseline reset.
 - Verify whether the earlier AI crop backlog has already been completed before promoting any item.
+- Desktop security audit 2026-11-26: all fix packages are merged. Three human checks, the gaps the packages left open and the owner decisions (location sent to third-party sites, code signing) are listed under "Remaining after the packages" in `docs/plans/completed/2026-11-26-desktop-security-audit-findings.md`.
 
 - Desktop 1.0.0 published 2026-11-15: built by `build-release` on the release PR #71 merge, `60762c2`, which the `v1.0.0` tag points at; published with the CHANGELOG notes as the latest release. It includes the pre-release review fixes (#70) and the stage 0 UI fixes (#65). All four installers were built, the workflow's macOS bundle-version and draft checks passed, and the published checksums equal the draft's. No installer was installed or smoke-tested by hand. The contract mirror, sporely-web #55 (docs only), was merged after publication on 2026-11-15.
 - Desktop 0.9.30 published 2026-11-05: the draft was rebuilt from `main` after PR #57 (Sporely app icon; release PR #55, compatibility review #56, name associations #53) and published with the CHANGELOG notes as the latest release. The `v0.9.30` tag points at the PR #57 merge, `260d826`. All four installers built, and the published checksums equal the tested draft's.
