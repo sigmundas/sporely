@@ -6,17 +6,21 @@ name: Change guard
 # Conditional skips (skipif, importorskip) are reported as notes only.
 # Rules: .github/change-guard/change_guard.py
 #
-# pull_request_target runs this file AND the script from the BASE branch, so
-# a pull request cannot change the rules it is checked against. The job never
-# checks out or runs the pull request's code: it fetches the head commit as
-# git data and diffs it. No secrets; read-only token.
+# pull_request_target, restricted to pull requests into main: GitHub runs this
+# file from main, and the job checks out main's own commit (github.sha) for
+# the script, so a pull request cannot change the rules it is checked against.
+# The job never checks out or runs the pull request's code: it fetches the
+# head commit as git data and diffs git objects. No secrets; read-only token.
 #
-# Owner override: the label "owner-approved-ci-change" turns findings into a
-# report. Applying it is the owner's decision. Passing this check is not
-# authorization to merge.
+# Owner override: adding the label "owner-approved-ci-change" approves the
+# CURRENT head only. The override is honoured on that "labeled" event alone;
+# any later push re-runs the check without it, so the owner must re-apply the
+# label (remove and add) after reviewing the new head. Applying it is the
+# owner's decision. Passing this check is not authorization to merge.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -32,10 +36,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out the base commit (trusted rules)
+      - name: Check out main (trusted rules)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -51,8 +55,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved-ci-change') }}
+          # Only the labeling event itself approves, and only for this head.
+          OVERRIDE: ${{ github.event.action == 'labeled' && github.event.label.name == 'owner-approved-ci-change' }}
         run: |
-          args=(--base "$BASE_SHA" --head "$HEAD_SHA")
+          args=(--base "$BASE_SHA" --head "$HEAD_SHA" --collect-roots tests database)
           if [ "$OVERRIDE" = "true" ]; then args+=(--override); fi
           python3 .github/change-guard/change_guard.py "${args[@]}"
