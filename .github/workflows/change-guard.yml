@@ -1,0 +1,58 @@
+name: Change guard
+
+# Flags pull requests that change CI, repository configuration or test
+# tooling, delete or rename away test files, add unconditional
+# skip/xfail/only/todo markers, or remove more test definitions than they add.
+# Conditional skips (skipif, importorskip) are reported as notes only.
+# Rules: .github/change-guard/change_guard.py
+#
+# pull_request_target runs this file AND the script from the BASE branch, so
+# a pull request cannot change the rules it is checked against. The job never
+# checks out or runs the pull request's code: it fetches the head commit as
+# git data and diffs it. No secrets; read-only token.
+#
+# Owner override: the label "owner-approved-ci-change" turns findings into a
+# report. Applying it is the owner's decision. Passing this check is not
+# authorization to merge.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: change-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  change-guard:
+    name: Change guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the base commit (trusted rules)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the pull request head as data (never executed)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Check the diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved-ci-change') }}
+        run: |
+          args=(--base "$BASE_SHA" --head "$HEAD_SHA")
+          if [ "$OVERRIDE" = "true" ]; then args+=(--override); fi
+          python3 .github/change-guard/change_guard.py "${args[@]}"
