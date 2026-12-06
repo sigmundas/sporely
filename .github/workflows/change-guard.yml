@@ -17,6 +17,13 @@ name: Change guard
 # any later push re-runs the check without it, so the owner must re-apply the
 # label (remove and add) after reviewing the new head. Applying it is the
 # owner's decision. Passing this check is not authorization to merge.
+#
+# Since 2026-12-02 GitHub blocks pull_request_target in public repositories
+# unless an Actions event policy allows it. This workflow needs one
+# repository policy (Settings > Actions > Policies, or the REST API) that
+# targets only .github/workflows/change-guard.yml and allows only
+# pull_request_target. Without it the run fails before any step executes,
+# which blocks merging once this check is required.
 on:
   pull_request_target:
     branches: [main]
