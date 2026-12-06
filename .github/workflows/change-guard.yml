@@ -1,0 +1,70 @@
+name: Change guard
+
+# Flags pull requests that change CI, repository configuration or test
+# tooling, delete or rename away test files, add unconditional
+# skip/xfail/only/todo markers, or remove more test definitions than they add.
+# Conditional skips (skipif, importorskip) are reported as notes only.
+# Rules: .github/change-guard/change_guard.py
+#
+# pull_request_target, restricted to pull requests into main: GitHub runs this
+# file from main, and the job checks out main's own commit (github.sha) for
+# the script, so a pull request cannot change the rules it is checked against.
+# The job never checks out or runs the pull request's code: it fetches the
+# head commit as git data and diffs git objects. No secrets; read-only token.
+#
+# Owner override: adding the label "owner-approved-ci-change" approves the
+# CURRENT head only. The override is honoured on that "labeled" event alone;
+# any later push re-runs the check without it, so the owner must re-apply the
+# label (remove and add) after reviewing the new head. Applying it is the
+# owner's decision. Passing this check is not authorization to merge.
+#
+# Since 2026-12-02 GitHub blocks pull_request_target in public repositories
+# unless an Actions event policy allows it. This workflow needs one
+# repository policy (Settings > Actions > Policies, or the REST API) that
+# targets only .github/workflows/change-guard.yml and allows only
+# pull_request_target. Without it the run fails before any step executes,
+# which blocks merging once this check is required.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: change-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  change-guard:
+    name: Change guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out main (trusted rules)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the pull request head as data (never executed)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Check the diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Only the labeling event itself approves, and only for this head.
+          OVERRIDE: ${{ github.event.action == 'labeled' && github.event.label.name == 'owner-approved-ci-change' }}
+        run: |
+          args=(--base "$BASE_SHA" --head "$HEAD_SHA" --collect-roots tests database)
+          if [ "$OVERRIDE" = "true" ]; then args+=(--override); fi
+          python3 .github/change-guard/change_guard.py "${args[@]}"
