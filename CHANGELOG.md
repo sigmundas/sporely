@@ -2,7 +2,7 @@
 
 All notable changes to Sporely are documented here.
 
-## 2026-12-XX (desktop 1.1.0)
+## 2026-12-12 (desktop 1.1.0)
 
 No server migration is required. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
 
@@ -26,8 +26,8 @@ No server migration is required. The bundled taxonomy is still `tax-2026.10.31-0
 - **Stricter checks on imported bundles, backups and restores.** Importing an older database bundle can no longer delete or move folders outside Sporely's images folder, attach its images to an observation already on your computer, or keep file paths pointing elsewhere on your computer. Backups and exports no longer pick up non-image files from outside your library. A restore refuses a backup with unknown database rules or oversized settings, and no longer carries over cloud deletions that another computer had pending.
 - **Your data folder, sign-ins and keys are readable only by your user account.** At every start, Sporely sets its data folder, settings, databases and sign-in files to owner-only on macOS and Linux. Mushroom Observer keys are stored in the system keychain, and image previews go to a private temporary folder.
 - **Safer connections to other services.** The Artsobservasjoner and Artportalen sign-ins talk only to those services' own secure addresses, AI result links and the update notice open only Artsdatabanken, iNaturalist or Sporely's release page, and profile photos load only from Sporely Cloud. A failed cloud image download no longer replaces a good local file, calibration reference images upload only from Sporely's images folder, and linking an unlinked database to an account requires that the account owns all of its sampled observations.
-- **Thumbnails in the Analysis image strip could be cut in half.** After dragging the divider, or with a layout saved by an older version, the strip now keeps room for whole thumbnails and the plot gives way. <!-- pending PR #108 -->
-- **Some observations stayed "pending" after every sync.** When the desktop had confirmed an observation's species through a Norwegian species identifier the cloud held without a link, sync treated the two as a conflict and never settled. The desktop now sends its confirmed species to the cloud, and those observations stay synced after the next sync. <!-- pending PR #105 -->
+- **Thumbnails in the Analysis image strip could be cut in half.** After dragging the divider, or with a layout saved by an older version, the strip now keeps room for whole thumbnails and the plot gives way.
+- **Some observations stayed "pending" after every sync.** When the desktop had confirmed an observation's species through a Norwegian species identifier the cloud held without a link, sync treated the two as a conflict and never settled. The desktop now sends its confirmed species to the cloud, and those observations stay synced after the next sync.
 
 ## 2026-11-22 (desktop 1.0.1)
 
