@@ -42,6 +42,9 @@ def _signed_out_everywhere(monkeypatch):
     """Stored credentials are gone after a sign-out or reset."""
     monkeypatch.setattr(cloud_sync.SporelyCloudClient, "from_stored_credentials", lambda: None)
     monkeypatch.setattr(cloud_sync.SporelyCloudClient, "clear_credentials", staticmethod(lambda: None))
+    monkeypatch.setattr(
+        cloud_sync, "revoke_cloud_sign_out_session", lambda _s: cloud_sync.CloudSignOutResult(status="no_session")
+    )
 
 
 def test_the_publishing_dialog_finds_preferences_among_its_ancestors(signed_in):

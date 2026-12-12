@@ -62,8 +62,8 @@
 <context>
     <name>AdaptiveChoiceSelector</name>
     <message>
-        <location filename="../ui/adaptive_choice_selector.py" line="699"/>
-        <location filename="../ui/adaptive_choice_selector.py" line="730"/>
+        <location filename="../ui/adaptive_choice_selector.py" line="724"/>
+        <location filename="../ui/adaptive_choice_selector.py" line="755"/>
         <source>+ {count} more</source>
         <translation>+ {count} till</translation>
     </message>
@@ -100,354 +100,365 @@
 <context>
     <name>ArtsobservasjonerSettingsDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="2639"/>
-        <location filename="../ui/main_window.py" line="2640"/>
+        <location filename="../ui/main_window.py" line="2711"/>
+        <location filename="../ui/main_window.py" line="2712"/>
         <source>Artsobservasjoner</source>
         <translation>Artsobservasjoner</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2641"/>
+        <location filename="../ui/main_window.py" line="2713"/>
         <source>Artportalen</source>
         <translation>Artportalen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2642"/>
+        <location filename="../ui/main_window.py" line="2714"/>
         <source>iNaturalist</source>
         <translation>iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2643"/>
+        <location filename="../ui/main_window.py" line="2715"/>
         <source>Mushroom Observer</source>
         <translation>Mushroom Observer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2648"/>
+        <location filename="../ui/main_window.py" line="2720"/>
         <source>Creative Commons 4.0 (CC) BY</source>
         <translation>Creative Commons 4.0 (CC) BY</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2649"/>
+        <location filename="../ui/main_window.py" line="2721"/>
         <source>Others can share, reuse, modify, and use commercially, as long as they give credit.</source>
         <translation>Andra kan dela, återanvända, ändra och använda kommersiellt, så länge de anger upphovspersonen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2656"/>
+        <location filename="../ui/main_window.py" line="2728"/>
         <source>Creative Commons 4.0 (CC) BY-SA</source>
         <translation>Creative Commons 4.0 (CC) BY-SA</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2657"/>
+        <location filename="../ui/main_window.py" line="2729"/>
         <source>Others can share, reuse, modify, and use commercially, as long as they give credit and keep the same license.</source>
         <translation>Andra kan dela, återanvända, ändra och använda kommersiellt, så länge de anger upphovspersonen och behåller samma licens.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2664"/>
+        <location filename="../ui/main_window.py" line="2736"/>
         <source>Creative Commons 4.0 (CC) BY-NC-SA</source>
         <translation>Creative Commons 4.0 (CC) BY-NC-SA</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2665"/>
+        <location filename="../ui/main_window.py" line="2737"/>
         <source>Others can share, reuse, and modify, but not commercially, and they must give credit and keep the same license.</source>
         <translation>Andra kan dela, återanvända och ändra, men inte kommersiellt, och de måste ange upphovspersonen och behålla samma licens.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2672"/>
+        <location filename="../ui/main_window.py" line="2744"/>
         <source>None (all rights reserved)</source>
         <translation>Ingen (alla rättigheter förbehållna)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2673"/>
+        <location filename="../ui/main_window.py" line="2745"/>
         <source>No reuse or sharing without permission (except legal exceptions).</source>
         <translation>Ingen återanvändning eller delning utan tillstånd (förutom lagliga undantag).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2699"/>
+        <location filename="../ui/main_window.py" line="2771"/>
         <source>Online publishing</source>
         <translation>Onlinepublicering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2772"/>
+        <location filename="../ui/main_window.py" line="2833"/>
+        <location filename="../ui/main_window.py" line="2912"/>
         <source>Mushroom Observer login</source>
         <translation>Mushroom Observer-inloggning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2782"/>
+        <location filename="../ui/main_window.py" line="2843"/>
         <source>Enter your Mushroom Observer user API key.</source>
         <translation>Ange din användar-API-nyckel för Mushroom Observer.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2791"/>
+        <location filename="../ui/main_window.py" line="2852"/>
         <source>App API key</source>
         <translation>App-API-nyckel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2794"/>
+        <location filename="../ui/main_window.py" line="2855"/>
         <source>App API key:</source>
         <translation>App-API-nyckel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2797"/>
+        <location filename="../ui/main_window.py" line="2858"/>
         <source>User API key</source>
         <translation>Användar-API-nyckel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2800"/>
+        <location filename="../ui/main_window.py" line="2861"/>
         <source>User API key:</source>
         <translation>Användar-API-nyckel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2811"/>
+        <location filename="../ui/main_window.py" line="2872"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2812"/>
-        <location filename="../ui/main_window.py" line="3844"/>
+        <location filename="../ui/main_window.py" line="2873"/>
+        <location filename="../ui/main_window.py" line="3909"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2826"/>
+        <location filename="../ui/main_window.py" line="2887"/>
         <source>Please enter the app API key and your user API key.</source>
         <translation>Ange app-API-nyckeln och din användar-API-nyckel.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2829"/>
+        <location filename="../ui/main_window.py" line="2890"/>
         <source>Please enter your user API key.</source>
         <translation>Ange din användar-API-nyckel.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2925"/>
+        <location filename="../ui/main_window.py" line="2990"/>
         <source>Websites</source>
         <translation>Webbplatser</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2940"/>
+        <location filename="../ui/main_window.py" line="3005"/>
         <source>Use</source>
         <translation>Använd</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2940"/>
+        <location filename="../ui/main_window.py" line="3005"/>
         <source>Publish target</source>
         <translation>Publiceringsmål</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2940"/>
+        <location filename="../ui/main_window.py" line="3005"/>
         <source>Status</source>
         <translation>Status</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2964"/>
-        <location filename="../ui/main_window.py" line="3064"/>
-        <location filename="../ui/main_window.py" line="3649"/>
-        <location filename="../ui/main_window.py" line="3662"/>
-        <location filename="../ui/main_window.py" line="3694"/>
-        <location filename="../ui/main_window.py" line="3806"/>
+        <location filename="../ui/main_window.py" line="3029"/>
+        <location filename="../ui/main_window.py" line="3129"/>
+        <location filename="../ui/main_window.py" line="3714"/>
+        <location filename="../ui/main_window.py" line="3727"/>
+        <location filename="../ui/main_window.py" line="3759"/>
+        <location filename="../ui/main_window.py" line="3871"/>
         <source>Not logged in</source>
         <translation>Inte inloggad</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2973"/>
-        <location filename="../ui/main_window.py" line="3043"/>
-        <location filename="../ui/main_window.py" line="3813"/>
-        <location filename="../ui/main_window.py" line="3827"/>
-        <location filename="../ui/main_window.py" line="4079"/>
+        <location filename="../ui/main_window.py" line="3038"/>
+        <location filename="../ui/main_window.py" line="3108"/>
+        <location filename="../ui/main_window.py" line="3878"/>
+        <location filename="../ui/main_window.py" line="3892"/>
+        <location filename="../ui/main_window.py" line="4170"/>
         <source>Log in</source>
         <translation>Logga in</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2977"/>
-        <location filename="../ui/main_window.py" line="3047"/>
+        <location filename="../ui/main_window.py" line="3042"/>
+        <location filename="../ui/main_window.py" line="3112"/>
         <source>Log out</source>
         <translation>Logga ut</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2981"/>
+        <location filename="../ui/main_window.py" line="3046"/>
         <source>Remove saved passwords…</source>
         <translation>Ta bort sparade lösenord…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2985"/>
+        <location filename="../ui/main_window.py" line="3050"/>
         <source>Remove Sporely passwords from the system credential store without ending existing website sessions.</source>
         <translation>Ta bort Sporely-lösenord från systemets säkra lösenordslager utan att avsluta befintliga webbplatssessioner.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2994"/>
+        <location filename="../ui/main_window.py" line="3059"/>
         <source>Sporely Cloud</source>
         <translation>Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2998"/>
+        <location filename="../ui/main_window.py" line="3063"/>
         <source>Private</source>
         <translation>Privat</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2999"/>
+        <location filename="../ui/main_window.py" line="3064"/>
         <source>Friends</source>
         <translation>Vänner</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3000"/>
+        <location filename="../ui/main_window.py" line="3065"/>
         <source>Public</source>
         <translation>Offentlig</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3008"/>
+        <location filename="../ui/main_window.py" line="3073"/>
         <source>Testing override:</source>
         <translation>Teståsidosättning:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3013"/>
+        <location filename="../ui/main_window.py" line="3078"/>
         <source>Server</source>
         <translation>Server</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3014"/>
-        <location filename="../ui/main_window.py" line="3744"/>
+        <location filename="../ui/main_window.py" line="3079"/>
+        <location filename="../ui/main_window.py" line="3809"/>
         <source>Free</source>
         <translation>Gratis</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3015"/>
-        <location filename="../ui/main_window.py" line="3744"/>
+        <location filename="../ui/main_window.py" line="3080"/>
+        <location filename="../ui/main_window.py" line="3809"/>
         <source>Pro</source>
         <translation>Pro</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3027"/>
-        <location filename="../ui/main_window.py" line="3387"/>
+        <location filename="../ui/main_window.py" line="3092"/>
+        <location filename="../ui/main_window.py" line="3452"/>
         <source>Local testing only. Server uses your normal cloud settings.</source>
         <translation>Endast lokal testning. Servern använder dina normala molninställningar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3051"/>
+        <location filename="../ui/main_window.py" line="3116"/>
         <source>Change account…</source>
         <translation>Byt konto…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3054"/>
+        <location filename="../ui/main_window.py" line="3119"/>
         <source>Reset the cloud account link and sign in with a different account. Local data will remain, but cloud sync state will be cleared.</source>
         <translation>Återställ kopplingen till molnkontot och logga in med ett annat konto. Lokala data behålls, men molnsynkroniseringens status rensas.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3100"/>
+        <location filename="../ui/main_window.py" line="3165"/>
         <source>Publish content</source>
         <translation>Publiceringsinnehåll</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3111"/>
+        <location filename="../ui/main_window.py" line="3176"/>
         <source>License</source>
         <translation>Licens</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3122"/>
+        <location filename="../ui/main_window.py" line="3187"/>
         <source>Show measures on images</source>
         <translation>Visa mätningar på bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3124"/>
+        <location filename="../ui/main_window.py" line="3189"/>
         <source>Include measures on published images
 Note: This will override current View settings for each image</source>
         <translation>Inkludera mätningar på publicerade bilder
 Obs: detta åsidosätter aktuella visningsinställningar för varje bild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3130"/>
+        <location filename="../ui/main_window.py" line="3195"/>
         <source>Show scale bar on images</source>
         <translation>Visa skalstreck på bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3131"/>
+        <location filename="../ui/main_window.py" line="3196"/>
         <source>Shows a scale bar, defined in the Measure module</source>
         <translation>Visar ett skalstreck som definieras i modulen Mät</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3135"/>
+        <location filename="../ui/main_window.py" line="3200"/>
         <source>Include spore stats in comment</source>
         <translation>Inkludera sporstatistik i kommentar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3136"/>
+        <location filename="../ui/main_window.py" line="3201"/>
         <source>Adds spore stats to your notes.</source>
         <translation>Lägger till sporstatistik i dina anteckningar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3140"/>
+        <location filename="../ui/main_window.py" line="3205"/>
         <source>Include measure plots</source>
         <translation>Inkludera mätdiagram</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3141"/>
+        <location filename="../ui/main_window.py" line="3206"/>
         <source>Uploads an image of the plot in the Analysis module.</source>
         <translation>Laddar upp en bild av diagrammet i modulen Analys.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3145"/>
+        <location filename="../ui/main_window.py" line="3210"/>
         <source>Include thumbnail gallery</source>
         <translation>Inkludera miniatyrgalleri</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3146"/>
+        <location filename="../ui/main_window.py" line="3211"/>
         <source>Adds a mosaic gallery image (Same as Export gallery in Analysis).</source>
         <translation>Lägger till en mosaikgalleribild (samma som Exportera galleri i Analys).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3150"/>
+        <location filename="../ui/main_window.py" line="3215"/>
         <source>Include plate</source>
         <translation>Inkludera platta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3151"/>
+        <location filename="../ui/main_window.py" line="3216"/>
         <source>Uploads the current species plate image.</source>
         <translation>Laddar upp den aktuella artplattans bild.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3168"/>
+        <location filename="../ui/main_window.py" line="3233"/>
         <source>Image copyright</source>
         <translation>Bildupphovsrätt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3837"/>
+        <location filename="../ui/main_window.py" line="3902"/>
         <source>Sporely Cloud Sign-In</source>
         <translation>Sporely Cloud-inloggning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3843"/>
+        <location filename="../ui/main_window.py" line="3908"/>
         <source>Waiting for browser sign-in…</source>
         <translation>Väntar på webbläsarinloggning…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3895"/>
+        <location filename="../ui/main_window.py" line="3960"/>
         <source>This database belongs to another Sporely Cloud account.</source>
         <translation>Den här databasen hör till ett annat Sporely Cloud-konto.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3897"/>
+        <location filename="../ui/main_window.py" line="3962"/>
         <source>Could not save the Sporely Cloud login.</source>
         <translation>Kunde inte spara inloggningen till Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3902"/>
+        <location filename="../ui/main_window.py" line="3967"/>
         <source>Cloud sync sign-in failed. Please sign in again.</source>
         <translation>Cloud-synkroniseringen misslyckades. Logga in igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3943"/>
+        <location filename="../ui/main_window.py" line="4008"/>
         <source>Sporely Cloud login failed.</source>
         <translation>Inloggningen till Sporely Cloud misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3957"/>
+        <location filename="../ui/main_window.py" line="4023"/>
         <source>Could not sign out of Sporely Cloud.</source>
         <translation>Kunde inte logga ut från Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3998"/>
+        <location filename="../ui/main_window.py" line="4033"/>
+        <source>Signed out on this computer, but Sporely Cloud did not confirm that the session was ended.</source>
+        <translation>Utloggad på den här datorn, men Sporely Cloud bekräftade inte att sessionen avslutades.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="4042"/>
+        <source>Signed out on this computer. A browser sign-in cannot be ended from the desktop app; it stays valid at Sporely Cloud until it expires.</source>
+        <translation>Utloggad på den här datorn. En inloggning via webbläsaren kan inte avslutas från skrivbordsappen; den gäller hos Sporely Cloud tills den löper ut.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="4089"/>
         <source>Reset Cloud Account Link?</source>
         <translation>Återställa kopplingen till molnkontot?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4000"/>
+        <location filename="../ui/main_window.py" line="4091"/>
         <source>This will clear the cloud account link and allow you to sign in with a different account.
 
 Your local data will remain unchanged. Cloud sync status will be reset, and data will need to be synced again after signing into the new account.</source>
@@ -456,57 +467,57 @@ Your local data will remain unchanged. Cloud sync status will be reset, and data
 Dina lokala data förblir oförändrade. Molnsynkroniseringens status återställs och data måste synkroniseras igen efter att du loggat in på det nya kontot.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4017"/>
+        <location filename="../ui/main_window.py" line="4108"/>
         <source>Could not reset the cloud account link.</source>
         <translation>Kunde inte återställa kopplingen till molnkontot.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4230"/>
+        <location filename="../ui/main_window.py" line="4321"/>
         <source>Some saved passwords could not be removed. Remove them in your system&apos;s password or credential manager.</source>
         <translation>Vissa sparade lösenord kunde inte tas bort. Ta bort dem i systemets lösenords- eller nyckelringshanterare.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4040"/>
+        <location filename="../ui/main_window.py" line="4131"/>
         <source>Cloud account link has been cleared. You can now sign in with a different account.</source>
         <translation>Kopplingen till molnkontot har rensats. Du kan nu logga in med ett annat konto.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4073"/>
+        <location filename="../ui/main_window.py" line="4164"/>
         <source>iNaturalist login failed.</source>
         <translation>Inloggningen till iNaturalist misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4100"/>
+        <location filename="../ui/main_window.py" line="4191"/>
         <source>Could not load the Artportalen login helper.</source>
         <translation>Kunde inte läsa in inloggningen till Artportalen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4105"/>
+        <location filename="../ui/main_window.py" line="4196"/>
         <source>Artportalen login failed.</source>
         <translation>Inloggningen till Artportalen misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4115"/>
+        <location filename="../ui/main_window.py" line="4206"/>
         <source>Could not load the login module.</source>
         <translation>Kunde inte läsa in inloggningsmodulen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4124"/>
+        <location filename="../ui/main_window.py" line="4215"/>
         <source>Artsobservasjoner login failed.</source>
         <translation>Inloggningen till Artsobservasjoner misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4192"/>
+        <location filename="../ui/main_window.py" line="4283"/>
         <source>Could not sign out of {service}.</source>
         <translation>Kunde inte logga ut från {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4200"/>
+        <location filename="../ui/main_window.py" line="4291"/>
         <source>Remove saved passwords?</source>
         <translation>Ta bort sparade lösenord?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4202"/>
+        <location filename="../ui/main_window.py" line="4293"/>
         <source>Remove saved passwords for Sporely Cloud, Artsobservasjoner, and Artportalen from this device&apos;s secure credential store?
 
 Existing session cookies and access tokens will be kept.</source>
@@ -515,139 +526,139 @@ Existing session cookies and access tokens will be kept.</source>
 Befintliga sessionskakor och åtkomsttoken behålls.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4239"/>
+        <location filename="../ui/main_window.py" line="4330"/>
         <source>Saved passwords were removed. Existing session cookies and access tokens were kept.</source>
         <translation>Sparade lösenord har tagits bort. Befintliga sessionskakor och åtkomsttoken behölls.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3117"/>
+        <location filename="../ui/main_window.py" line="3182"/>
         <source>Adds a visible watermark on published images. The selected license still applies even if watermark is off.</source>
         <translation>Lägger till en synlig vattenstämpel på publicerade bilder. Den valda licensen gäller fortfarande även om vattenstämpeln är avstängd.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3094"/>
+        <location filename="../ui/main_window.py" line="3159"/>
         <source>Cloud sign-in</source>
         <translation>Molninloggning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3155"/>
+        <location filename="../ui/main_window.py" line="3220"/>
         <source>Include watermark</source>
         <translation>Inkludera vattenstämpel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3205"/>
+        <location filename="../ui/main_window.py" line="3270"/>
         <source>Close</source>
         <translation>Stäng</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3376"/>
+        <location filename="../ui/main_window.py" line="3441"/>
         <source>Testing override shown</source>
         <translation>Teståsidosättning visad</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3376"/>
+        <location filename="../ui/main_window.py" line="3441"/>
         <source>Testing override hidden</source>
         <translation>Teståsidosättning dold</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3389"/>
+        <location filename="../ui/main_window.py" line="3454"/>
         <source>Local testing only. This override currently replaces the normal cloud image-size policy.</source>
         <translation>Endast lokal testning. Denna åsidosättning ersätter för närvarande den normala molnbildstorlekspolicyn.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3407"/>
-        <location filename="../ui/main_window.py" line="3414"/>
+        <location filename="../ui/main_window.py" line="3472"/>
+        <location filename="../ui/main_window.py" line="3479"/>
         <source>Select the image license for watermark/upload.</source>
         <translation>Välj bildlicens för vattenstämpel/uppladdning.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3649"/>
+        <location filename="../ui/main_window.py" line="3714"/>
         <source>Logged in</source>
         <translation>Inloggad</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3654"/>
+        <location filename="../ui/main_window.py" line="3719"/>
         <source>Logged in to {target}</source>
         <translation>Inloggad i {target}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3660"/>
+        <location filename="../ui/main_window.py" line="3725"/>
         <source>Logged in to one or more services</source>
         <translation>Inloggad i en eller flera tjänster</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3717"/>
-        <location filename="../ui/main_window.py" line="3804"/>
+        <location filename="../ui/main_window.py" line="3782"/>
+        <location filename="../ui/main_window.py" line="3869"/>
         <source>Signed in as: {account}</source>
         <translation>Inloggad som: {account}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3731"/>
+        <location filename="../ui/main_window.py" line="3796"/>
         <source>Plan: unavailable</source>
         <translation>Plan: ej tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3734"/>
+        <location filename="../ui/main_window.py" line="3799"/>
         <source>Plan: loading…</source>
         <translation>Plan: laddar...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3744"/>
+        <location filename="../ui/main_window.py" line="3809"/>
         <source>Plan: {plan}</source>
         <translation>Plan: {plan}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3761"/>
+        <location filename="../ui/main_window.py" line="3826"/>
         <source>Private/fuzzed slots: unavailable</source>
         <translation>Privata/maskerade platser: ej tillgängliga</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3764"/>
+        <location filename="../ui/main_window.py" line="3829"/>
         <source>Private/fuzzed slots: loading…</source>
         <translation>Privata/maskerade platser: laddar...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3774"/>
+        <location filename="../ui/main_window.py" line="3839"/>
         <source>Private/fuzzed slots: {used} used of {limit} ({available} available)</source>
         <translation>Privata/maskerade platser: {used} använda av {limit} ({available} tillgängliga)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3788"/>
+        <location filename="../ui/main_window.py" line="3853"/>
         <source>&lt;a href=&quot;https://sporely.no&quot;&gt;Upgrade to Pro at sporely.no&lt;/a&gt;</source>
         <translation>&lt;a href=&quot;https://sporely.no&quot;&gt;Uppgradera till Pro på sporely.no&lt;/a&gt;</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3813"/>
+        <location filename="../ui/main_window.py" line="3878"/>
         <source>Signing in...</source>
         <translation>Loggar in...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3882"/>
+        <location filename="../ui/main_window.py" line="3947"/>
         <source>Logged in to Sporely Cloud</source>
         <translation>Inloggad i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4047"/>
+        <location filename="../ui/main_window.py" line="4138"/>
         <source>No upload targets are configured.</source>
         <translation>Inga uppladdningsmål är konfigurerade.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4053"/>
+        <location filename="../ui/main_window.py" line="4144"/>
         <source>Missing iNaturalist Client ID.</source>
         <translation>Saknar iNaturalist Client ID.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4056"/>
+        <location filename="../ui/main_window.py" line="4147"/>
         <source>Waiting for browser...</source>
         <translation>Väntar på webbläsaren...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4092"/>
+        <location filename="../ui/main_window.py" line="4183"/>
         <source>Missing Mushroom Observer app key or user API key.</source>
         <translation>Appnyckel eller användar-API-nyckel för Mushroom Observer saknas.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2931"/>
+        <location filename="../ui/main_window.py" line="2996"/>
         <source>Norway/Sweden biotope and substrate choices are selected automatically from the observation coordinates.</source>
         <translation>Biotop- och substratval för Norge/Sverige väljs automatiskt från observationskoordinaterna.</translation>
     </message>
@@ -674,347 +685,347 @@ Befintliga sessionskakor och åtkomsttoken behålls.</translation>
 <context>
     <name>CalibrationDialog</name>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="977"/>
+        <location filename="../ui/calibration_dialog.py" line="979"/>
         <source>Calibrate Objective</source>
         <translation>Kalibrera objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1040"/>
+        <location filename="../ui/calibration_dialog.py" line="1042"/>
         <source>Calibrate from Image</source>
         <translation>Kalibrera från bild</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1044"/>
+        <location filename="../ui/calibration_dialog.py" line="1046"/>
         <source>Manual Entry</source>
         <translation>Manuell inmatning</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1104"/>
+        <location filename="../ui/calibration_dialog.py" line="1106"/>
         <source>Set as Active</source>
         <translation>Ange som aktiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1110"/>
-        <location filename="../ui/calibration_dialog.py" line="4794"/>
+        <location filename="../ui/calibration_dialog.py" line="1112"/>
+        <location filename="../ui/calibration_dialog.py" line="4796"/>
         <source>Delete calibration</source>
         <translation>Ta bort kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1117"/>
+        <location filename="../ui/calibration_dialog.py" line="1119"/>
         <source>Save Calibration</source>
         <translation>Spara kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1123"/>
-        <location filename="../ui/calibration_dialog.py" line="4796"/>
-        <location filename="../ui/calibration_dialog.py" line="4930"/>
+        <location filename="../ui/calibration_dialog.py" line="1125"/>
+        <location filename="../ui/calibration_dialog.py" line="4798"/>
+        <location filename="../ui/calibration_dialog.py" line="4932"/>
         <source>Close</source>
         <translation>Stäng</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1145"/>
+        <location filename="../ui/calibration_dialog.py" line="1147"/>
         <source>Objective:</source>
         <translation>Objektiv:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1149"/>
+        <location filename="../ui/calibration_dialog.py" line="1151"/>
         <source>Choose a profile type: Micro for microscope objectives, Macro for macro-lens setups.</source>
         <translation>Välj en profiltyp: Mikro för mikroskopobjektiv, Makro för makrouppsättningar.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1158"/>
+        <location filename="../ui/calibration_dialog.py" line="1160"/>
         <source>Select the optical profile used for this calibration image.</source>
         <translation>Välj den optiska profil som används för den här kalibreringsbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1161"/>
+        <location filename="../ui/calibration_dialog.py" line="1163"/>
         <source>New Objective...</source>
         <translation>Nytt objektiv...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1166"/>
+        <location filename="../ui/calibration_dialog.py" line="1168"/>
         <source>Create a new optical profile (microscope objective or macro lens).</source>
         <translation>Skapa en ny optisk profil (mikroskopobjektiv eller makroobjektiv).</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1169"/>
+        <location filename="../ui/calibration_dialog.py" line="1171"/>
         <source>Edit Objective...</source>
         <translation>Redigera objektiv...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1174"/>
+        <location filename="../ui/calibration_dialog.py" line="1176"/>
         <source>Edit magnification, NA, type, and notes for the selected profile.</source>
         <translation>Redigera förstoring, NA, typ och anteckningar för vald profil.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1178"/>
+        <location filename="../ui/calibration_dialog.py" line="1180"/>
         <source>Load image(s)...</source>
         <translation>Ladda in bild(r)...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1181"/>
+        <location filename="../ui/calibration_dialog.py" line="1183"/>
         <source>Load one or more images of calibration slides.</source>
         <translation>Ladda in en eller flera bilder av kalibreringsobjektglas.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1183"/>
-        <location filename="../ui/calibration_dialog.py" line="4928"/>
+        <location filename="../ui/calibration_dialog.py" line="1185"/>
+        <location filename="../ui/calibration_dialog.py" line="4930"/>
         <source>Delete objective</source>
         <translation>Ta bort objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1189"/>
+        <location filename="../ui/calibration_dialog.py" line="1191"/>
         <source>Delete the selected profile and unlink it from images.</source>
         <translation>Ta bort vald profil och koppla loss den från bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1193"/>
-        <location filename="../ui/calibration_dialog.py" line="4078"/>
-        <location filename="../ui/calibration_dialog.py" line="4118"/>
-        <location filename="../ui/calibration_dialog.py" line="4156"/>
-        <location filename="../ui/calibration_dialog.py" line="4160"/>
-        <location filename="../ui/calibration_dialog.py" line="4164"/>
+        <location filename="../ui/calibration_dialog.py" line="1195"/>
+        <location filename="../ui/calibration_dialog.py" line="4080"/>
+        <location filename="../ui/calibration_dialog.py" line="4120"/>
+        <location filename="../ui/calibration_dialog.py" line="4158"/>
+        <location filename="../ui/calibration_dialog.py" line="4162"/>
+        <location filename="../ui/calibration_dialog.py" line="4166"/>
         <source>Export Image</source>
         <translation>Exportera bild</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1196"/>
+        <location filename="../ui/calibration_dialog.py" line="1198"/>
         <source>Export the current view, with calibration stats.</source>
         <translation>Exportera den aktuella vyn med kalibreringsstatistik.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1225"/>
+        <location filename="../ui/calibration_dialog.py" line="1227"/>
         <source>Macro lens</source>
         <translation>Makroobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1225"/>
+        <location filename="../ui/calibration_dialog.py" line="1227"/>
         <source>Microscope objective</source>
         <translation>Mikroskopobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1227"/>
+        <location filename="../ui/calibration_dialog.py" line="1229"/>
         <source>Current profile type: {ptype}. Use New/Edit Objective to switch type or update details.</source>
         <translation>Aktuell profiltyp: {ptype}. Använd Nytt/Redigera objektiv för att byta typ eller uppdatera detaljer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1234"/>
+        <location filename="../ui/calibration_dialog.py" line="1236"/>
         <source>Nyquist-based target sampling applies to microscope objectives only.</source>
         <translation>Nyquist-baserad målsampling gäller endast mikroskopobjektiv.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1239"/>
+        <location filename="../ui/calibration_dialog.py" line="1241"/>
         <source>Set target sampling relative to Nyquist for this microscope objective.</source>
         <translation>Ange målsampling relativt till Nyquist för detta mikroskopobjektiv.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1249"/>
-        <location filename="../ui/calibration_dialog.py" line="2266"/>
+        <location filename="../ui/calibration_dialog.py" line="1251"/>
+        <location filename="../ui/calibration_dialog.py" line="2268"/>
         <source>Macro profile</source>
         <translation>Makroprofil</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1252"/>
-        <location filename="../ui/calibration_dialog.py" line="2269"/>
+        <location filename="../ui/calibration_dialog.py" line="1254"/>
+        <location filename="../ui/calibration_dialog.py" line="2271"/>
         <source>Sampling quality versus NA is not used for macro profiles.</source>
         <translation>Samplingskvalitet mot NA används inte för makroprofiler.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1255"/>
-        <location filename="../ui/calibration_dialog.py" line="2411"/>
+        <location filename="../ui/calibration_dialog.py" line="1257"/>
+        <location filename="../ui/calibration_dialog.py" line="2413"/>
         <source>--</source>
         <translation>--</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1258"/>
+        <location filename="../ui/calibration_dialog.py" line="1260"/>
         <source>Ideal resolution from Nyquist is only calculated for microscope objectives.</source>
         <translation>Ideal upplösning från Nyquist beräknas endast för mikroskopobjektiv.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1263"/>
+        <location filename="../ui/calibration_dialog.py" line="1265"/>
         <source>Ideal output resolution from objective scale, NA, and target sampling.</source>
         <translation>Ideal utdataupplösning från objektivskala, NA och målsampling.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1290"/>
+        <location filename="../ui/calibration_dialog.py" line="1292"/>
         <source>[ 1:1 ]</source>
         <translation>[ 1:1 ]</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1307"/>
+        <location filename="../ui/calibration_dialog.py" line="1309"/>
         <source>Download cloud reference image</source>
         <translation>Ladda ner molnreferensbilden</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1313"/>
+        <location filename="../ui/calibration_dialog.py" line="1315"/>
         <source>Download the cloud-side calibration reference into the local cache without changing the canonical calibration path.</source>
         <translation>Ladda ner kalibreringsreferensen från molnet till lokal cache utan att ändra den kanoniska kalibreringssökvägen.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1327"/>
+        <location filename="../ui/calibration_dialog.py" line="1329"/>
         <source>Loaded Images</source>
         <translation>Inlästa bilder</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1361"/>
+        <location filename="../ui/calibration_dialog.py" line="1363"/>
         <source>Automatic</source>
         <translation>Automatisk</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1369"/>
+        <location filename="../ui/calibration_dialog.py" line="1371"/>
         <source>Calibration Measurements</source>
         <translation>Kalibreringsmätningar</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1373"/>
+        <location filename="../ui/calibration_dialog.py" line="1375"/>
         <source>Known distance:</source>
         <translation>Känt avstånd:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1390"/>
+        <location filename="../ui/calibration_dialog.py" line="1392"/>
         <source>Press Del to remove selected measurement</source>
         <translation>Tryck Del för att ta bort vald mätning</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1397"/>
-        <location filename="../ui/calibration_dialog.py" line="2054"/>
-        <location filename="../ui/calibration_dialog.py" line="4483"/>
-        <location filename="../ui/calibration_dialog.py" line="4563"/>
-        <location filename="../ui/calibration_dialog.py" line="5106"/>
+        <location filename="../ui/calibration_dialog.py" line="1399"/>
+        <location filename="../ui/calibration_dialog.py" line="2056"/>
+        <location filename="../ui/calibration_dialog.py" line="4485"/>
+        <location filename="../ui/calibration_dialog.py" line="4565"/>
+        <location filename="../ui/calibration_dialog.py" line="5108"/>
         <source>Add Measurement</source>
         <translation>Lägg till mätning</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1402"/>
+        <location filename="../ui/calibration_dialog.py" line="1404"/>
         <source>Decide on a distance to measure, then select a start point and end point. Pick 3 or more distances.</source>
         <translation>Välj ett avstånd som ska mätas och markera sedan start- och slutpunkt. Välj tre eller fler avstånd.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1414"/>
-        <location filename="../ui/calibration_dialog.py" line="1515"/>
+        <location filename="../ui/calibration_dialog.py" line="1416"/>
+        <location filename="../ui/calibration_dialog.py" line="1517"/>
         <source>Results</source>
         <translation>Resultat</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1420"/>
-        <location filename="../ui/calibration_dialog.py" line="3869"/>
+        <location filename="../ui/calibration_dialog.py" line="1422"/>
+        <location filename="../ui/calibration_dialog.py" line="3871"/>
         <source>Average:</source>
         <translation>Medelvärde:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1423"/>
-        <location filename="../ui/calibration_dialog.py" line="3870"/>
+        <location filename="../ui/calibration_dialog.py" line="1425"/>
+        <location filename="../ui/calibration_dialog.py" line="3872"/>
         <source>Std Dev:</source>
         <translation>Std.avvikelse:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1426"/>
-        <location filename="../ui/calibration_dialog.py" line="3871"/>
+        <location filename="../ui/calibration_dialog.py" line="1428"/>
+        <location filename="../ui/calibration_dialog.py" line="3873"/>
         <source>95% CI:</source>
         <translation>95 % KI:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1433"/>
+        <location filename="../ui/calibration_dialog.py" line="1435"/>
         <source>Compared to auto:</source>
         <translation>Jämfört med auto:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1441"/>
+        <location filename="../ui/calibration_dialog.py" line="1443"/>
         <source>Manual</source>
         <translation>Manuell</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1449"/>
-        <location filename="../ui/calibration_dialog.py" line="3012"/>
+        <location filename="../ui/calibration_dialog.py" line="1451"/>
+        <location filename="../ui/calibration_dialog.py" line="3014"/>
         <source>Notes</source>
         <translation>Anteckningar</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1451"/>
+        <location filename="../ui/calibration_dialog.py" line="1453"/>
         <source>Optional notes about this calibration...</source>
         <translation>Valfria anteckningar om den här kalibreringen...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1467"/>
+        <location filename="../ui/calibration_dialog.py" line="1469"/>
         <source>Automatic Calibration</source>
         <translation>Automatisk kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1470"/>
+        <location filename="../ui/calibration_dialog.py" line="1472"/>
         <source>0.01 mm (10 µm)</source>
         <translation>0,01 mm (10 µm)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1471"/>
+        <location filename="../ui/calibration_dialog.py" line="1473"/>
         <source>0.1 mm (100 µm)</source>
         <translation>0,1 mm (100 µm)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1472"/>
+        <location filename="../ui/calibration_dialog.py" line="1474"/>
         <source>1 mm (1000 µm)</source>
         <translation>1 mm (1000 µm)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1475"/>
+        <location filename="../ui/calibration_dialog.py" line="1477"/>
         <source>Division distance:</source>
         <translation>Delningsavstånd:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1478"/>
+        <location filename="../ui/calibration_dialog.py" line="1480"/>
         <source>The line distance for your calibration slide.</source>
         <translation>Linjeavståndet för ditt kalibreringsobjektglas.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1482"/>
-        <location filename="../ui/calibration_dialog.py" line="2491"/>
-        <location filename="../ui/calibration_dialog.py" line="2771"/>
+        <location filename="../ui/calibration_dialog.py" line="1484"/>
+        <location filename="../ui/calibration_dialog.py" line="2493"/>
+        <location filename="../ui/calibration_dialog.py" line="2773"/>
         <source>Ready.</source>
         <translation>Klar.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1491"/>
+        <location filename="../ui/calibration_dialog.py" line="1493"/>
         <source>Crop</source>
         <translation>Beskär</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1495"/>
+        <location filename="../ui/calibration_dialog.py" line="1497"/>
         <source>If auto detect fails, select an area with horizontal or vertical lines.</source>
         <translation>Om automatisk detektering misslyckas, välj ett område med horisontella eller vertikala linjer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1497"/>
+        <location filename="../ui/calibration_dialog.py" line="1499"/>
         <source>Clear</source>
         <translation>Rensa</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1501"/>
+        <location filename="../ui/calibration_dialog.py" line="1503"/>
         <source>Remove this. Calibration will run a new calibration.</source>
         <translation>Ta bort detta. Kalibrering kommer att köra en ny kalibrering.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1504"/>
+        <location filename="../ui/calibration_dialog.py" line="1506"/>
         <source>Calibrate</source>
         <translation>Kalibrera</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1506"/>
+        <location filename="../ui/calibration_dialog.py" line="1508"/>
         <source>Automatic calibration.</source>
         <translation>Automatisk kalibrering.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1519"/>
-        <location filename="../ui/calibration_dialog.py" line="1524"/>
-        <location filename="../ui/calibration_dialog.py" line="1857"/>
-        <location filename="../ui/calibration_dialog.py" line="1871"/>
-        <location filename="../ui/calibration_dialog.py" line="1896"/>
-        <location filename="../ui/calibration_dialog.py" line="2479"/>
-        <location filename="../ui/calibration_dialog.py" line="2614"/>
-        <location filename="../ui/calibration_dialog.py" line="2759"/>
+        <location filename="../ui/calibration_dialog.py" line="1521"/>
+        <location filename="../ui/calibration_dialog.py" line="1526"/>
+        <location filename="../ui/calibration_dialog.py" line="1859"/>
+        <location filename="../ui/calibration_dialog.py" line="1873"/>
+        <location filename="../ui/calibration_dialog.py" line="1898"/>
+        <location filename="../ui/calibration_dialog.py" line="2481"/>
+        <location filename="../ui/calibration_dialog.py" line="2616"/>
+        <location filename="../ui/calibration_dialog.py" line="2761"/>
         <source>Scale (this image):</source>
         <translation>Skala (den här bilden):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1531"/>
+        <location filename="../ui/calibration_dialog.py" line="1533"/>
         <source>Median of deviations - how consistent is the spacing between lines?
 &lt;1%: Manufacturing quality is excellent
 1-2%: Good, typical for real slides
@@ -1027,12 +1038,12 @@ Befintliga sessionskakor och åtkomsttoken behålls.</translation>
 &gt;5%: Varning - detekteringsfel eller dålig preparatkvalitet</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1538"/>
+        <location filename="../ui/calibration_dialog.py" line="1540"/>
         <source>Scatter MAD:</source>
         <translation>Spridning MAD:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1553"/>
+        <location filename="../ui/calibration_dialog.py" line="1555"/>
         <source>IQR is more sensitive to outliers than MAD.
 &lt;1%: Manufacturing quality is excellent
 1-2%: Good, typical for real slides
@@ -1045,24 +1056,24 @@ Befintliga sessionskakor och åtkomsttoken behålls.</translation>
 &gt;5%: Varning - detekteringsfel eller dålig preparatkvalitet</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1560"/>
+        <location filename="../ui/calibration_dialog.py" line="1562"/>
         <source>Scatter IQR:</source>
         <translation>Spridning IQR:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1575"/>
+        <location filename="../ui/calibration_dialog.py" line="1577"/>
         <source>Residual tilt after rotation (close to 0 is best).
 &gt;0.5 deg suggests rotation mismatch or artifacts.</source>
         <translation>Restlutning efter rotation (nära 0 är bäst).
 &gt;0,5 grader tyder på rotationsfel eller artefakter.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1579"/>
+        <location filename="../ui/calibration_dialog.py" line="1581"/>
         <source>Residual tilt:</source>
         <translation>Restlutning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1594"/>
+        <location filename="../ui/calibration_dialog.py" line="1596"/>
         <source>Does spacing gradually increase/decrease across the image?
 Slope near 0: constant spacing (good)
 Positive slope: lines getting farther apart
@@ -1075,384 +1086,384 @@ Negativ lutning: linjerna kommer närmare varandra
 Enhet: px/px (relativ förändring i avstånd per pixel över bilden)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1601"/>
+        <location filename="../ui/calibration_dialog.py" line="1603"/>
         <source>Drift slope:</source>
         <translation>Driftlutning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1616"/>
-        <location filename="../ui/calibration_dialog.py" line="3865"/>
+        <location filename="../ui/calibration_dialog.py" line="1618"/>
+        <location filename="../ui/calibration_dialog.py" line="3867"/>
         <source>Angle:</source>
         <translation>Vinkel:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1618"/>
+        <location filename="../ui/calibration_dialog.py" line="1620"/>
         <source>Max deviation:</source>
         <translation>Maxavvikelse:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1622"/>
+        <location filename="../ui/calibration_dialog.py" line="1624"/>
         <source>Image spread:</source>
         <translation>Bildespredning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1634"/>
+        <location filename="../ui/calibration_dialog.py" line="1636"/>
         <source>Image resize</source>
         <translation>Bildstorlek</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1639"/>
+        <location filename="../ui/calibration_dialog.py" line="1641"/>
         <source>Resolution:</source>
         <translation>Upplösning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1664"/>
+        <location filename="../ui/calibration_dialog.py" line="1666"/>
         <source>Ideal sampling (% Nyquist):</source>
         <translation>Ideell upplösning (% Nyquist):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1668"/>
+        <location filename="../ui/calibration_dialog.py" line="1670"/>
         <source>Current resolution:</source>
         <translation>Aktuell upplösning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1669"/>
+        <location filename="../ui/calibration_dialog.py" line="1671"/>
         <source>Ideal resolution:</source>
         <translation>Ideal upplösning:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1692"/>
+        <location filename="../ui/calibration_dialog.py" line="1694"/>
         <source>Enter the scale value directly if you know the exact nm/pixel value for this objective. This will be saved as a calibration record.</source>
         <translation>Ange skalvärdet direkt om du känner till det exakta nm/pixel-värdet för det här objektivet. Det sparas som en kalibreringspost.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1701"/>
+        <location filename="../ui/calibration_dialog.py" line="1703"/>
         <source>Scale Value</source>
         <translation>Skalaverdi</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1708"/>
+        <location filename="../ui/calibration_dialog.py" line="1710"/>
         <source>Scale:</source>
         <translation>Skala:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1711"/>
+        <location filename="../ui/calibration_dialog.py" line="1713"/>
         <source>Optional notes...</source>
         <translation>Valgfrie anteckningar...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1712"/>
+        <location filename="../ui/calibration_dialog.py" line="1714"/>
         <source>Notes:</source>
         <translation>Anteckningar:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1718"/>
+        <location filename="../ui/calibration_dialog.py" line="1720"/>
         <source>Save Manual Calibration</source>
         <translation>Spara manuell kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="1885"/>
-        <location filename="../ui/calibration_dialog.py" line="2612"/>
+        <location filename="../ui/calibration_dialog.py" line="1887"/>
+        <location filename="../ui/calibration_dialog.py" line="2614"/>
         <source>Scale (average):</source>
         <translation>Skala (medelvärde):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2067"/>
-        <location filename="../ui/calibration_dialog.py" line="2211"/>
-        <location filename="../ui/calibration_dialog.py" line="4479"/>
+        <location filename="../ui/calibration_dialog.py" line="2069"/>
+        <location filename="../ui/calibration_dialog.py" line="2213"/>
+        <location filename="../ui/calibration_dialog.py" line="4481"/>
         <source>Cloud-derived reference only</source>
         <translation>Endast molnbaserad referens</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2144"/>
-        <location filename="../ui/calibration_dialog.py" line="2165"/>
-        <location filename="../ui/calibration_dialog.py" line="2177"/>
+        <location filename="../ui/calibration_dialog.py" line="2146"/>
+        <location filename="../ui/calibration_dialog.py" line="2167"/>
+        <location filename="../ui/calibration_dialog.py" line="2179"/>
         <source>Calibration usable; photo missing</source>
         <translation>Kalibreringen kan användas; foto saknas</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2148"/>
+        <location filename="../ui/calibration_dialog.py" line="2150"/>
         <source>Cloud reference download skipped: calibration UUID is missing.</source>
         <translation>Nedladdning av molnreferensbilden hoppades över: kalibrerings-UUID saknas.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2169"/>
+        <location filename="../ui/calibration_dialog.py" line="2171"/>
         <source>Cloud reference download skipped: image_storage_path is missing.</source>
         <translation>Nedladdning av molnreferensbilden hoppades över: image_storage_path saknas.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2181"/>
+        <location filename="../ui/calibration_dialog.py" line="2183"/>
         <source>Sign in to Sporely Cloud to download the calibration reference image.</source>
         <translation>Logga in på Sporely Cloud för att ladda ner molnreferensbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2213"/>
+        <location filename="../ui/calibration_dialog.py" line="2215"/>
         <source>Downloaded cloud reference image to local cache.</source>
         <translation>Molnreferensbilden har laddats ner till lokal cache.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2218"/>
+        <location filename="../ui/calibration_dialog.py" line="2220"/>
         <source>Cloud reference download failed.</source>
         <translation>Nedladdning av molnreferensbilden misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2248"/>
+        <location filename="../ui/calibration_dialog.py" line="2250"/>
         <source>Division distance updated.</source>
         <translation>Delingsavstand uppdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2277"/>
-        <location filename="../ui/calibration_dialog.py" line="5215"/>
-        <location filename="../ui/calibration_dialog.py" line="5277"/>
+        <location filename="../ui/calibration_dialog.py" line="2279"/>
+        <location filename="../ui/calibration_dialog.py" line="5217"/>
+        <location filename="../ui/calibration_dialog.py" line="5279"/>
         <source>NA not set</source>
         <translation>NA inte satt</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2291"/>
+        <location filename="../ui/calibration_dialog.py" line="2293"/>
         <source>Undersampled</source>
         <translation>Undersamplad</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2292"/>
+        <location filename="../ui/calibration_dialog.py" line="2294"/>
         <source>Camera resolution is too low to resolve all details from this objective.</source>
         <translation>Kameraupplösningen är för låg för att återge alla detaljer från det här objektivet.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2294"/>
+        <location filename="../ui/calibration_dialog.py" line="2296"/>
         <source>Good</source>
         <translation>God</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2295"/>
+        <location filename="../ui/calibration_dialog.py" line="2297"/>
         <source>Sampling is close to ideal for this objective.</source>
         <translation>Samplingen är nära idealisk för det här objektivet.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2297"/>
-        <location filename="../ui/calibration_dialog.py" line="2304"/>
+        <location filename="../ui/calibration_dialog.py" line="2299"/>
+        <location filename="../ui/calibration_dialog.py" line="2306"/>
         <source>Oversampled</source>
         <translation>Översamplad</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2300"/>
+        <location filename="../ui/calibration_dialog.py" line="2302"/>
         <source>Image contains more pixels than optical detail.
 Can likely be scaled to {pct:.0f}% without losing information.</source>
         <translation>Bilden innehåller fler pixlar än optiska detaljer.
 Kan sannolikt skalas till {pct:.0f}% utan att förlora information.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2307"/>
+        <location filename="../ui/calibration_dialog.py" line="2309"/>
         <source>Image contains more pixels than optical detail.
 Image can likely be scaled to {pct:.0f}% without losing optical detail.</source>
         <translation>Bilden innehåller fler pixlar än optiska detaljer.
 Bilden kan sannolikt skalas till {pct:.0f}% utan att förlora optiska detaljer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2311"/>
+        <location filename="../ui/calibration_dialog.py" line="2313"/>
         <source>Heavily oversampled</source>
         <translation>Kraftigt översamplad</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2314"/>
+        <location filename="../ui/calibration_dialog.py" line="2316"/>
         <source>Image can be reduced to {pct:.0f}% of current size without losing information.</source>
         <translation>Bildet kan reduseres til {pct:.0f}% av nåværende størrelse uten å miste informasjon.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2318"/>
+        <location filename="../ui/calibration_dialog.py" line="2320"/>
         <source>Sampling: {status} ({score})</source>
         <translation>Samplingsgrad: {status} ({score})</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2418"/>
+        <location filename="../ui/calibration_dialog.py" line="2420"/>
         <source>Same as current</source>
         <translation>Samme som aktuell</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2433"/>
-        <location filename="../ui/calibration_dialog.py" line="3294"/>
+        <location filename="../ui/calibration_dialog.py" line="2435"/>
+        <location filename="../ui/calibration_dialog.py" line="3296"/>
         <source>{pct:.0f}% of Nyquist</source>
         <translation>{pct:.0f}% av Nyquist</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2672"/>
+        <location filename="../ui/calibration_dialog.py" line="2674"/>
         <source>Stored automatic calibration</source>
         <translation>Sparad automatisk kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2674"/>
+        <location filename="../ui/calibration_dialog.py" line="2676"/>
         <source>Stored automatic calibration. Photo unavailable.</source>
         <translation>Sparad automatisk kalibrering. Foto inte tillgängligt.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2818"/>
-        <location filename="../ui/calibration_dialog.py" line="2909"/>
+        <location filename="../ui/calibration_dialog.py" line="2820"/>
+        <location filename="../ui/calibration_dialog.py" line="2911"/>
         <source>Calibration complete.</source>
         <translation>Kalibrering fullført.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2837"/>
+        <location filename="../ui/calibration_dialog.py" line="2839"/>
         <source>Auto calibration cleared.</source>
         <translation>Autokalibrering rensad.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2846"/>
-        <location filename="../ui/calibration_dialog.py" line="2954"/>
-        <location filename="../ui/calibration_dialog.py" line="2972"/>
-        <location filename="../ui/calibration_dialog.py" line="4025"/>
-        <location filename="../ui/calibration_dialog.py" line="4531"/>
+        <location filename="../ui/calibration_dialog.py" line="2848"/>
+        <location filename="../ui/calibration_dialog.py" line="2956"/>
+        <location filename="../ui/calibration_dialog.py" line="2974"/>
+        <location filename="../ui/calibration_dialog.py" line="4027"/>
+        <location filename="../ui/calibration_dialog.py" line="4533"/>
         <source>Please load a calibration image first.</source>
         <translation>Vennligst ladda in et kalibreringsbilde først.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2851"/>
+        <location filename="../ui/calibration_dialog.py" line="2853"/>
         <source>Please enter a valid division distance.</source>
         <translation>Vennligst angi en gyldig delingsavstand.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2858"/>
-        <location filename="../ui/calibration_dialog.py" line="4032"/>
+        <location filename="../ui/calibration_dialog.py" line="2860"/>
+        <location filename="../ui/calibration_dialog.py" line="4034"/>
         <source>The selected image could not be found on disk.</source>
         <translation>Det valda bildet ble inte funnet på disk.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2862"/>
         <location filename="../ui/calibration_dialog.py" line="2864"/>
+        <location filename="../ui/calibration_dialog.py" line="2866"/>
         <source>Running...</source>
         <translation>Kjører...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2917"/>
-        <location filename="../ui/calibration_dialog.py" line="2921"/>
+        <location filename="../ui/calibration_dialog.py" line="2919"/>
+        <location filename="../ui/calibration_dialog.py" line="2923"/>
         <source>Auto calibration failed: {err}</source>
         <translation>Auto-kalibrering mislyktes: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2994"/>
+        <location filename="../ui/calibration_dialog.py" line="2996"/>
         <source>Calibration History</source>
         <translation>Kalibreringshistorikk</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2999"/>
+        <location filename="../ui/calibration_dialog.py" line="3001"/>
         <source>Cloud</source>
         <translation>Moln</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3000"/>
-        <location filename="../ui/calibration_dialog.py" line="4746"/>
-        <location filename="../ui/calibration_dialog.py" line="4895"/>
+        <location filename="../ui/calibration_dialog.py" line="3002"/>
+        <location filename="../ui/calibration_dialog.py" line="4748"/>
+        <location filename="../ui/calibration_dialog.py" line="4897"/>
         <source>Date</source>
         <translation>Datum</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3001"/>
+        <location filename="../ui/calibration_dialog.py" line="3003"/>
         <source>Image date</source>
         <translation>Bildedato</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3002"/>
+        <location filename="../ui/calibration_dialog.py" line="3004"/>
         <source>nm/px</source>
         <translation>nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3003"/>
+        <location filename="../ui/calibration_dialog.py" line="3005"/>
         <source>MP</source>
         <translation>MP</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3004"/>
+        <location filename="../ui/calibration_dialog.py" line="3006"/>
         <source>n</source>
         <translation>n</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3005"/>
+        <location filename="../ui/calibration_dialog.py" line="3007"/>
         <source>Diff%</source>
         <translation>Diff%</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3006"/>
+        <location filename="../ui/calibration_dialog.py" line="3008"/>
         <source>MAD%</source>
         <translation>MAD%</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3007"/>
+        <location filename="../ui/calibration_dialog.py" line="3009"/>
         <source>IQR%</source>
         <translation>IQR%</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3008"/>
+        <location filename="../ui/calibration_dialog.py" line="3010"/>
         <source>Residual tilt</source>
         <translation>Resttilt</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3009"/>
+        <location filename="../ui/calibration_dialog.py" line="3011"/>
         <source>Observations</source>
         <translation>Observationer</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3010"/>
+        <location filename="../ui/calibration_dialog.py" line="3012"/>
         <source>Camera</source>
         <translation>Kamera</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3011"/>
+        <location filename="../ui/calibration_dialog.py" line="3013"/>
         <source>Active</source>
         <translation>Aktiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3067"/>
+        <location filename="../ui/calibration_dialog.py" line="3069"/>
         <source>Unsaved Changes</source>
         <translation>Ulagrede endringer</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3096"/>
+        <location filename="../ui/calibration_dialog.py" line="3098"/>
         <source>You have unsaved calibration measurements. What would you like to do?</source>
         <translation>Du har ulagrede kalibreringsmålinger. Hva vil du gjøre?</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3108"/>
+        <location filename="../ui/calibration_dialog.py" line="3110"/>
         <source>Discard</source>
         <translation>Forkast</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3109"/>
-        <location filename="../ui/calibration_dialog.py" line="3206"/>
+        <location filename="../ui/calibration_dialog.py" line="3111"/>
+        <location filename="../ui/calibration_dialog.py" line="3208"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3110"/>
+        <location filename="../ui/calibration_dialog.py" line="3112"/>
         <source>Save</source>
         <translation>Spara</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3208"/>
-        <location filename="../ui/calibration_dialog.py" line="3394"/>
-        <location filename="../ui/calibration_dialog.py" line="4677"/>
-        <location filename="../ui/calibration_dialog.py" line="4708"/>
-        <location filename="../ui/calibration_dialog.py" line="4837"/>
-        <location filename="../ui/calibration_dialog.py" line="4972"/>
+        <location filename="../ui/calibration_dialog.py" line="3210"/>
+        <location filename="../ui/calibration_dialog.py" line="3396"/>
+        <location filename="../ui/calibration_dialog.py" line="4679"/>
+        <location filename="../ui/calibration_dialog.py" line="4710"/>
+        <location filename="../ui/calibration_dialog.py" line="4839"/>
+        <location filename="../ui/calibration_dialog.py" line="4974"/>
         <source>Yes</source>
         <translation>Ja</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3265"/>
-        <location filename="../ui/calibration_dialog.py" line="5033"/>
+        <location filename="../ui/calibration_dialog.py" line="3267"/>
+        <location filename="../ui/calibration_dialog.py" line="5035"/>
         <source>Active: {scale:.2f} nm/px ({date})</source>
         <translation>Aktiv: {scale:.2f} nm/px ({date})</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3275"/>
+        <location filename="../ui/calibration_dialog.py" line="3277"/>
         <source>From config: {scale:.2f} nm/px</source>
         <translation>Från konfig: {scale:.2f} nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3391"/>
-        <location filename="../ui/calibration_dialog.py" line="4964"/>
+        <location filename="../ui/calibration_dialog.py" line="3393"/>
+        <location filename="../ui/calibration_dialog.py" line="4966"/>
         <source>Delete Objective</source>
         <translation>Ta bort objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3392"/>
+        <location filename="../ui/calibration_dialog.py" line="3394"/>
         <source>Objective will be deleted.
 
 This action cannot be undone.</source>
@@ -1461,113 +1472,113 @@ This action cannot be undone.</source>
 Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3479"/>
-        <location filename="../ui/calibration_dialog.py" line="3486"/>
+        <location filename="../ui/calibration_dialog.py" line="3481"/>
+        <location filename="../ui/calibration_dialog.py" line="3488"/>
         <source>image preparation failed</source>
         <translation>Bildförberedelsen misslyckades</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3490"/>
-        <location filename="../ui/calibration_dialog.py" line="3496"/>
+        <location filename="../ui/calibration_dialog.py" line="3492"/>
+        <location filename="../ui/calibration_dialog.py" line="3498"/>
         <source>missing working path</source>
         <translation>saknar arbetsfilsökväg</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3507"/>
+        <location filename="../ui/calibration_dialog.py" line="3509"/>
         <source>Could not load calibration image</source>
         <translation>Det gick inte att ladda kalibreringsbilden</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3728"/>
+        <location filename="../ui/calibration_dialog.py" line="3730"/>
         <source>Some calibration images could not be loaded</source>
         <translation>Vissa kalibreringsbilder kunde inte laddas</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3729"/>
+        <location filename="../ui/calibration_dialog.py" line="3731"/>
         <source>Loaded {count} calibration image(s), but some files failed:</source>
         <translation>Laddade {count} kalibreringsbild(er), men vissa filer misslyckades:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3731"/>
+        <location filename="../ui/calibration_dialog.py" line="3733"/>
         <source>No calibration images could be loaded</source>
         <translation>Inga kalibreringsbilder kunde laddas</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3732"/>
+        <location filename="../ui/calibration_dialog.py" line="3734"/>
         <source>The selected calibration images failed to load:</source>
         <translation>De valda kalibreringsbilderna kunde inte laddas:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3800"/>
+        <location filename="../ui/calibration_dialog.py" line="3802"/>
         <source>Select Calibration Images</source>
         <translation>Välj kalibreringsbilder</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2951"/>
-        <location filename="../ui/calibration_dialog.py" line="4021"/>
-        <location filename="../ui/calibration_dialog.py" line="5519"/>
+        <location filename="../ui/calibration_dialog.py" line="2953"/>
+        <location filename="../ui/calibration_dialog.py" line="4023"/>
+        <location filename="../ui/calibration_dialog.py" line="5521"/>
         <source>Auto calibration is still running. Please wait until it finishes.</source>
         <translation>Auto-kalibreringen kjører fortsatt. Vent til den er ferdig.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4080"/>
+        <location filename="../ui/calibration_dialog.py" line="4082"/>
         <source>PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;SVG Files (*.svg)</source>
         <translation>PNG-bild (*.png);;JPEG-bild (*.jpg *.jpeg);;SVG-filer (*.svg)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4086"/>
+        <location filename="../ui/calibration_dialog.py" line="4088"/>
         <source>PNG Image (*.png)</source>
         <translation>PNG-bild (*.png)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4087"/>
+        <location filename="../ui/calibration_dialog.py" line="4089"/>
         <source>JPEG Image (*.jpg *.jpeg)</source>
         <translation>JPEG-bild (*.jpg *.jpeg)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4088"/>
+        <location filename="../ui/calibration_dialog.py" line="4090"/>
         <source>SVG Files (*.svg)</source>
         <translation>SVG-filer (*.svg)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4165"/>
+        <location filename="../ui/calibration_dialog.py" line="4167"/>
         <source>Could not export the image.</source>
         <translation>Kunde inte exportera bilden.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4284"/>
+        <location filename="../ui/calibration_dialog.py" line="4286"/>
         <source>From raw</source>
         <translation>Från raw</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="6148"/>
+        <location filename="../ui/calibration_dialog.py" line="6155"/>
         <source>— Select objective —</source>
         <translation>— Välj objektiv —</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4536"/>
+        <location filename="../ui/calibration_dialog.py" line="4538"/>
         <source>Click start point...</source>
         <translation>Klicka startpunkt...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4551"/>
+        <location filename="../ui/calibration_dialog.py" line="4553"/>
         <source>Click end point...</source>
         <translation>Klicka endepunkt...</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4572"/>
+        <location filename="../ui/calibration_dialog.py" line="4574"/>
         <source>Auto calibration results are available. Manual measurements are still recorded, but auto results will be used unless they are cleared.</source>
         <translation>Auto-kalibreringsresultater er tilgjengelige. Manuelle mätningar blir fortsatt registrert, men auto-resultater används med mindre de fjernes.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4670"/>
-        <location filename="../ui/calibration_dialog.py" line="4702"/>
-        <location filename="../ui/calibration_dialog.py" line="4830"/>
+        <location filename="../ui/calibration_dialog.py" line="4672"/>
+        <location filename="../ui/calibration_dialog.py" line="4704"/>
+        <location filename="../ui/calibration_dialog.py" line="4832"/>
         <source>Delete Calibration</source>
         <translation>Ta bort kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4672"/>
+        <location filename="../ui/calibration_dialog.py" line="4674"/>
         <source>Delete calibration from {date}?
 
 Scale: {scale:.2f} nm/px
@@ -1580,12 +1591,12 @@ Skala: {scale:.2f} nm/px
 Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4695"/>
+        <location filename="../ui/calibration_dialog.py" line="4697"/>
         <source>Some selected calibrations are in use. Delete them individually to review usage details.</source>
         <translation>Vissa valda kalibreringar används. Ta bort dem en och en för att granska användningsdetaljer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4704"/>
+        <location filename="../ui/calibration_dialog.py" line="4706"/>
         <source>Delete {count} calibrations?
 
 This action cannot be undone.</source>
@@ -1594,47 +1605,47 @@ This action cannot be undone.</source>
 Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4725"/>
+        <location filename="../ui/calibration_dialog.py" line="4727"/>
         <source>Warning - calibration in use</source>
         <translation>Advarsel - kalibrering i använd</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4733"/>
+        <location filename="../ui/calibration_dialog.py" line="4735"/>
         <source>This calibration is used by {images} images and {measurements} measurements.</source>
         <translation>Den här kalibreringen används av {images} bilder och {measurements} mätningar.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4742"/>
-        <location filename="../ui/calibration_dialog.py" line="4891"/>
+        <location filename="../ui/calibration_dialog.py" line="4744"/>
+        <location filename="../ui/calibration_dialog.py" line="4893"/>
         <source>ID</source>
         <translation>ID</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4743"/>
-        <location filename="../ui/calibration_dialog.py" line="4892"/>
+        <location filename="../ui/calibration_dialog.py" line="4745"/>
+        <location filename="../ui/calibration_dialog.py" line="4894"/>
         <source>Genus</source>
         <translation>Släkte</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4744"/>
-        <location filename="../ui/calibration_dialog.py" line="4893"/>
+        <location filename="../ui/calibration_dialog.py" line="4746"/>
+        <location filename="../ui/calibration_dialog.py" line="4895"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4745"/>
-        <location filename="../ui/calibration_dialog.py" line="4894"/>
+        <location filename="../ui/calibration_dialog.py" line="4747"/>
+        <location filename="../ui/calibration_dialog.py" line="4896"/>
         <source>Vernacular name</source>
         <translation>Vanlig navn</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4793"/>
-        <location filename="../ui/calibration_dialog.py" line="4927"/>
+        <location filename="../ui/calibration_dialog.py" line="4795"/>
+        <location filename="../ui/calibration_dialog.py" line="4929"/>
         <source>Go to observation</source>
         <translation>Gå til observation</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4832"/>
+        <location filename="../ui/calibration_dialog.py" line="4834"/>
         <source>Delete this calibration and remove scale data from all observations that use it?
 
 This action cannot be undone.</source>
@@ -1643,17 +1654,17 @@ This action cannot be undone.</source>
 Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4858"/>
+        <location filename="../ui/calibration_dialog.py" line="4860"/>
         <source>Warning - objective in use</source>
         <translation>Advarsel - objektiv i använd</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4882"/>
+        <location filename="../ui/calibration_dialog.py" line="4884"/>
         <source>This objective is used by {images} images across {observations} observations.</source>
         <translation>Det här objektivet används av {images} bilder i {observations} observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4966"/>
+        <location filename="../ui/calibration_dialog.py" line="4968"/>
         <source>Delete this objective and remove scale data from all observations that use it?
 
 This will also delete all calibrations for this objective.
@@ -1666,128 +1677,128 @@ Detta kommer också att ta bort alla kalibreringar för det här objektivet.
 Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3725"/>
-        <location filename="../ui/calibration_dialog.py" line="4996"/>
+        <location filename="../ui/calibration_dialog.py" line="3727"/>
+        <location filename="../ui/calibration_dialog.py" line="4998"/>
         <source>
 ...and {count} more.</source>
         <translation>
 ...och {count} flere.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="3802"/>
+        <location filename="../ui/calibration_dialog.py" line="3804"/>
         <source>{LOCAL_IMPORT_IMAGE_FILTER};;All Files (*)</source>
         <translation>{LOCAL_IMPORT_IMAGE_FILTER};;Alla filer (*)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4280"/>
+        <location filename="../ui/calibration_dialog.py" line="4282"/>
         <source>Fallback JPEG</source>
         <translation>Reserv JPEG</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4286"/>
+        <location filename="../ui/calibration_dialog.py" line="4288"/>
         <source>HEIC-converted</source>
         <translation>HEIC-konverterad</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4288"/>
+        <location filename="../ui/calibration_dialog.py" line="4290"/>
         <source>Camera JPEG</source>
         <translation>Kamera JPEG</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="4998"/>
+        <location filename="../ui/calibration_dialog.py" line="5000"/>
         <source>Some files or folders could not be deleted.</source>
         <translation>Noen filer eller mappr kunde inte slettes.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5009"/>
-        <location filename="../ui/calibration_dialog.py" line="5017"/>
+        <location filename="../ui/calibration_dialog.py" line="5011"/>
+        <location filename="../ui/calibration_dialog.py" line="5019"/>
         <source>Select a calibration in the history table first.</source>
         <translation>Välj en kalibrering i historikktabellen først.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5090"/>
+        <location filename="../ui/calibration_dialog.py" line="5092"/>
         <source>Crop updated. Run auto calibration.</source>
         <translation>Beskärningen uppdaterades. Kör automatisk kalibrering.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5225"/>
+        <location filename="../ui/calibration_dialog.py" line="5227"/>
         <source>{value:.2f} nm/px (provisional)</source>
         <translation>{value:.2f} nm/px (foreløpig)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5238"/>
+        <location filename="../ui/calibration_dialog.py" line="5240"/>
         <source>Using objective provisional scale</source>
         <translation>Användar foreløpig objektivskala</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5292"/>
+        <location filename="../ui/calibration_dialog.py" line="5294"/>
         <source>Automatic calibration is used</source>
         <translation>Automatisk kalibrering er i använd</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5325"/>
+        <location filename="../ui/calibration_dialog.py" line="5327"/>
         <source>Synced to cloud</source>
         <translation>Synkroniserad till molnet</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="2949"/>
-        <location filename="../ui/calibration_dialog.py" line="5517"/>
+        <location filename="../ui/calibration_dialog.py" line="2951"/>
+        <location filename="../ui/calibration_dialog.py" line="5519"/>
         <source>Export is still running. Please wait until it finishes.</source>
         <translation>Export kjører fortsatt. Vent til den er ferdig.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5750"/>
-        <location filename="../ui/calibration_dialog.py" line="5998"/>
+        <location filename="../ui/calibration_dialog.py" line="5752"/>
+        <location filename="../ui/calibration_dialog.py" line="6000"/>
         <source>Please select an objective first.</source>
         <translation>Vennligst välj et objektiv først.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5759"/>
+        <location filename="../ui/calibration_dialog.py" line="5761"/>
         <source>Auto calibration result is invalid.</source>
         <translation>Auto-kalibreringsresultatet er ugyldig.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5821"/>
+        <location filename="../ui/calibration_dialog.py" line="5823"/>
         <source>Automatic image calibration</source>
         <translation>Automatisk bildekalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5875"/>
+        <location filename="../ui/calibration_dialog.py" line="5877"/>
         <source>Provisional macro calibration</source>
         <translation>Foreløpig makrokalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5914"/>
+        <location filename="../ui/calibration_dialog.py" line="5916"/>
         <source>Please add at least one measurement.</source>
         <translation>Legg til minst én mätning.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5922"/>
+        <location filename="../ui/calibration_dialog.py" line="5924"/>
         <source>Could not calculate scale from measurements.</source>
         <translation>Kunde inte beregne skala från målingene.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="5954"/>
+        <location filename="../ui/calibration_dialog.py" line="5956"/>
         <source>Manual image calibration</source>
         <translation>Manuell bildekalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="6003"/>
+        <location filename="../ui/calibration_dialog.py" line="6005"/>
         <source>Auto calibration results are available. Use Save Calibration in the image tab.</source>
         <translation>Auto-kalibreringsresultater er tilgjengelige. Använd Spara kalibrering i bildefanen.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="6009"/>
+        <location filename="../ui/calibration_dialog.py" line="6011"/>
         <source>Please enter a valid scale value.</source>
         <translation>Vennligst angi en gyldig skalaverdi.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="6022"/>
+        <location filename="../ui/calibration_dialog.py" line="6024"/>
         <source>Manually entered scale</source>
         <translation>Manuelt angitt skala</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="6105"/>
+        <location filename="../ui/calibration_dialog.py" line="6107"/>
         <source>Updated {count} spore measurements to use the new calibration.</source>
         <translation>Oppdaterte {count} sporemålinger til å bruke den nye kalibreringen.</translation>
     </message>
@@ -2464,86 +2475,86 @@ Släktnamnet måste skrivas ut fullständigt: gemenskapssökningen matchar exakt
 <context>
     <name>CredentialPrompt</name>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="134"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="131"/>
+        <location filename="../utils/artportalen_auth.py" line="135"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="132"/>
         <source>Log in to {service}</source>
         <translation>Logga in på {service}</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="142"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="139"/>
+        <location filename="../utils/artportalen_auth.py" line="143"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="140"/>
         <source>Enter your {service} email and password:</source>
         <translation>Ange e-post och lösenord för {service}:</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="149"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="146"/>
+        <location filename="../utils/artportalen_auth.py" line="150"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="147"/>
         <source>Email</source>
         <translation>E-post</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="152"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="149"/>
+        <location filename="../utils/artportalen_auth.py" line="153"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="150"/>
         <source>Password</source>
         <translation>Lösenord</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="156"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="153"/>
+        <location filename="../utils/artportalen_auth.py" line="157"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="154"/>
         <source>Email:</source>
         <translation>E-post:</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="157"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="154"/>
+        <location filename="../utils/artportalen_auth.py" line="158"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="155"/>
         <source>Password:</source>
         <translation>Lösenord:</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="160"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="157"/>
+        <location filename="../utils/artportalen_auth.py" line="161"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="158"/>
         <source>Save password on this device</source>
         <translation>Spara lösenordet på den här datorn</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="166"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="163"/>
+        <location filename="../utils/artportalen_auth.py" line="167"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="164"/>
         <source>Install keyring to enable encrypted password storage.</source>
         <translation>Installera keyring för att spara lösenord krypterat.</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="171"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="168"/>
+        <location filename="../utils/artportalen_auth.py" line="172"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="169"/>
         <source>Saved password loaded (shown masked).</source>
         <translation>Sparat lösenord har hämtats (visas dolt).</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="173"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="170"/>
+        <location filename="../utils/artportalen_auth.py" line="174"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="171"/>
         <source>Secure password storage unavailable: password will not be saved.</source>
         <translation>Säker lösenordslagring är inte tillgänglig: lösenordet sparas inte.</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="188"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="185"/>
+        <location filename="../utils/artportalen_auth.py" line="189"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="186"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="189"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="186"/>
+        <location filename="../utils/artportalen_auth.py" line="190"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="187"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="215"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="212"/>
+        <location filename="../utils/artportalen_auth.py" line="216"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="213"/>
         <source>Please enter both email and password.</source>
         <translation>Ange både e-post och lösenord.</translation>
     </message>
     <message>
-        <location filename="../utils/artportalen_auth.py" line="223"/>
-        <location filename="../utils/artsobservasjoner_auto_login.py" line="220"/>
+        <location filename="../utils/artportalen_auth.py" line="224"/>
+        <location filename="../utils/artsobservasjoner_auto_login.py" line="221"/>
         <source>Password saving requires secure keyring support on this system.</source>
         <translation>För att spara lösenordet krävs en säker nyckelring på den här datorn.</translation>
     </message>
@@ -2551,62 +2562,62 @@ Släktnamnet måste skrivas ut fullständigt: gemenskapssökningen matchar exakt
 <context>
     <name>DatabaseBundleOptionsDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="820"/>
+        <location filename="../ui/main_window.py" line="864"/>
         <source>Select what you want to import:</source>
         <translation>Välj vad du vill importera:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="824"/>
+        <location filename="../ui/main_window.py" line="868"/>
         <source>Observations (field and taxonomy metadata)</source>
         <translation>Observationer (fält- och taxonomimetadata)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="827"/>
+        <location filename="../ui/main_window.py" line="871"/>
         <source>Images of observations</source>
         <translation>Bilder av observationer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="829"/>
+        <location filename="../ui/main_window.py" line="873"/>
         <source>Spore measurements</source>
         <translation>Spormätningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="830"/>
+        <location filename="../ui/main_window.py" line="874"/>
         <source>Calibrations</source>
         <translation>Kalibreringar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="831"/>
+        <location filename="../ui/main_window.py" line="875"/>
         <source>Reference values</source>
         <translation>Referensvärden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="845"/>
+        <location filename="../ui/main_window.py" line="889"/>
         <source>Thumbnails are not included; they will be regenerated by the app.</source>
         <translation>Miniatyrbilder ingår inte; de skapas på nytt av appen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="851"/>
+        <location filename="../ui/main_window.py" line="895"/>
         <source>Calibration bundles automatically include calibration images and objective profiles.</source>
         <translation>Kalibreringspaket innehåller automatiskt kalibreringsbilder och objektivprofiler.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="858"/>
+        <location filename="../ui/main_window.py" line="902"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="859"/>
+        <location filename="../ui/main_window.py" line="903"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="893"/>
+        <location filename="../ui/main_window.py" line="937"/>
         <source>Nothing Selected</source>
         <translation>Inget valt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="893"/>
+        <location filename="../ui/main_window.py" line="937"/>
         <source>Select at least one item.</source>
         <translation>Välj minst ett objekt.</translation>
     </message>
@@ -3492,300 +3503,300 @@ Släktnamnet måste skrivas ut fullständigt: gemenskapssökningen matchar exakt
 <context>
     <name>ImageImportDialog</name>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="900"/>
+        <location filename="../ui/image_import_dialog.py" line="902"/>
         <source>Prepare Images</source>
         <translation>Legg til bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1146"/>
+        <location filename="../ui/image_import_dialog.py" line="1148"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1281"/>
-        <location filename="../ui/image_import_dialog.py" line="2800"/>
-        <location filename="../ui/image_import_dialog.py" line="2810"/>
-        <location filename="../ui/image_import_dialog.py" line="5513"/>
-        <location filename="../ui/image_import_dialog.py" line="5535"/>
+        <location filename="../ui/image_import_dialog.py" line="1283"/>
+        <location filename="../ui/image_import_dialog.py" line="2802"/>
+        <location filename="../ui/image_import_dialog.py" line="2812"/>
+        <location filename="../ui/image_import_dialog.py" line="5516"/>
+        <location filename="../ui/image_import_dialog.py" line="5538"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1286"/>
+        <location filename="../ui/image_import_dialog.py" line="1288"/>
         <source>Continue</source>
         <translation>Fortsett</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1286"/>
+        <location filename="../ui/image_import_dialog.py" line="1288"/>
         <source>Close</source>
         <translation>Stäng</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1594"/>
+        <location filename="../ui/image_import_dialog.py" line="1596"/>
         <source>Add Images...</source>
         <translation>Legg til bilder...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1610"/>
+        <location filename="../ui/image_import_dialog.py" line="1612"/>
         <source>Scale</source>
         <translation>Skala</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1616"/>
+        <location filename="../ui/image_import_dialog.py" line="1618"/>
         <source>Scale:</source>
         <translation>Skala:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1624"/>
+        <location filename="../ui/image_import_dialog.py" line="1626"/>
         <source>Scale bar</source>
         <translation>Skalstapel</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1627"/>
+        <location filename="../ui/image_import_dialog.py" line="1629"/>
         <source>Set from scalebar</source>
         <translation>Ange från skalstreck</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1628"/>
+        <location filename="../ui/image_import_dialog.py" line="1630"/>
         <source>Select start and end on the image</source>
         <translation>Välj start och slutt på bildet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1647"/>
+        <location filename="../ui/image_import_dialog.py" line="1649"/>
         <source>Horizontal</source>
         <translation>Horisontell</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1663"/>
+        <location filename="../ui/image_import_dialog.py" line="1665"/>
         <source>Microscope</source>
         <translation>Mikroskop</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1677"/>
+        <location filename="../ui/image_import_dialog.py" line="1679"/>
         <source>Objective:</source>
         <translation>Mål:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1684"/>
+        <location filename="../ui/image_import_dialog.py" line="1686"/>
         <source>Contrast:</source>
         <translation>Kontrast:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1706"/>
+        <location filename="../ui/image_import_dialog.py" line="1708"/>
         <source>Mount:</source>
         <translation>Monteringsmedium:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1714"/>
+        <location filename="../ui/image_import_dialog.py" line="1716"/>
         <source>Stain:</source>
         <translation>Färgämne:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1787"/>
+        <location filename="../ui/image_import_dialog.py" line="1789"/>
         <source>Rotate 90 deg counter-clockwise</source>
         <translation>Roter 90° mot klokken</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1798"/>
+        <location filename="../ui/image_import_dialog.py" line="1800"/>
         <source>Multiple images selected</source>
         <translation>Flera bilder valda</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1850"/>
+        <location filename="../ui/image_import_dialog.py" line="1852"/>
         <source>Current image</source>
         <translation>Aktuell bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1866"/>
+        <location filename="../ui/image_import_dialog.py" line="1868"/>
         <source>Map</source>
         <translation>Karta</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1870"/>
-        <location filename="../ui/image_import_dialog.py" line="1912"/>
+        <location filename="../ui/image_import_dialog.py" line="1872"/>
+        <location filename="../ui/image_import_dialog.py" line="1914"/>
         <source>Date &amp; time:</source>
         <translation>Dato och tid:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1871"/>
+        <location filename="../ui/image_import_dialog.py" line="1873"/>
         <source>Camera:</source>
         <translation>Kamera:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1872"/>
+        <location filename="../ui/image_import_dialog.py" line="1874"/>
         <source>ISO:</source>
         <translation>ISO:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1873"/>
+        <location filename="../ui/image_import_dialog.py" line="1875"/>
         <source>Shutter:</source>
         <translation>Lukker:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1874"/>
+        <location filename="../ui/image_import_dialog.py" line="1876"/>
         <source>F-stop:</source>
         <translation>F-tall:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1882"/>
-        <location filename="../ui/image_import_dialog.py" line="1965"/>
+        <location filename="../ui/image_import_dialog.py" line="1884"/>
+        <location filename="../ui/image_import_dialog.py" line="1967"/>
         <source>GPS:</source>
         <translation>GPS:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1900"/>
+        <location filename="../ui/image_import_dialog.py" line="1902"/>
         <source>Time and GPS</source>
         <translation>Tid och GPS</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1919"/>
-        <location filename="../ui/image_import_dialog.py" line="1927"/>
+        <location filename="../ui/image_import_dialog.py" line="1921"/>
+        <location filename="../ui/image_import_dialog.py" line="1929"/>
         <source>Lat:</source>
         <translation>Lat:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1920"/>
-        <location filename="../ui/image_import_dialog.py" line="1945"/>
+        <location filename="../ui/image_import_dialog.py" line="1922"/>
+        <location filename="../ui/image_import_dialog.py" line="1947"/>
         <source>Lon:</source>
         <translation>Lon:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1961"/>
+        <location filename="../ui/image_import_dialog.py" line="1963"/>
         <source>Set from current image</source>
         <translation>Sett från aktuell bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1975"/>
+        <location filename="../ui/image_import_dialog.py" line="1977"/>
         <source>Resize to optimal sampling (R)</source>
         <translation>Reduser til optimal upplösning (R)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1980"/>
+        <location filename="../ui/image_import_dialog.py" line="1982"/>
         <source>Enable optimal downsampling for microscope images. Keyboard shortcut R toggles resize.</source>
         <translation>Aktivera optimal nedskalning för mikroskopbilder. Kortkommandot R växlar storleksändring.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1994"/>
+        <location filename="../ui/image_import_dialog.py" line="1996"/>
         <source>Current resolution:</source>
         <translation>Aktuell upplösning:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1995"/>
-        <location filename="../ui/image_import_dialog.py" line="5878"/>
+        <location filename="../ui/image_import_dialog.py" line="1997"/>
+        <location filename="../ui/image_import_dialog.py" line="5881"/>
         <source>Current pixel dimensions and megapixels for this image.</source>
         <translation>Nuvarande pixelmått och megapixlar för den här bilden.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2000"/>
+        <location filename="../ui/image_import_dialog.py" line="2002"/>
         <source>Ideal resolution:</source>
         <translation>Ideal upplösning:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2001"/>
+        <location filename="../ui/image_import_dialog.py" line="2003"/>
         <source>Ideal output resolution from objective scale, NA, and target sampling.</source>
         <translation>Ideal utdataupplösning från objektivskala, NA och målsampling.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2008"/>
+        <location filename="../ui/image_import_dialog.py" line="2010"/>
         <source>Ideal sampling (% Nyquist):</source>
         <translation>Ideell upplösning (% Nyquist):</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2024"/>
+        <location filename="../ui/image_import_dialog.py" line="2026"/>
         <source>Draw an image crop area. Keyboard shortcut C.</source>
         <translation>Draw an image crop area. Keyboard shortcut C.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2031"/>
-        <location filename="../ui/image_import_dialog.py" line="3202"/>
+        <location filename="../ui/image_import_dialog.py" line="2033"/>
+        <location filename="../ui/image_import_dialog.py" line="3205"/>
         <source>AI crop</source>
         <translation>AI-beskjæring</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2018"/>
-        <location filename="../ui/image_import_dialog.py" line="3426"/>
+        <location filename="../ui/image_import_dialog.py" line="2020"/>
+        <location filename="../ui/image_import_dialog.py" line="3429"/>
         <source>Crop (C)</source>
         <translation>Beskär (C)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1153"/>
+        <location filename="../ui/image_import_dialog.py" line="1155"/>
         <source>Remove from staging</source>
         <translation>Ta bort från staging</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1154"/>
+        <location filename="../ui/image_import_dialog.py" line="1156"/>
         <source>Remove selected from staging</source>
         <translation>Ta bort valda från staging</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1289"/>
+        <location filename="../ui/image_import_dialog.py" line="1291"/>
         <source>Save and continue</source>
         <translation>Spara och fortsätt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1290"/>
+        <location filename="../ui/image_import_dialog.py" line="1292"/>
         <source>Save changes</source>
         <translation>Spara ändringar</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1589"/>
+        <location filename="../ui/image_import_dialog.py" line="1591"/>
         <source>Field Image (F)</source>
         <translation>Fältbild (F)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1590"/>
+        <location filename="../ui/image_import_dialog.py" line="1592"/>
         <source>Microscope Image (M)</source>
         <translation>Mikroskopbild (M)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1692"/>
+        <location filename="../ui/image_import_dialog.py" line="1694"/>
         <source>Slide / prep</source>
         <translation>Objektglas / prep</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1721"/>
+        <location filename="../ui/image_import_dialog.py" line="1723"/>
         <source>Condition:</source>
         <translation>Tillstånd:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1736"/>
+        <location filename="../ui/image_import_dialog.py" line="1738"/>
         <source>Source:</source>
         <translation>Källa:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1741"/>
+        <location filename="../ui/image_import_dialog.py" line="1743"/>
         <source>Image note</source>
         <translation>Bildanteckning</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1747"/>
-        <location filename="../ui/image_import_dialog.py" line="6205"/>
+        <location filename="../ui/image_import_dialog.py" line="1749"/>
+        <location filename="../ui/image_import_dialog.py" line="6208"/>
         <source>Optional note for the selected image</source>
         <translation>Valfri anteckning för den valda bilden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1751"/>
+        <location filename="../ui/image_import_dialog.py" line="1753"/>
         <source>Store a per-image note alongside the selected image.</source>
         <translation>Spara en anteckning per bild tillsammans med den valda bilden.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1824"/>
-        <location filename="../ui/image_import_dialog.py" line="7125"/>
+        <location filename="../ui/image_import_dialog.py" line="1826"/>
+        <location filename="../ui/image_import_dialog.py" line="7128"/>
         <source>Apply new raw settings</source>
         <translation>Använd nya raw-inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1828"/>
+        <location filename="../ui/image_import_dialog.py" line="1830"/>
         <source>Copy settings</source>
         <translation>Kopiera inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1832"/>
+        <location filename="../ui/image_import_dialog.py" line="1834"/>
         <source>Paste settings</source>
         <translation>Klistra in inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1890"/>
+        <location filename="../ui/image_import_dialog.py" line="1892"/>
         <source>Cloud-synced image
 
 Original EXIF data is omitted to save space and protect privacy.</source>
@@ -3794,372 +3805,372 @@ Original EXIF data is omitted to save space and protect privacy.</source>
 Original EXIF-data utelämnas för att spara utrymme och skydda integriteten.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1970"/>
+        <location filename="../ui/image_import_dialog.py" line="1972"/>
         <source>Resize and crop</source>
         <translation>Ändra storlek och beskära</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2059"/>
         <location filename="../ui/image_import_dialog.py" line="2061"/>
+        <location filename="../ui/image_import_dialog.py" line="2063"/>
         <source>Not set</source>
         <translation>Inte angiven</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2245"/>
+        <location filename="../ui/image_import_dialog.py" line="2247"/>
         <source>Click the start point of the scale bar, then the end point</source>
         <translation>Klicka på startpunktet på mätastokken, deretter endepunktet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2583"/>
+        <location filename="../ui/image_import_dialog.py" line="2585"/>
         <source>Info</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2586"/>
+        <location filename="../ui/image_import_dialog.py" line="2588"/>
         <source>The photo&apos;s EXIF data</source>
         <translation>Bildens EXIF-data</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2603"/>
+        <location filename="../ui/image_import_dialog.py" line="2605"/>
         <source>Rotate</source>
         <translation>Rotera</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2621"/>
+        <location filename="../ui/image_import_dialog.py" line="2623"/>
         <source>Photo info</source>
         <translation>Bildinfo</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2800"/>
-        <location filename="../ui/image_import_dialog.py" line="2810"/>
-        <location filename="../ui/image_import_dialog.py" line="2814"/>
+        <location filename="../ui/image_import_dialog.py" line="2802"/>
+        <location filename="../ui/image_import_dialog.py" line="2812"/>
+        <location filename="../ui/image_import_dialog.py" line="2816"/>
         <source>Discard</source>
         <translation>Forkast</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2811"/>
+        <location filename="../ui/image_import_dialog.py" line="2813"/>
         <source>Apply</source>
         <translation>Appearance</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3100"/>
+        <location filename="../ui/image_import_dialog.py" line="3102"/>
         <source>Unknown</source>
         <translation>Okänd</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3199"/>
+        <location filename="../ui/image_import_dialog.py" line="3202"/>
         <source>Applied selected species.</source>
         <translation>Vald art brukt.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3211"/>
+        <location filename="../ui/image_import_dialog.py" line="3214"/>
         <source>{label}: {w}x{h} px</source>
         <translation>{label}: {w}x{h} px</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3422"/>
+        <location filename="../ui/image_import_dialog.py" line="3425"/>
         <source>Cancel Crop</source>
         <translation>Avbryt beskärning</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3424"/>
+        <location filename="../ui/image_import_dialog.py" line="3427"/>
         <source>Undo Crop</source>
         <translation>Ångra beskärning</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3562"/>
+        <location filename="../ui/image_import_dialog.py" line="3565"/>
         <source>Could not undo crop</source>
         <translation>Kunde inte ångra beskärningen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3591"/>
+        <location filename="../ui/image_import_dialog.py" line="3594"/>
         <source>Image crop undone</source>
         <translation>Bildbeskärningen är ångrad</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3799"/>
+        <location filename="../ui/image_import_dialog.py" line="3802"/>
         <source>AI guess only works for field photos</source>
         <translation>AI-förslag fungerar bara för fältbilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3822"/>
+        <location filename="../ui/image_import_dialog.py" line="3825"/>
         <source>Sign in to Sporely Cloud to use Artsorakel AI guess.</source>
         <translation>Logga in på Sporely Cloud för att använda Artsorakels AI-förslag.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3827"/>
+        <location filename="../ui/image_import_dialog.py" line="3830"/>
         <source>AI guessing...</source>
         <translation>AI foreslår...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3830"/>
+        <location filename="../ui/image_import_dialog.py" line="3833"/>
         <source>Sending {count} image(s) to Artsdatabanken AI...</source>
         <translation>Sender {count} bild(r) til Artsdatabanken AI...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3853"/>
+        <location filename="../ui/image_import_dialog.py" line="3856"/>
         <source>AI guess</source>
         <translation>AI-förslag</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3939"/>
+        <location filename="../ui/image_import_dialog.py" line="3942"/>
         <source>AI suggestion updated</source>
         <translation>AI-förslag uppdaterat</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3941"/>
+        <location filename="../ui/image_import_dialog.py" line="3944"/>
         <source>No AI suggestions found</source>
         <translation>Inga AI-förslag hittades</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3946"/>
+        <location filename="../ui/image_import_dialog.py" line="3949"/>
         <source>AI guess failed: server error (500). Try again later.</source>
         <translation>AI-förslag misslyckades: serverfel (500). Försök igen senare.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3948"/>
+        <location filename="../ui/image_import_dialog.py" line="3951"/>
         <source>AI guess failed: {message}</source>
         <translation>AI-förslag misslyckades: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4359"/>
         <location filename="../ui/image_import_dialog.py" line="4362"/>
+        <location filename="../ui/image_import_dialog.py" line="4365"/>
         <source>Failed to rotate image</source>
         <translation>Klarte inte å rotere bildet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4392"/>
+        <location filename="../ui/image_import_dialog.py" line="4395"/>
         <source>Image rotated 90 deg counter-clockwise</source>
         <translation>Bildet rotert 90° mot klokken</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4398"/>
+        <location filename="../ui/image_import_dialog.py" line="4401"/>
         <source>Scale applied</source>
         <translation>Skala brukt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4399"/>
+        <location filename="../ui/image_import_dialog.py" line="4402"/>
         <source>Contrast changed</source>
         <translation>Kontrast endret</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4400"/>
+        <location filename="../ui/image_import_dialog.py" line="4403"/>
         <source>Mount changed</source>
         <translation>Montering endret</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4401"/>
+        <location filename="../ui/image_import_dialog.py" line="4404"/>
         <source>Stain changed</source>
         <translation>Färgämne ändrat</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4402"/>
+        <location filename="../ui/image_import_dialog.py" line="4405"/>
         <source>Sample type changed</source>
         <translation>Prøvetype endret</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4403"/>
+        <location filename="../ui/image_import_dialog.py" line="4406"/>
         <source>Image note changed</source>
         <translation>Bildanteckning ändrad</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4404"/>
+        <location filename="../ui/image_import_dialog.py" line="4407"/>
         <source>Image type changed</source>
         <translation>Bildetype endret</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4405"/>
+        <location filename="../ui/image_import_dialog.py" line="4408"/>
         <source>Resize setting changed</source>
         <translation>Inställning för storleksändring ändrad</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4407"/>
+        <location filename="../ui/image_import_dialog.py" line="4410"/>
         <source>Settings applied</source>
         <translation>Inställningar brukt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4410"/>
+        <location filename="../ui/image_import_dialog.py" line="4413"/>
         <source>{base} {prep} all images</source>
         <translation>{base} {prep} alle bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4412"/>
+        <location filename="../ui/image_import_dialog.py" line="4415"/>
         <source>{base} {prep} selected images</source>
         <translation>{base} {prep} valda bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4415"/>
+        <location filename="../ui/image_import_dialog.py" line="4418"/>
         <source>{base} {prep} image {num}</source>
         <translation>{base} {prep} bild {num}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4436"/>
+        <location filename="../ui/image_import_dialog.py" line="4439"/>
         <source>Select Images</source>
         <translation>Välj bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4692"/>
+        <location filename="../ui/image_import_dialog.py" line="4695"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6209"/>
+        <location filename="../ui/image_import_dialog.py" line="6212"/>
         <source>(Multiple notes)</source>
         <translation>(Flera anteckningar)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6425"/>
+        <location filename="../ui/image_import_dialog.py" line="6428"/>
         <source>UNSAVED RAW</source>
         <translation>OSPARAD RAW</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6427"/>
+        <location filename="../ui/image_import_dialog.py" line="6430"/>
         <source>UNSAVED</source>
         <translation>OSPARAD</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6649"/>
+        <location filename="../ui/image_import_dialog.py" line="6652"/>
         <source>Saving RAW {current} of {total}: {name}</source>
         <translation>Sparar RAW {current} av {total}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6662"/>
+        <location filename="../ui/image_import_dialog.py" line="6665"/>
         <source>Saving RAW images complete.</source>
         <translation>Sparande av RAW-bilder slutfört.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7032"/>
+        <location filename="../ui/image_import_dialog.py" line="7035"/>
         <source>Updating RAW preview...</source>
         <translation>Uppdaterar RAW-förhandsvisning...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7058"/>
+        <location filename="../ui/image_import_dialog.py" line="7061"/>
         <source>RAW processing</source>
         <translation>RAW-bearbetning</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7148"/>
-        <location filename="../ui/image_import_dialog.py" line="7169"/>
+        <location filename="../ui/image_import_dialog.py" line="7151"/>
+        <location filename="../ui/image_import_dialog.py" line="7172"/>
         <source>the selected image</source>
         <translation>den valda bilden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7150"/>
+        <location filename="../ui/image_import_dialog.py" line="7153"/>
         <source>Copied RAW settings from {name}.</source>
         <translation>Kopierade RAW-inställningar från {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7171"/>
+        <location filename="../ui/image_import_dialog.py" line="7174"/>
         <source>Pasted RAW settings to {name}.</source>
         <translation>Klistrade in RAW-inställningar till {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7698"/>
+        <location filename="../ui/image_import_dialog.py" line="7701"/>
         <source>RAW settings applied to JPEG derivative</source>
         <translation>RAW-inställningar tillämpade på JPEG-derivat</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7442"/>
+        <location filename="../ui/image_import_dialog.py" line="7445"/>
         <source>Click the image background to sample white balance</source>
         <translation>Klicka på bildbakgrunden för att prova vitbalansen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7532"/>
+        <location filename="../ui/image_import_dialog.py" line="7535"/>
         <source>RAW preview failed: {err}</source>
         <translation>RAW-förhandsgranskning misslyckades: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7684"/>
+        <location filename="../ui/image_import_dialog.py" line="7687"/>
         <source>RAW WB pick failed: {err}</source>
         <translation>RAW WB val misslyckades: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7715"/>
+        <location filename="../ui/image_import_dialog.py" line="7718"/>
         <source>RAW source not found</source>
         <translation>RAW-källa hittades inte</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7725"/>
+        <location filename="../ui/image_import_dialog.py" line="7728"/>
         <source>RAW conversion failed: {err}</source>
         <translation>RAW-konvertering misslyckades: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4460"/>
-        <location filename="../ui/image_import_dialog.py" line="4508"/>
+        <location filename="../ui/image_import_dialog.py" line="4463"/>
+        <location filename="../ui/image_import_dialog.py" line="4511"/>
         <source>Loading images... ({current}/{total})</source>
         <translation>Laster bilder... ({current}/{total})</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4499"/>
-        <location filename="../ui/image_import_dialog.py" line="5084"/>
+        <location filename="../ui/image_import_dialog.py" line="4502"/>
+        <location filename="../ui/image_import_dialog.py" line="5087"/>
         <source>image preparation failed</source>
         <translation>Bildförberedelsen misslyckades</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4539"/>
+        <location filename="../ui/image_import_dialog.py" line="4542"/>
         <source>Loaded {success} images; {failed} failed to prepare.</source>
         <translation>Laddade {success} bilder; {failed} kunde inte förbereda sig.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4541"/>
+        <location filename="../ui/image_import_dialog.py" line="4544"/>
         <source>No images were prepared; {failed} failed to prepare.</source>
         <translation>Inga bilder förbereddes; {failed} kunde inte förbereda sig.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4546"/>
+        <location filename="../ui/image_import_dialog.py" line="4549"/>
         <source>; ...and {count} more</source>
         <translation>; ...och {count} till</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4891"/>
+        <location filename="../ui/image_import_dialog.py" line="4894"/>
         <source>Resized to {mp} MP</source>
         <translation>Redusert til {mp} MP</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4901"/>
+        <location filename="../ui/image_import_dialog.py" line="4904"/>
         <source>Original image</source>
         <translation>Originalbilde</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5087"/>
+        <location filename="../ui/image_import_dialog.py" line="5090"/>
         <source>Import failed for {name}: {reason}</source>
         <translation>Import misslyckades för {name}: {reason}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5089"/>
+        <location filename="../ui/image_import_dialog.py" line="5092"/>
         <source>Import failed: {reason}</source>
         <translation>Import misslyckades: {reason}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5508"/>
-        <location filename="../ui/image_import_dialog.py" line="5532"/>
+        <location filename="../ui/image_import_dialog.py" line="5511"/>
+        <location filename="../ui/image_import_dialog.py" line="5535"/>
         <source>Changing image scale</source>
         <translation>Endrer bildeskala</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5512"/>
-        <location filename="../ui/image_import_dialog.py" line="5534"/>
+        <location filename="../ui/image_import_dialog.py" line="5515"/>
+        <location filename="../ui/image_import_dialog.py" line="5537"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5510"/>
-        <location filename="../ui/image_import_dialog.py" line="5533"/>
+        <location filename="../ui/image_import_dialog.py" line="5513"/>
+        <location filename="../ui/image_import_dialog.py" line="5536"/>
         <source>Changing image scale: This will update previous measurements to match the new scale.</source>
         <translation>Ändring av bildskala: detta kommer att uppdatera tidigare mätningar så att de matchar den nya skalan.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5659"/>
+        <location filename="../ui/image_import_dialog.py" line="5662"/>
         <source>Observation date and GPS set based on current image</source>
         <translation>Observasjonsdato och GPS satt basert på aktuell bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5668"/>
+        <location filename="../ui/image_import_dialog.py" line="5671"/>
         <source>No images added.</source>
         <translation>Inga bilder lagt til.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5677"/>
+        <location filename="../ui/image_import_dialog.py" line="5680"/>
         <source>Images: {total}
 Microscope: {micro}
 Missing scale: {missing}</source>
@@ -4168,128 +4179,128 @@ Mikro: {micro}
 Saknas skala: {missing}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5683"/>
+        <location filename="../ui/image_import_dialog.py" line="5686"/>
         <source>Failed: {count}</source>
         <translation>Misslyckades: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5704"/>
+        <location filename="../ui/image_import_dialog.py" line="5707"/>
         <source>Some image files are missing or were moved. EXIF data could not be read.</source>
         <translation>Några bildfiler saknas eller har flyttats. EXIF-data kunde inte läsas.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5709"/>
+        <location filename="../ui/image_import_dialog.py" line="5712"/>
         <source>Missing files:</source>
         <translation>Saknade filer:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5707"/>
+        <location filename="../ui/image_import_dialog.py" line="5710"/>
         <source>Please relink or remove the missing images.</source>
         <translation>Länka om eller ta bort de saknade bilderna.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5901"/>
+        <location filename="../ui/image_import_dialog.py" line="5904"/>
         <source>Ideal Nyquist-based resize is available only for microscope objectives.</source>
         <translation>Ideal Nyquist-baserad storleksändring är bara tillgänglig för mikroskopobjektiv.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4899"/>
-        <location filename="../ui/image_import_dialog.py" line="5905"/>
+        <location filename="../ui/image_import_dialog.py" line="4902"/>
+        <location filename="../ui/image_import_dialog.py" line="5908"/>
         <source>Already resized</source>
         <translation>Allerede skalert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2037"/>
+        <location filename="../ui/image_import_dialog.py" line="2039"/>
         <source>Draw a crop area for Artsorakelet.</source>
         <translation>Draw a crop area for Artsorakelet.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3202"/>
+        <location filename="../ui/image_import_dialog.py" line="3205"/>
         <source>Image crop</source>
         <translation>Image crop</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3635"/>
+        <location filename="../ui/image_import_dialog.py" line="3638"/>
         <source>Image crop applied</source>
         <translation>Image crop applied</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5908"/>
+        <location filename="../ui/image_import_dialog.py" line="5911"/>
         <source>This image is already stored in a resized form.</source>
         <translation>Den här bilden är redan sparad i en nedskalad form.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5915"/>
+        <location filename="../ui/image_import_dialog.py" line="5918"/>
         <source>Ideal resolution requires both scale and objective NA.</source>
         <translation>Ideell upplösning krever både skala och objektiv-NA.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5925"/>
+        <location filename="../ui/image_import_dialog.py" line="5928"/>
         <source>Enable resize to preview ideal output resolution.</source>
         <translation>Aktivera storleksändring för att förhandsvisa ideal utdataupplösning.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5934"/>
+        <location filename="../ui/image_import_dialog.py" line="5937"/>
         <source>Ideal resolution from objective scale, NA, and target sampling ({pct:.0f}% Nyquist).</source>
         <translation>Ideal upplösning från objektivskala, NA och målsampling ({pct:.0f}% Nyquist).</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5937"/>
+        <location filename="../ui/image_import_dialog.py" line="5940"/>
         <source>Current (no resize)</source>
         <translation>Nåværende (inga skalering)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5940"/>
+        <location filename="../ui/image_import_dialog.py" line="5943"/>
         <source>Ideal area is close to current area (&gt;=90%), so resize is skipped.</source>
         <translation>Ideelt areal er nær dagens areal (&gt;=90 %), så skalering huppes over.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6096"/>
+        <location filename="../ui/image_import_dialog.py" line="6099"/>
         <source>Calibration image: {cal}MP. This image: {img}MP. This is ok if you are working on a cropped image.</source>
         <translation>Kalibreringsbild: {cal}MP. Den här bilden: {img}MP. Det här är okej om du arbetar med en beskuren bild.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6104"/>
+        <location filename="../ui/image_import_dialog.py" line="6107"/>
         <source>Resolution mismatch!</source>
         <translation>Oppløsningen stemmer inte!</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6389"/>
+        <location filename="../ui/image_import_dialog.py" line="6392"/>
         <source>Failed</source>
         <translation>Misslyckades</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6391"/>
+        <location filename="../ui/image_import_dialog.py" line="6394"/>
         <source>Skipped</source>
         <translation>Hoppade över</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6393"/>
+        <location filename="../ui/image_import_dialog.py" line="6396"/>
         <source>Fallback</source>
         <translation>Reserv</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6397"/>
+        <location filename="../ui/image_import_dialog.py" line="6400"/>
         <source>GPS</source>
         <translation>GPS</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6541"/>
+        <location filename="../ui/image_import_dialog.py" line="6544"/>
         <source>Image {num} deleted</source>
         <translation>Bild {num} slettet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6543"/>
+        <location filename="../ui/image_import_dialog.py" line="6546"/>
         <source>Deleted {count} images</source>
         <translation>Slettet {count} bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6808"/>
+        <location filename="../ui/image_import_dialog.py" line="6811"/>
         <source>Adjust length and click again to re-apply scale</source>
         <translation>Justera längden och klicka igen för att tillämpa skalan på nytt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6815"/>
+        <location filename="../ui/image_import_dialog.py" line="6818"/>
         <source>Now click the end point of the scale bar</source>
         <translation>Klicka nå på endepunktet på mätastokken</translation>
     </message>
@@ -4861,136 +4872,136 @@ Saknas skala: {missing}</translation>
         <translation>Källa:</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="98"/>
-        <location filename="../ui/live_lab_prep_panel.py" line="266"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="99"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="267"/>
         <source>Mount</source>
         <translation>Medium</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="99"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="100"/>
         <source>Condition</source>
         <translation>Tillstånd</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="100"/>
-        <location filename="../ui/live_lab_prep_panel.py" line="267"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="101"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="268"/>
         <source>Stain</source>
         <translation>Färgning</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="101"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="102"/>
         <source>Source</source>
         <translation>Källa</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="112"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="113"/>
         <source>{field}: mixed</source>
         <translation>{field}: blandat</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="120"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="121"/>
         <source>{field} not set</source>
         <translation>{field} inte angivet</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="122"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="123"/>
         <source>{count} not set</source>
         <translation>{count} inte angivna</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="140"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="141"/>
         <source>Notes</source>
         <translation>Anteckningar</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="153"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="154"/>
         <source>Add a timestamped session note</source>
         <translation>Lägg till en tidsstämplad anteckning för sessionen</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="156"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="157"/>
         <source>Add</source>
         <translation>Lägg till</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="159"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="160"/>
         <source>Note:</source>
         <translation>Anteckning:</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="176"/>
-        <location filename="../ui/live_lab_prep_panel.py" line="344"/>
-        <location filename="../ui/live_lab_prep_panel.py" line="369"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="177"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="345"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="370"/>
         <source>Optional note for the selected image</source>
         <translation>Valfri anteckning för den valda bilden</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="178"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="179"/>
         <source>Image note:</source>
         <translation>Bildanteckning:</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="244"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="245"/>
         <source>{change} (remembered)</source>
         <translation>{change} (ihågkommen)</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="252"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="253"/>
         <source>not set</source>
         <translation>inte angiven</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="264"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="265"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="265"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="266"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="238"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="239"/>
         <source>{field} {old} → {new}</source>
         <translation>{field} {old} → {new}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="284"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="285"/>
         <source>1 line · {time} {text}</source>
         <translation>1 rad · {time} {text}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="287"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="288"/>
         <source>{count} lines · last {time} {text}</source>
         <translation>{count} rader · senaste {time} {text}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="294"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="295"/>
         <source>Image: (Multiple notes)</source>
         <translation>Bild: (Flera anteckningar)</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="298"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="299"/>
         <source>Image: {note}</source>
         <translation>Bild: {note}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="299"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="300"/>
         <source>No notes</source>
         <translation>Inga anteckningar</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="373"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="374"/>
         <source>(Multiple notes)</source>
         <translation>(Flera anteckningar)</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="686"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="687"/>
         <source>Start a Live Lab session before adding notes.</source>
         <translation>Starta en Live Lab-session innan du lägger till anteckningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_prep_panel.py" line="695"/>
+        <location filename="../ui/live_lab_prep_panel.py" line="696"/>
         <source>Added session note.</source>
         <translation>Lade till anteckning i sessionen.</translation>
     </message>
@@ -5435,609 +5446,609 @@ Saknas skala: {missing}</translation>
 <context>
     <name>LiveLabTab</name>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="348"/>
+        <location filename="../ui/live_lab_tab.py" line="350"/>
         <source>Watch your microscope capture folder here. Scroll to zoom, drag to pan, and click a session thumbnail to inspect it.</source>
         <translation>Bevaka mikroskopkamerans mapp här. Scrolla för att zooma, dra för att panorera och klicka på en miniatyr från sessionen för att granska den.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="400"/>
+        <location filename="../ui/live_lab_tab.py" line="402"/>
         <source>Current observation</source>
         <translation>Aktuell observation</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="406"/>
-        <location filename="../ui/live_lab_tab.py" line="2721"/>
+        <location filename="../ui/live_lab_tab.py" line="408"/>
+        <location filename="../ui/live_lab_tab.py" line="2722"/>
         <source>No image</source>
         <translation>Ingen bild</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="434"/>
-        <location filename="../ui/live_lab_tab.py" line="2683"/>
+        <location filename="../ui/live_lab_tab.py" line="436"/>
+        <location filename="../ui/live_lab_tab.py" line="2684"/>
         <source>Date: —</source>
         <translation>Datum: —</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="446"/>
-        <location filename="../ui/live_lab_tab.py" line="3167"/>
+        <location filename="../ui/live_lab_tab.py" line="448"/>
+        <location filename="../ui/live_lab_tab.py" line="3168"/>
         <source>Start
 Session</source>
         <translation>Starta
 session</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="478"/>
+        <location filename="../ui/live_lab_tab.py" line="480"/>
         <source>Choose the microscope capture folder</source>
         <translation>Välj mapp för mikroskopbilder</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="483"/>
+        <location filename="../ui/live_lab_tab.py" line="485"/>
         <source>Browse</source>
         <translation>Bla gjennom</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="549"/>
+        <location filename="../ui/live_lab_tab.py" line="551"/>
         <source>Save current</source>
         <translation>Spara aktuell</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="562"/>
+        <location filename="../ui/live_lab_tab.py" line="564"/>
         <source>Copy settings</source>
         <translation>Kopiera inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="565"/>
+        <location filename="../ui/live_lab_tab.py" line="567"/>
         <source>Paste settings</source>
         <translation>Klistra in inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="584"/>
+        <location filename="../ui/live_lab_tab.py" line="586"/>
         <source>Use for calibration</source>
         <translation>Använd för kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="619"/>
-        <location filename="../ui/live_lab_tab.py" line="4343"/>
-        <location filename="../ui/live_lab_tab.py" line="4507"/>
+        <location filename="../ui/live_lab_tab.py" line="621"/>
+        <location filename="../ui/live_lab_tab.py" line="4346"/>
+        <location filename="../ui/live_lab_tab.py" line="4510"/>
         <source>Last import</source>
         <translation>Senaste import</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="626"/>
+        <location filename="../ui/live_lab_tab.py" line="628"/>
         <source>Reset view</source>
         <translation>Återställ vy</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="685"/>
+        <location filename="../ui/live_lab_tab.py" line="687"/>
         <source>Calibrate…</source>
         <translation>Kalibrera…</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="716"/>
+        <location filename="../ui/live_lab_tab.py" line="718"/>
         <source>Session Gallery</source>
         <translation>Sessionsgalleri</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="802"/>
+        <location filename="../ui/live_lab_tab.py" line="804"/>
         <source>Stop RAW save after current file</source>
         <translation>Stoppa RAW-sparandet efter aktuell fil</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="846"/>
+        <location filename="../ui/live_lab_tab.py" line="848"/>
         <source>Choose between live folder watching and retrospective log-only capture.</source>
         <translation>Välj mellan bevakning av mapp i realtid och loggning för senare import.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="847"/>
-        <location filename="../ui/live_lab_tab.py" line="3150"/>
+        <location filename="../ui/live_lab_tab.py" line="849"/>
+        <location filename="../ui/live_lab_tab.py" line="3151"/>
         <source>Stop the current session before changing capture mode.</source>
         <translation>Stoppa den pågående sessionen innan du byter tagningsläge.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="851"/>
+        <location filename="../ui/live_lab_tab.py" line="853"/>
         <source>Folder that Sporely watches for new microscope captures.</source>
         <translation>Mappen som Sporely bevakar för nya mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="855"/>
+        <location filename="../ui/live_lab_tab.py" line="857"/>
         <source>Choose the folder your microscope camera saves into.</source>
         <translation>Välj mappen som mikroskopkameran sparar i.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="859"/>
+        <location filename="../ui/live_lab_tab.py" line="861"/>
         <source>Objective stored on newly imported microscope images.</source>
         <translation>Objektiv som sparas på nyimporterade mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="863"/>
+        <location filename="../ui/live_lab_tab.py" line="865"/>
         <source>Contrast method stored on newly imported microscope images.</source>
         <translation>Kontrastmetod som sparas på nyimporterade mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="867"/>
+        <location filename="../ui/live_lab_tab.py" line="869"/>
         <source>Mount medium stored on newly imported microscope images.</source>
         <translation>Monteringsmedium som sparas på nyimporterade mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="871"/>
+        <location filename="../ui/live_lab_tab.py" line="873"/>
         <source>Stain stored on newly imported microscope images.</source>
         <translation>Färgning som sparas på nyimporterade mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="875"/>
+        <location filename="../ui/live_lab_tab.py" line="877"/>
         <source>Specimen condition (Fresh/Dried) stored on newly imported microscope images.</source>
         <translation>Tillstånd (färsk/torkad) som sparas på nyimporterade mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="879"/>
+        <location filename="../ui/live_lab_tab.py" line="881"/>
         <source>Where the observed material came from (spore print, stipe, hymenium, ...).</source>
         <translation>Varifrån materialet kommer (sporavtryck, fot, hymenium, …).</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="883"/>
+        <location filename="../ui/live_lab_tab.py" line="885"/>
         <source>Write a timestamped note into the current lab session log.</source>
         <translation>Skriv en tidsstämplad anteckning i loggen för aktuell labbsession.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="884"/>
-        <location filename="../ui/live_lab_tab.py" line="944"/>
+        <location filename="../ui/live_lab_tab.py" line="886"/>
+        <location filename="../ui/live_lab_tab.py" line="946"/>
         <source>Start a Live Lab session before adding notes.</source>
         <translation>Starta en Live Lab-session innan du lägger till anteckningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="888"/>
+        <location filename="../ui/live_lab_tab.py" line="890"/>
         <source>Show or hide the simplified RAW processing controls for future session-level captures.</source>
         <translation>Visa eller dölj de förenklade RAW-inställningarna för kommande tagningar i sessionen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="892"/>
+        <location filename="../ui/live_lab_tab.py" line="894"/>
         <source>Shared RAW processing controls for future session-level captures.</source>
         <translation>Gemensamma RAW-inställningar för kommande tagningar i sessionen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="896"/>
+        <location filename="../ui/live_lab_tab.py" line="898"/>
         <source>Choose the white balance mode for future RAW captures.</source>
         <translation>Välj vitbalansläge för kommande RAW-tagningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="900"/>
+        <location filename="../ui/live_lab_tab.py" line="902"/>
         <source>Apply automatic levels to the current RAW capture.</source>
         <translation>Tillämpa automatiska nivåer på aktuell RAW-tagning.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="904"/>
+        <location filename="../ui/live_lab_tab.py" line="906"/>
         <source>Enable the luminance tone curve for future RAW captures.</source>
         <translation>Aktivera tonkurvan för luminans för kommande RAW-tagningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="908"/>
+        <location filename="../ui/live_lab_tab.py" line="910"/>
         <source>Adjust the tone curve strength.</source>
         <translation>Justera tonkurvans styrka.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="912"/>
+        <location filename="../ui/live_lab_tab.py" line="914"/>
         <source>Adjust the tone curve midpoint. Lower values automatically increase dark boost.</source>
         <translation>Justera tonkurvans mittpunkt. Lägre värden lyfter automatiskt mörka partier.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="916"/>
+        <location filename="../ui/live_lab_tab.py" line="918"/>
         <source>Sample a neutral point from the preview and set the current RAW white balance.</source>
         <translation>Välj en neutral punkt i förhandsvisningen och ställ in vitbalansen för aktuell RAW.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="920"/>
+        <location filename="../ui/live_lab_tab.py" line="922"/>
         <source>Commit the selected pending RAW capture using the current RAW settings.</source>
         <translation>Spara den valda väntande RAW-tagningen med aktuella RAW-inställningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="921"/>
-        <location filename="../ui/live_lab_tab.py" line="935"/>
+        <location filename="../ui/live_lab_tab.py" line="923"/>
+        <location filename="../ui/live_lab_tab.py" line="937"/>
         <source>Choose a pending RAW capture first.</source>
         <translation>Välj en väntande RAW-tagning först.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="925"/>
+        <location filename="../ui/live_lab_tab.py" line="927"/>
         <source>Commit every pending RAW capture using its current RAW settings.</source>
         <translation>Spara alla väntande RAW-tagningar med deras aktuella RAW-inställningar.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="926"/>
+        <location filename="../ui/live_lab_tab.py" line="928"/>
         <source>No pending RAW captures are waiting to be saved.</source>
         <translation>Inga väntande RAW-tagningar väntar på att sparas.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="930"/>
+        <location filename="../ui/live_lab_tab.py" line="932"/>
         <source>Open the currently displayed image in the Calibration dialog.</source>
         <translation>Öppna den visade bilden i kalibreringsdialogen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="934"/>
+        <location filename="../ui/live_lab_tab.py" line="936"/>
         <source>Copy the current RAW processing settings so you can paste them onto another pending capture.</source>
         <translation>Kopiera aktuella RAW-inställningar så att du kan klistra in dem på en annan väntande tagning.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="939"/>
+        <location filename="../ui/live_lab_tab.py" line="941"/>
         <source>Apply the copied RAW processing settings to this pending capture.</source>
         <translation>Tillämpa de kopierade RAW-inställningarna på den här väntande tagningen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="943"/>
+        <location filename="../ui/live_lab_tab.py" line="945"/>
         <source>Append the note to the current session log with the current timestamp.</source>
         <translation>Lägg till anteckningen i loggen för aktuell session med aktuell tidpunkt.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="948"/>
+        <location filename="../ui/live_lab_tab.py" line="950"/>
         <source>Start or stop watching the folder for new microscope captures.</source>
         <translation>Starta eller stoppa bevakningen av mappen för nya mikroskopbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="949"/>
-        <location filename="../ui/live_lab_tab.py" line="3173"/>
+        <location filename="../ui/live_lab_tab.py" line="951"/>
+        <location filename="../ui/live_lab_tab.py" line="3174"/>
         <source>Choose a current observation and an existing watched folder first.</source>
         <translation>Välj en aktuell observation och en befintlig bevakad mapp först.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="953"/>
+        <location filename="../ui/live_lab_tab.py" line="955"/>
         <source>Fit the selected session image back into view.</source>
         <translation>Anpassa den valda bilden från sessionen till vyn igen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="962"/>
+        <location filename="../ui/live_lab_tab.py" line="964"/>
         <source>Click a thumbnail to inspect it here. Pending RAW items appear here with an UNSAVED badge and use their preview render.</source>
         <translation>Klicka på en miniatyr för att granska den här. Väntande RAW-bilder visas här med märket OSPARAD och använder sin förhandsvisning.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="1390"/>
+        <location filename="../ui/live_lab_tab.py" line="1392"/>
         <source>Not calibrated · {objective}</source>
         <translation>Inte kalibrerad · {objective}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="1392"/>
+        <location filename="../ui/live_lab_tab.py" line="1394"/>
         <source>Not calibrated</source>
         <translation>Inte kalibrerad</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2317"/>
+        <location filename="../ui/live_lab_tab.py" line="2318"/>
         <source>RAW preview unavailable for {name}: {error}</source>
         <translation>RAW-förhandsvisning är inte tillgänglig för {name}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2165"/>
-        <location filename="../ui/live_lab_tab.py" line="3240"/>
-        <location filename="../ui/live_lab_tab.py" line="4328"/>
+        <location filename="../ui/live_lab_tab.py" line="2166"/>
+        <location filename="../ui/live_lab_tab.py" line="3241"/>
+        <location filename="../ui/live_lab_tab.py" line="4331"/>
         <source>Waiting for first import</source>
         <translation>Väntar på första importen</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2166"/>
-        <location filename="../ui/live_lab_tab.py" line="3241"/>
-        <location filename="../ui/live_lab_tab.py" line="4329"/>
+        <location filename="../ui/live_lab_tab.py" line="2167"/>
+        <location filename="../ui/live_lab_tab.py" line="3242"/>
+        <location filename="../ui/live_lab_tab.py" line="4332"/>
         <source>New microscope captures from the watched folder will appear here automatically.</source>
         <translation>Nya mikroskopbilder från den bevakade mappen visas här automatiskt.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="1994"/>
+        <location filename="../ui/live_lab_tab.py" line="1995"/>
         <source>Could not render RAW for calibration: {error}</source>
         <translation>Kunde inte rendera RAW för kalibrering: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2015"/>
+        <location filename="../ui/live_lab_tab.py" line="2016"/>
         <source>No image to send to the Calibration dialog.</source>
         <translation>Ingen bild att skicka till kalibreringsdialogen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3162"/>
+        <location filename="../ui/live_lab_tab.py" line="3163"/>
         <source>End session</source>
         <translation>Avsluta session</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3248"/>
+        <location filename="../ui/live_lab_tab.py" line="3249"/>
         <source>Camera session started for {name}.</source>
         <translation>Kamerasession startad för {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3253"/>
+        <location filename="../ui/live_lab_tab.py" line="3254"/>
         <source>Log-only session</source>
         <translation>Session med bara logg</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3256"/>
+        <location filename="../ui/live_lab_tab.py" line="3257"/>
         <source>Log-only session started for {name}.</source>
         <translation>Session med bara logg startad för {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3364"/>
+        <location filename="../ui/live_lab_tab.py" line="3365"/>
         <source>Log-only session ended. Logged {count} imported image(s).</source>
         <translation>Session med bara logg avslutad. Loggade {count} importerade bild(er).</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3366"/>
+        <location filename="../ui/live_lab_tab.py" line="3367"/>
         <source>Session ended. Imported {count} image(s).</source>
         <translation>Sessionen är avslutad. Importerade {count} bild(er).</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4291"/>
+        <location filename="../ui/live_lab_tab.py" line="4294"/>
         <source>Wait for RAW saving to finish before removing this capture.</source>
         <translation>Vänta tills RAW-sparandet är klart innan du tar bort den här tagningen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4333"/>
+        <location filename="../ui/live_lab_tab.py" line="4336"/>
         <source>Removed pending RAW capture {name}.</source>
         <translation>Tog bort den väntande RAW-tagningen {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2105"/>
+        <location filename="../ui/live_lab_tab.py" line="2106"/>
         <source>selected image</source>
         <translation>vald bild</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="421"/>
+        <location filename="../ui/live_lab_tab.py" line="423"/>
         <source>Session&apos;s observation: captures are saved here</source>
         <translation>Sessionens observation: bilderna sparas här</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="461"/>
-        <location filename="../ui/live_lab_tab.py" line="2480"/>
-        <location filename="../ui/live_lab_tab.py" line="2889"/>
+        <location filename="../ui/live_lab_tab.py" line="463"/>
+        <location filename="../ui/live_lab_tab.py" line="2481"/>
+        <location filename="../ui/live_lab_tab.py" line="2890"/>
         <source>Camera connected</source>
         <translation>Kamera ansluten</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="466"/>
-        <location filename="../ui/live_lab_tab.py" line="2479"/>
-        <location filename="../ui/live_lab_tab.py" line="2890"/>
+        <location filename="../ui/live_lab_tab.py" line="468"/>
+        <location filename="../ui/live_lab_tab.py" line="2480"/>
+        <location filename="../ui/live_lab_tab.py" line="2891"/>
         <source>Log only</source>
         <translation>Bara logg</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="553"/>
+        <location filename="../ui/live_lab_tab.py" line="555"/>
         <source>Save to observation</source>
         <translation>Spara till observation</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="631"/>
+        <location filename="../ui/live_lab_tab.py" line="633"/>
         <source>Back to the log</source>
         <translation>Tillbaka till loggen</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2112"/>
+        <location filename="../ui/live_lab_tab.py" line="2113"/>
         <source>Could not delete local processed image {name}: {error}</source>
         <translation>Kunde inte ta bort den lokala bearbetade bilden {name}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2183"/>
+        <location filename="../ui/live_lab_tab.py" line="2184"/>
         <source>Deleted local processed image {name}.</source>
         <translation>Tog bort den lokala bearbetade bilden {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2185"/>
+        <location filename="../ui/live_lab_tab.py" line="2186"/>
         <source>Deleted {count} local processed images.</source>
         <translation>Tog bort {count} lokala bearbetade bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2332"/>
+        <location filename="../ui/live_lab_tab.py" line="2333"/>
         <source>Could not render preview for {name}: {error}</source>
         <translation>Kunde inte skapa förhandsvisning för {name}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2585"/>
+        <location filename="../ui/live_lab_tab.py" line="2586"/>
         <source>Choose microscope capture folder</source>
         <translation>Välj mapp för mikroskopbilder</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2644"/>
+        <location filename="../ui/live_lab_tab.py" line="2645"/>
         <source>{vernacular} — {scientific}</source>
         <translation>{vernacular} — {scientific}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2648"/>
+        <location filename="../ui/live_lab_tab.py" line="2649"/>
         <source>Unknown observation</source>
         <translation>Okänd observation</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2670"/>
+        <location filename="../ui/live_lab_tab.py" line="2671"/>
         <source>Date: {date}</source>
         <translation>Datum: {date}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2674"/>
+        <location filename="../ui/live_lab_tab.py" line="2675"/>
         <source>Location: {location}</source>
         <translation>Plats: {location}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2681"/>
+        <location filename="../ui/live_lab_tab.py" line="2682"/>
         <source>No current observation selected</source>
         <translation>Ingen aktuell observation vald</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2892"/>
+        <location filename="../ui/live_lab_tab.py" line="2893"/>
         <source>The session type; the default is set in Preferences › Image import.</source>
         <translation>Sessionstypen; standarden ställs in i Inställningar › Bildimport.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2904"/>
+        <location filename="../ui/live_lab_tab.py" line="2905"/>
         <source>Change…</source>
         <translation>Ändra…</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2906"/>
+        <location filename="../ui/live_lab_tab.py" line="2907"/>
         <source>Choose the folder the microscope camera saves into</source>
         <translation>Välj mappen som mikroskopkameran sparar i</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2947"/>
+        <location filename="../ui/live_lab_tab.py" line="2948"/>
         <source>The next change is logged with its time and applied to the photos afterwards.</source>
         <translation>Nästa ändring loggas med tidpunkt och används på bilderna efteråt.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2964"/>
+        <location filename="../ui/live_lab_tab.py" line="2965"/>
         <source>Camera time offset</source>
         <translation>Kameraklockans avvikelse</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2973"/>
+        <location filename="../ui/live_lab_tab.py" line="2974"/>
         <source>Photograph the code with the microscope camera. Camera import then knows how far the camera clock is off.</source>
         <translation>Fotografera koden med mikroskopkameran. Då vet Kameraimport hur mycket kameraklockan avviker.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2979"/>
+        <location filename="../ui/live_lab_tab.py" line="2980"/>
         <source>Full screen</source>
         <translation>Helskärm</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2988"/>
+        <location filename="../ui/live_lab_tab.py" line="2989"/>
         <source>Afterwards</source>
         <translation>Efteråt</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2990"/>
+        <location filename="../ui/live_lab_tab.py" line="2991"/>
         <source>End the session and insert the camera&apos;s SD card.</source>
         <translation>Avsluta sessionen och sätt in kamerans SD-kort.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2991"/>
+        <location filename="../ui/live_lab_tab.py" line="2992"/>
         <source>Open Camera import: photos taken during the session are matched to this observation.</source>
         <translation>Öppna Kameraimport: bilder tagna under sessionen kopplas till den här observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="2992"/>
+        <location filename="../ui/live_lab_tab.py" line="2993"/>
         <source>Check the matches and add them to the observation.</source>
         <translation>Granska träffarna och lägg till dem i observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3035"/>
+        <location filename="../ui/live_lab_tab.py" line="3036"/>
         <source>No settings chosen</source>
         <translation>Inga inställningar valda</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3061"/>
+        <location filename="../ui/live_lab_tab.py" line="3062"/>
         <source>Applies to photos taken from {time}</source>
         <translation>Gäller bilder tagna från {time}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3064"/>
+        <location filename="../ui/live_lab_tab.py" line="3065"/>
         <source>Start the session to log these settings with their time.</source>
         <translation>Starta sessionen för att logga inställningarna med tidpunkt.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3089"/>
+        <location filename="../ui/live_lab_tab.py" line="3090"/>
         <source>Logging · {time}</source>
         <translation>Loggar · {time}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3089"/>
+        <location filename="../ui/live_lab_tab.py" line="3090"/>
         <source>Live · {time}</source>
         <translation>Live · {time}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3094"/>
+        <location filename="../ui/live_lab_tab.py" line="3095"/>
         <source>Logging {time}</source>
         <translation>Loggar {time}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3094"/>
+        <location filename="../ui/live_lab_tab.py" line="3095"/>
         <source>Live {time}</source>
         <translation>Live {time}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3114"/>
+        <location filename="../ui/live_lab_tab.py" line="3115"/>
         <source>Folder: {path}</source>
         <translation>Mapp: {path}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3119"/>
+        <location filename="../ui/live_lab_tab.py" line="3120"/>
         <source>Choose the folder the camera saves into</source>
         <translation>Välj mappen som kameran sparar i</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3119"/>
+        <location filename="../ui/live_lab_tab.py" line="3120"/>
         <source>The folder no longer exists</source>
         <translation>Mappen finns inte längre</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3160"/>
+        <location filename="../ui/live_lab_tab.py" line="3161"/>
         <source>Stopping...</source>
         <translation>Stoppar …</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3165"/>
+        <location filename="../ui/live_lab_tab.py" line="3166"/>
         <source>Start Log
 Session</source>
         <translation>Starta
 loggsession</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3171"/>
-        <location filename="../ui/live_lab_tab.py" line="3177"/>
+        <location filename="../ui/live_lab_tab.py" line="3172"/>
+        <location filename="../ui/live_lab_tab.py" line="3178"/>
         <source>Choose a current observation before starting the session.</source>
         <translation>Välj en aktuell observation innan du startar sessionen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3175"/>
+        <location filename="../ui/live_lab_tab.py" line="3176"/>
         <source>Choose an existing watched folder before starting the session.</source>
         <translation>Välj en befintlig bevakad mapp innan du startar sessionen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3198"/>
+        <location filename="../ui/live_lab_tab.py" line="3199"/>
         <source>Choose a current observation before starting a Live Lab session.</source>
         <translation>Välj en aktuell observation innan du startar en Live Lab-session.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3210"/>
+        <location filename="../ui/live_lab_tab.py" line="3211"/>
         <source>Choose an existing microscope capture folder before starting the session.</source>
         <translation>Välj en befintlig mapp för mikroskopbilder innan du startar sessionen.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3254"/>
+        <location filename="../ui/live_lab_tab.py" line="3255"/>
         <source>Log microscope-state changes now and match images later in Camera import.</source>
         <translation>Logga ändringar av mikroskopinställningarna nu och matcha bilderna senare i Kameraimport.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3304"/>
+        <location filename="../ui/live_lab_tab.py" line="3305"/>
         <source>Stopping Live Lab session...</source>
         <translation>Stoppar Live Lab-sessionen …</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3386"/>
+        <location filename="../ui/live_lab_tab.py" line="3387"/>
         <source>The Live Lab watcher stopped unexpectedly.</source>
         <translation>Live Lab-bevakningen stoppades oväntat.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3529"/>
+        <location filename="../ui/live_lab_tab.py" line="3530"/>
         <source>Thumbnail generation warning for {name}: {error}</source>
         <translation>Varning vid skapande av miniatyr för {name}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3578"/>
+        <location filename="../ui/live_lab_tab.py" line="3579"/>
         <source>Imported {name} into the current observation.</source>
         <translation>Importerade {name} till aktuell observation.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3653"/>
+        <location filename="../ui/live_lab_tab.py" line="3656"/>
         <source>RAW image {name} cannot be imported yet: {error}</source>
         <translation>RAW-bilden {name} kan inte importeras ännu: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3663"/>
+        <location filename="../ui/live_lab_tab.py" line="3666"/>
         <source>Could not prepare {name}: {error}</source>
         <translation>Kunde inte förbereda {name}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3700"/>
+        <location filename="../ui/live_lab_tab.py" line="3703"/>
         <source>Live (microscope)</source>
         <translation>Live (mikroskop)</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3701"/>
+        <location filename="../ui/live_lab_tab.py" line="3704"/>
         <source>Files and SD card</source>
         <translation>Filer och SD-kort</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="3766"/>
+        <location filename="../ui/live_lab_tab.py" line="3769"/>
         <source>Unsaved captures come first, with an orange border; save them with Save to observation.</source>
         <translation>Osparade bilder kommer först, med orange kant; spara dem med Spara till observation.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/live_lab_tab.py" line="3772"/>
+        <location filename="../ui/live_lab_tab.py" line="3775"/>
         <source>%n not saved</source>
         <translation>
             <numerusform>%n inte sparad</numerusform>
@@ -6045,69 +6056,69 @@ loggsession</translation>
         </translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4153"/>
+        <location filename="../ui/live_lab_tab.py" line="4156"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4264"/>
+        <location filename="../ui/live_lab_tab.py" line="4267"/>
         <source>Images saved before this session are deleted in View or Measure.</source>
         <translation>Bilder sparade före den här sessionen tas bort i Visa eller Mät.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4344"/>
+        <location filename="../ui/live_lab_tab.py" line="4347"/>
         <source>The next imported microscope image will appear here.</source>
         <translation>Nästa importerade mikroskopbild visas här.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4384"/>
-        <location filename="../ui/live_lab_tab.py" line="4433"/>
+        <location filename="../ui/live_lab_tab.py" line="4387"/>
+        <location filename="../ui/live_lab_tab.py" line="4436"/>
         <source>Selected image unavailable</source>
         <translation>Den valda bilden är inte tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4385"/>
+        <location filename="../ui/live_lab_tab.py" line="4388"/>
         <source>This session image does not have a stored file path.</source>
         <translation>Den här bilden från sessionen har ingen sparad filsökväg.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4414"/>
+        <location filename="../ui/live_lab_tab.py" line="4417"/>
         <source>RAW edit preview unavailable</source>
         <translation>Förhandsvisning av RAW-redigering är inte tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4415"/>
+        <location filename="../ui/live_lab_tab.py" line="4418"/>
         <source>The temporary RAW edit preview for {name} is not available.</source>
         <translation>Den tillfälliga förhandsvisningen av RAW-redigeringen för {name} är inte tillgänglig.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4434"/>
         <location filename="../ui/live_lab_tab.py" line="4437"/>
+        <location filename="../ui/live_lab_tab.py" line="4440"/>
         <source>Could not load {name}.</source>
         <translation>Kunde inte läsa in {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4484"/>
+        <location filename="../ui/live_lab_tab.py" line="4487"/>
         <source>Editing RAW: {name}</source>
         <translation>Redigerar RAW: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4509"/>
+        <location filename="../ui/live_lab_tab.py" line="4512"/>
         <source>Selected image</source>
         <translation>Vald bild</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4511"/>
+        <location filename="../ui/live_lab_tab.py" line="4514"/>
         <source>{prefix}: {name}</source>
         <translation>{prefix}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4612"/>
+        <location filename="../ui/live_lab_tab.py" line="4615"/>
         <source>{scale:.4g} μm/px</source>
         <translation>{scale:.4g} μm/px</translation>
     </message>
     <message>
-        <location filename="../ui/live_lab_tab.py" line="4613"/>
+        <location filename="../ui/live_lab_tab.py" line="4616"/>
         <source>Scroll to zoom and drag to pan.</source>
         <translation>Scrolla för att zooma och dra för att panorera.</translation>
     </message>
@@ -6153,1161 +6164,1161 @@ loggsession</translation>
 <context>
     <name>MainWindow</name>
     <message>
-        <location filename="../ui/main_window.py" line="5059"/>
+        <location filename="../ui/main_window.py" line="5150"/>
         <source>Observations ({alt}O)</source>
         <translation>Observationer ({alt}O)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5063"/>
+        <location filename="../ui/main_window.py" line="5154"/>
         <source>Measure ({alt}M)</source>
         <translation>Mät ({alt}M)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5072"/>
+        <location filename="../ui/main_window.py" line="5163"/>
         <source>Analysis ({alt}A)</source>
         <translation>Analys ({alt}A)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5264"/>
+        <location filename="../ui/main_window.py" line="5355"/>
         <source>File</source>
         <translation>Fil</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5293"/>
+        <location filename="../ui/main_window.py" line="5384"/>
         <source>Export ML</source>
         <translation>Exportera ML</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5298"/>
+        <location filename="../ui/main_window.py" line="5389"/>
         <source>Export Unavailable</source>
         <translation>Export ej tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5299"/>
+        <location filename="../ui/main_window.py" line="5390"/>
         <source>Export ML is not available.</source>
         <translation>ML-export är inte tillgänglig.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5306"/>
+        <location filename="../ui/main_window.py" line="5397"/>
         <source>Exit</source>
         <translation>Avsluta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5316"/>
+        <location filename="../ui/main_window.py" line="5407"/>
         <source>Settings</source>
         <translation>Inställningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5324"/>
+        <location filename="../ui/main_window.py" line="5415"/>
         <source>Calibration</source>
         <translation>Kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5329"/>
+        <location filename="../ui/main_window.py" line="5420"/>
         <source>Help</source>
         <translation>Hjälp</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5330"/>
+        <location filename="../ui/main_window.py" line="5421"/>
         <source>Version: {version}</source>
         <translation>Version: {version}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5331"/>
-        <location filename="../ui/main_window.py" line="6146"/>
+        <location filename="../ui/main_window.py" line="5422"/>
+        <location filename="../ui/main_window.py" line="6239"/>
         <source>Unknown</source>
         <translation>Okänd</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5337"/>
+        <location filename="../ui/main_window.py" line="5428"/>
         <source>Open latest release</source>
         <translation>Öppna senaste utgåvan</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6153"/>
+        <location filename="../ui/main_window.py" line="6246"/>
         <source>Open download page</source>
         <translation>Öppna nedladdningssidan</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6168"/>
+        <location filename="../ui/main_window.py" line="6261"/>
         <source>Scale</source>
         <translation>Skala</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6181"/>
+        <location filename="../ui/main_window.py" line="6274"/>
         <source>Set from scalebar</source>
         <translation>Ange från skalstreck</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6195"/>
+        <location filename="../ui/main_window.py" line="6288"/>
         <source>Horizontal</source>
         <translation>Horisontell</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6201"/>
-        <location filename="../ui/main_window.py" line="10659"/>
-        <location filename="../ui/main_window.py" line="10682"/>
+        <location filename="../ui/main_window.py" line="6294"/>
+        <location filename="../ui/main_window.py" line="10752"/>
+        <location filename="../ui/main_window.py" line="10775"/>
         <source>Calibration: --</source>
         <translation>Kalibrering: --</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6246"/>
-        <location filename="../ui/main_window.py" line="12460"/>
+        <location filename="../ui/main_window.py" line="6339"/>
+        <location filename="../ui/main_window.py" line="12553"/>
         <source>Start measuring (M)</source>
         <translation>Start mätning (M)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6236"/>
+        <location filename="../ui/main_window.py" line="6329"/>
         <source>Line</source>
         <translation>Linje</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6237"/>
+        <location filename="../ui/main_window.py" line="6330"/>
         <source>Rectangle</source>
         <translation>Rektangel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6299"/>
+        <location filename="../ui/main_window.py" line="6392"/>
         <source>Color:</source>
         <translation>Färg:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6260"/>
-        <location filename="../ui/main_window.py" line="6775"/>
+        <location filename="../ui/main_window.py" line="6353"/>
+        <location filename="../ui/main_window.py" line="6868"/>
         <source>View</source>
         <translation>Vy</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6279"/>
+        <location filename="../ui/main_window.py" line="6372"/>
         <source>Reset</source>
         <translation>Återställ</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6285"/>
+        <location filename="../ui/main_window.py" line="6378"/>
         <source>Export image</source>
         <translation>Exportera bild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6407"/>
+        <location filename="../ui/main_window.py" line="6500"/>
         <source>Length reference</source>
         <translation>Längdreferens</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6415"/>
-        <location filename="../ui/main_window.py" line="11380"/>
+        <location filename="../ui/main_window.py" line="6508"/>
+        <location filename="../ui/main_window.py" line="11473"/>
         <source>Length of the displayed scale bar in micrometers.</source>
         <translation>Längden på det visade skalstrecket i mikrometer.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6424"/>
+        <location filename="../ui/main_window.py" line="6517"/>
         <source>Settings for the &apos;Show scale bar&apos; option.</source>
         <translation>Inställningar för alternativet &apos;Visa skalstreck&apos;.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6261"/>
-        <location filename="../ui/main_window.py" line="6494"/>
-        <location filename="../ui/main_window.py" line="6776"/>
+        <location filename="../ui/main_window.py" line="6354"/>
+        <location filename="../ui/main_window.py" line="6587"/>
+        <location filename="../ui/main_window.py" line="6869"/>
         <source>Info</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6435"/>
-        <location filename="../ui/main_window.py" line="13276"/>
+        <location filename="../ui/main_window.py" line="6528"/>
+        <location filename="../ui/main_window.py" line="13369"/>
         <source>No image loaded</source>
         <translation>Ingen bild inläst</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7227"/>
+        <location filename="../ui/main_window.py" line="7320"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6922"/>
+        <location filename="../ui/main_window.py" line="7015"/>
         <source>Category:</source>
         <translation>Kategori:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6148"/>
+        <location filename="../ui/main_window.py" line="6241"/>
         <source>Sporely {latest} is available (you have {current}).</source>
         <translation>Sporely {latest} finns tillgänglig (du har {current}).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6923"/>
+        <location filename="../ui/main_window.py" line="7016"/>
         <source>Select the measurement category you want to plot</source>
         <translation>Välj den mätkategori du vill visa i diagrammet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6967"/>
+        <location filename="../ui/main_window.py" line="7060"/>
         <source>Histogram</source>
         <translation>Histogram</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6971"/>
+        <location filename="../ui/main_window.py" line="7064"/>
         <source>Bins:</source>
         <translation>Klasser:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7151"/>
+        <location filename="../ui/main_window.py" line="7244"/>
         <source>Image color</source>
         <translation>Bildfärg</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7156"/>
+        <location filename="../ui/main_window.py" line="7249"/>
         <source>Plot Avg Q</source>
         <translation>Diagram för medel-Q</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7161"/>
+        <location filename="../ui/main_window.py" line="7254"/>
         <source>Plot Q inner range</source>
         <translation>Visa inre Q-intervall</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7162"/>
+        <location filename="../ui/main_window.py" line="7255"/>
         <source>Show the measured 5th–95th percentile interval and each reference&apos;s published inner Q interval</source>
         <translation>Visa det uppmätta intervallet mellan 5:e och 95:e percentilen och varje referens publicerade inre Q-intervall</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7167"/>
+        <location filename="../ui/main_window.py" line="7260"/>
         <source>Plot Q min/max</source>
         <translation>Diagram för Q min/max</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7168"/>
+        <location filename="../ui/main_window.py" line="7261"/>
         <source>Show Q lines for the true minimum and maximum values</source>
         <translation>Show Q lines for the true minimum and maximum values</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7173"/>
+        <location filename="../ui/main_window.py" line="7266"/>
         <source>Axis equal</source>
         <translation>Lika axlar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7174"/>
+        <location filename="../ui/main_window.py" line="7267"/>
         <source>Use the same scale on X and Y axes</source>
         <translation>Använd samma skala på X- och Y-axeln</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7204"/>
+        <location filename="../ui/main_window.py" line="7297"/>
         <source>Plot settings</source>
         <translation>Diagraminställningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7205"/>
+        <location filename="../ui/main_window.py" line="7298"/>
         <source>Reference values</source>
         <translation>Referensvärden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7217"/>
+        <location filename="../ui/main_window.py" line="7310"/>
         <source>Orient</source>
         <translation>Orientera</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7219"/>
+        <location filename="../ui/main_window.py" line="7312"/>
         <source>Rotate thumbnails so length axis is vertical</source>
         <translation>Rotera miniatyrbilder så att längdaxeln är vertikal</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7224"/>
+        <location filename="../ui/main_window.py" line="7317"/>
         <source>Sort:</source>
         <translation>Sortera:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7226"/>
+        <location filename="../ui/main_window.py" line="7319"/>
         <source></source>
         <translation></translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7230"/>
+        <location filename="../ui/main_window.py" line="7323"/>
         <source>Q</source>
         <translation>Q</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7231"/>
+        <location filename="../ui/main_window.py" line="7324"/>
         <source>Sort thumbnails from smallest to largest</source>
         <translation>Sort thumbnails from smallest to largest</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7268"/>
+        <location filename="../ui/main_window.py" line="7361"/>
         <source>Export Plot</source>
         <translation>Exportera diagram</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7271"/>
+        <location filename="../ui/main_window.py" line="7364"/>
         <source>Export the width vs length plot</source>
         <translation>Exportera diagrammet bredd mot längd</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7274"/>
+        <location filename="../ui/main_window.py" line="7367"/>
         <source>Export gallery</source>
         <translation>Exportera galleri</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7277"/>
+        <location filename="../ui/main_window.py" line="7370"/>
         <source>Export the thumbnail gallery as a mosaic</source>
         <translation>Exportera miniatyrgalleriet som en mosaik</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7291"/>
+        <location filename="../ui/main_window.py" line="7384"/>
         <source>Export statistics</source>
         <translation>Exportera statistik</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7292"/>
+        <location filename="../ui/main_window.py" line="7385"/>
         <source>Copy spore statistics and individual measurements to the clipboard</source>
         <translation>Kopier sporestatistikk och enkeltmålinger til utklippstavlen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7295"/>
+        <location filename="../ui/main_window.py" line="7388"/>
         <source>Save statistics</source>
         <translation>Spara statistik</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7296"/>
+        <location filename="../ui/main_window.py" line="7389"/>
         <source>Save spore statistics and individual measurements to a text file</source>
         <translation>Spara sporestatistikk och enkeltmålinger til en tekstfil</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7327"/>
+        <location filename="../ui/main_window.py" line="7420"/>
         <source>Clear filter</source>
         <translation>Tøm filter</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7331"/>
+        <location filename="../ui/main_window.py" line="7424"/>
         <source>Reset plot</source>
         <translation>Återställ diagram</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7336"/>
+        <location filename="../ui/main_window.py" line="7429"/>
         <source>Include details</source>
         <translation>Inkluder detaljer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7370"/>
+        <location filename="../ui/main_window.py" line="7463"/>
         <source>No observation selected</source>
         <translation>Inga observation vald</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7624"/>
-        <location filename="../ui/main_window.py" line="7628"/>
+        <location filename="../ui/main_window.py" line="7717"/>
+        <location filename="../ui/main_window.py" line="7721"/>
         <source>Click to filter image gallery</source>
         <translation>Klicka för att filtrera bildgalleriet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7266"/>
+        <location filename="../ui/main_window.py" line="7359"/>
         <source>Plot</source>
         <translation>Diagram</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7197"/>
+        <location filename="../ui/main_window.py" line="7290"/>
         <source>Min/Max</source>
         <translation>Min/Max</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5086"/>
+        <location filename="../ui/main_window.py" line="5177"/>
         <source>Live Lab ({alt}L)</source>
         <translation>Live Lab ({alt}L)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5179"/>
-        <location filename="../ui/main_window.py" line="5865"/>
-        <location filename="../ui/main_window.py" line="5938"/>
+        <location filename="../ui/main_window.py" line="5270"/>
+        <location filename="../ui/main_window.py" line="5956"/>
+        <location filename="../ui/main_window.py" line="6029"/>
         <source>Working</source>
         <translation>Pågår</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5200"/>
+        <location filename="../ui/main_window.py" line="5291"/>
         <source>Calibration (Ctrl+K)</source>
         <translation>Kalibrering (Ctrl+K)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5208"/>
+        <location filename="../ui/main_window.py" line="5299"/>
         <source>Settings (Ctrl+,)</source>
         <translation>Inställningar (Ctrl+,)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5311"/>
+        <location filename="../ui/main_window.py" line="5402"/>
         <source>Quit now</source>
         <translation>Sluta nu</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5317"/>
+        <location filename="../ui/main_window.py" line="5408"/>
         <source>Preferences</source>
         <translation>Preferenser</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5405"/>
+        <location filename="../ui/main_window.py" line="5496"/>
         <source>Sporely Cloud: Not logged in</source>
         <translation>Sporely Cloud: Inte inloggad</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5476"/>
+        <location filename="../ui/main_window.py" line="5567"/>
         <source>{label} × {count}</source>
         <translation>{label} × {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5687"/>
+        <location filename="../ui/main_window.py" line="5778"/>
         <source>Status: {status}</source>
         <translation>Status: {status}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5689"/>
+        <location filename="../ui/main_window.py" line="5780"/>
         <source>Summary: {summary}</source>
         <translation>Sammanfattning: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5691"/>
+        <location filename="../ui/main_window.py" line="5782"/>
         <source>Last sync: {timestamp}</source>
         <translation>Senaste synkronisering: {timestamp}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5702"/>
+        <location filename="../ui/main_window.py" line="5793"/>
         <source>Raw sync errors:</source>
         <translation>Råsynkroniseringsfel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5708"/>
+        <location filename="../ui/main_window.py" line="5799"/>
         <source>Pending observations:</source>
         <translation>Väntande observationer:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5710"/>
+        <location filename="../ui/main_window.py" line="5801"/>
         <source>Observation IDs {ids}</source>
         <translation>Observations-ID:n {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5718"/>
+        <location filename="../ui/main_window.py" line="5809"/>
         <source>Blocked observations:</source>
         <translation>Blockerade observationer:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5722"/>
+        <location filename="../ui/main_window.py" line="5813"/>
         <source>No cloud sync details are available yet.</source>
         <translation>Inga molnsynkroniseringsdetaljer är tillgängliga ännu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5852"/>
+        <location filename="../ui/main_window.py" line="5943"/>
         <source>Syncing...</source>
         <translation>Synkronisera...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5853"/>
+        <location filename="../ui/main_window.py" line="5944"/>
         <source>Cloud sync running.</source>
         <translation>Molnsynkronisering körs.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5861"/>
-        <location filename="../ui/main_window.py" line="5870"/>
+        <location filename="../ui/main_window.py" line="5952"/>
+        <location filename="../ui/main_window.py" line="5961"/>
         <source>Background work running:
 {details}</source>
         <translation>Bakgrundsarbete pågår:
 {details}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5867"/>
+        <location filename="../ui/main_window.py" line="5958"/>
         <source>Working ({count})</source>
         <translation>Fungerar ({count})</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5873"/>
+        <location filename="../ui/main_window.py" line="5964"/>
         <source>Background work running.</source>
         <translation>Bakgrundsarbete körs.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5875"/>
-        <location filename="../ui/main_window.py" line="5877"/>
+        <location filename="../ui/main_window.py" line="5966"/>
+        <location filename="../ui/main_window.py" line="5968"/>
         <source>Sync blocked</source>
         <translation>Synkronisering blockerad</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5889"/>
+        <location filename="../ui/main_window.py" line="5980"/>
         <source>Sync pending</source>
         <translation>Synkronisering väntar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5893"/>
-        <location filename="../ui/main_window.py" line="5912"/>
+        <location filename="../ui/main_window.py" line="5984"/>
+        <location filename="../ui/main_window.py" line="6003"/>
         <source>observation ID {ids}</source>
         <translation>observations-ID {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5895"/>
-        <location filename="../ui/main_window.py" line="5914"/>
+        <location filename="../ui/main_window.py" line="5986"/>
+        <location filename="../ui/main_window.py" line="6005"/>
         <source>observation IDs {ids}</source>
         <translation>observations-ID:n {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5898"/>
+        <location filename="../ui/main_window.py" line="5989"/>
         <source>Cloud sync pending for {ids}.</source>
         <translation>Molnsynkronisering väntar för {ids}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5905"/>
+        <location filename="../ui/main_window.py" line="5996"/>
         <source>Sign in, then click Sync now to retry uploads.</source>
         <translation>Logga in och klicka sedan på Synkronisera nu för att försöka ladda upp igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5908"/>
+        <location filename="../ui/main_window.py" line="5999"/>
         <source>Sign in to upload them to Sporely Cloud.</source>
         <translation>Logga in för att ladda upp dem till Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5917"/>
+        <location filename="../ui/main_window.py" line="6008"/>
         <source>Cloud sync blocked for {ids}.</source>
         <translation>Molnsynkronisering blockerad för {ids}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5885"/>
-        <location filename="../ui/main_window.py" line="5919"/>
+        <location filename="../ui/main_window.py" line="5976"/>
+        <location filename="../ui/main_window.py" line="6010"/>
         <source>Click Sync blocked to review the error details.</source>
         <translation>Klicka på Synkronisera blockerad för att granska felinformationen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5266"/>
+        <location filename="../ui/main_window.py" line="5357"/>
         <source>Back Up Sporely…</source>
         <translation>Säkerhetskopiera Sporely…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5270"/>
+        <location filename="../ui/main_window.py" line="5361"/>
         <source>Restore Sporely Backup…</source>
         <translation>Återställ Sporely-säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5277"/>
+        <location filename="../ui/main_window.py" line="5368"/>
         <source>Export Selected Observations…</source>
         <translation>Exportera valda observationer…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5286"/>
+        <location filename="../ui/main_window.py" line="5377"/>
         <source>Import Observations…</source>
         <translation>Importera observationer…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5694"/>
+        <location filename="../ui/main_window.py" line="5785"/>
         <source>Errors: {count}</source>
         <translation>Fel: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="913"/>
+        <location filename="../ui/main_window.py" line="957"/>
         <source>Sync log</source>
         <translation>Synkroniseringslogg</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5758"/>
+        <location filename="../ui/main_window.py" line="5849"/>
         <source>Ready.</source>
         <translation>Redo.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5878"/>
+        <location filename="../ui/main_window.py" line="5969"/>
         <source>Cloud sync failed.</source>
         <translation>Molnsynkronisering misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5881"/>
-        <location filename="../ui/main_window.py" line="5903"/>
+        <location filename="../ui/main_window.py" line="5972"/>
+        <location filename="../ui/main_window.py" line="5994"/>
         <source>Logged in, click Sync now to sync.</source>
         <translation>Inloggad, klicka på Synkronisera nu för att synkronisera.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5883"/>
+        <location filename="../ui/main_window.py" line="5974"/>
         <source>Sign in again, then click Sync now to retry uploads.</source>
         <translation>Logga in igen och klicka sedan på Synkronisera nu för att försöka ladda upp igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6238"/>
+        <location filename="../ui/main_window.py" line="6331"/>
         <source>Multi-line</source>
         <translation>Flerlinje</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6311"/>
+        <location filename="../ui/main_window.py" line="6404"/>
         <source>Show:</source>
         <translation>Visa:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6320"/>
+        <location filename="../ui/main_window.py" line="6413"/>
         <source>Measures</source>
         <translation>Mätningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6326"/>
+        <location filename="../ui/main_window.py" line="6419"/>
         <source>Rectangles</source>
         <translation>Rektanglar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6332"/>
+        <location filename="../ui/main_window.py" line="6425"/>
         <source>Scale bar</source>
         <translation>Skalastrek</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6338"/>
+        <location filename="../ui/main_window.py" line="6431"/>
         <source>Copyright</source>
         <translation>Upphovsrätt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6360"/>
+        <location filename="../ui/main_window.py" line="6453"/>
         <source>Style:</source>
         <translation>Stil:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6374"/>
+        <location filename="../ui/main_window.py" line="6467"/>
         <source>Thickness:</source>
         <translation>Tjocklek:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6377"/>
+        <location filename="../ui/main_window.py" line="6470"/>
         <source>Thin</source>
         <translation>Tunn</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6382"/>
+        <location filename="../ui/main_window.py" line="6475"/>
         <source>Thick</source>
         <translation>Tjock</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6443"/>
+        <location filename="../ui/main_window.py" line="6536"/>
         <source>Per-image note...</source>
         <translation>Anteckning per bild...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7210"/>
+        <location filename="../ui/main_window.py" line="7303"/>
         <source>Gallery</source>
         <translation>Galleri</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7191"/>
+        <location filename="../ui/main_window.py" line="7284"/>
         <source>Square</source>
         <translation>Kvadrat</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7975"/>
+        <location filename="../ui/main_window.py" line="8068"/>
         <source>Manage reference library…</source>
         <translation>Hantera referensbibliotek...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7979"/>
+        <location filename="../ui/main_window.py" line="8072"/>
         <source>Browse and edit reference works, treatments, and measurement sets</source>
         <translation>Bläddra och redigera referensverk, behandlingar och mätuppsättningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8081"/>
-        <location filename="../ui/main_window.py" line="8096"/>
-        <location filename="../ui/main_window.py" line="8952"/>
+        <location filename="../ui/main_window.py" line="8174"/>
+        <location filename="../ui/main_window.py" line="8189"/>
+        <location filename="../ui/main_window.py" line="9045"/>
         <source>Reference</source>
         <translation>Referanse</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8178"/>
+        <location filename="../ui/main_window.py" line="8271"/>
         <source>A</source>
         <translation>A</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8182"/>
+        <location filename="../ui/main_window.py" line="8275"/>
         <source>Auto ({color})</source>
         <translation>Auto ({color})</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8220"/>
+        <location filename="../ui/main_window.py" line="8313"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8230"/>
-        <location filename="../ui/main_window.py" line="8273"/>
+        <location filename="../ui/main_window.py" line="8323"/>
+        <location filename="../ui/main_window.py" line="8366"/>
         <source>Darker</source>
         <translation>Darker</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8231"/>
-        <location filename="../ui/main_window.py" line="8274"/>
+        <location filename="../ui/main_window.py" line="8324"/>
+        <location filename="../ui/main_window.py" line="8367"/>
         <source>Medium</source>
         <translation>Medium</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8232"/>
-        <location filename="../ui/main_window.py" line="8275"/>
+        <location filename="../ui/main_window.py" line="8325"/>
+        <location filename="../ui/main_window.py" line="8368"/>
         <source>Lighter</source>
         <translation>Lighter</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8487"/>
-        <location filename="../ui/main_window.py" line="8493"/>
-        <location filename="../ui/main_window.py" line="9142"/>
+        <location filename="../ui/main_window.py" line="8580"/>
+        <location filename="../ui/main_window.py" line="8586"/>
+        <location filename="../ui/main_window.py" line="9235"/>
         <source>Could not detach library reference: {error}</source>
         <translation>Kunde inte ta bort biblioteksreferensen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8703"/>
+        <location filename="../ui/main_window.py" line="8796"/>
         <source>This attachment&apos;s persisted snapshot cannot be plotted. Detach it to remove the row.</source>
         <translation>Den här bilagans kvarstående ögonblicksbild kan inte plottas. Lossa den för att ta bort raden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8709"/>
+        <location filename="../ui/main_window.py" line="8802"/>
         <source>Raw: {raw}</source>
         <translation>Rå: {raw}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8712"/>
+        <location filename="../ui/main_window.py" line="8805"/>
         <source>Role: {role}</source>
         <translation>Roll: {role}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8720"/>
+        <location filename="../ui/main_window.py" line="8813"/>
         <source>Revision: {revision}</source>
         <translation>Revision: {revision}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8724"/>
+        <location filename="../ui/main_window.py" line="8817"/>
         <source>Library update available</source>
         <translation>Biblioteksuppdatering tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8728"/>
+        <location filename="../ui/main_window.py" line="8821"/>
         <source>Library source unavailable; the saved historical snapshot is still in use.</source>
         <translation>Bibliotekskällan är inte tillgänglig; den sparade historiska ögonblicksbilden används fortfarande.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8824"/>
-        <location filename="../ui/main_window.py" line="8884"/>
+        <location filename="../ui/main_window.py" line="8917"/>
+        <location filename="../ui/main_window.py" line="8977"/>
         <source>The active observation changed. Reopen the reference and try again.</source>
         <translation>Den aktiva observationen ändrades. Öppna referensen igen och försök på nytt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8734"/>
+        <location filename="../ui/main_window.py" line="8827"/>
         <source>A newer successor measurement set is available.</source>
         <translation>En nyare efterföljande mätuppsättning är tillgänglig.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8738"/>
+        <location filename="../ui/main_window.py" line="8831"/>
         <source>Multiple successor measurement sets exist; none can be selected automatically.</source>
         <translation>Det finns flera efterföljande mätuppsättningar; ingen kan väljas automatiskt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8745"/>
+        <location filename="../ui/main_window.py" line="8838"/>
         <source>The successor chain is cyclic; the historical attachment is unchanged.</source>
         <translation>Efterföljarkedjan är cyklisk; den historiska kopplingen är oförändrad.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8752"/>
+        <location filename="../ui/main_window.py" line="8845"/>
         <source>The successor source is incomplete; the historical attachment is unchanged.</source>
         <translation>Efterföljarkällan är ofullständig; den historiska kopplingen är oförändrad.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8759"/>
+        <location filename="../ui/main_window.py" line="8852"/>
         <source>The successor cannot be plotted safely; the historical attachment is unchanged.</source>
         <translation>Efterföljaren kan inte plottas säkert; den historiska kopplingen är oförändrad.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8798"/>
+        <location filename="../ui/main_window.py" line="8891"/>
         <source>Review successor measurement set</source>
         <translation>Granska efterföljande mätuppsättning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8801"/>
+        <location filename="../ui/main_window.py" line="8894"/>
         <source>Adopting the successor replaces this observation&apos;s frozen reference snapshot.</source>
         <translation>Om du använder efterföljaren ersätts observationens frysta referensögonblicksbild.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8789"/>
+        <location filename="../ui/main_window.py" line="8882"/>
         <source>Currently attached:</source>
         <translation>För närvarande kopplad:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8791"/>
+        <location filename="../ui/main_window.py" line="8884"/>
         <source>Proposed successor:</source>
         <translation>Föreslagen efterföljare:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8807"/>
+        <location filename="../ui/main_window.py" line="8900"/>
         <source>Adopt successor</source>
         <translation>Använd efterföljare</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8841"/>
+        <location filename="../ui/main_window.py" line="8934"/>
         <source>This successor is no longer available. The historical attachment was not changed.</source>
         <translation>Efterföljaren är inte längre tillgänglig. Den historiska kopplingen ändrades inte.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8871"/>
+        <location filename="../ui/main_window.py" line="8964"/>
         <source>Successor measurement set adopted.</source>
         <translation>Den efterföljande mätuppsättningen används nu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8905"/>
+        <location filename="../ui/main_window.py" line="8998"/>
         <source>Reference snapshot updated from the library.</source>
         <translation>Referensens ögonblicksbild uppdaterades från biblioteket.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8953"/>
+        <location filename="../ui/main_window.py" line="9046"/>
         <source>[!] Unplottable snapshot: {label}</source>
         <translation>[!] Oplottbar ögonblicksbild: {label}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8977"/>
+        <location filename="../ui/main_window.py" line="9070"/>
         <source>Could not load library references: {error}</source>
         <translation>Kunde inte läsa in biblioteksreferenser: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9018"/>
+        <location filename="../ui/main_window.py" line="9111"/>
         <source>Skipped {count} malformed reference attachment(s).</source>
         <translation>Hoppade över {count} felaktig(a) referensbifogande(n).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9491"/>
+        <location filename="../ui/main_window.py" line="9584"/>
         <source>Select an observation first before attaching a reference.</source>
         <translation>Välj en observation innan du bifogar en referens.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9466"/>
+        <location filename="../ui/main_window.py" line="9559"/>
         <source>The active observation changed while the reference library was open, so the attachment was cancelled. Re-open the library from the intended observation to try again.</source>
         <translation>Den aktiva observationen ändrades medan referensbiblioteket var öppet, så bilagan avbröts. Öppna biblioteket igen från den avsedda observationen för att försöka igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9114"/>
+        <location filename="../ui/main_window.py" line="9207"/>
         <source>Could not attach reference: {error}</source>
         <translation>Kunde inte bifoga referensen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9576"/>
+        <location filename="../ui/main_window.py" line="9669"/>
         <source>The attachment snapshot could not be translated for the plot.</source>
         <translation>Referensens ögonblicksbild kunde inte översättas till diagrammet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9590"/>
+        <location filename="../ui/main_window.py" line="9683"/>
         <source>This reference is already attached but its stored snapshot cannot be plotted. It is shown as a warning row so you can detach it.</source>
         <translation>Denna referens är redan bifogad men dess lagrade ögonblicksbild kan inte plottas. Den visas som en varningsrad så att du kan ta loss den.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5576"/>
-        <location filename="../ui/main_window.py" line="9629"/>
-        <location filename="../ui/main_window.py" line="9632"/>
-        <location filename="../ui/main_window.py" line="9644"/>
-        <location filename="../ui/main_window.py" line="17276"/>
+        <location filename="../ui/main_window.py" line="5667"/>
+        <location filename="../ui/main_window.py" line="9722"/>
+        <location filename="../ui/main_window.py" line="9725"/>
+        <location filename="../ui/main_window.py" line="9737"/>
+        <location filename="../ui/main_window.py" line="17369"/>
         <source>Observation</source>
         <translation>Observation</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9952"/>
+        <location filename="../ui/main_window.py" line="10045"/>
         <source>Reference library</source>
         <translation>Referensbibliotek</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10067"/>
+        <location filename="../ui/main_window.py" line="10160"/>
         <source>This publication already has more than one treatment matching the observation&apos;s taxon. Open the reference library manager to pick one and attach it manually.</source>
         <translation>Denna publikation har redan mer än en behandling som matchar observationens taxon. Öppna referensbibliotekshanteraren för att välja en och bifoga den manuellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10044"/>
+        <location filename="../ui/main_window.py" line="10137"/>
         <source>Unspecified taxon</source>
         <translation>Ospecificerat taxon</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7962"/>
+        <location filename="../ui/main_window.py" line="8055"/>
         <source>Add reference…</source>
         <translation>Lägg till referens…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7970"/>
+        <location filename="../ui/main_window.py" line="8063"/>
         <source>Search the reference library, community data, or your own observations for a reference to plot</source>
         <translation>Sök i referensbiblioteket, community-data eller dina egna observationer efter en referens att lägga till i diagrammet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8433"/>
+        <location filename="../ui/main_window.py" line="8526"/>
         <source>This observation</source>
         <translation>Denna observation</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7393"/>
+        <location filename="../ui/main_window.py" line="7486"/>
         <source>Add reference</source>
         <translation>Lägg till referens</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9278"/>
+        <location filename="../ui/main_window.py" line="9371"/>
         <source>Select an observation first before adding a reference.</source>
         <translation>Välj en observation innan du lägger till en referens.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9293"/>
+        <location filename="../ui/main_window.py" line="9386"/>
         <source>The active observation changed while the picker was open. Reopen the observation and try again — no reference was attached.</source>
         <translation>Den aktiva observationen ändrades medan väljaren var öppen. Öppna observationen igen och försök på nytt – ingen referens lades till.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9399"/>
+        <location filename="../ui/main_window.py" line="9492"/>
         <source>This observation has no usable spore measurements.</source>
         <translation>Denna observation har inga användbara spormätningar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4914"/>
+        <location filename="../ui/main_window.py" line="5005"/>
         <source>Edit could not save</source>
         <translation>Redigera kunde inte spara</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4690"/>
+        <location filename="../ui/main_window.py" line="4781"/>
         <source>Move this image from the {old} calibration to the active {new} calibration?</source>
         <translation>Flytta den här bilden från kalibreringen {old} till den aktiva kalibreringen {new}?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4694"/>
+        <location filename="../ui/main_window.py" line="4785"/>
         <source>Move this image to the active {new} calibration?</source>
         <translation>Flytta den här bilden till den aktiva kalibreringen {new}?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4699"/>
+        <location filename="../ui/main_window.py" line="4790"/>
         <source>Use active calibration</source>
         <translation>Använd aktiv kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4701"/>
+        <location filename="../ui/main_window.py" line="4792"/>
         <source>Move</source>
         <translation>Flytta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4915"/>
+        <location filename="../ui/main_window.py" line="5006"/>
         <source>Your last change in Edit could not be saved. Quit anyway and lose it?</source>
         <translation>Den senaste ändringen i Redigera kunde inte sparas. Avsluta ändå och förlora den?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5097"/>
+        <location filename="../ui/main_window.py" line="5188"/>
         <source>Edit</source>
         <translation>Redigera</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5144"/>
+        <location filename="../ui/main_window.py" line="5235"/>
         <source>OBSERVATIONS</source>
         <translation>OBSERVATIONER</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5145"/>
-        <location filename="../ui/main_window.py" line="5146"/>
+        <location filename="../ui/main_window.py" line="5236"/>
+        <location filename="../ui/main_window.py" line="5237"/>
         <source>Show the observation list</source>
         <translation>Visa observationslistan</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5164"/>
+        <location filename="../ui/main_window.py" line="5255"/>
         <source>Observations</source>
         <translation>Observationer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5575"/>
+        <location filename="../ui/main_window.py" line="5666"/>
         <source>Observation {id}</source>
         <translation>Observation {id}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6495"/>
+        <location filename="../ui/main_window.py" line="6588"/>
         <source>This image has a note.</source>
         <translation>Den här bilden har en anteckning.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7196"/>
+        <location filename="../ui/main_window.py" line="7289"/>
         <source>Reference shape:</source>
         <translation>Referensform:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8557"/>
+        <location filename="../ui/main_window.py" line="8650"/>
         <source>Edit selected reference data</source>
         <translation>Redigera valda referensdata</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8599"/>
-        <location filename="../ui/main_window.py" line="10325"/>
+        <location filename="../ui/main_window.py" line="8692"/>
+        <location filename="../ui/main_window.py" line="10418"/>
         <source>The reference was saved, but adding it to the reference library failed.</source>
         <translation>Referensen sparades, men den kunde inte läggas till i referensbiblioteket.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8835"/>
+        <location filename="../ui/main_window.py" line="8928"/>
         <source>Could not review the successor.</source>
         <translation>Det gick inte att granska efterföljaren.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8859"/>
+        <location filename="../ui/main_window.py" line="8952"/>
         <source>Could not adopt the successor.</source>
         <translation>Det gick inte att använda efterföljaren.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8896"/>
+        <location filename="../ui/main_window.py" line="8989"/>
         <source>Could not update from the library.</source>
         <translation>Det gick inte att uppdatera från biblioteket.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9043"/>
+        <location filename="../ui/main_window.py" line="9136"/>
         <source>The active observation changed. Nothing was changed; the list now shows the current observation.</source>
         <translation>Den aktiva observationen byttes. Inget ändrades; listan visar nu den aktuella observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9144"/>
+        <location filename="../ui/main_window.py" line="9237"/>
         <source>The reference could not be detached.</source>
         <translation>Referensen kunde inte tas bort.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9153"/>
+        <location filename="../ui/main_window.py" line="9246"/>
         <source>The role could not be changed.</source>
         <translation>Rollen kunde inte ändras.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9158"/>
+        <location filename="../ui/main_window.py" line="9251"/>
         <source>The role could not be changed: {error}</source>
         <translation>Rollen kunde inte ändras: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9305"/>
+        <location filename="../ui/main_window.py" line="9398"/>
         <source>The observation&apos;s taxon changed while the dialog was open. Close it and try again — no reference was saved.</source>
         <translation>Observationens taxon ändrades medan dialogen var öppen. Stäng den och försök igen – ingen referens sparades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9551"/>
+        <location filename="../ui/main_window.py" line="9644"/>
         <source>Could not attach the reference.</source>
         <translation>Det gick inte att bifoga referensen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9567"/>
+        <location filename="../ui/main_window.py" line="9660"/>
         <source>The attachment could not be plotted, and removing it again failed. It may still be listed; detach it by hand.</source>
         <translation>Referensen kunde inte ritas i diagrammet, och den gick inte att ta bort igen. Den kan fortfarande finnas i listan; koppla bort den manuellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9892"/>
+        <location filename="../ui/main_window.py" line="9985"/>
         <source>Could not build the normalized measurement set.</source>
         <translation>Det gick inte att bygga den normaliserade mätuppsättningen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9907"/>
+        <location filename="../ui/main_window.py" line="10000"/>
         <source>This entry has no measurement range and no individual spore measurements, so there is nothing for the reference library to store. Nothing was saved.</source>
         <translation>Den här posten har varken mätintervall eller enskilda spormätningar, så det finns ingenting för referensbiblioteket att lagra. Ingenting sparades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10017"/>
-        <location filename="../ui/main_window.py" line="10310"/>
+        <location filename="../ui/main_window.py" line="10110"/>
+        <location filename="../ui/main_window.py" line="10403"/>
         <source>Could not add the library reference.</source>
         <translation>Det gick inte att lägga till biblioteksreferensen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10049"/>
+        <location filename="../ui/main_window.py" line="10142"/>
         <source>Could not read the publication&apos;s treatments.</source>
         <translation>Det gick inte att läsa publikationens behandlingar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10088"/>
+        <location filename="../ui/main_window.py" line="10181"/>
         <source>Could not create the treatment.</source>
         <translation>Det gick inte att skapa behandlingen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10118"/>
+        <location filename="../ui/main_window.py" line="10211"/>
         <source>Could not create the measurement set, and the treatment made for it could not be removed. Review it in the reference library manager.</source>
         <translation>Det gick inte att skapa mätuppsättningen, och behandlingen som skapades för den kunde inte tas bort. Granska den i referensbiblioteket.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10127"/>
+        <location filename="../ui/main_window.py" line="10220"/>
         <source>Could not create the measurement set.</source>
         <translation>Det gick inte att skapa mätuppsättningen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10170"/>
+        <location filename="../ui/main_window.py" line="10263"/>
         <source>The reference could not be attached, and what was created for it could not all be removed. Review the rows under Details in the reference library manager.</source>
         <translation>Referensen kunde inte bifogas, och allt som skapades för den kunde inte tas bort. Granska raderna under Detaljer i referensbiblioteket.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10354"/>
+        <location filename="../ui/main_window.py" line="10447"/>
         <source>Measurement Fine tune</source>
         <translation>Finjustering av mätning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10373"/>
+        <location filename="../ui/main_window.py" line="10466"/>
         <source>Measurements</source>
         <translation>Mätningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10475"/>
+        <location filename="../ui/main_window.py" line="10568"/>
         <source>Not set</source>
         <translation>Inte angiven</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10476"/>
+        <location filename="../ui/main_window.py" line="10569"/>
         <source>From scalebar</source>
         <translation>Från skalstreck</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10679"/>
+        <location filename="../ui/main_window.py" line="10772"/>
         <source>Calibration: &lt;a href=&quot;calibration&quot;&gt;{date}&lt;/a&gt;</source>
         <translation>Kalibrering: &lt;att href=&quot;calibration&quot;&gt;{date}&lt;/att&gt;</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10692"/>
+        <location filename="../ui/main_window.py" line="10785"/>
         <source>Scale: {scale:.1f} nm/px</source>
         <translation>Skala: {scale:.1f} nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10694"/>
+        <location filename="../ui/main_window.py" line="10787"/>
         <source>Scale: -- nm/px</source>
         <translation>Skala: -- nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10758"/>
-        <location filename="../ui/main_window.py" line="10887"/>
-        <location filename="../ui/main_window.py" line="10911"/>
+        <location filename="../ui/main_window.py" line="10851"/>
+        <location filename="../ui/main_window.py" line="10980"/>
+        <location filename="../ui/main_window.py" line="11004"/>
         <source>Warning: Older calibration standard used.</source>
         <translation>Advarsel: Eldre kalibreringsstandard brukt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10967"/>
+        <location filename="../ui/main_window.py" line="11060"/>
         <source>No stain</source>
         <translation>Ingen färgning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10984"/>
+        <location filename="../ui/main_window.py" line="11077"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10990"/>
+        <location filename="../ui/main_window.py" line="11083"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11151"/>
+        <location filename="../ui/main_window.py" line="11244"/>
         <source>Warning: Image resolution mismatch!</source>
         <translation>Advarsel: Oppløsningen stemmer inte!</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11154"/>
+        <location filename="../ui/main_window.py" line="11247"/>
         <source>Calibration image: {cal}MP. This image: {img}MP. This is ok if you are working on a cropped image.</source>
         <translation>Kalibreringsbild: {cal}MP. Den här bilden: {img}MP. Det här är okej om du arbetar med en beskuren bild.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11207"/>
-        <location filename="../ui/main_window.py" line="11209"/>
+        <location filename="../ui/main_window.py" line="11300"/>
+        <location filename="../ui/main_window.py" line="11302"/>
         <source>Field photo - no scale set</source>
         <translation>Feltfoto - inga skala satt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11232"/>
+        <location filename="../ui/main_window.py" line="11325"/>
         <source>Scale: {scale:.3f} mm/px</source>
         <translation>Skala: {scale:.3f} mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11234"/>
+        <location filename="../ui/main_window.py" line="11327"/>
         <source>Scale: -- mm/px</source>
         <translation>Skala: -- mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11372"/>
+        <location filename="../ui/main_window.py" line="11465"/>
         <source>Length of the displayed scale bar in millimeters.</source>
         <translation>Lengde på vist skalstreck i millimeter.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11405"/>
-        <location filename="../ui/main_window.py" line="20253"/>
+        <location filename="../ui/main_window.py" line="11498"/>
+        <location filename="../ui/main_window.py" line="20346"/>
         <source>Load an image first to calibrate</source>
         <translation>Ladda först in en bild för att kalibrera</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11482"/>
+        <location filename="../ui/main_window.py" line="11575"/>
         <source>Could not open {name}.</source>
         <translation>Det gick inte att öppna {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12034"/>
+        <location filename="../ui/main_window.py" line="12127"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/main_window.py" line="12058"/>
+        <location filename="../ui/main_window.py" line="12151"/>
         <source>Changed %n image(s).</source>
         <translation>
             <numerusform>Ändrade %n bild.</numerusform>
@@ -7315,7 +7326,7 @@ loggsession</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/main_window.py" line="12060"/>
+        <location filename="../ui/main_window.py" line="12153"/>
         <source>%n measurement(s) recalculated.</source>
         <translation>
             <numerusform>%n mätning omräknad.</numerusform>
@@ -7323,305 +7334,305 @@ loggsession</translation>
         </translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12091"/>
+        <location filename="../ui/main_window.py" line="12184"/>
         <source>Confirm Delete</source>
         <translation>Bekräfta borttagning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12091"/>
+        <location filename="../ui/main_window.py" line="12184"/>
         <source>Delete image?</source>
         <translation>Ta bort bilden?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12206"/>
+        <location filename="../ui/main_window.py" line="12299"/>
         <source>New observation</source>
         <translation>Ny observation</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12211"/>
+        <location filename="../ui/main_window.py" line="12304"/>
         <source>{name} · Sporely Cloud</source>
         <translation>{name} · Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12243"/>
+        <location filename="../ui/main_window.py" line="12336"/>
         <source>{n} observations selected</source>
         <translation>{n} observationer valda</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12446"/>
+        <location filename="../ui/main_window.py" line="12539"/>
         <source>Stopped - Start measuring</source>
         <translation>Stuppad - börja mäta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12455"/>
+        <location filename="../ui/main_window.py" line="12548"/>
         <source>Stop measuring (M)</source>
         <translation>Stupp mätning (M)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12490"/>
+        <location filename="../ui/main_window.py" line="12583"/>
         <source>Set scale first using &apos;Set from scalebar&apos;.</source>
         <translation>Sett først skala med &apos;Sett från skalstreck&apos;.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12494"/>
+        <location filename="../ui/main_window.py" line="12587"/>
         <source>Set scale first (objective or &apos;Set from scalebar&apos;).</source>
         <translation>Sett først skala (objektiv eller &apos;Sett från skalstreck&apos;).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12543"/>
+        <location filename="../ui/main_window.py" line="12636"/>
         <source>Aborted - Start measuring</source>
         <translation>Avbrutt - start mätning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12553"/>
+        <location filename="../ui/main_window.py" line="12646"/>
         <source>Start measuring to begin</source>
         <translation>Börja mäta för att starta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12557"/>
+        <location filename="../ui/main_window.py" line="12650"/>
         <source>Rectangle: Click point 1</source>
         <translation>Rektangel: Klicka punkt 1</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12560"/>
+        <location filename="../ui/main_window.py" line="12653"/>
         <source>Multi-line: Click start point</source>
         <translation>Flerlinje: Klicka startpunkt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12563"/>
-        <location filename="../ui/main_window.py" line="12629"/>
+        <location filename="../ui/main_window.py" line="12656"/>
+        <location filename="../ui/main_window.py" line="12722"/>
         <source>Line: Click start point</source>
         <translation>Linje: Klicka startpunkt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12615"/>
+        <location filename="../ui/main_window.py" line="12708"/>
         <source>Multi-line: Click next point, Right-click to finish</source>
         <translation>Flerlinje: Klicka nästa punkt, högerklicka för att avsluta</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12639"/>
+        <location filename="../ui/main_window.py" line="12732"/>
         <source>Line: Click end point</source>
         <translation>Linje: Klicka endepunkt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12710"/>
-        <location filename="../ui/main_window.py" line="12813"/>
-        <location filename="../ui/main_window.py" line="13848"/>
+        <location filename="../ui/main_window.py" line="12803"/>
+        <location filename="../ui/main_window.py" line="12906"/>
+        <location filename="../ui/main_window.py" line="13941"/>
         <source>Click to measure next</source>
         <translation>Klicka för att mäta nästa</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12839"/>
+        <location filename="../ui/main_window.py" line="12932"/>
         <source>Rectangle: Click point 2</source>
         <translation>Rektangel: Klicka punkt 2</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12862"/>
+        <location filename="../ui/main_window.py" line="12955"/>
         <source>Rectangle: Set width, click point 3</source>
         <translation>Rektangel: Sett bredde, klicka punkt 3</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12887"/>
+        <location filename="../ui/main_window.py" line="12980"/>
         <source>Rectangle: Adjust start line, click point 4</source>
         <translation>Rektangel: Juster startlinje, klicka punkt 4</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13440"/>
-        <location filename="../ui/main_window.py" line="13445"/>
+        <location filename="../ui/main_window.py" line="13533"/>
+        <location filename="../ui/main_window.py" line="13538"/>
         <source>Open an image to export it.</source>
         <translation>Öppna en bild för att exportera den.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13898"/>
+        <location filename="../ui/main_window.py" line="13991"/>
         <source>Changing calibration</source>
         <translation>Endrer kalibrering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13900"/>
+        <location filename="../ui/main_window.py" line="13993"/>
         <source>You changed the calibration measurement. Do you want to rescale all other measurements for this image to match the new scale?</source>
         <translation>Du ändrade kalibreringsmätningen. Vill du skala om alla andra mätningar för den här bilden så att de matchar den nya skalan?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13903"/>
+        <location filename="../ui/main_window.py" line="13996"/>
         <source>Rescale</source>
         <translation>Skaler på nytt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13904"/>
+        <location filename="../ui/main_window.py" line="13997"/>
         <source>Keep as-is</source>
         <translation>Behold som den er</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14096"/>
-        <location filename="../ui/main_window.py" line="14124"/>
+        <location filename="../ui/main_window.py" line="14189"/>
+        <location filename="../ui/main_window.py" line="14217"/>
         <source>All except spores</source>
         <translation>Alla utom sporer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14241"/>
+        <location filename="../ui/main_window.py" line="14334"/>
         <source>Unsaved images</source>
         <translation>Osparade bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14242"/>
+        <location filename="../ui/main_window.py" line="14335"/>
         <source>Images › Files and SD card has images that are not saved. Quit and discard them?</source>
         <translation>Bilder › Filer och SD-kort har bilder som inte är sparade. Vill du avsluta och ignorera dem?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14419"/>
+        <location filename="../ui/main_window.py" line="14512"/>
         <source>Images shows the Live session&apos;s observation while the session runs. End the session to edit this photo.</source>
         <translation>Bilder visar Live-sessionens observation medan sessionen pågår. Avsluta sessionen för att redigera det här fotot.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14755"/>
-        <location filename="../ui/main_window.py" line="18563"/>
+        <location filename="../ui/main_window.py" line="14848"/>
+        <location filename="../ui/main_window.py" line="18656"/>
         <source>Refreshing spore plot and gallery...</source>
         <translation>Uppdaterar sporplott och galleri...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14893"/>
+        <location filename="../ui/main_window.py" line="14986"/>
         <source>Rendering spore thumbnails {done}/{total}...</source>
         <translation>Renderar sporminiatyrer {done}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15278"/>
+        <location filename="../ui/main_window.py" line="15371"/>
         <source>Rotate 180</source>
         <translation>Roter 180</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15768"/>
-        <location filename="../ui/main_window.py" line="16875"/>
+        <location filename="../ui/main_window.py" line="15861"/>
+        <location filename="../ui/main_window.py" line="16968"/>
         <source>Length (μm)</source>
         <translation>Lengde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15769"/>
-        <location filename="../ui/main_window.py" line="16877"/>
+        <location filename="../ui/main_window.py" line="15862"/>
+        <location filename="../ui/main_window.py" line="16970"/>
         <source>Width (μm)</source>
         <translation>Bredde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17014"/>
+        <location filename="../ui/main_window.py" line="17107"/>
         <source>Plot exported to {name}.</source>
         <translation>Diagrammet exporterades till {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17017"/>
+        <location filename="../ui/main_window.py" line="17110"/>
         <source>Could not export the plot.</source>
         <translation>Det gick inte att exportera diagrammet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17391"/>
+        <location filename="../ui/main_window.py" line="17484"/>
         <source>Could not save the statistics.</source>
         <translation>Det gick inte att spara statistiken.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19130"/>
+        <location filename="../ui/main_window.py" line="19223"/>
         <source>Preparing backup…</source>
         <translation>Förbereder säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19131"/>
+        <location filename="../ui/main_window.py" line="19224"/>
         <source>Checking backup size and free space…</source>
         <translation>Kontrollerar säkerhetskopians storlek och ledigt utrymme…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19132"/>
+        <location filename="../ui/main_window.py" line="19225"/>
         <source>Checking backup files…</source>
         <translation>Kontrollerar säkerhetskopieringsfiler…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19133"/>
+        <location filename="../ui/main_window.py" line="19226"/>
         <source>Writing backup…</source>
         <translation>Skriver säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19134"/>
+        <location filename="../ui/main_window.py" line="19227"/>
         <source>Verifying backup…</source>
         <translation>Verifierar säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19135"/>
+        <location filename="../ui/main_window.py" line="19228"/>
         <source>Backup complete.</source>
         <translation>Säkerhetskopieringen är klar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19223"/>
+        <location filename="../ui/main_window.py" line="19316"/>
         <source>Preparing observation export…</source>
         <translation>Förbereder observationsexport…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19224"/>
+        <location filename="../ui/main_window.py" line="19317"/>
         <source>Checking export size and free space…</source>
         <translation>Kontrollerar exportstorlek och ledigt utrymme…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19225"/>
+        <location filename="../ui/main_window.py" line="19318"/>
         <source>Checking export files…</source>
         <translation>Kontrollerar exportfiler…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19226"/>
+        <location filename="../ui/main_window.py" line="19319"/>
         <source>Writing observation export…</source>
         <translation>Skriver observationsexport…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19227"/>
+        <location filename="../ui/main_window.py" line="19320"/>
         <source>Verifying observation export…</source>
         <translation>Verifierar observationsexport…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19228"/>
+        <location filename="../ui/main_window.py" line="19321"/>
         <source>Observation export complete.</source>
         <translation>Observationsexport klar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19245"/>
+        <location filename="../ui/main_window.py" line="19338"/>
         <source>Observation export created: {name}. Missing referenced source files: {count}.</source>
         <translation>Observationsexport skapad: {name}. Saknade refererade källfiler: {count}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19301"/>
+        <location filename="../ui/main_window.py" line="19394"/>
         <source>File › Restore Sporely Backup… brings it back, and replaces everything in Sporely.</source>
         <translation>Fil › Återställ Sporely-säkerhetskopia… tar tillbaka den, och ersätter allt i Sporely.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19384"/>
+        <location filename="../ui/main_window.py" line="19477"/>
         <source>The import did not finish.</source>
         <translation>Importen slutfördes inte.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19386"/>
+        <location filename="../ui/main_window.py" line="19479"/>
         <source>Some observations may already have been imported. Check the observation list before you try again.</source>
         <translation>Några observationer kan redan ha importerats. Kontrollera observationslistan innan du försöker igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19431"/>
+        <location filename="../ui/main_window.py" line="19524"/>
         <source>Choose a .sporely file that File › Back Up Sporely… made.</source>
         <translation>Välj en .sporely-fil som Fil › Säkerhetskopiera Sporely… har skapat.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19443"/>
+        <location filename="../ui/main_window.py" line="19536"/>
         <source>File › Import Observations… adds its observations instead.</source>
         <translation>Fil › Importera observationer… lägger till observationerna i stället.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19708"/>
+        <location filename="../ui/main_window.py" line="19801"/>
         <source>The restore failed and could not be undone safely.</source>
         <translation>Återställningen misslyckades och kunde inte ångras säkert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19710"/>
+        <location filename="../ui/main_window.py" line="19803"/>
         <source>Sporely will close. Recovery copies of your data were kept. Start Sporely again before doing anything else.</source>
         <translation>Sporely stängs. Återställningskopior av dina data har sparats. Starta Sporely igen innan du gör något annat.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19741"/>
+        <location filename="../ui/main_window.py" line="19834"/>
         <source>The backup was restored.</source>
         <translation>Säkerhetskopian återställdes.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19743"/>
+        <location filename="../ui/main_window.py" line="19836"/>
         <source>Sporely will close. Start it again to use the restored data.
 
 The safety backup of your previous data is here:
@@ -7632,263 +7643,263 @@ Säkerhetskopian av dina tidigare data finns här:
 {path}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19756"/>
-        <location filename="../ui/main_window.py" line="19759"/>
+        <location filename="../ui/main_window.py" line="19849"/>
+        <location filename="../ui/main_window.py" line="19852"/>
         <source>The backup was not restored.</source>
         <translation>Säkerhetskopian återställdes inte.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19458"/>
+        <location filename="../ui/main_window.py" line="19551"/>
         <source>Preparing and validating Sporely backup…</source>
         <translation>Förbereder och validerar Sporely-säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19594"/>
+        <location filename="../ui/main_window.py" line="19687"/>
         <source>Creating safety backup and restoring Sporely…</source>
         <translation>Skapar säkerhetskopia och återställer Sporely…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19661"/>
+        <location filename="../ui/main_window.py" line="19754"/>
         <source>Restore preparation failed.</source>
         <translation>Förberedelsen av återställningen misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19671"/>
+        <location filename="../ui/main_window.py" line="19764"/>
         <source>Restore rollback completed.</source>
         <translation>Återställningens återgång har slutförts.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19778"/>
-        <location filename="../ui/main_window.py" line="19786"/>
+        <location filename="../ui/main_window.py" line="19871"/>
+        <location filename="../ui/main_window.py" line="19879"/>
         <source>Import Legacy Sporely Data Package</source>
         <translation>Importera äldre Sporely-datapaket</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19780"/>
+        <location filename="../ui/main_window.py" line="19873"/>
         <source>Legacy Sporely Data Packages (*.zip)</source>
         <translation>Äldre Sporely-datapaket (*.zip)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7229"/>
-        <location filename="../ui/main_window.py" line="17155"/>
+        <location filename="../ui/main_window.py" line="7322"/>
+        <location filename="../ui/main_window.py" line="17248"/>
         <source>Length</source>
         <translation>Lengde</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7228"/>
-        <location filename="../ui/main_window.py" line="17155"/>
+        <location filename="../ui/main_window.py" line="7321"/>
+        <location filename="../ui/main_window.py" line="17248"/>
         <source>Width</source>
         <translation>Bredde</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7458"/>
-        <location filename="../ui/main_window.py" line="17359"/>
-        <location filename="../ui/main_window.py" line="17367"/>
+        <location filename="../ui/main_window.py" line="7551"/>
+        <location filename="../ui/main_window.py" line="17452"/>
+        <location filename="../ui/main_window.py" line="17460"/>
         <source>Select an observation first.</source>
         <translation>Välj en observation först.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17379"/>
+        <location filename="../ui/main_window.py" line="17472"/>
         <source>Save stats</source>
         <translation>Spara statistikk</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17832"/>
-        <location filename="../ui/main_window.py" line="20059"/>
+        <location filename="../ui/main_window.py" line="17925"/>
+        <location filename="../ui/main_window.py" line="20152"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5089"/>
+        <location filename="../ui/main_window.py" line="5180"/>
         <source>Camera import ({alt}+C)</source>
         <translation>Kameraimport ({alt}+C)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5192"/>
-        <location filename="../ui/main_window.py" line="5370"/>
+        <location filename="../ui/main_window.py" line="5283"/>
+        <location filename="../ui/main_window.py" line="5461"/>
         <source>Sporely Cloud Profile</source>
         <translation>Sporely Cloud-profil</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6985"/>
+        <location filename="../ui/main_window.py" line="7078"/>
         <source>Plot:</source>
         <translation>Plot:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6988"/>
-        <location filename="../ui/main_window.py" line="7190"/>
+        <location filename="../ui/main_window.py" line="7081"/>
+        <location filename="../ui/main_window.py" line="7283"/>
         <source>Ellipse</source>
         <translation>Ellips</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6989"/>
+        <location filename="../ui/main_window.py" line="7082"/>
         <source>Kernel density</source>
         <translation>Kernel density</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6990"/>
+        <location filename="../ui/main_window.py" line="7083"/>
         <source>Mean range</source>
         <translation>Mean range</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7012"/>
+        <location filename="../ui/main_window.py" line="7105"/>
         <source>Show data ellipses for the current specimen and any spore-point reference sets. Coverage is set by the slider below.</source>
         <translation>Show data ellipses for the current specimen and any spore-point reference sets. Coverage is set by the slider below.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7016"/>
+        <location filename="../ui/main_window.py" line="7109"/>
         <source>Kernel density estimate (Gaussian KDE) of the spore cloud. Filled bands and contour labels show enclosed probability mass.</source>
         <translation>Kernel density estimate (Gaussian KDE) of the spore cloud. Filled bands and contour labels show enclosed probability mass.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7020"/>
+        <location filename="../ui/main_window.py" line="7113"/>
         <source>Parmasto-style mean comparison: show the mean point, mean Q line, and the expected mean range instead of the full spore cloud outline.</source>
         <translation>Parmasto-style mean comparison: show the mean point, mean Q line, and the expected mean range instead of the full spore cloud outline.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7028"/>
-        <location filename="../ui/main_window.py" line="7108"/>
+        <location filename="../ui/main_window.py" line="7121"/>
+        <location filename="../ui/main_window.py" line="7201"/>
         <source>Coverage:</source>
         <translation>Coverage:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7048"/>
-        <location filename="../ui/main_window.py" line="7052"/>
+        <location filename="../ui/main_window.py" line="7141"/>
+        <location filename="../ui/main_window.py" line="7145"/>
         <source>Coverage of the data ellipse in percent. The same percentage is written on the ellipse itself.</source>
         <translation>Coverage of the data ellipse in percent. The same percentage is written on the ellipse itself.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7060"/>
+        <location filename="../ui/main_window.py" line="7153"/>
         <source>Bandwidth:</source>
         <translation>Bandwidth:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7085"/>
+        <location filename="../ui/main_window.py" line="7178"/>
         <source>Contours:</source>
         <translation>Contours:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7128"/>
-        <location filename="../ui/main_window.py" line="7132"/>
+        <location filename="../ui/main_window.py" line="7221"/>
+        <location filename="../ui/main_window.py" line="7225"/>
         <source>Bandwidth controls KDE smoothing. Lower values follow local bumps more closely; higher values smooth the density into broader regions.</source>
         <translation>Bandwidth controls KDE smoothing. Lower values follow local bumps more closely; higher values smooth the density into broader regions.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7136"/>
-        <location filename="../ui/main_window.py" line="7140"/>
+        <location filename="../ui/main_window.py" line="7229"/>
+        <location filename="../ui/main_window.py" line="7233"/>
         <source>Number of KDE contour rings. The rings are evenly spaced enclosed-mass levels up to the selected coverage.</source>
         <translation>Number of KDE contour rings. The rings are evenly spaced enclosed-mass levels up to the selected coverage.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7144"/>
-        <location filename="../ui/main_window.py" line="7148"/>
+        <location filename="../ui/main_window.py" line="7237"/>
+        <location filename="../ui/main_window.py" line="7241"/>
         <source>Coverage of the outer KDE contour in percent. Contour labels show the enclosed density mass for each ring.</source>
         <translation>Coverage of the outer KDE contour in percent. Contour labels show the enclosed density mass for each ring.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9825"/>
+        <location filename="../ui/main_window.py" line="9918"/>
         <source>The active observation changed while this dialog was open. No normalized library entry was created. Reopen the observation and try again.</source>
         <translation>Den aktiva observationen ändrades medan dialogrutan var öppen. Ingen normaliserad bibliotekspost skapades. Öppna observationen igen och försök på nytt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9855"/>
+        <location filename="../ui/main_window.py" line="9948"/>
         <source>The observation&apos;s taxon changed while this dialog was open. No normalized library entry was created. Reopen the observation and try again.</source>
         <translation>Observationens taxon ändrades medan dialogrutan var öppen. Ingen normaliserad bibliotekspost skapades. Öppna observationen igen och försök på nytt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9954"/>
+        <location filename="../ui/main_window.py" line="10047"/>
         <source>The species entered in the panel ({panel}) differs from the observation&apos;s taxon record ({observation}). If you want to record the published name as a synonym or historical name, click Yes. If this is an accidental edit, click No — the normalized library will remain unchanged.</source>
         <translation>Arten som anges i panelen ({panel}) skiljer sig från observationens taxonpost ({observation}). Om du vill registrera det publicerade namnet som en synonym eller ett historiskt namn klickar du på Ja. Om detta är en oavsiktlig ändring klickar du på Nej — det normaliserade biblioteket förblir oförändrat.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17193"/>
+        <location filename="../ui/main_window.py" line="17286"/>
         <source>Spores</source>
         <translation>Sporer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15702"/>
-        <location filename="../ui/main_window.py" line="17300"/>
+        <location filename="../ui/main_window.py" line="15795"/>
+        <location filename="../ui/main_window.py" line="17393"/>
         <source>No measurements</source>
         <translation>Inga mätningar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17448"/>
+        <location filename="../ui/main_window.py" line="17541"/>
         <source>Edit photo</source>
         <translation>Redigera foto</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17803"/>
+        <location filename="../ui/main_window.py" line="17896"/>
         <source>Parmasto specimen: Lm={lm}, Wm={wm}, Qm={qm}</source>
         <translation>Parmasto specimen: Lm={lm}, Wm={wm}, Qm={qm}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17810"/>
+        <location filename="../ui/main_window.py" line="17903"/>
         <source>Parmasto variation: VindL={vindl}%, VindW={vindw}%, VindE={vinde}%</source>
         <translation>Parmasto variation: VindL={vindl}%, VindW={vindw}%, VindE={vinde}%</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17832"/>
+        <location filename="../ui/main_window.py" line="17925"/>
         <source>Outlier</source>
         <translation>Outlier</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17845"/>
+        <location filename="../ui/main_window.py" line="17938"/>
         <source>Parmasto warning: specimen spore shape is more variable than typical (VindE {specimen}% &gt; reference {reference}%).</source>
         <translation>Parmasto warning: specimen spore shape is more variable than typical (VindE {specimen}% &gt; reference {reference}%).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19352"/>
+        <location filename="../ui/main_window.py" line="19445"/>
         <source>Sporely could not check this archive, so nothing was imported.</source>
         <translation>Sporely kunde inte kontrollera det här arkivet, så ingenting importerades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19353"/>
+        <location filename="../ui/main_window.py" line="19446"/>
         <source>The file may be damaged, or made by a newer version of Sporely.</source>
         <translation>Filen kan vara skadad, eller skapad av en nyare version av Sporely.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19406"/>
+        <location filename="../ui/main_window.py" line="19499"/>
         <source>Sporely is making a backup.</source>
         <translation>Sporely gör en säkerhetskopia.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19407"/>
-        <location filename="../ui/main_window.py" line="19451"/>
+        <location filename="../ui/main_window.py" line="19500"/>
+        <location filename="../ui/main_window.py" line="19544"/>
         <source>Restore when it has finished.</source>
         <translation>Återställ när den är klar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19413"/>
+        <location filename="../ui/main_window.py" line="19506"/>
         <source>A backup is already being checked for restoring.</source>
         <translation>En säkerhetskopia kontrolleras redan för återställning.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19414"/>
+        <location filename="../ui/main_window.py" line="19507"/>
         <source>Wait until Sporely asks you to confirm it.</source>
         <translation>Vänta tills Sporely ber dig bekräfta den.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19430"/>
+        <location filename="../ui/main_window.py" line="19523"/>
         <source>Sporely cannot read this file as a backup.</source>
         <translation>Sporely kan inte läsa den här filen som en säkerhetskopia.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19437"/>
+        <location filename="../ui/main_window.py" line="19530"/>
         <source>This file is an older Sporely data package, not a full backup.</source>
         <translation>Den här filen är ett äldre Sporely-datapaket, inte en fullständig säkerhetskopia.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19439"/>
+        <location filename="../ui/main_window.py" line="19532"/>
         <source>This file is an observation archive, not a full backup.</source>
         <translation>Den här filen är ett observationsarkiv, inte en fullständig säkerhetskopia.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19450"/>
+        <location filename="../ui/main_window.py" line="19543"/>
         <source>Sporely is still working in the background.</source>
         <translation>Sporely arbetar fortfarande i bakgrunden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19575"/>
+        <location filename="../ui/main_window.py" line="19668"/>
         <source>Replace everything in Sporely with this backup?
 
 Made {created} with Sporely {version}: {observations} observations, {images} images.
@@ -7901,266 +7912,266 @@ Skapad {created} med Sporely {version}: {observations} observationer, {images} b
 Sporely gör först en säkerhetskopia av det du har nu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19588"/>
+        <location filename="../ui/main_window.py" line="19681"/>
         <source>Restore</source>
         <translation>Återställ</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4702"/>
-        <location filename="../ui/main_window.py" line="19589"/>
-        <location filename="../ui/main_window.py" line="20060"/>
+        <location filename="../ui/main_window.py" line="4793"/>
+        <location filename="../ui/main_window.py" line="19682"/>
+        <location filename="../ui/main_window.py" line="20153"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18565"/>
+        <location filename="../ui/main_window.py" line="18658"/>
         <source>Resorting spore thumbnails...</source>
         <translation>Sorterar om sporminiatyrer...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12108"/>
+        <location filename="../ui/main_window.py" line="12201"/>
         <source>Could not delete the image.</source>
         <translation>Det gick inte att ta bort bilden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4696"/>
+        <location filename="../ui/main_window.py" line="4787"/>
         <source>The image scale changes by {change}.</source>
         <translation>Bildskalan ändras med {change}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18567"/>
+        <location filename="../ui/main_window.py" line="18660"/>
         <source>Rotating spore thumbnails...</source>
         <translation>Roterar sporminiatyrer...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18569"/>
+        <location filename="../ui/main_window.py" line="18662"/>
         <source>Filtering measurements and refreshing gallery...</source>
         <translation>Filtrerar mätningar och uppdaterar galleri...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18576"/>
-        <location filename="../ui/main_window.py" line="19079"/>
+        <location filename="../ui/main_window.py" line="18669"/>
+        <location filename="../ui/main_window.py" line="19172"/>
         <source>Updating spore plot...</source>
         <translation>Uppdaterar sporplott...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18610"/>
+        <location filename="../ui/main_window.py" line="18703"/>
         <source>Updating reference overlays...</source>
         <translation>Uppdaterar referensöverlägg...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19098"/>
+        <location filename="../ui/main_window.py" line="19191"/>
         <source>A Sporely backup is already running.</source>
         <translation>En säkerhetskopiering av Sporely pågår redan.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19105"/>
+        <location filename="../ui/main_window.py" line="19198"/>
         <source>Back Up Sporely</source>
         <translation>Säkerhetskopiera Sporely</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19107"/>
-        <location filename="../ui/main_window.py" line="19421"/>
+        <location filename="../ui/main_window.py" line="19200"/>
+        <location filename="../ui/main_window.py" line="19514"/>
         <source>Sporely Backups (*.sporely)</source>
         <translation>Sporely-säkerhetskopior (*.sporely)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19115"/>
-        <location filename="../ui/main_window.py" line="19143"/>
+        <location filename="../ui/main_window.py" line="19208"/>
+        <location filename="../ui/main_window.py" line="19236"/>
         <source>Creating Sporely backup…</source>
         <translation>Skapar Sporely-säkerhetskopia…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19159"/>
+        <location filename="../ui/main_window.py" line="19252"/>
         <source>Backup created: {name}. {count} referenced files were missing.</source>
         <translation>Säkerhetskopian skapades: {name}. {count} refererade filer saknades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19163"/>
+        <location filename="../ui/main_window.py" line="19256"/>
         <source>Backup created: {name}.</source>
         <translation>Säkerhetskopian skapades: {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19170"/>
+        <location filename="../ui/main_window.py" line="19263"/>
         <source>Backup failed: {error}</source>
         <translation>Säkerhetskopieringen misslyckades: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19192"/>
+        <location filename="../ui/main_window.py" line="19285"/>
         <source>An observation export is already running.</source>
         <translation>En observationsexport körs redan.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19198"/>
+        <location filename="../ui/main_window.py" line="19291"/>
         <source>Export Selected Observations</source>
         <translation>Exportera valda observationer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19200"/>
+        <location filename="../ui/main_window.py" line="19293"/>
         <source>Sporely Archives (*.sporely)</source>
         <translation>Sporely-arkiv (*.sporely)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19208"/>
-        <location filename="../ui/main_window.py" line="19236"/>
+        <location filename="../ui/main_window.py" line="19301"/>
+        <location filename="../ui/main_window.py" line="19329"/>
         <source>Exporting selected observations…</source>
         <translation>Exporterar valda observationer…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19249"/>
+        <location filename="../ui/main_window.py" line="19342"/>
         <source>Observation export created: {name}.</source>
         <translation>Observationsexport skapad: {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19258"/>
+        <location filename="../ui/main_window.py" line="19351"/>
         <source>Observation export failed: {error}</source>
         <translation>Observationsexporten misslyckades: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19275"/>
-        <location filename="../ui/main_window.py" line="19287"/>
-        <location filename="../ui/main_window.py" line="19298"/>
-        <location filename="../ui/main_window.py" line="19351"/>
-        <location filename="../ui/main_window.py" line="19383"/>
+        <location filename="../ui/main_window.py" line="19368"/>
+        <location filename="../ui/main_window.py" line="19380"/>
+        <location filename="../ui/main_window.py" line="19391"/>
+        <location filename="../ui/main_window.py" line="19444"/>
+        <location filename="../ui/main_window.py" line="19476"/>
         <source>Import Observations</source>
         <translation>Importera observationer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19278"/>
+        <location filename="../ui/main_window.py" line="19371"/>
         <source>Sporely Archives (*.sporely);;Legacy Sporely Data Packages (*.zip)</source>
         <translation>Sporely-arkiv (*.sporely);;Äldre Sporely-datapaket (*.zip)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19288"/>
+        <location filename="../ui/main_window.py" line="19381"/>
         <source>Sporely cannot read this file as an archive.</source>
         <translation>Sporely kan inte läsa den här filen som ett arkiv.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19289"/>
+        <location filename="../ui/main_window.py" line="19382"/>
         <source>Choose a .sporely file exported from Sporely.</source>
         <translation>Välj en .sporely-fil som exporterats från Sporely.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19299"/>
+        <location filename="../ui/main_window.py" line="19392"/>
         <source>This file is a full Sporely backup, not an observation archive.</source>
         <translation>Den här filen är en fullständig säkerhetskopia av Sporely, inte ett observationsarkiv.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19309"/>
+        <location filename="../ui/main_window.py" line="19402"/>
         <source>Validating observation archive…</source>
         <translation>Validerar observationsarkiv…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19334"/>
+        <location filename="../ui/main_window.py" line="19427"/>
         <source>Importing observations…</source>
         <translation>Importerar observationer…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19372"/>
+        <location filename="../ui/main_window.py" line="19465"/>
         <source>Observation import complete: {imported} new, {reused} already imported.</source>
         <translation>Observationsimporten är klar: {imported} nya, {reused} redan importerade.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19405"/>
-        <location filename="../ui/main_window.py" line="19412"/>
-        <location filename="../ui/main_window.py" line="19419"/>
-        <location filename="../ui/main_window.py" line="19429"/>
-        <location filename="../ui/main_window.py" line="19442"/>
-        <location filename="../ui/main_window.py" line="19449"/>
-        <location filename="../ui/main_window.py" line="19586"/>
-        <location filename="../ui/main_window.py" line="19707"/>
-        <location filename="../ui/main_window.py" line="19740"/>
-        <location filename="../ui/main_window.py" line="19768"/>
+        <location filename="../ui/main_window.py" line="19498"/>
+        <location filename="../ui/main_window.py" line="19505"/>
+        <location filename="../ui/main_window.py" line="19512"/>
+        <location filename="../ui/main_window.py" line="19522"/>
+        <location filename="../ui/main_window.py" line="19535"/>
+        <location filename="../ui/main_window.py" line="19542"/>
+        <location filename="../ui/main_window.py" line="19679"/>
+        <location filename="../ui/main_window.py" line="19800"/>
+        <location filename="../ui/main_window.py" line="19833"/>
+        <location filename="../ui/main_window.py" line="19861"/>
         <source>Restore Sporely Backup</source>
         <translation>Återställ Sporely-säkerhetskopia</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19738"/>
+        <location filename="../ui/main_window.py" line="19831"/>
         <source>Sporely backup restored.</source>
         <translation>Sporely-säkerhetskopian har återställts.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19757"/>
+        <location filename="../ui/main_window.py" line="19850"/>
         <source>Nothing in Sporely was changed.</source>
         <translation>Ingenting i Sporely ändrades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19760"/>
+        <location filename="../ui/main_window.py" line="19853"/>
         <source>Your previous data was put back.</source>
         <translation>Dina tidigare data lades tillbaka.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19762"/>
+        <location filename="../ui/main_window.py" line="19855"/>
         <source>The restore did not complete.</source>
         <translation>Återställningen slutfördes inte.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19764"/>
+        <location filename="../ui/main_window.py" line="19857"/>
         <source>Your data may be the previous data or partly restored. Check your observations before you go on.</source>
         <translation>Dina data kan vara de tidigare data eller delvis återställda. Kontrollera dina observationer innan du fortsätter.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19771"/>
+        <location filename="../ui/main_window.py" line="19864"/>
         <source>Restore failed.</source>
         <translation>Återställningen misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19814"/>
+        <location filename="../ui/main_window.py" line="19907"/>
         <source>Updated DB.</source>
         <translation>Databasn uppdaterades.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19821"/>
+        <location filename="../ui/main_window.py" line="19914"/>
         <source>; and {count} more</source>
         <translation>; och {count} till</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19822"/>
+        <location filename="../ui/main_window.py" line="19915"/>
         <source>Warnings: {text}</source>
         <translation>Varningar: {text}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19840"/>
+        <location filename="../ui/main_window.py" line="19933"/>
         <source>Import failed: {error}</source>
         <translation>Import mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19892"/>
+        <location filename="../ui/main_window.py" line="19985"/>
         <source>Measurement deleted</source>
         <translation>Mätning slettet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20057"/>
+        <location filename="../ui/main_window.py" line="20150"/>
         <source>Changing image scale</source>
         <translation>Endrer bildeskala</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20058"/>
+        <location filename="../ui/main_window.py" line="20151"/>
         <source>Changing image scale: This will update previous measurements to match the new scale.</source>
         <translation>Ändring av bildskala: detta kommer att uppdatera tidigare mätningar så att de matchar den nya skalan.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20266"/>
+        <location filename="../ui/main_window.py" line="20359"/>
         <source>CALIBRATION: Click first point on scale bar</source>
         <translation>KALIBRERING: Klicka første punkt på skalalinjen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20280"/>
+        <location filename="../ui/main_window.py" line="20373"/>
         <source>CALIBRATION: Click second point on scale bar</source>
         <translation>KALIBRERING: Klicka andre punkt på skalalinjen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20299"/>
+        <location filename="../ui/main_window.py" line="20392"/>
         <source>Calibration failed: zero-length line. Try again.</source>
         <translation>Kalibrering mislyktes: linjen har null lengde. Prøv igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20344"/>
+        <location filename="../ui/main_window.py" line="20437"/>
         <source>Scale set: {scale:.4f} mm/px</source>
         <translation>Skala satt: {scale:.4f} mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20346"/>
+        <location filename="../ui/main_window.py" line="20439"/>
         <source>Scale set: {scale:.2f} nm/px</source>
         <translation>Skala satt: {scale:.2f} nm/px</translation>
     </message>
@@ -8510,187 +8521,187 @@ Sporely gör först en säkerhetskopia av det du har nu.</translation>
 <context>
     <name>NewObjectiveDialog</name>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="316"/>
+        <location filename="../ui/calibration_dialog.py" line="318"/>
         <source>Edit Objective</source>
         <translation>Redigera objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="316"/>
+        <location filename="../ui/calibration_dialog.py" line="318"/>
         <source>New Objective</source>
         <translation>Nytt objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="349"/>
+        <location filename="../ui/calibration_dialog.py" line="351"/>
         <source>Not required for macro profiles</source>
         <translation>Inte nödvändigt för makroprofiler</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="350"/>
+        <location filename="../ui/calibration_dialog.py" line="352"/>
         <source>Magnification (1:X):</source>
         <translation>Förstoring (1:X):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="351"/>
+        <location filename="../ui/calibration_dialog.py" line="353"/>
         <source>e.g., 1 for 1:1, 2 for 1:2, 4 for 1:4</source>
         <translation>t.ex. 1 för 1:1, 2 för 1:2, 4 för 1:4</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="353"/>
+        <location filename="../ui/calibration_dialog.py" line="355"/>
         <source>e.g., Canon 100 mm</source>
         <translation>Length of the displayed scale bar in micrometers.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="355"/>
+        <location filename="../ui/calibration_dialog.py" line="357"/>
         <source>e.g., Sony A7R IV</source>
         <translation>e.g., Sony A7R IV</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="357"/>
-        <location filename="../ui/calibration_dialog.py" line="433"/>
+        <location filename="../ui/calibration_dialog.py" line="359"/>
+        <location filename="../ui/calibration_dialog.py" line="435"/>
         <source>Magnification (X):</source>
         <translation>Förstoring (X):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="358"/>
-        <location filename="../ui/calibration_dialog.py" line="428"/>
+        <location filename="../ui/calibration_dialog.py" line="360"/>
+        <location filename="../ui/calibration_dialog.py" line="430"/>
         <source>e.g., 40</source>
         <translation>t.ex. 40</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="359"/>
-        <location filename="../ui/calibration_dialog.py" line="438"/>
+        <location filename="../ui/calibration_dialog.py" line="361"/>
+        <location filename="../ui/calibration_dialog.py" line="440"/>
         <source>e.g., 0.75</source>
         <translation>t.ex. 0,75</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="361"/>
-        <location filename="../ui/calibration_dialog.py" line="475"/>
+        <location filename="../ui/calibration_dialog.py" line="363"/>
+        <location filename="../ui/calibration_dialog.py" line="477"/>
         <source>e.g., Plan achro</source>
         <translation>t.ex. Plan achro</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="363"/>
-        <location filename="../ui/calibration_dialog.py" line="480"/>
+        <location filename="../ui/calibration_dialog.py" line="365"/>
+        <location filename="../ui/calibration_dialog.py" line="482"/>
         <source>e.g., Leica DM2000, Olympus MFT 1:1</source>
         <translation>t.ex. Leica DM2000, Olympus MFT 1:1</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="409"/>
+        <location filename="../ui/calibration_dialog.py" line="411"/>
         <source>Provisional pixel scale: --</source>
         <translation>Foreløpig pikselskala: --</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="412"/>
+        <location filename="../ui/calibration_dialog.py" line="414"/>
         <source>Provisional pixel scale: {scale:.2f} μm/px (estimate)</source>
         <translation>Foreløpig pikselskala: {scale:.2f} μm/px (estimat)</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="421"/>
+        <location filename="../ui/calibration_dialog.py" line="423"/>
         <source>Microscope objective</source>
         <translation>Mikroskopobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="422"/>
+        <location filename="../ui/calibration_dialog.py" line="424"/>
         <source>Macro lens</source>
         <translation>Makroobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="424"/>
+        <location filename="../ui/calibration_dialog.py" line="426"/>
         <source>Profile type:</source>
         <translation>Profiltype:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="445"/>
+        <location filename="../ui/calibration_dialog.py" line="447"/>
         <source>NA:</source>
         <translation>NA:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="449"/>
+        <location filename="../ui/calibration_dialog.py" line="451"/>
         <source>e.g., 17.3</source>
         <translation>t.ex. 17,3</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="457"/>
+        <location filename="../ui/calibration_dialog.py" line="459"/>
         <source>Sensor width (mm):</source>
         <translation>Sensorbredde (mm):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="461"/>
+        <location filename="../ui/calibration_dialog.py" line="463"/>
         <source>e.g., 6000</source>
         <translation>t.ex. 6000</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="466"/>
+        <location filename="../ui/calibration_dialog.py" line="468"/>
         <source>Image width (px):</source>
         <translation>Bildebredde (px):</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="471"/>
+        <location filename="../ui/calibration_dialog.py" line="473"/>
         <source>Calculated scale:</source>
         <translation>Beregnet skala:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="476"/>
+        <location filename="../ui/calibration_dialog.py" line="478"/>
         <source>Objective name:</source>
         <translation>Objektivnavn:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="481"/>
+        <location filename="../ui/calibration_dialog.py" line="483"/>
         <source>Notes:</source>
         <translation>Anteckningar:</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="505"/>
+        <location filename="../ui/calibration_dialog.py" line="507"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="509"/>
+        <location filename="../ui/calibration_dialog.py" line="511"/>
         <source>Save</source>
         <translation>Spara</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="509"/>
+        <location filename="../ui/calibration_dialog.py" line="511"/>
         <source>Create</source>
         <translation>Skapa</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="568"/>
+        <location filename="../ui/calibration_dialog.py" line="570"/>
         <source>Please enter an objective name.</source>
         <translation>Vennligst angi et objektivnavn.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="573"/>
+        <location filename="../ui/calibration_dialog.py" line="575"/>
         <source>Please enter a magnification divisor (for 1:X).</source>
         <translation>Ange en förstoringsdivisor (för 1:X).</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="575"/>
+        <location filename="../ui/calibration_dialog.py" line="577"/>
         <source>Please enter a magnification.</source>
         <translation>Vennligst angi en förstoring.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="580"/>
+        <location filename="../ui/calibration_dialog.py" line="582"/>
         <source>Please enter a numerical aperture (NA).</source>
         <translation>Vennligst angi numerisk apertur (NA).</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="586"/>
+        <location filename="../ui/calibration_dialog.py" line="588"/>
         <source>Please enter sensor width in mm.</source>
         <translation>Angi sensorbredde i mm.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="589"/>
+        <location filename="../ui/calibration_dialog.py" line="591"/>
         <source>Please enter image width in pixels.</source>
         <translation>Angi bildebredde i piksler.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="594"/>
+        <location filename="../ui/calibration_dialog.py" line="596"/>
         <source>Please enter valid objective details.</source>
         <translation>Vennligst angi gyldige objektivdetaljer.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="599"/>
+        <location filename="../ui/calibration_dialog.py" line="601"/>
         <source>An objective with this name already exists.</source>
         <translation>Ett objektiv med det här namnet finns redan.</translation>
     </message>
@@ -8698,779 +8709,779 @@ Sporely gör först en säkerhetskopia av det du har nu.</translation>
 <context>
     <name>ObservationDetailsDialog</name>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1059"/>
+        <location filename="../ui/observation_details_dialog.py" line="1061"/>
         <source>Observation Details</source>
         <translation>Observasjonsdetaljer</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="761"/>
+        <location filename="../ui/observation_details_dialog.py" line="763"/>
         <source>Draft / WIP</source>
         <translation>Utkast / WIP</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="762"/>
+        <location filename="../ui/observation_details_dialog.py" line="764"/>
         <source>Draft observations are visible as work in progress until you mark them finished.</source>
         <translation>Utkastobservationer är synliga som pågående arbete tills du markerar dem som färdiga.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="779"/>
+        <location filename="../ui/observation_details_dialog.py" line="781"/>
         <source>Date &amp; time:</source>
         <translation>Dato och tid:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="808"/>
+        <location filename="../ui/observation_details_dialog.py" line="810"/>
         <source>Latitude:</source>
         <translation>Breddegrad:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="818"/>
+        <location filename="../ui/observation_details_dialog.py" line="820"/>
         <source>Longitude:</source>
         <translation>Lengdegrad:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="842"/>
+        <location filename="../ui/observation_details_dialog.py" line="844"/>
         <source>Paste OpenStreetMap link</source>
         <translation>Lim in OpenStreetMap-länk</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="845"/>
+        <location filename="../ui/observation_details_dialog.py" line="847"/>
         <source>Get map link</source>
         <translation>Hämta kartlänk</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="847"/>
+        <location filename="../ui/observation_details_dialog.py" line="849"/>
         <source>Paste link:</source>
         <translation>Lim in länk:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="789"/>
+        <location filename="../ui/observation_details_dialog.py" line="791"/>
         <source>e.g., Bymarka, Trondheim</source>
         <translation>t.ex. Bymarka, Trondheim</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="798"/>
+        <location filename="../ui/observation_details_dialog.py" line="800"/>
         <source>Location:</source>
         <translation>Plats:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="923"/>
+        <location filename="../ui/observation_details_dialog.py" line="925"/>
         <source>Sporely Cloud</source>
         <translation>Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="941"/>
+        <location filename="../ui/observation_details_dialog.py" line="943"/>
         <source>Public</source>
         <translation>Offentlig</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="954"/>
+        <location filename="../ui/observation_details_dialog.py" line="956"/>
         <source>Exact</source>
         <translation>Exakt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="961"/>
+        <location filename="../ui/observation_details_dialog.py" line="963"/>
         <source>Fuzzed locations are rounded in public and follow feeds.</source>
         <translation>Dolda platser avrundas i offentlig visning och i flöden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="977"/>
+        <location filename="../ui/observation_details_dialog.py" line="979"/>
         <source>Location precision:</source>
         <translation>Dölj plats:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1024"/>
+        <location filename="../ui/observation_details_dialog.py" line="1026"/>
         <source>Open comment:</source>
         <translation>Öppen kommentar:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1028"/>
+        <location filename="../ui/observation_details_dialog.py" line="1030"/>
         <source>Open comment...</source>
         <translation>Öppen kommentar...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1039"/>
+        <location filename="../ui/observation_details_dialog.py" line="1041"/>
         <source>Private comment:</source>
         <translation>Privat kommentar:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1043"/>
+        <location filename="../ui/observation_details_dialog.py" line="1045"/>
         <source>Private comment...</source>
         <translation>Privat kommentar...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1071"/>
+        <location filename="../ui/observation_details_dialog.py" line="1073"/>
         <source>Taxonomy</source>
         <translation>Taxonomi</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1355"/>
+        <location filename="../ui/observation_details_dialog.py" line="1357"/>
         <source>Genus:</source>
         <translation>Släkte:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1136"/>
-        <location filename="../ui/observation_details_dialog.py" line="1356"/>
+        <location filename="../ui/observation_details_dialog.py" line="1138"/>
+        <location filename="../ui/observation_details_dialog.py" line="1358"/>
         <source>Species:</source>
         <translation>Art:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1180"/>
+        <location filename="../ui/observation_details_dialog.py" line="1182"/>
         <source>Red list:</source>
         <translation>Rödlista:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1197"/>
+        <location filename="../ui/observation_details_dialog.py" line="1199"/>
         <source>Determination:</source>
         <translation>Bestämning:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1203"/>
+        <location filename="../ui/observation_details_dialog.py" line="1205"/>
         <source>Microscopy</source>
         <translation>Mikroskopi</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1204"/>
+        <location filename="../ui/observation_details_dialog.py" line="1206"/>
         <source>Sequencing</source>
         <translation>Sekvensering</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1205"/>
+        <location filename="../ui/observation_details_dialog.py" line="1207"/>
         <source>eDNA</source>
         <translation>eDNA</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1206"/>
+        <location filename="../ui/observation_details_dialog.py" line="1208"/>
         <source>Optional method used for determination.</source>
         <translation>Valfri metod som används för bestämning.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1219"/>
+        <location filename="../ui/observation_details_dialog.py" line="1221"/>
         <source>Artsobservasjoner (Norway)</source>
         <translation>Artsobservasjoner (Norge)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1220"/>
+        <location filename="../ui/observation_details_dialog.py" line="1222"/>
         <source>Artportalen (Sweden)</source>
         <translation>Artportalen (Sverige)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1233"/>
+        <location filename="../ui/observation_details_dialog.py" line="1235"/>
         <source>Unidentified</source>
         <translation>Oidentifierad</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1236"/>
+        <location filename="../ui/observation_details_dialog.py" line="1238"/>
         <source>Uncertain</source>
         <translation>Osäker</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1240"/>
+        <location filename="../ui/observation_details_dialog.py" line="1242"/>
         <source>Alien or cultivated</source>
         <translation>Fremmed eller dyrket</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1257"/>
-        <location filename="../ui/observation_details_dialog.py" line="4582"/>
+        <location filename="../ui/observation_details_dialog.py" line="1259"/>
+        <location filename="../ui/observation_details_dialog.py" line="4584"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1271"/>
-        <location filename="../ui/observation_details_dialog.py" line="4412"/>
-        <location filename="../ui/observation_details_dialog.py" line="4495"/>
+        <location filename="../ui/observation_details_dialog.py" line="1273"/>
+        <location filename="../ui/observation_details_dialog.py" line="4414"/>
+        <location filename="../ui/observation_details_dialog.py" line="4497"/>
         <source>NIN2 biotope</source>
         <translation>NIN2 biotop</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1282"/>
+        <location filename="../ui/observation_details_dialog.py" line="1284"/>
         <source>Biotope note...</source>
         <translation>Biotopnotat...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1284"/>
+        <location filename="../ui/observation_details_dialog.py" line="1286"/>
         <source>Biotope note:</source>
         <translation>Biotopnotat:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1287"/>
-        <location filename="../ui/observation_details_dialog.py" line="4412"/>
-        <location filename="../ui/observation_details_dialog.py" line="4496"/>
+        <location filename="../ui/observation_details_dialog.py" line="1289"/>
+        <location filename="../ui/observation_details_dialog.py" line="4414"/>
+        <location filename="../ui/observation_details_dialog.py" line="4498"/>
         <source>Biotope</source>
         <translation>Biotop</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1300"/>
-        <location filename="../ui/observation_details_dialog.py" line="1315"/>
-        <location filename="../ui/observation_details_dialog.py" line="4414"/>
-        <location filename="../ui/observation_details_dialog.py" line="4499"/>
+        <location filename="../ui/observation_details_dialog.py" line="1302"/>
+        <location filename="../ui/observation_details_dialog.py" line="1317"/>
+        <location filename="../ui/observation_details_dialog.py" line="4416"/>
+        <location filename="../ui/observation_details_dialog.py" line="4501"/>
         <source>Substrate</source>
         <translation>Substrat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1310"/>
+        <location filename="../ui/observation_details_dialog.py" line="1312"/>
         <source>Substrate note...</source>
         <translation>Substratnotat...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1312"/>
+        <location filename="../ui/observation_details_dialog.py" line="1314"/>
         <source>Substrate note:</source>
         <translation>Substratnotat:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1333"/>
+        <location filename="../ui/observation_details_dialog.py" line="1335"/>
         <source>e.g., Betula</source>
         <translation>t.ex. Betula</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1337"/>
+        <location filename="../ui/observation_details_dialog.py" line="1339"/>
         <source>e.g., pendula</source>
         <translation>t.ex. pendula</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1360"/>
+        <location filename="../ui/observation_details_dialog.py" line="1362"/>
         <source>Grows-on note...</source>
         <translation>Livsmedium-notat...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1362"/>
+        <location filename="../ui/observation_details_dialog.py" line="1364"/>
         <source>Grows-on note:</source>
         <translation>Livsmedium-notat:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1437"/>
-        <location filename="../ui/observation_details_dialog.py" line="4721"/>
+        <location filename="../ui/observation_details_dialog.py" line="1439"/>
+        <location filename="../ui/observation_details_dialog.py" line="4723"/>
         <source>Download media</source>
         <translation>Ladda ner media</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1448"/>
+        <location filename="../ui/observation_details_dialog.py" line="1450"/>
         <source>Edit images ({key})</source>
         <translation>Redigera bilder ({key})</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1543"/>
+        <location filename="../ui/observation_details_dialog.py" line="1545"/>
         <source>Coordinates in WGS84 decimal degrees.</source>
         <translation>Koordinater i WGS84 desimalgrader.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1544"/>
+        <location filename="../ui/observation_details_dialog.py" line="1546"/>
         <source>Get map link first then paste the link in the text field.</source>
         <translation>Hämta först kartlänken och klistra sedan in länken i textfältet.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1554"/>
+        <location filename="../ui/observation_details_dialog.py" line="1556"/>
         <source>Place name for the observation. Click the field to choose from lookup suggestions.</source>
         <translation>Platsnamn för observationen. Klicka i fältet för att välja bland sökförslag.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1560"/>
+        <location filename="../ui/observation_details_dialog.py" line="1562"/>
         <source>Enter coordinates to enable the map</source>
         <translation>Ange koordinater för att aktivera kartan</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1564"/>
+        <location filename="../ui/observation_details_dialog.py" line="1566"/>
         <source>Clear the current identification while keeping AI candidates.</source>
         <translation>Rensa den aktuella identifieringen men behåll AI-kandidater.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1568"/>
+        <location filename="../ui/observation_details_dialog.py" line="1570"/>
         <source>Uncertain identification</source>
         <translation>Usikker identifikasjon</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1572"/>
+        <location filename="../ui/observation_details_dialog.py" line="1574"/>
         <source>Introduced species, escaped from cultivation, not native (ikke spontant).</source>
         <translation>Open location in Google Maps</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1576"/>
+        <location filename="../ui/observation_details_dialog.py" line="1578"/>
         <source>Choose common-name language (applies to the whole app).</source>
         <translation>Välj språk för folknamn (gäller hela appen).</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1592"/>
+        <location filename="../ui/observation_details_dialog.py" line="1594"/>
         <source>Add or remove images for this observation (E)</source>
         <translation>Lägg till eller ta bort bilder för den här observationen (E)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1597"/>
+        <location filename="../ui/observation_details_dialog.py" line="1599"/>
         <source>Download cloud images and measurements for this observation.</source>
         <translation>Ladda ner molnbilder och mätningar för denna observation.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1607"/>
+        <location filename="../ui/observation_details_dialog.py" line="1609"/>
         <source>Guess species using AI - select one or more thumbnails (shift/ctrl + click)</source>
         <translation>Choose common-name language (applies to the whole app).</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1609"/>
+        <location filename="../ui/observation_details_dialog.py" line="1611"/>
         <source>Guess species using AI - all field images are used when nothing is selected</source>
         <translation>Gissa art med AI – alla fältbilder används när inget är markerat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1611"/>
         <location filename="../ui/observation_details_dialog.py" line="1613"/>
-        <location filename="../ui/observation_details_dialog.py" line="1630"/>
+        <location filename="../ui/observation_details_dialog.py" line="1615"/>
+        <location filename="../ui/observation_details_dialog.py" line="1632"/>
         <source>Select a field image to use AI recognition</source>
         <translation>Välj en fältbild för att använda AI-igenkänning</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1622"/>
+        <location filename="../ui/observation_details_dialog.py" line="1624"/>
         <source>Transfer selected species to grows-on</source>
         <translation>Overfør vald art til livsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1624"/>
+        <location filename="../ui/observation_details_dialog.py" line="1626"/>
         <source>Transfer selected species to taxonomy</source>
         <translation>Transfer selected species to taxonomy</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1628"/>
+        <location filename="../ui/observation_details_dialog.py" line="1630"/>
         <source>Select the Species tab or the Grows-on tab to use AI recognition</source>
         <translation>Välj fliken Art eller fliken Växer på för att använda AI-igenkänning</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1632"/>
+        <location filename="../ui/observation_details_dialog.py" line="1634"/>
         <source>Select an AI suggestion to copy</source>
         <translation>Välj ett AI-förslag att kopiera</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1651"/>
+        <location filename="../ui/observation_details_dialog.py" line="1653"/>
         <source>AI suggestions</source>
         <translation>AI-förslag</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1676"/>
+        <location filename="../ui/observation_details_dialog.py" line="1678"/>
         <source>Artsorakel</source>
         <translation>Artsorakel</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1677"/>
+        <location filename="../ui/observation_details_dialog.py" line="1679"/>
         <source>Red List</source>
         <translation>Rödlista</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1681"/>
+        <location filename="../ui/observation_details_dialog.py" line="1683"/>
         <source>iNaturalist</source>
         <translation>iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1699"/>
-        <location filename="../ui/observation_details_dialog.py" line="2944"/>
-        <location filename="../ui/observation_details_dialog.py" line="2950"/>
+        <location filename="../ui/observation_details_dialog.py" line="1701"/>
+        <location filename="../ui/observation_details_dialog.py" line="2946"/>
+        <location filename="../ui/observation_details_dialog.py" line="2952"/>
         <source>Guess</source>
         <translation>Foreslå</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1701"/>
+        <location filename="../ui/observation_details_dialog.py" line="1703"/>
         <source>Copy</source>
         <translation>Kopier</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1677"/>
-        <location filename="../ui/observation_details_dialog.py" line="1682"/>
+        <location filename="../ui/observation_details_dialog.py" line="1679"/>
+        <location filename="../ui/observation_details_dialog.py" line="1684"/>
         <source>Suggested species</source>
         <translation>Foreslått art</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="316"/>
-        <location filename="../ui/observation_details_dialog.py" line="344"/>
+        <location filename="../ui/observation_details_dialog.py" line="318"/>
+        <location filename="../ui/observation_details_dialog.py" line="346"/>
         <source>Private slot availability: unavailable</source>
         <translation>Tillgänglighet för privat plats: ej tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="319"/>
-        <location filename="../ui/observation_details_dialog.py" line="347"/>
+        <location filename="../ui/observation_details_dialog.py" line="321"/>
+        <location filename="../ui/observation_details_dialog.py" line="349"/>
         <source>Private slot availability: loading…</source>
         <translation>Tillgänglighet för privat plats: laddar...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="322"/>
-        <location filename="../ui/observation_details_dialog.py" line="993"/>
+        <location filename="../ui/observation_details_dialog.py" line="324"/>
+        <location filename="../ui/observation_details_dialog.py" line="995"/>
         <source>Sign in to Sporely Cloud to see private slot availability.</source>
         <translation>Logga in på Sporely Cloud för att se tillgängligheten för privata spelautomater.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="352"/>
+        <location filename="../ui/observation_details_dialog.py" line="354"/>
         <source>Available private slots: {available} of {limit}</source>
         <translation>Tillgängliga privata platser: {available} av {limit}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="387"/>
+        <location filename="../ui/observation_details_dialog.py" line="389"/>
         <source>taxon {taxon_id}</source>
         <translation>taxon {taxon_id}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="396"/>
+        <location filename="../ui/observation_details_dialog.py" line="398"/>
         <source>Selected AI: {summary}</source>
         <translation>Vald AI: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="810"/>
-        <location filename="../ui/observation_details_dialog.py" line="811"/>
+        <location filename="../ui/observation_details_dialog.py" line="812"/>
+        <location filename="../ui/observation_details_dialog.py" line="813"/>
         <source>Latitude</source>
         <translation>Latitud</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="820"/>
-        <location filename="../ui/observation_details_dialog.py" line="821"/>
+        <location filename="../ui/observation_details_dialog.py" line="822"/>
+        <location filename="../ui/observation_details_dialog.py" line="823"/>
         <source>Longitude</source>
         <translation>Longitud</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="829"/>
+        <location filename="../ui/observation_details_dialog.py" line="831"/>
         <source>Position:</source>
         <translation>Position:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="868"/>
+        <location filename="../ui/observation_details_dialog.py" line="870"/>
         <source>Paste map link</source>
         <translation>Klistra in kartlänk</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="869"/>
+        <location filename="../ui/observation_details_dialog.py" line="871"/>
         <source>Set the position from a map link on the clipboard</source>
         <translation>Ange positionen från en kartlänk i urklipp</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="930"/>
+        <location filename="../ui/observation_details_dialog.py" line="932"/>
         <source>Private</source>
         <translation>Privat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="933"/>
+        <location filename="../ui/observation_details_dialog.py" line="935"/>
         <source>Private observations are visible only to you.</source>
         <translation>Privata observationer är endast synliga för dig.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="936"/>
+        <location filename="../ui/observation_details_dialog.py" line="938"/>
         <source>Friends</source>
         <translation>Vänner</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="938"/>
+        <location filename="../ui/observation_details_dialog.py" line="940"/>
         <source>Friends-only observations consume one privacy slot.</source>
         <translation>Observationer endast för vänner förbrukar en sekretessplats.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="943"/>
+        <location filename="../ui/observation_details_dialog.py" line="945"/>
         <source>Public observations do not use a privacy slot.</source>
         <translation>Offentliga observationer använder inte en sekretessplats.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="959"/>
+        <location filename="../ui/observation_details_dialog.py" line="961"/>
         <source>Fuzzed</source>
         <translation>Maskerad</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="976"/>
+        <location filename="../ui/observation_details_dialog.py" line="978"/>
         <source>Share with..</source>
         <translation>Dela med..</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1000"/>
+        <location filename="../ui/observation_details_dialog.py" line="1002"/>
         <source>Status and publishing</source>
         <translation>Status och publicering</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1403"/>
+        <location filename="../ui/observation_details_dialog.py" line="1405"/>
         <source>Double-click to open</source>
         <translation>Dubbelklicka för att öppna</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2058"/>
+        <location filename="../ui/observation_details_dialog.py" line="2060"/>
         <source>Chosen</source>
         <translation>Valt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2058"/>
+        <location filename="../ui/observation_details_dialog.py" line="2060"/>
         <source>Use</source>
         <translation>Använd</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2065"/>
+        <location filename="../ui/observation_details_dialog.py" line="2067"/>
         <source>Use this suggestion as the observation&apos;s name</source>
         <translation>Använd det här förslaget som observationens namn</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2105"/>
+        <location filename="../ui/observation_details_dialog.py" line="2107"/>
         <source>Unknown</source>
         <translation>Okänd</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2170"/>
+        <location filename="../ui/observation_details_dialog.py" line="2172"/>
         <source>Not set</source>
         <translation>Inte angiven</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2289"/>
+        <location filename="../ui/observation_details_dialog.py" line="2291"/>
         <source>Open link</source>
         <translation>Öppna länk</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2619"/>
+        <location filename="../ui/observation_details_dialog.py" line="2621"/>
         <source>Could not parse genus/species from AI suggestion.</source>
         <translation>Kunde inte tolka släkte/art från AI-förslaget.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2640"/>
+        <location filename="../ui/observation_details_dialog.py" line="2642"/>
         <source>Copied to grows-on species.</source>
         <translation>Kopiert til livsmedium-art.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2706"/>
+        <location filename="../ui/observation_details_dialog.py" line="2708"/>
         <source>Copied to taxonomy.</source>
         <translation>Kopiert til taksonomi.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2821"/>
         <location filename="../ui/observation_details_dialog.py" line="2823"/>
+        <location filename="../ui/observation_details_dialog.py" line="2825"/>
         <source>AI guess only works for field photos</source>
         <translation>AI-förslag fungerar bara för fältbilder</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2853"/>
+        <location filename="../ui/observation_details_dialog.py" line="2855"/>
         <source>Sign in to Sporely Cloud to use Artsorakel AI guess.</source>
         <translation>Logga in på Sporely Cloud för att använda Artsorakels AI-förslag.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2861"/>
-        <location filename="../ui/observation_details_dialog.py" line="2902"/>
+        <location filename="../ui/observation_details_dialog.py" line="2863"/>
+        <location filename="../ui/observation_details_dialog.py" line="2904"/>
         <source>AI guessing...</source>
         <translation>AI foreslår...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2863"/>
+        <location filename="../ui/observation_details_dialog.py" line="2865"/>
         <source>Sending {count} image(s) to Artsdatabanken AI...</source>
         <translation>Sender {count} bild(r) til Artsdatabanken AI...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2894"/>
+        <location filename="../ui/observation_details_dialog.py" line="2896"/>
         <source>Not logged in to iNaturalist. Log in via Settings -&gt; Online publishing.</source>
         <translation>Inte inloggad i iNaturalist. Logga in via Inställningar -&gt; Onlinepublicering.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2907"/>
+        <location filename="../ui/observation_details_dialog.py" line="2909"/>
         <source>Sending {count} image(s) to iNaturalist AI...</source>
         <translation>Skickar {count} bild(er) till iNaturalist AI...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2933"/>
-        <location filename="../ui/observation_details_dialog.py" line="3491"/>
-        <location filename="../ui/observation_details_dialog.py" line="3523"/>
+        <location filename="../ui/observation_details_dialog.py" line="2935"/>
+        <location filename="../ui/observation_details_dialog.py" line="3493"/>
+        <location filename="../ui/observation_details_dialog.py" line="3525"/>
         <source>AI guess failed: {message}</source>
         <translation>AI-förslag misslyckades: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3478"/>
-        <location filename="../ui/observation_details_dialog.py" line="3516"/>
+        <location filename="../ui/observation_details_dialog.py" line="3480"/>
+        <location filename="../ui/observation_details_dialog.py" line="3518"/>
         <source>AI suggestion updated</source>
         <translation>AI-förslag uppdaterat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3480"/>
-        <location filename="../ui/observation_details_dialog.py" line="3518"/>
+        <location filename="../ui/observation_details_dialog.py" line="3482"/>
+        <location filename="../ui/observation_details_dialog.py" line="3520"/>
         <source>No AI suggestions found</source>
         <translation>Inga AI-förslag hittades</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3489"/>
+        <location filename="../ui/observation_details_dialog.py" line="3491"/>
         <source>AI guess failed: server error (500). Try again later.</source>
         <translation>AI-förslag misslyckades: serverfel (500). Försök igen senare.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3556"/>
+        <location filename="../ui/observation_details_dialog.py" line="3558"/>
         <source>From: {source}</source>
         <translation>Från: {source}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3659"/>
+        <location filename="../ui/observation_details_dialog.py" line="3661"/>
         <source>No image selected</source>
         <translation>Inga bild vald</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3715"/>
+        <location filename="../ui/observation_details_dialog.py" line="3717"/>
         <source>Preview unavailable</source>
         <translation>Forhåndsvisning otillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5400"/>
-        <location filename="../ui/observation_details_dialog.py" line="5406"/>
-        <location filename="../ui/observation_details_dialog.py" line="5462"/>
+        <location filename="../ui/observation_details_dialog.py" line="5401"/>
+        <location filename="../ui/observation_details_dialog.py" line="5407"/>
+        <location filename="../ui/observation_details_dialog.py" line="5463"/>
         <source>Confirm Delete</source>
         <translation>Bekräfta borttagning</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5401"/>
+        <location filename="../ui/observation_details_dialog.py" line="5402"/>
         <source>Delete image?</source>
         <translation>Ta bort bilden?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5407"/>
+        <location filename="../ui/observation_details_dialog.py" line="5408"/>
         <source>Remove image from this observation?</source>
         <translation>Ta bort bilden från den här observationen?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3750"/>
+        <location filename="../ui/observation_details_dialog.py" line="3752"/>
         <source>No GPS data in selected image</source>
         <translation>Inga GPS-data i vald bild</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3294"/>
-        <location filename="../ui/observation_details_dialog.py" line="3794"/>
+        <location filename="../ui/observation_details_dialog.py" line="3296"/>
+        <location filename="../ui/observation_details_dialog.py" line="3796"/>
         <source>Draft</source>
         <translation>Utkast</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3183"/>
+        <location filename="../ui/observation_details_dialog.py" line="3185"/>
         <source>Finished clears the draft mark. Visibility changes only here, never automatically.</source>
         <translation>Klar tar bort utkastmarkeringen. Synligheten ändras bara här, aldrig automatiskt.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="835"/>
+        <location filename="../ui/observation_details_dialog.py" line="837"/>
         <source>Open map</source>
         <translation>Öppna karta</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1558"/>
+        <location filename="../ui/observation_details_dialog.py" line="1560"/>
         <source>Open the position in a map service</source>
         <translation>Öppna positionen i en karttjänst</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3211"/>
+        <location filename="../ui/observation_details_dialog.py" line="3213"/>
         <source>Choose the service</source>
         <translation>Välj tjänst</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3295"/>
-        <location filename="../ui/observation_details_dialog.py" line="3796"/>
+        <location filename="../ui/observation_details_dialog.py" line="3297"/>
+        <location filename="../ui/observation_details_dialog.py" line="3798"/>
         <source>Finished</source>
         <translation>Klar</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3296"/>
+        <location filename="../ui/observation_details_dialog.py" line="3298"/>
         <source>Published to {services}</source>
         <translation>Publicerad till {services}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3297"/>
+        <location filename="../ui/observation_details_dialog.py" line="3299"/>
         <source>Published to a service</source>
         <translation>Publicerad till tjänst</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3301"/>
+        <location filename="../ui/observation_details_dialog.py" line="3303"/>
         <source>now</source>
         <translation>nu</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3329"/>
+        <location filename="../ui/observation_details_dialog.py" line="3331"/>
         <source>No publishing service enabled</source>
         <translation>Ingen publiceringstjänst är aktiverad</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3331"/>
+        <location filename="../ui/observation_details_dialog.py" line="3333"/>
         <source>Choose services under Settings › Online publishing.</source>
         <translation>Välj tjänster under Inställningar › Onlinepublicering.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3334"/>
+        <location filename="../ui/observation_details_dialog.py" line="3336"/>
         <source>Finished and publish to {service}</source>
         <translation>Klar och publicera till {service}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3335"/>
+        <location filename="../ui/observation_details_dialog.py" line="3337"/>
         <source>Publish to {service}</source>
         <translation>Publicera till {service}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3340"/>
+        <location filename="../ui/observation_details_dialog.py" line="3342"/>
         <source>Already published to {service}. Choose another service with ▾.</source>
         <translation>Redan publicerad till {service}. Välj en annan tjänst med ▾.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3759"/>
+        <location filename="../ui/observation_details_dialog.py" line="3761"/>
         <source>Map</source>
         <translation>Karta</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4332"/>
+        <location filename="../ui/observation_details_dialog.py" line="4334"/>
         <source>Sweden</source>
         <translation>Sverige</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4333"/>
+        <location filename="../ui/observation_details_dialog.py" line="4335"/>
         <source>Norway</source>
         <translation>Norge</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4339"/>
+        <location filename="../ui/observation_details_dialog.py" line="4341"/>
         <source>Country: {country}</source>
         <translation>Land: {country}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4349"/>
+        <location filename="../ui/observation_details_dialog.py" line="4351"/>
         <source>Reporting system: {target}</source>
         <translation>Rapporteringssystem: {target}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4699"/>
-        <location filename="../ui/observation_details_dialog.py" line="4711"/>
-        <location filename="../ui/observation_details_dialog.py" line="4764"/>
+        <location filename="../ui/observation_details_dialog.py" line="4701"/>
+        <location filename="../ui/observation_details_dialog.py" line="4713"/>
+        <location filename="../ui/observation_details_dialog.py" line="4766"/>
         <source>Cloud media available. Downloading…</source>
         <translation>Molnmedia finns tillgängliga. Laddar ner…</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4724"/>
+        <location filename="../ui/observation_details_dialog.py" line="4726"/>
         <source>Cloud media available on this observation.</source>
         <translation>Molnmedia finns tillgängliga för denna observation.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4745"/>
+        <location filename="../ui/observation_details_dialog.py" line="4747"/>
         <source>Cloud media could not be loaded for this observation.</source>
         <translation>Molnmedia kunde inte läsas in för denna observation.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4773"/>
+        <location filename="../ui/observation_details_dialog.py" line="4775"/>
         <source>Downloading cloud media…</source>
         <translation>Laddar ner molnmedia…</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4779"/>
+        <location filename="../ui/observation_details_dialog.py" line="4781"/>
         <source>Downloading cloud media {current}/{total}: {message}</source>
         <translation>Laddar ner molnmedia {current}/{total}: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4798"/>
+        <location filename="../ui/observation_details_dialog.py" line="4800"/>
         <source>Cloud media downloaded.</source>
         <translation>Molnmedia har laddats ner.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4807"/>
+        <location filename="../ui/observation_details_dialog.py" line="4809"/>
         <source>Cloud media downloaded with warnings.</source>
         <translation>Molnmedia har laddats ner med varningar.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4819"/>
+        <location filename="../ui/observation_details_dialog.py" line="4821"/>
         <source>Cloud media download failed.</source>
         <translation>Nedladdning av molnmedia misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4832"/>
+        <location filename="../ui/observation_details_dialog.py" line="4834"/>
         <source>Cloud media download failed: {message}</source>
         <translation>Nedladdning av molnmedia misslyckades: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5164"/>
+        <location filename="../ui/observation_details_dialog.py" line="5165"/>
         <source>GPS</source>
         <translation>GPS</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5287"/>
+        <location filename="../ui/observation_details_dialog.py" line="5288"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5324"/>
+        <location filename="../ui/observation_details_dialog.py" line="5325"/>
         <source>Delete the cloud copy of this image?
 
 The local file stays on this computer. The cloud copy will be removed from Cloud on your next sync.</source>
@@ -9479,7 +9490,7 @@ The local file stays on this computer. The cloud copy will be removed from Cloud
 Den lokala filen finns kvar på den här datorn. Molnkopian tas bort från Cloud vid nästa synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5330"/>
+        <location filename="../ui/observation_details_dialog.py" line="5331"/>
         <source>Delete the cloud copies of {count} images?
 
 The local files stay on this computer. The cloud copies will be removed from Cloud on your next sync.</source>
@@ -9488,161 +9499,161 @@ The local files stay on this computer. The cloud copies will be removed from Clo
 De lokala filerna stannar på den här datorn. Molnkopiorna kommer att tas bort från Cloud vid nästa synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5335"/>
+        <location filename="../ui/observation_details_dialog.py" line="5336"/>
         <source>Delete cloud copies</source>
         <translation>Ta bort molnkopior</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5349"/>
+        <location filename="../ui/observation_details_dialog.py" line="5350"/>
         <source>Failed to queue cloud image deletion.</source>
         <translation>Det gick inte att köa radering av molnbild.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5358"/>
+        <location filename="../ui/observation_details_dialog.py" line="5359"/>
         <source>No cloud copies to delete.</source>
         <translation>Inga molnkopior att radera.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5371"/>
+        <location filename="../ui/observation_details_dialog.py" line="5372"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Molnkopia markerad för radering. Synkronisera för att tillämpa ändringen på Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5375"/>
+        <location filename="../ui/observation_details_dialog.py" line="5376"/>
         <source>{count} cloud copies marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>{count} molnkopior markerade för radering. Synkronisera för att tillämpa ändringen på Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5463"/>
+        <location filename="../ui/observation_details_dialog.py" line="5464"/>
         <source>Delete {count} selected image(s)?</source>
         <translation>Ta bort {count} valda bild(er)?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5521"/>
+        <location filename="../ui/observation_details_dialog.py" line="5522"/>
         <source>Livsmedium</source>
         <translation>Livsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5521"/>
+        <location filename="../ui/observation_details_dialog.py" line="5522"/>
         <source>Grows on</source>
         <translation>Livsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5527"/>
+        <location filename="../ui/observation_details_dialog.py" line="5528"/>
         <source>Namn:</source>
         <translation>Namn:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5529"/>
         <location filename="../ui/observation_details_dialog.py" line="5530"/>
+        <location filename="../ui/observation_details_dialog.py" line="5531"/>
         <source>Name:</source>
         <translation>Namn:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5536"/>
-        <location filename="../ui/observation_details_dialog.py" line="5546"/>
+        <location filename="../ui/observation_details_dialog.py" line="5537"/>
+        <location filename="../ui/observation_details_dialog.py" line="5547"/>
         <source>e.g., Kantarell</source>
         <translation>e.g., Kantarell</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5538"/>
+        <location filename="../ui/observation_details_dialog.py" line="5539"/>
         <source>e.g., Pfifferling</source>
         <translation>e.g., Pfifferling</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5540"/>
+        <location filename="../ui/observation_details_dialog.py" line="5541"/>
         <source>e.g., Girolle</source>
         <translation>e.g., Girolle</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5542"/>
+        <location filename="../ui/observation_details_dialog.py" line="5543"/>
         <source>e.g., Rebozuelo</source>
         <translation>e.g., Rebozuelo</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5544"/>
+        <location filename="../ui/observation_details_dialog.py" line="5545"/>
         <source>e.g., Kantarel</source>
         <translation>e.g., Kantarel</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5548"/>
+        <location filename="../ui/observation_details_dialog.py" line="5549"/>
         <source>e.g., Kantarelli</source>
         <translation>e.g., Kantarelli</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5550"/>
+        <location filename="../ui/observation_details_dialog.py" line="5551"/>
         <source>e.g., Kurka</source>
         <translation>e.g., Kurka</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5552"/>
+        <location filename="../ui/observation_details_dialog.py" line="5553"/>
         <source>e.g., Cantarelo</source>
         <translation>e.g., Cantarelo</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5554"/>
+        <location filename="../ui/observation_details_dialog.py" line="5555"/>
         <source>e.g., Gallinaccio</source>
         <translation>e.g., Gallinaccio</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5555"/>
+        <location filename="../ui/observation_details_dialog.py" line="5556"/>
         <source>e.g., Chanterelle</source>
         <translation>e.g., Chanterelle</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5640"/>
+        <location filename="../ui/observation_details_dialog.py" line="5641"/>
         <source>Common-name language: {lang}</source>
         <translation>Språk för folknamn: {lang}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6090"/>
+        <location filename="../ui/observation_details_dialog.py" line="6091"/>
         <source>Accepted concept: {name}</source>
         <translation>Accepterat koncept: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6093"/>
+        <location filename="../ui/observation_details_dialog.py" line="6094"/>
         <source>Linked concept: {name}</source>
         <translation>Länkat koncept: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6287"/>
+        <location filename="../ui/observation_details_dialog.py" line="6288"/>
         <source>Multiple assessments</source>
         <translation>Flera bedömningar</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6485"/>
-        <location filename="../ui/observation_details_dialog.py" line="6514"/>
-        <location filename="../ui/observation_details_dialog.py" line="6698"/>
+        <location filename="../ui/observation_details_dialog.py" line="6486"/>
+        <location filename="../ui/observation_details_dialog.py" line="6515"/>
+        <location filename="../ui/observation_details_dialog.py" line="6699"/>
         <source>Select...</source>
         <translation>Välj...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6714"/>
+        <location filename="../ui/observation_details_dialog.py" line="6715"/>
         <source>Clear selection</source>
         <translation>Ta bort valg</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6727"/>
+        <location filename="../ui/observation_details_dialog.py" line="6728"/>
         <source>Level {n}:</source>
         <translation>Nivå {n}:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1172"/>
+        <location filename="../ui/observation_details_dialog.py" line="1174"/>
         <source>Link</source>
         <translation>Koppla</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5800"/>
+        <location filename="../ui/observation_details_dialog.py" line="5801"/>
         <source>{name} is in the species database.</source>
         <translation>{name} finns i artdatabasen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5802"/>
+        <location filename="../ui/observation_details_dialog.py" line="5803"/>
         <source>the stored identifier</source>
         <translation>den sparade identifieraren</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5804"/>
+        <location filename="../ui/observation_details_dialog.py" line="5805"/>
         <source>Matched by {identifier}. Link binds the observation to this database taxon; the name you entered is kept.</source>
         <translation>Matchat via {identifier}. ”Koppla” kopplar observationen till detta taxon i databasen; namnet du angav behålls.</translation>
     </message>
@@ -9678,175 +9689,175 @@ De lokala filerna stannar på den här datorn. Molnkopiorna kommer att tas bort 
 <context>
     <name>ObservationsTab</name>
     <message>
-        <location filename="../ui/observations_tab.py" line="2502"/>
-        <location filename="../ui/observations_tab.py" line="2857"/>
+        <location filename="../ui/observations_tab.py" line="2503"/>
+        <location filename="../ui/observations_tab.py" line="2858"/>
         <source>Create a new observation</source>
         <translation>Skapa en ny observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2574"/>
+        <location filename="../ui/observations_tab.py" line="2575"/>
         <source>Search observations...</source>
         <translation>Sök observationer...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2507"/>
+        <location filename="../ui/observations_tab.py" line="2508"/>
         <source>Edit</source>
         <translation>Redigera</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2513"/>
+        <location filename="../ui/observations_tab.py" line="2514"/>
         <source>Edit selected observation (⌘E / double-click)</source>
         <translation>Redigera vald observation (⌘E / dubbelklick)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2521"/>
+        <location filename="../ui/observations_tab.py" line="2522"/>
         <source>Plate</source>
         <translation>Platta</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2526"/>
+        <location filename="../ui/observations_tab.py" line="2527"/>
         <source>Generate a species plate for selected observation</source>
         <translation>Skapa en artplatta för vald observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2532"/>
-        <location filename="../ui/observations_tab.py" line="5048"/>
+        <location filename="../ui/observations_tab.py" line="2533"/>
+        <location filename="../ui/observations_tab.py" line="5049"/>
         <source>Publish</source>
         <translation>Publicera</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2562"/>
+        <location filename="../ui/observations_tab.py" line="2563"/>
         <source>Delete</source>
         <translation>Ta bort</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2568"/>
-        <location filename="../ui/observations_tab.py" line="2859"/>
+        <location filename="../ui/observations_tab.py" line="2569"/>
+        <location filename="../ui/observations_tab.py" line="2860"/>
         <source>Delete selected observation(s)</source>
         <translation>Ta bort valda observationer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4746"/>
+        <location filename="../ui/observations_tab.py" line="4747"/>
         <source>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4753"/>
+        <location filename="../ui/observations_tab.py" line="4754"/>
         <source>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5715"/>
+        <location filename="../ui/observations_tab.py" line="5698"/>
         <source>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</source>
         <translation>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5725"/>
+        <location filename="../ui/observations_tab.py" line="5708"/>
         <source>Choose where to publish: {targets}. Saved logins will be used automatically when available.</source>
         <translation>Choose where to publish: {targets}. Saved logins will be used automatically when available.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7573"/>
+        <location filename="../ui/observations_tab.py" line="7556"/>
         <source>ID</source>
         <translation>ID</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7612"/>
+        <location filename="../ui/observations_tab.py" line="7595"/>
         <source>Genus</source>
         <translation>Släkte</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2596"/>
+        <location filename="../ui/observations_tab.py" line="2597"/>
         <source>Show thumbnail</source>
         <translation>Visa miniatyr</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2605"/>
+        <location filename="../ui/observations_tab.py" line="2606"/>
         <source>Last cloud import</source>
         <translation>Senaste molnimport</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2607"/>
+        <location filename="../ui/observations_tab.py" line="2608"/>
         <source>Only show starred observations from the last Sporely Cloud import</source>
         <translation>Visa bara stjärnmarkerade observationer från den senaste importen från Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7613"/>
+        <location filename="../ui/observations_tab.py" line="7596"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7615"/>
+        <location filename="../ui/observations_tab.py" line="7598"/>
         <source>Date</source>
         <translation>Datum</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7616"/>
+        <location filename="../ui/observations_tab.py" line="7599"/>
         <source>Location</source>
         <translation>Plats</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7618"/>
+        <location filename="../ui/observations_tab.py" line="7601"/>
         <source>Map</source>
         <translation>Karta</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2588"/>
-        <location filename="../ui/observations_tab.py" line="2706"/>
+        <location filename="../ui/observations_tab.py" line="2589"/>
+        <location filename="../ui/observations_tab.py" line="2707"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2855"/>
-        <location filename="../ui/observations_tab.py" line="3636"/>
-        <location filename="../ui/observations_tab.py" line="8145"/>
-        <location filename="../ui/observations_tab.py" line="8350"/>
-        <location filename="../ui/observations_tab.py" line="8454"/>
+        <location filename="../ui/observations_tab.py" line="2856"/>
+        <location filename="../ui/observations_tab.py" line="3637"/>
+        <location filename="../ui/observations_tab.py" line="8128"/>
+        <location filename="../ui/observations_tab.py" line="8333"/>
+        <location filename="../ui/observations_tab.py" line="8437"/>
         <source>Ready.</source>
         <translation>Klar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2858"/>
+        <location filename="../ui/observations_tab.py" line="2859"/>
         <source>Edit selected observation</source>
         <translation>Redigera vald observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2858"/>
+        <location filename="../ui/observations_tab.py" line="2859"/>
         <source>Select an observation to edit</source>
         <translation>Välj en observation att redigera</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2859"/>
+        <location filename="../ui/observations_tab.py" line="2860"/>
         <source>Select one or more observations to delete</source>
         <translation>Välj en eller flera observationer att ta bort</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2867"/>
+        <location filename="../ui/observations_tab.py" line="2868"/>
         <source>Choose a publish target.</source>
         <translation>Välj ett publiceringsmål.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3872"/>
+        <location filename="../ui/observations_tab.py" line="3873"/>
         <source>Sporely Cloud sync already running...</source>
         <translation>Sporely Cloud-synkronisering körs redan...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3905"/>
+        <location filename="../ui/observations_tab.py" line="3906"/>
         <source>Preparing Sporely Cloud sync...</source>
         <translation>Förbereder Sporely Cloud-synkronisering...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4015"/>
+        <location filename="../ui/observations_tab.py" line="4016"/>
         <source>Checking links.</source>
         <translation>Kontrollerar länkar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4071"/>
+        <location filename="../ui/observations_tab.py" line="4072"/>
         <source>Unknown species</source>
         <translation>Okänd art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4074"/>
+        <location filename="../ui/observations_tab.py" line="4075"/>
         <source>{species}
 Date: {date}
 Location: {location}</source>
@@ -9855,7 +9866,7 @@ Datum: {date}
 Plats: {location}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4110"/>
+        <location filename="../ui/observations_tab.py" line="4111"/>
         <source>Cloud observation {cloud_id} was deleted.
 
 {details}
@@ -9872,181 +9883,181 @@ Vill du också radera skrivbordsobservationen?
 Välj Nej för att bara behålla den lokalt och ta bort molnlänken.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4124"/>
-        <location filename="../ui/observations_tab.py" line="4133"/>
+        <location filename="../ui/observations_tab.py" line="4125"/>
+        <location filename="../ui/observations_tab.py" line="4134"/>
         <source>Cloud Observation Deleted</source>
         <translation>Molnobservation raderad</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4119"/>
+        <location filename="../ui/observations_tab.py" line="4120"/>
         <source>{count} observations remain in this review.</source>
         <translation>{count} observationer återstår i denna genomgång.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4273"/>
+        <location filename="../ui/observations_tab.py" line="4274"/>
         <source>{count} other issue(s)</source>
         <translation>{count} andra problem</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4288"/>
+        <location filename="../ui/observations_tab.py" line="4289"/>
         <source>{count} cloud deletion(s) to review.</source>
         <translation>{count} molnradering(ar) att granska.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4300"/>
+        <location filename="../ui/observations_tab.py" line="4301"/>
         <source>Cloud sync finished with {count} issue(s).</source>
         <translation>Molnsynkronisering klar med {count} problem.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4305"/>
+        <location filename="../ui/observations_tab.py" line="4306"/>
         <source>Cloud sync finished: {count} deleted cloud observation(s) need review.</source>
         <translation>Molnsynkronisering klar: {count} raderade molnobservation(er) behöver granskas.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4317"/>
-        <location filename="../ui/observations_tab.py" line="12581"/>
-        <location filename="../ui/observations_tab.py" line="12602"/>
+        <location filename="../ui/observations_tab.py" line="4318"/>
+        <location filename="../ui/observations_tab.py" line="12555"/>
+        <location filename="../ui/observations_tab.py" line="12576"/>
         <source>Sporely Cloud already up to date.</source>
         <translation>Sporely Cloud är redan uppdaterad.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4575"/>
+        <location filename="../ui/observations_tab.py" line="4576"/>
         <source>Could not check pending image uploads: {error}</source>
         <translation>Kunde inte kontrollera väntande bilduppladdningar: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4608"/>
+        <location filename="../ui/observations_tab.py" line="4609"/>
         <source>1 image added to a published observation. Uploading...</source>
         <translation>1 bild har lagts till i en publicerad observation. Laddar upp...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4610"/>
+        <location filename="../ui/observations_tab.py" line="4611"/>
         <source>1 image added to a published observation. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>1 bild har lagts till i en publicerad observation. Logga in i Artsobservasjoner (web) och klicka sedan på Uppdatera db.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4614"/>
+        <location filename="../ui/observations_tab.py" line="4615"/>
         <source>{count} images added to published observations. Uploading...</source>
         <translation>{count} bilder har lagts till i publicerade observationer. Laddar upp...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4617"/>
+        <location filename="../ui/observations_tab.py" line="4618"/>
         <source>{count} images added to published observations. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>{count} bilder har lagts till i publicerade observationer. Logga in i Artsobservasjoner (web) och klicka sedan på Uppdatera db.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4625"/>
-        <location filename="../ui/observations_tab.py" line="11365"/>
+        <location filename="../ui/observations_tab.py" line="4626"/>
+        <location filename="../ui/observations_tab.py" line="11348"/>
         <source>Upload unavailable: {error}</source>
         <translation>Uppladdning ej tillgänglig: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4692"/>
+        <location filename="../ui/observations_tab.py" line="4693"/>
         <source>Uploaded {count} pending image(s) to Artsobservasjoner (web).</source>
         <translation>Laddade upp {count} väntande bild(er) till Artsobservasjoner (web).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4702"/>
+        <location filename="../ui/observations_tab.py" line="4703"/>
         <source>Uploaded {ok}/{total} pending image(s). Some uploads failed: {error}</source>
         <translation>Laddade upp {ok}/{total} väntande bild(er). Vissa uppladdningar misslyckades: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4714"/>
+        <location filename="../ui/observations_tab.py" line="4715"/>
         <source>Pending image upload failed: {error}</source>
         <translation>Uppladdning av väntande bilder misslyckades: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4815"/>
+        <location filename="../ui/observations_tab.py" line="4816"/>
         <source>AP: Artportalen web</source>
         <translation>AP: Artportalen web</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4807"/>
+        <location filename="../ui/observations_tab.py" line="4808"/>
         <source>Ao link shown only after the observation is publicly published.</source>
         <translation>Ao-länk visas först efter att observationen har publicerats offentligt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4867"/>
+        <location filename="../ui/observations_tab.py" line="4868"/>
         <source>Checking links failed: {error}</source>
         <translation>Länkkontrollen misslyckades: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4874"/>
+        <location filename="../ui/observations_tab.py" line="4875"/>
         <source>No Artsobs links to check.</source>
         <translation>Inga Artsobs-länkar att kontrollera.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4927"/>
+        <location filename="../ui/observations_tab.py" line="4928"/>
         <source>Checking links finished.</source>
         <translation>Länkkontrollen slutförd.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4934"/>
+        <location filename="../ui/observations_tab.py" line="4935"/>
         <source>Checking links finished. Cleared Artsobs ID for {count} dead link(s).</source>
         <translation>Länkkontrollen slutförd. Tog bort Artsobs-ID för {count} döda länk(ar).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4941"/>
+        <location filename="../ui/observations_tab.py" line="4942"/>
         <source>Checking links finished. Missing: {dead} of {total}.</source>
         <translation>Länkkontrollen slutförd. Saknas: {dead} av {total}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4950"/>
+        <location filename="../ui/observations_tab.py" line="4951"/>
         <source>Checking links finished. All {total} links found.</source>
         <translation>Länkkontrollen slutförd. Hittade alla {total} länkar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4961"/>
+        <location filename="../ui/observations_tab.py" line="4962"/>
         <source>Dead Artsobs links</source>
         <translation>Döda Artsobs-länkar</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4967"/>
+        <location filename="../ui/observations_tab.py" line="4968"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4968"/>
+        <location filename="../ui/observations_tab.py" line="4969"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5017"/>
+        <location filename="../ui/observations_tab.py" line="5018"/>
         <source>Upload unavailable</source>
         <translation>Uppladdning otillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5019"/>
+        <location filename="../ui/observations_tab.py" line="5020"/>
         <source>Upload helpers unavailable: {error}</source>
         <translation>Uppladdningshjälpare ej tillgängliga: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5023"/>
+        <location filename="../ui/observations_tab.py" line="5024"/>
         <source>No publish targets configured</source>
         <translation>Inga publiceringsmål konfigurerade</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5032"/>
+        <location filename="../ui/observations_tab.py" line="5033"/>
         <source>No publish targets enabled</source>
         <translation>Inga publiceringsmål är aktiverade</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5051"/>
+        <location filename="../ui/observations_tab.py" line="5052"/>
         <source>Publish directly to {target}.</source>
         <translation>Publicera direkt till {target}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5097"/>
+        <location filename="../ui/observations_tab.py" line="5098"/>
         <source>selected service</source>
         <translation>den valda tjänsten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5254"/>
+        <location filename="../ui/observations_tab.py" line="5255"/>
         <source>Switch Reporting System</source>
         <translation>Byt rapportsystem</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5256"/>
+        <location filename="../ui/observations_tab.py" line="5257"/>
         <source>Publishing to {target} will switch {count} selected observation(s) to that reporting system.
 
 This will affect biotope/substrate choices when you edit them.
@@ -10059,120 +10070,120 @@ Det påverkar val av biotop och substrat när du redigerar dem.
 Fortsätta?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5612"/>
-        <location filename="../ui/observations_tab.py" line="5680"/>
-        <location filename="../ui/observations_tab.py" line="5771"/>
-        <location filename="../ui/observations_tab.py" line="5926"/>
+        <location filename="../ui/observations_tab.py" line="5595"/>
+        <location filename="../ui/observations_tab.py" line="5663"/>
+        <location filename="../ui/observations_tab.py" line="5754"/>
+        <location filename="../ui/observations_tab.py" line="5909"/>
         <source>Select one or more observations to publish.</source>
         <translation>Välj en eller flera observationer som ska publiceras.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5667"/>
-        <location filename="../ui/observations_tab.py" line="5686"/>
-        <location filename="../ui/observations_tab.py" line="5694"/>
+        <location filename="../ui/observations_tab.py" line="5650"/>
+        <location filename="../ui/observations_tab.py" line="5669"/>
+        <location filename="../ui/observations_tab.py" line="5677"/>
         <source>the selected service</source>
         <translation>den valda tjänsten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5693"/>
+        <location filename="../ui/observations_tab.py" line="5676"/>
         <source>Publishing to {targets} will switch the selected observations to that reporting system.</source>
         <translation>Publicering till {targets} kommer att byta de valda observationerna till det rapportsystemet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9068"/>
-        <location filename="../ui/observations_tab.py" line="9263"/>
+        <location filename="../ui/observations_tab.py" line="9051"/>
+        <location filename="../ui/observations_tab.py" line="9246"/>
         <source>Preparing upload {current}/{total}...</source>
         <translation>Förbereder uppladdning {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10300"/>
+        <location filename="../ui/observations_tab.py" line="10283"/>
         <source>measurement thumbnails</source>
         <translation>mätningsminiatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10302"/>
+        <location filename="../ui/observations_tab.py" line="10285"/>
         <source>spore thumbnails</source>
         <translation>sporminiatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10304"/>
+        <location filename="../ui/observations_tab.py" line="10287"/>
         <source>thumbnails</source>
         <translation>miniatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10405"/>
-        <location filename="../ui/observations_tab.py" line="10467"/>
+        <location filename="../ui/observations_tab.py" line="10388"/>
+        <location filename="../ui/observations_tab.py" line="10450"/>
         <source>Rendering thumbnail gallery {current}/{total} {item_label} for this observation...</source>
         <translation>Renderar miniatyrgalleri {current}/{total} {item_label} för denna observation...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11486"/>
+        <location filename="../ui/observations_tab.py" line="11469"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images, including generated plot, gallery, or plate images (Settings - Online publishing).</source>
         <translation>Artsobservasjoner tillåter upp till 10 bilder per observation. Du har {count} bilder, inklusive genererade plott-, galleri- eller plattbilder (Inställningar - Nätpublicering).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5685"/>
+        <location filename="../ui/observations_tab.py" line="5668"/>
         <source>Publishing to {targets} is disabled for observations that already have an ID in that service.</source>
         <translation>Publicering till {targets} är avaktiverad för observationer som redan har ett ID i den tjänsten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4126"/>
+        <location filename="../ui/observations_tab.py" line="4127"/>
         <source>Apply this choice to all remaining deleted cloud observations</source>
         <translation>Tillämpa detta val på alla återstående borttagna molnobservationer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4128"/>
+        <location filename="../ui/observations_tab.py" line="4129"/>
         <source>Delete local copy</source>
         <translation>Ta bort lokal kopia</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4129"/>
+        <location filename="../ui/observations_tab.py" line="4130"/>
         <source>Keep local only (Unlink)</source>
         <translation>Behåll endast lokalt (koppla loss)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4269"/>
+        <location filename="../ui/observations_tab.py" line="4270"/>
         <source>{count} to review</source>
         <translation>{count} att granska</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4277"/>
+        <location filename="../ui/observations_tab.py" line="4278"/>
         <source>{count} blocked</source>
         <translation>{count} blockerade</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3968"/>
-        <location filename="../ui/observations_tab.py" line="4506"/>
+        <location filename="../ui/observations_tab.py" line="3969"/>
+        <location filename="../ui/observations_tab.py" line="4507"/>
         <source>Sporely Cloud Sync</source>
         <translation>Sporely Cloud-synkronisering</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2546"/>
+        <location filename="../ui/observations_tab.py" line="2547"/>
         <source>Sync now</source>
         <translation>Synkronisera nu</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2551"/>
+        <location filename="../ui/observations_tab.py" line="2552"/>
         <source>Sync with cloud now (R)</source>
         <translation>Synkronisera med molnet nu (R)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2860"/>
+        <location filename="../ui/observations_tab.py" line="2861"/>
         <source>Sync with cloud now</source>
         <translation>Synkronisera med molnet nu</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3580"/>
+        <location filename="../ui/observations_tab.py" line="3581"/>
         <source>observation ID</source>
         <translation>observations-ID</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3580"/>
+        <location filename="../ui/observations_tab.py" line="3581"/>
         <source>observation IDs</source>
         <translation>observations-ID</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3608"/>
+        <location filename="../ui/observations_tab.py" line="3609"/>
         <source>Cloud sync blocked for {blocked_ids}.
 Cloud sync pending for {pending_ids}.
 Open Sync now to review the error details, then click Sync now to retry uploads.</source>
@@ -10181,553 +10192,553 @@ Molnsynkronisering väntar för {pending_ids}.
 Öppna Synkronisera nu för att granska felinformationen, klicka sedan på Synkronisera nu för att försöka ladda upp igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3618"/>
+        <location filename="../ui/observations_tab.py" line="3619"/>
         <source>Cloud sync blocked for {blocked_ids}.
 Open Sync now to review the error details.</source>
         <translation>Molnsynkronisering blockerad för {blocked_ids}.
 Öppna Sync nu för att granska felinformationen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3587"/>
-        <location filename="../ui/observations_tab.py" line="3624"/>
+        <location filename="../ui/observations_tab.py" line="3588"/>
+        <location filename="../ui/observations_tab.py" line="3625"/>
         <source>Cloud sync pending for {pending_ids}.
 {action}</source>
         <translation>Molnsynkronisering väntar för {pending_ids}.
 {action}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3631"/>
+        <location filename="../ui/observations_tab.py" line="3632"/>
         <source>Sign in, then click Sync now to retry uploads.</source>
         <translation>Logga in och klicka sedan på Synkronisera nu för att försöka ladda upp igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3903"/>
+        <location filename="../ui/observations_tab.py" line="3904"/>
         <source>Preparing Sporely Cloud metadata sync...</source>
         <translation>Förbereder Sporely Cloud-metadatasynkronisering...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3955"/>
-        <location filename="../ui/observations_tab.py" line="4510"/>
+        <location filename="../ui/observations_tab.py" line="3956"/>
+        <location filename="../ui/observations_tab.py" line="4511"/>
         <source>Cloud sync blocked: this database is linked to another account.</source>
         <translation>Cloud-synkronisering blockerad: den här databasen är länkad till ett annat konto.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3957"/>
+        <location filename="../ui/observations_tab.py" line="3958"/>
         <source>Cloud sync failed because WebP support is required for cloud media uploads.</source>
         <translation>Molnsynkronisering misslyckades eftersom WebP-stöd krävs för molnmediauppladdningar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3961"/>
+        <location filename="../ui/observations_tab.py" line="3962"/>
         <source>Cloud sync failed while pushing local observations to Sporely Cloud.</source>
         <translation>Molnsynkronisering misslyckades när lokala observationer skickades till Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3963"/>
+        <location filename="../ui/observations_tab.py" line="3964"/>
         <source>Cloud sync failed while pulling observations from Sporely Cloud.</source>
         <translation>Molnsynkronisering misslyckades när observationer hämtades från Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3598"/>
-        <location filename="../ui/observations_tab.py" line="3964"/>
+        <location filename="../ui/observations_tab.py" line="3599"/>
+        <location filename="../ui/observations_tab.py" line="3965"/>
         <source>Cloud sync failed.</source>
         <translation>Molnsynkronisering misslyckades.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2583"/>
+        <location filename="../ui/observations_tab.py" line="2584"/>
         <source>Table</source>
         <translation>Tabell</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7617"/>
+        <location filename="../ui/observations_tab.py" line="7600"/>
         <source>Status</source>
         <translation>Status</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7619"/>
+        <location filename="../ui/observations_tab.py" line="7602"/>
         <source>External</source>
         <translation>Extern</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2816"/>
+        <location filename="../ui/observations_tab.py" line="2817"/>
         <source>Cancel cloud sync</source>
         <translation>Avbryt molnsynkronisering</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1628"/>
+        <location filename="../ui/observations_tab.py" line="1629"/>
         <source>Open location in Google Maps</source>
         <translation>Öppna plats i Google Maps</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1629"/>
+        <location filename="../ui/observations_tab.py" line="1630"/>
         <source>Agricultural &amp; land-use maps</source>
         <translation>Jordbruks- och markanvändningskartor</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1630"/>
+        <location filename="../ui/observations_tab.py" line="1631"/>
         <source>Species occurrence map (Artsdatabanken)</source>
         <translation>Karta över artförekomster (Artsdatabanken)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1631"/>
+        <location filename="../ui/observations_tab.py" line="1632"/>
         <source>Aerial imagery of Norway</source>
         <translation>Flygbilder över Norge</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1632"/>
+        <location filename="../ui/observations_tab.py" line="1633"/>
         <source>iNaturalist — nearby observations</source>
         <translation>iNaturalist — observationer i närheten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1632"/>
+        <location filename="../ui/observations_tab.py" line="1633"/>
         <source>Observations near this location</source>
         <translation>Observationer nära den här platsen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1637"/>
+        <location filename="../ui/observations_tab.py" line="1638"/>
         <source>Species page on iNaturalist</source>
         <translation>Artsida på iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1639"/>
+        <location filename="../ui/observations_tab.py" line="1640"/>
         <source>Species page on GBIF</source>
         <translation>Artsida på GBIF</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2497"/>
+        <location filename="../ui/observations_tab.py" line="2498"/>
         <source>New (N)</source>
         <translation>Ny (N)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2716"/>
-        <location filename="../ui/observations_tab.py" line="8506"/>
+        <location filename="../ui/observations_tab.py" line="2717"/>
+        <location filename="../ui/observations_tab.py" line="8489"/>
         <source>Keep image in Sporely Cloud</source>
         <translation>Behåll bilden i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3014"/>
-        <location filename="../ui/observations_tab.py" line="8403"/>
+        <location filename="../ui/observations_tab.py" line="3015"/>
+        <location filename="../ui/observations_tab.py" line="8386"/>
         <source>Select a different observation to move the photos to.</source>
         <translation>Välj en annan observation att flytta bilderna till.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3584"/>
+        <location filename="../ui/observations_tab.py" line="3585"/>
         <source>Cloud sign-in is required. Click Sync now to sign in again.</source>
         <translation>Inloggning till molnet krävs. Klicka på Synkronisera nu för att logga in igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3594"/>
-        <location filename="../ui/observations_tab.py" line="3942"/>
+        <location filename="../ui/observations_tab.py" line="3595"/>
+        <location filename="../ui/observations_tab.py" line="3943"/>
         <source>Cloud sign-in is required.</source>
         <translation>Inloggning till molnet krävs.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3600"/>
-        <location filename="../ui/observations_tab.py" line="3629"/>
+        <location filename="../ui/observations_tab.py" line="3601"/>
+        <location filename="../ui/observations_tab.py" line="3630"/>
         <source>Logged in, click Sync now to sync.</source>
         <translation>Inloggad, klicka på Synkronisera nu för att synkronisera.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3602"/>
+        <location filename="../ui/observations_tab.py" line="3603"/>
         <source>Sign in again, then click Sync now to retry uploads.</source>
         <translation>Logga in igen och klicka sedan på Synkronisera nu för att försöka ladda upp igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3656"/>
+        <location filename="../ui/observations_tab.py" line="3657"/>
         <source>This version of Sporely can no longer upload. Please install the latest version.</source>
         <translation>Den här versionen av Sporely kan inte längre ladda upp. Installera den senaste versionen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3660"/>
+        <location filename="../ui/observations_tab.py" line="3661"/>
         <source>Sporely Cloud is not ready for this version yet. Uploads are paused; downloads still work.</source>
         <translation>Sporely Cloud är inte redo för den här versionen ännu. Uppladdningar är pausade; nedladdningar fungerar fortfarande.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3739"/>
+        <location filename="../ui/observations_tab.py" line="3740"/>
         <source>Cancelling cloud sync...</source>
         <translation>Avbryter molnsynkronisering...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3901"/>
+        <location filename="../ui/observations_tab.py" line="3902"/>
         <source>Preparing Download from Cloud...</source>
         <translation>Förbereder hämtning från Sporely Cloud...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4036"/>
+        <location filename="../ui/observations_tab.py" line="4037"/>
         <source>Cloud sync applied automatic changes with {n} error(s).</source>
         <translation>Molnsynkronisering tillämpade automatiska ändringar med {n}-fel.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4185"/>
+        <location filename="../ui/observations_tab.py" line="4186"/>
         <source>Cloud sync cancelled.</source>
         <translation>Molnsynkronisering avbröts.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4263"/>
+        <location filename="../ui/observations_tab.py" line="4264"/>
         <source>Cloud sync complete.</source>
         <translation>Molnsynkronisering slutförd.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4281"/>
+        <location filename="../ui/observations_tab.py" line="4282"/>
         <source>{count} will retry</source>
         <translation>{count} kommer att försöka igen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4295"/>
+        <location filename="../ui/observations_tab.py" line="4296"/>
         <source>Cloud sync finished with {count} retryable issue(s).</source>
         <translation>Molnsynkronisering slutförd med {count} problem som kan försökas igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4311"/>
+        <location filename="../ui/observations_tab.py" line="4312"/>
         <source>Cloud sync blocked.</source>
         <translation>Molnsynkronisering blockerad.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4314"/>
+        <location filename="../ui/observations_tab.py" line="4315"/>
         <source>Cloud sync needs retry.</source>
         <translation>Molnsynkronisering måste försöka igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4372"/>
+        <location filename="../ui/observations_tab.py" line="4373"/>
         <source>{count} reference change(s) need a newer Sporely version to upload; they stay saved here.</source>
         <translation>{count} referensändring(ar) kräver en nyare Sporely-version för att laddas upp; de finns kvar sparade här.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4396"/>
+        <location filename="../ui/observations_tab.py" line="4397"/>
         <source>Downloaded {images} image(s); updated {observations} observation(s).</source>
         <translation>Hämtade {images} bild(er); uppdaterade {observations} observation(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4401"/>
+        <location filename="../ui/observations_tab.py" line="4402"/>
         <source>No cloud changes made.</source>
         <translation>Inga molnändringar gjordes.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4402"/>
+        <location filename="../ui/observations_tab.py" line="4403"/>
         <source>{count} cloud change(s) made.</source>
         <translation>{count} molnändring(ar) gjordes.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4406"/>
+        <location filename="../ui/observations_tab.py" line="4407"/>
         <source>{count} observation(s) need review.</source>
         <translation>{count} observation(er) behöver granskas.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4409"/>
+        <location filename="../ui/observations_tab.py" line="4410"/>
         <source>{count} error(s).</source>
         <translation>{count} fel.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4451"/>
+        <location filename="../ui/observations_tab.py" line="4452"/>
         <source>Blocked cloud write attempts (defence in depth — nothing reached the network):</source>
         <translation>Blockerade försök att skriva till molnet (extra skydd – ingenting nådde nätverket):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4460"/>
+        <location filename="../ui/observations_tab.py" line="4461"/>
         <source>Observations that need review (cloud/local differences kept as-is):</source>
         <translation>Observationer som behöver granskas (skillnader mellan molnet och den lokala kopian har behållits):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4468"/>
+        <location filename="../ui/observations_tab.py" line="4469"/>
         <source>Errors:</source>
         <translation>Fel:</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4478"/>
+        <location filename="../ui/observations_tab.py" line="4479"/>
         <source>Download from Cloud</source>
         <translation>Hämta från Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4789"/>
+        <location filename="../ui/observations_tab.py" line="4790"/>
         <source>▲: Artsobservasjoner link is no longer available</source>
         <translation>▲: Artsobservasjoner-länken är inte längre tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4801"/>
+        <location filename="../ui/observations_tab.py" line="4802"/>
         <source>MAo: Artsobservasjoner mobile app</source>
         <translation>MAo: Artsobservasjoner mobilapp</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4805"/>
+        <location filename="../ui/observations_tab.py" line="4806"/>
         <source>Ao: Artsobservasjoner web</source>
         <translation>Ao: Artsobservasjoner webb</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4809"/>
+        <location filename="../ui/observations_tab.py" line="4810"/>
         <source>Ao link appears after link check.</source>
         <translation>Ao-länken visas efter länkkontroll.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4821"/>
+        <location filename="../ui/observations_tab.py" line="4822"/>
         <source>iNat: iNaturalist observation</source>
         <translation>iNat: iNaturalist-observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4827"/>
+        <location filename="../ui/observations_tab.py" line="4828"/>
         <source>MO: Mushroom Observer observation</source>
         <translation>MO: Mushroom Observer-observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5060"/>
-        <location filename="../ui/observations_tab.py" line="5099"/>
-        <location filename="../ui/observations_tab.py" line="5721"/>
+        <location filename="../ui/observations_tab.py" line="5061"/>
+        <location filename="../ui/observations_tab.py" line="5100"/>
+        <location filename="../ui/observations_tab.py" line="5704"/>
         <source>Both</source>
         <translation>Båda</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5349"/>
+        <location filename="../ui/observations_tab.py" line="5350"/>
         <source>Update iNaturalist…</source>
         <translation>Uppdatera iNaturalist …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5352"/>
+        <location filename="../ui/observations_tab.py" line="5353"/>
         <source>Publish to iNaturalist</source>
         <translation>Publicera på iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5357"/>
+        <location filename="../ui/observations_tab.py" line="5358"/>
         <source>Check the linked iNaturalist observation, then add the selected images or offer to republish if the link is stale.</source>
         <translation>Kontrollera den länkade iNaturalist-observationen och lägg sedan till de valda bilderna eller erbjud ny publicering om länken är inaktuell.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5646"/>
+        <location filename="../ui/observations_tab.py" line="5629"/>
         <source>Publish to Artsobservasjoner and iNaturalist in one pass.</source>
         <translation>Publicera på Artsobservasjoner och iNaturalist i ett svep.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5727"/>
+        <location filename="../ui/observations_tab.py" line="5710"/>
         <source>available services</source>
         <translation>tilgjengelige tjänster</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5734"/>
+        <location filename="../ui/observations_tab.py" line="5717"/>
         <source>Select a single observation to generate a plate.</source>
         <translation>Välj en observation för att skapa en platta.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5739"/>
+        <location filename="../ui/observations_tab.py" line="5722"/>
         <source>Could not load observation.</source>
         <translation>Kunde inte läsa in observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5781"/>
-        <location filename="../ui/observations_tab.py" line="5952"/>
+        <location filename="../ui/observations_tab.py" line="5764"/>
+        <location filename="../ui/observations_tab.py" line="5935"/>
         <source>Open Online publishing and log in before publishing.</source>
         <translation>Open Online publishing and log in before publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5793"/>
+        <location filename="../ui/observations_tab.py" line="5776"/>
         <source>Publishing disabled: the selection does not match this reporting system.</source>
         <translation>Publicering är avaktiverad: urvalet matchar inte det här rapportsystemet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5801"/>
-        <location filename="../ui/observations_tab.py" line="5938"/>
+        <location filename="../ui/observations_tab.py" line="5784"/>
+        <location filename="../ui/observations_tab.py" line="5921"/>
         <source>Publishing disabled: selection contains an observation already uploaded to this service.</source>
         <translation>Publicering är avaktiverad: urvalet innehåller en observation som redan har laddats upp till den här tjänsten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5820"/>
+        <location filename="../ui/observations_tab.py" line="5803"/>
         <source>Publishing {current}/{total}...</source>
         <translation>Publiserer {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5858"/>
+        <location filename="../ui/observations_tab.py" line="5841"/>
         <source>Publishing to {target} was cancelled.</source>
         <translation>Publiceringen på {target} avbröts.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5865"/>
+        <location filename="../ui/observations_tab.py" line="5848"/>
         <source>Published {count} observations to {target}, with warnings.</source>
         <translation>Publicerade {count} observationer på {target}, med varningar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5874"/>
+        <location filename="../ui/observations_tab.py" line="5857"/>
         <source>Published {count} observations to {target}.</source>
         <translation>Publicerade {count} observationer til {target}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5885"/>
+        <location filename="../ui/observations_tab.py" line="5868"/>
         <source>Published {ok}/{total} observations to {target}. Failed: {failed_count}.</source>
         <translation>Publicerade {ok}/{total} observationer til {target}. Mislyktes: {failed_count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5894"/>
+        <location filename="../ui/observations_tab.py" line="5877"/>
         <source>Publishing to {target} failed for all selected observations.</source>
         <translation>Publicering till {target} misslyckades för alla valda observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6481"/>
+        <location filename="../ui/observations_tab.py" line="6464"/>
         <source>Recent cloud import {id}</source>
         <translation>Senaste molnimport {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6484"/>
+        <location filename="../ui/observations_tab.py" line="6467"/>
         <source>Cloud observation {id}</source>
         <translation>Molnobservation {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6486"/>
+        <location filename="../ui/observations_tab.py" line="6469"/>
         <source>Observation {id}</source>
         <translation>Observation {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6535"/>
+        <location filename="../ui/observations_tab.py" line="6518"/>
         <source>Open map service</source>
         <translation>Apne karttjenästa</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6588"/>
+        <location filename="../ui/observations_tab.py" line="6571"/>
         <source>Refreshed db.</source>
         <translation>Databasn uppdaterades.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7388"/>
+        <location filename="../ui/observations_tab.py" line="7371"/>
         <source>Same date/time</source>
         <translation>Same date/time</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7391"/>
+        <location filename="../ui/observations_tab.py" line="7374"/>
         <source>Same taxon</source>
         <translation>Same taxon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7394"/>
+        <location filename="../ui/observations_tab.py" line="7377"/>
         <source>Same location</source>
         <translation>Same location</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7397"/>
+        <location filename="../ui/observations_tab.py" line="7380"/>
         <source>Shared image filename</source>
         <translation>Shared image filename</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7397"/>
+        <location filename="../ui/observations_tab.py" line="7380"/>
         <source>Shared image filenames</source>
         <translation>Shared image filenames</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7440"/>
+        <location filename="../ui/observations_tab.py" line="7423"/>
         <source>Possible Duplicate Observation</source>
         <translation>Possible Duplicate Observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7448"/>
+        <location filename="../ui/observations_tab.py" line="7431"/>
         <source>A similar observation already exists. Do you still want to create a new observation?</source>
         <translation>A similar observation already exists. Do you still want to create a new observation?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7456"/>
+        <location filename="../ui/observations_tab.py" line="7439"/>
         <source>Date: {value}</source>
         <translation>Date: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7458"/>
-        <location filename="../ui/observations_tab.py" line="7500"/>
+        <location filename="../ui/observations_tab.py" line="7441"/>
+        <location filename="../ui/observations_tab.py" line="7483"/>
         <source>Location: {value}</source>
         <translation>Location: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7462"/>
+        <location filename="../ui/observations_tab.py" line="7445"/>
         <source>Taxon: {value}</source>
         <translation>Taxon: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7488"/>
+        <location filename="../ui/observations_tab.py" line="7471"/>
         <source>#{id}  {date}  {label}</source>
         <translation>#{id}  {date}  {label}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7490"/>
+        <location filename="../ui/observations_tab.py" line="7473"/>
         <source>Unknown date</source>
         <translation>Unknown date</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7491"/>
+        <location filename="../ui/observations_tab.py" line="7474"/>
         <source>Unnamed observation</source>
         <translation>Unnamed observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7502"/>
+        <location filename="../ui/observations_tab.py" line="7485"/>
         <source>Images: {count}</source>
         <translation>Images: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7504"/>
+        <location filename="../ui/observations_tab.py" line="7487"/>
         <source>Match: {value}</source>
         <translation>Match: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7537"/>
+        <location filename="../ui/observations_tab.py" line="7520"/>
         <source>Create Anyway</source>
         <translation>Create Anyway</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7539"/>
+        <location filename="../ui/observations_tab.py" line="7522"/>
         <source>Go Back</source>
         <translation>Go Back</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7567"/>
+        <location filename="../ui/observations_tab.py" line="7550"/>
         <source>Navn</source>
         <translation>Navn</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7568"/>
+        <location filename="../ui/observations_tab.py" line="7551"/>
         <source>Name</source>
         <translation>Namn</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7572"/>
+        <location filename="../ui/observations_tab.py" line="7555"/>
         <source>Photo</source>
         <translation>Photo</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7577"/>
+        <location filename="../ui/observations_tab.py" line="7560"/>
         <source>Sporer</source>
         <translation>Sporer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7577"/>
+        <location filename="../ui/observations_tab.py" line="7560"/>
         <source>Spores</source>
         <translation>Sporer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7620"/>
+        <location filename="../ui/observations_tab.py" line="7603"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7621"/>
+        <location filename="../ui/observations_tab.py" line="7604"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7622"/>
+        <location filename="../ui/observations_tab.py" line="7605"/>
         <source>Mount</source>
         <translation>Medium</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7623"/>
+        <location filename="../ui/observations_tab.py" line="7606"/>
         <source>Stain</source>
         <translation>Färgning</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7624"/>
+        <location filename="../ui/observations_tab.py" line="7607"/>
         <source>Condition</source>
         <translation>Tillstånd</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7625"/>
+        <location filename="../ui/observations_tab.py" line="7608"/>
         <source>Source</source>
         <translation>Källa</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8142"/>
+        <location filename="../ui/observations_tab.py" line="8125"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8174"/>
+        <location filename="../ui/observations_tab.py" line="8157"/>
         <source>Delete the cloud copy of this image?
 
 The local file stays on this computer. The cloud copy will be removed from Cloud on your next sync.</source>
@@ -10736,7 +10747,7 @@ The local file stays on this computer. The cloud copy will be removed from Cloud
 Den lokala filen finns kvar på den här datorn. Molnkopian tas bort från Cloud vid nästa synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8180"/>
+        <location filename="../ui/observations_tab.py" line="8163"/>
         <source>Delete the cloud copies of {count} images?
 
 The local files stay on this computer. The cloud copies will be removed from Cloud on your next sync.</source>
@@ -10745,237 +10756,237 @@ The local files stay on this computer. The cloud copies will be removed from Clo
 De lokala filerna stannar på den här datorn. Molnkopiorna kommer att tas bort från Cloud vid nästa synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8185"/>
+        <location filename="../ui/observations_tab.py" line="8168"/>
         <source>Delete cloud copies</source>
         <translation>Ta bort molnkopior</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8200"/>
+        <location filename="../ui/observations_tab.py" line="8183"/>
         <source>Failed to queue cloud image deletion.</source>
         <translation>Det gick inte att köa radering av molnbild.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8213"/>
+        <location filename="../ui/observations_tab.py" line="8196"/>
         <source>No cloud copies to delete.</source>
         <translation>Inga molnkopior att radera.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8232"/>
+        <location filename="../ui/observations_tab.py" line="8215"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Molnkopia markerad för radering. Synkronisera för att tillämpa ändringen på Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8236"/>
+        <location filename="../ui/observations_tab.py" line="8219"/>
         <source>{count} cloud copies marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>{count} molnkopior markerade för radering. Synkronisera för att tillämpa ändringen på Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8255"/>
+        <location filename="../ui/observations_tab.py" line="8238"/>
         <source>Cloud images cannot be deleted from the local gallery.</source>
         <translation>Molnbilder kan inte raderas från det lokala galleriet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8265"/>
-        <location filename="../ui/observations_tab.py" line="8305"/>
-        <location filename="../ui/observations_tab.py" line="8311"/>
-        <location filename="../ui/observations_tab.py" line="12896"/>
+        <location filename="../ui/observations_tab.py" line="8248"/>
+        <location filename="../ui/observations_tab.py" line="8288"/>
+        <location filename="../ui/observations_tab.py" line="8294"/>
+        <location filename="../ui/observations_tab.py" line="12870"/>
         <source>Confirm Delete</source>
         <translation>Bekräfta borttagning</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8266"/>
-        <location filename="../ui/observations_tab.py" line="8306"/>
+        <location filename="../ui/observations_tab.py" line="8249"/>
+        <location filename="../ui/observations_tab.py" line="8289"/>
         <source>Delete image?</source>
         <translation>Ta bort bilden?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8272"/>
-        <location filename="../ui/observations_tab.py" line="8331"/>
+        <location filename="../ui/observations_tab.py" line="8255"/>
+        <location filename="../ui/observations_tab.py" line="8314"/>
         <source>Image deleted.</source>
         <translation>Bildet ble slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8312"/>
+        <location filename="../ui/observations_tab.py" line="8295"/>
         <source>Delete {count} selected images?</source>
         <translation>Ta bort {count} valda bilder?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8324"/>
+        <location filename="../ui/observations_tab.py" line="8307"/>
         <source>selected image</source>
         <translation>vald bild</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8334"/>
+        <location filename="../ui/observations_tab.py" line="8317"/>
         <source>{count} images deleted.</source>
         <translation>{count} bilder borttagna.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8376"/>
+        <location filename="../ui/observations_tab.py" line="8359"/>
         <source>Select observation to move the selected photos to.</source>
         <translation>Välj observation att flytta de valda bilderna till.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8424"/>
+        <location filename="../ui/observations_tab.py" line="8407"/>
         <source>Could not move selected images: {error}</source>
         <translation>Kunde inte flytta valda bilder: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8458"/>
+        <location filename="../ui/observations_tab.py" line="8441"/>
         <source>Moved {count} images to observation {obs_id}, but could not keep which ones are checked. Check them again under the image strip.</source>
         <translation>Flyttade {count} bilder till observation {obs_id}, men kunde inte behålla vilka som är markerade. Markera dem igen under bildremsan.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8466"/>
+        <location filename="../ui/observations_tab.py" line="8449"/>
         <source>Moved {count} images to observation {obs_id}.</source>
         <translation>Flyttade {count} bilder till observation {obs_id}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9079"/>
-        <location filename="../ui/observations_tab.py" line="9099"/>
-        <location filename="../ui/observations_tab.py" line="9275"/>
+        <location filename="../ui/observations_tab.py" line="9062"/>
+        <location filename="../ui/observations_tab.py" line="9082"/>
+        <location filename="../ui/observations_tab.py" line="9258"/>
         <source>Could not prepare image {index} for cloud upload.</source>
         <translation>Kunde inte förbereda bild {index} för molnuppladdning.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9295"/>
+        <location filename="../ui/observations_tab.py" line="9278"/>
         <source>Could not save image {index} for cloud upload.</source>
         <translation>Kunde inte spara bild {index} för molnuppladdning.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9469"/>
+        <location filename="../ui/observations_tab.py" line="9452"/>
         <source>Adding watermark {current}/{total}...</source>
         <translation>Lägger till vattenstämpel {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9778"/>
+        <location filename="../ui/observations_tab.py" line="9761"/>
         <source>Preparing annotated image {current}/{total}...</source>
         <translation>Forbereder annotert bild {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10096"/>
+        <location filename="../ui/observations_tab.py" line="10079"/>
         <source>Preparing measure plot image...</source>
         <translation>Forbereder maleplott-bild...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10108"/>
-        <location filename="../ui/observations_tab.py" line="10241"/>
+        <location filename="../ui/observations_tab.py" line="10091"/>
+        <location filename="../ui/observations_tab.py" line="10224"/>
         <source>Rendering measure plot image...</source>
         <translation>Rendrer maleplott-bild...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10136"/>
+        <location filename="../ui/observations_tab.py" line="10119"/>
         <source>Collecting measurement data...</source>
         <translation>Samler maledata...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10183"/>
+        <location filename="../ui/observations_tab.py" line="10166"/>
         <source>Length (μm)</source>
         <translation>Lengde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10184"/>
+        <location filename="../ui/observations_tab.py" line="10167"/>
         <source>Width (μm)</source>
         <translation>Bredde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10234"/>
+        <location filename="../ui/observations_tab.py" line="10217"/>
         <source>Length</source>
         <translation>Lengde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10235"/>
+        <location filename="../ui/observations_tab.py" line="10218"/>
         <source>Width</source>
         <translation>Bredde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10284"/>
+        <location filename="../ui/observations_tab.py" line="10267"/>
         <source>Preparing thumbnail gallery image...</source>
         <translation>Forbereder miniatyrgalleribilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10485"/>
+        <location filename="../ui/observations_tab.py" line="10468"/>
         <source>Composing thumbnail gallery image...</source>
         <translation>Setter samman miniatyrgalleribilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10589"/>
-        <location filename="../ui/observations_tab.py" line="10772"/>
+        <location filename="../ui/observations_tab.py" line="10572"/>
+        <location filename="../ui/observations_tab.py" line="10755"/>
         <source>Preparing plate image...</source>
         <translation>Förbereder plattbild...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10599"/>
+        <location filename="../ui/observations_tab.py" line="10582"/>
         <source>Rendering plate image...</source>
         <translation>Renderar plattbild...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10646"/>
+        <location filename="../ui/observations_tab.py" line="10629"/>
         <source>Watermark was skipped because profile name is missing.</source>
         <translation>Vattenstämpel huppades över eftersom profilnamn saknas.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10653"/>
+        <location filename="../ui/observations_tab.py" line="10636"/>
         <source>Preparing annotated images...</source>
         <translation>Forbereder annoterte bilder...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10681"/>
-        <location filename="../ui/observations_tab.py" line="10685"/>
+        <location filename="../ui/observations_tab.py" line="10664"/>
+        <location filename="../ui/observations_tab.py" line="10668"/>
         <source>No annotated images were generated; original images were used.</source>
         <translation>Inga annoterte bilder ble laget; originalbildene ble brukt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10691"/>
+        <location filename="../ui/observations_tab.py" line="10674"/>
         <source>Adding watermark...</source>
         <translation>Lägger till vattenstämpel...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10707"/>
+        <location filename="../ui/observations_tab.py" line="10690"/>
         <source>Could not add watermark to images.</source>
         <translation>Kunde inte lägga till vattenstämpel på bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10712"/>
+        <location filename="../ui/observations_tab.py" line="10695"/>
         <source>Preparing measure plot...</source>
         <translation>Forbereder maleplott...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10727"/>
+        <location filename="../ui/observations_tab.py" line="10710"/>
         <source>Could not generate measure plot image.</source>
         <translation>Kunde inte lage maleplott-bild.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10732"/>
+        <location filename="../ui/observations_tab.py" line="10715"/>
         <source>Preparing thumbnail gallery...</source>
         <translation>Forbereder miniatyrgalleri...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10767"/>
+        <location filename="../ui/observations_tab.py" line="10750"/>
         <source>Could not generate thumbnail gallery image.</source>
         <translation>Kunde inte lage miniatyrgalleribilde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10787"/>
+        <location filename="../ui/observations_tab.py" line="10770"/>
         <source>Could not generate plate image.</source>
         <translation>Kunde inte skapa plattbild.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10794"/>
+        <location filename="../ui/observations_tab.py" line="10777"/>
         <source>Media files prepared.</source>
         <translation>Mediefiler klargjort.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11038"/>
+        <location filename="../ui/observations_tab.py" line="11021"/>
         <source>Upload failed: could not check the linked {service} observation. The existing link was kept.</source>
         <translation>Uppladdningen misslyckades: kunde inte kontrollera den länkade {service}-observationen. Den befintliga länken behölls.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11080"/>
+        <location filename="../ui/observations_tab.py" line="11063"/>
         <source>Add images to iNaturalist</source>
         <translation>Lägg till bilder på iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11082"/>
+        <location filename="../ui/observations_tab.py" line="11065"/>
         <source>Add the {count} selected image(s) to the existing iNaturalist observation {id}?
 
 Only the images in your current publishing selection are sent. Sporely does not track which images were already uploaded, so any image you published before will be added again as a duplicate.
@@ -10988,7 +10999,7 @@ Endast bilderna i ditt aktuella publiceringsurval skickas. Sporely håller inte 
 Inget annat i iNaturalist-observationen ändras.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11159"/>
+        <location filename="../ui/observations_tab.py" line="11142"/>
         <source>This removes the stored iNaturalist link from Sporely only. It does not delete or modify anything on iNaturalist: the observation and its photos stay exactly as they are.
 
 Afterwards Sporely treats the find as unpublished, so publishing again would create a new iNaturalist observation.</source>
@@ -10997,190 +11008,190 @@ Afterwards Sporely treats the find as unpublished, so publishing again would cre
 Därefter behandlar Sporely fyndet som opublicerat, så en ny publicering skapar en ny iNaturalist-observation.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11369"/>
+        <location filename="../ui/observations_tab.py" line="11352"/>
         <source>Upload failed: observation not found.</source>
         <translation>Uppladdning misslyckades: observationen hittades inte.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11388"/>
+        <location filename="../ui/observations_tab.py" line="11371"/>
         <source>Upload failed: this observation is missing GPS coordinates.</source>
         <translation>Uppladdning misslyckades: den här observationen saknar GPS-koordinater.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11393"/>
+        <location filename="../ui/observations_tab.py" line="11376"/>
         <source>Upload failed: observation date is missing.</source>
         <translation>Uppladdning mislyktes: observationsdato saknas.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11453"/>
+        <location filename="../ui/observations_tab.py" line="11436"/>
         <source>Upload failed: no uploader is configured for the selected target.</source>
         <translation>Uppladdning misslyckades: ingen uppladdare är konfigurerad för det valda målet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11459"/>
+        <location filename="../ui/observations_tab.py" line="11442"/>
         <source>Upload failed: this observation is set to {target}, not {service}.</source>
         <translation>Uppladdningen misslyckades: den här observationen är inställd i {target}, inte {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11469"/>
+        <location filename="../ui/observations_tab.py" line="11452"/>
         <source>Upload failed: this observation already has an ID in {service}.</source>
         <translation>Uppladdningen misslyckades: den här observationen har redan ett ID i {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11492"/>
+        <location filename="../ui/observations_tab.py" line="11475"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images.</source>
         <translation>Artsobservasjoner tillåter upp till 10 bilder per observation. Du har {count} bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11513"/>
+        <location filename="../ui/observations_tab.py" line="11496"/>
         <source>Upload failed: could not load Artsobservasjoner login helper ({error}).</source>
         <translation>Uppladdning misslyckades: kunde inte läsa in Artsobservasjoner-inloggningshjälparen ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11521"/>
+        <location filename="../ui/observations_tab.py" line="11504"/>
         <source>Not logged in to Artsobservasjoner (session expired and no saved credentials). Log in via Settings -&gt; Online publishing.</source>
         <translation>Inte inloggad i Artsobservasjoner (sessionen har gått ut och inga sparade inloggningsuppgifter finns). Logga in via Inställningar -&gt; Onlinepublicering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11546"/>
+        <location filename="../ui/observations_tab.py" line="11529"/>
         <source>Upload failed: could not resolve an Artportalen taxon id from genus/species.</source>
         <translation>Uppladdningen misslyckades: kunde inte hitta något Artportalen-taxon-ID utifrån släkte/art.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11555"/>
+        <location filename="../ui/observations_tab.py" line="11538"/>
         <source>Upload failed: could not load Artportalen login helper ({error}).</source>
         <translation>Uppladdningen misslyckades: kunde inte läsa in Artportalen-inloggningshjälparen ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11562"/>
+        <location filename="../ui/observations_tab.py" line="11545"/>
         <source>Not logged in to Artportalen. Log in via Settings -&gt; Online publishing.</source>
         <translation>Inte inloggad i Artportalen. Logga in via Inställningar -&gt; Onlinepublicering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11575"/>
+        <location filename="../ui/observations_tab.py" line="11558"/>
         <source>Upload failed: missing iNaturalist Client ID.</source>
         <translation>Uppladdning misslyckades: saknar iNaturalist klient-ID.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11598"/>
+        <location filename="../ui/observations_tab.py" line="11581"/>
         <source>Upload failed: could not load iNaturalist OAuth helper ({error}).</source>
         <translation>Uppladdning mislyktes: kunde inte ladda in iNaturalist OAuth-hjelper ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11604"/>
+        <location filename="../ui/observations_tab.py" line="11587"/>
         <source>Not logged in to iNaturalist. Log in via Settings -&gt; Online publishing.</source>
         <translation>Inte inloggad i iNaturalist. Logga in via Inställningar -&gt; Onlinepublicering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11647"/>
+        <location filename="../ui/observations_tab.py" line="11621"/>
         <source>Not logged in to Mushroom Observer. Log in via Settings -&gt; Online publishing.</source>
         <translation>Inte logget in i Mushroom Observer. Logg in via Inställningar -&gt; Nettpublisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11771"/>
-        <location filename="../ui/observations_tab.py" line="11979"/>
+        <location filename="../ui/observations_tab.py" line="11745"/>
+        <location filename="../ui/observations_tab.py" line="11953"/>
         <source>Preparing upload...</source>
         <translation>Forbereder uppladdning...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11780"/>
+        <location filename="../ui/observations_tab.py" line="11754"/>
         <source>Preparing media for upload...</source>
         <translation>Förbereder media för uppladdning...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11801"/>
+        <location filename="../ui/observations_tab.py" line="11775"/>
         <source>Upload failed: no images are available for this observation.</source>
         <translation>Uppladdning misslyckades: inga bilder är tillgängliga för den här observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11811"/>
+        <location filename="../ui/observations_tab.py" line="11785"/>
         <source>Upload failed: no images are selected to add to the existing {service} observation.</source>
         <translation>Uppladdningen misslyckades: inga bilder är valda att läggas till i den befintliga {service}-observationen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11897"/>
+        <location filename="../ui/observations_tab.py" line="11871"/>
         <source>Connecting to {target}...</source>
         <translation>Kobler til {target}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11955"/>
-        <location filename="../ui/observations_tab.py" line="11968"/>
+        <location filename="../ui/observations_tab.py" line="11929"/>
+        <location filename="../ui/observations_tab.py" line="11942"/>
         <source>Uploading: {step}</source>
         <translation>Laster upp: {step}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11986"/>
+        <location filename="../ui/observations_tab.py" line="11960"/>
         <source>Upload cancelled.</source>
         <translation>Uppladdning avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12004"/>
+        <location filename="../ui/observations_tab.py" line="11978"/>
         <source>Upload failed: {error}</source>
         <translation>Uppladdning mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12028"/>
+        <location filename="../ui/observations_tab.py" line="12002"/>
         <source>Upload failed: could not add images to the existing {service} observation {id}. The existing link and its photos are unchanged.</source>
         <translation>Uppladdningen misslyckades: kunde inte lägga till bilder i den befintliga {service}-observationen {id}. Den befintliga länken och dess foton är oförändrade.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12140"/>
+        <location filename="../ui/observations_tab.py" line="12114"/>
         <source>Added {count} image(s) to {target} observation {id}.</source>
         <translation>Lade till {count} bild(er) i {target}-observationen {id}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12149"/>
+        <location filename="../ui/observations_tab.py" line="12123"/>
         <source>Uploaded to {target} (ID {id}).</source>
         <translation>Laddade upp till {target} (ID {id}).</translation>
     </message>
     <message>
+        <location filename="../ui/observations_tab.py" line="12106"/>
         <location filename="../ui/observations_tab.py" line="12132"/>
-        <location filename="../ui/observations_tab.py" line="12158"/>
         <source>Upload completed with warnings: {warning}</source>
         <translation>Uppladdning slutförd med advarsler: {warning}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3953"/>
+        <location filename="../ui/observations_tab.py" line="3954"/>
         <source>Cloud sync sign-in failed. Please sign in again.</source>
         <translation>Cloud-synkroniseringen misslyckades. Logga in igen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4365"/>
+        <location filename="../ui/observations_tab.py" line="4366"/>
         <source>{count} reference change(s) are waiting because another of your devices with an older Sporely version synced recently. They upload automatically once that device is updated and syncs, or up to 30 days after it last synced. The changes stay saved here.</source>
         <translation>{count} referensändring(ar) väntar eftersom en annan av dina enheter med en äldre Sporely-version har synkroniserat nyligen. De laddas upp automatiskt när den enheten har uppdaterats och synkroniserar, eller upp till 30 dagar efter att den senast synkroniserade. Ändringarna finns kvar sparade här.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5351"/>
+        <location filename="../ui/observations_tab.py" line="5352"/>
         <source>Publish / update iNaturalist…</source>
         <translation>Publicera / uppdatera iNaturalist …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5362"/>
+        <location filename="../ui/observations_tab.py" line="5363"/>
         <source>Publish unlinked finds as new iNaturalist observations; check the linked observations and then add the selected images or offer to republish if a link is stale.</source>
         <translation>Publicera olänkade fynd som nya iNaturalist-observationer; kontrollera de länkade observationerna och lägg sedan till de valda bilderna eller erbjud ny publicering om en länk är inaktuell.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5366"/>
+        <location filename="../ui/observations_tab.py" line="5367"/>
         <source>Publish the selected find(s) as new iNaturalist observations.</source>
         <translation>Publicera valda fynd som nya iNaturalist-observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5653"/>
+        <location filename="../ui/observations_tab.py" line="5636"/>
         <source>Unavailable: the selection already has an iNaturalist ID. Use the individual iNaturalist action to add images to a linked observation or to repair a stale link.</source>
         <translation>Inte tillgängligt: urvalet har redan ett iNaturalist-ID. Använd iNaturalist-åtgärden för enskilda observationer för att lägga till bilder i en länkad observation eller reparera en inaktuell länk.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5665"/>
+        <location filename="../ui/observations_tab.py" line="5648"/>
         <source>Unavailable: the selection already has a publication ID in {targets}. Use the individual publishing actions instead.</source>
         <translation>Inte tillgängligt: urvalet har redan ett publicerings-ID i {targets}. Använd publiceringsåtgärderna för enskilda observationer i stället.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11051"/>
+        <location filename="../ui/observations_tab.py" line="11034"/>
         <source>Republish to iNaturalist</source>
         <translation>Publicera på nytt på iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11053"/>
+        <location filename="../ui/observations_tab.py" line="11036"/>
         <source>The linked iNaturalist observation {id} no longer exists.
 
 Publish this find as a new iNaturalist observation?
@@ -11193,137 +11204,137 @@ Publicera det här fyndet som en ny iNaturalist-observation?
 Sporelys sparade länk ersätts bara om den nya observationen skapas.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11112"/>
+        <location filename="../ui/observations_tab.py" line="11095"/>
         <source>Clear iNaturalist link…</source>
         <translation>Ta bort iNaturalist-länk …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11117"/>
+        <location filename="../ui/observations_tab.py" line="11100"/>
         <source>Remove Sporely&apos;s stored iNaturalist link. Nothing on iNaturalist is changed.</source>
         <translation>Ta bort Sporelys sparade iNaturalist-länk. Inget på iNaturalist ändras.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11121"/>
+        <location filename="../ui/observations_tab.py" line="11104"/>
         <source>Unavailable: none of the selected observations has a stored iNaturalist link.</source>
         <translation>Inte tillgängligt: ingen av de valda observationerna har en sparad iNaturalist-länk.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11152"/>
+        <location filename="../ui/observations_tab.py" line="11135"/>
         <source>Clear Sporely&apos;s link to iNaturalist observation {ids}?</source>
         <translation>Ta bort Sporelys länk till iNaturalist-observationen {ids}?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11156"/>
+        <location filename="../ui/observations_tab.py" line="11139"/>
         <source>Clear Sporely&apos;s links to {count} iNaturalist observations ({ids})?</source>
         <translation>Ta bort Sporelys länkar till {count} iNaturalist-observationer ({ids})?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11167"/>
+        <location filename="../ui/observations_tab.py" line="11150"/>
         <source>Clear iNaturalist link</source>
         <translation>Ta bort iNaturalist-länk</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11176"/>
+        <location filename="../ui/observations_tab.py" line="11159"/>
         <source>None of the selected observations has a stored iNaturalist link.</source>
         <translation>Ingen av de valda observationerna har en sparad iNaturalist-länk.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11210"/>
+        <location filename="../ui/observations_tab.py" line="11193"/>
         <source>Could not clear the iNaturalist link: {error}</source>
         <translation>Kunde inte ta bort iNaturalist-länken: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11216"/>
+        <location filename="../ui/observations_tab.py" line="11199"/>
         <source>Cleared the stored iNaturalist link for {count} observation(s). Nothing on iNaturalist was changed.</source>
         <translation>Tog bort den sparade iNaturalist-länken för {count} observation(er). Inget på iNaturalist ändrades.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12100"/>
+        <location filename="../ui/observations_tab.py" line="12074"/>
         <source>Added {done} of {total} images to {target} observation {id}. An image failed to upload, so any images after it were not attempted. The observation&apos;s other details and its earlier photos are unchanged.</source>
         <translation>Lade till {done} av {total} bilder i {target}-observationen {id}. En bild kunde inte laddas upp, så bilderna efter den försöktes inte. Observationens övriga uppgifter och tidigare foton är oförändrade.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12111"/>
+        <location filename="../ui/observations_tab.py" line="12085"/>
         <source>Published to {target} (ID {id}), but image upload failed. The observation exists without those images.</source>
         <translation>Publicerad på {target} (ID {id}), men bilduppladdningen misslyckades. Observationen finns utan de bilderna.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12124"/>
+        <location filename="../ui/observations_tab.py" line="12098"/>
         <source>Observation published, but image upload failed. Images remain pending.</source>
         <translation>Observationen publicerades, men bilduppladdningen misslyckades. Bilderna förblir väntande.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12165"/>
+        <location filename="../ui/observations_tab.py" line="12139"/>
         <source>Upload completed.</source>
         <translation>Uppladdning slutförd.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12492"/>
+        <location filename="../ui/observations_tab.py" line="12466"/>
         <source>Images updated.</source>
         <translation>Bilder uppdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12719"/>
+        <location filename="../ui/observations_tab.py" line="12693"/>
         <source>Processing images...</source>
         <translation>Behandler bilder...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12725"/>
+        <location filename="../ui/observations_tab.py" line="12699"/>
         <source>Processing Images</source>
         <translation>Behandler bilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12738"/>
+        <location filename="../ui/observations_tab.py" line="12712"/>
         <source>Processing image {current}/{total}</source>
         <translation>Behandler bild {current}/{total}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12769"/>
+        <location filename="../ui/observations_tab.py" line="12743"/>
         <source>Observation imported from cloud.</source>
         <translation>Observation importerad från molnet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12771"/>
+        <location filename="../ui/observations_tab.py" line="12745"/>
         <source>Observation created.</source>
         <translation>Observation upprettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12796"/>
+        <location filename="../ui/observations_tab.py" line="12770"/>
         <source>No spore annotations to export. Measure spores first to create training data.</source>
         <translation>Inga sporannoteringar att exportera. Mät sporer först för att skapa träningsdata.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12801"/>
+        <location filename="../ui/observations_tab.py" line="12775"/>
         <source>Select an output directory for ML export.</source>
         <translation>Välj en utdatakatalog för ML-export.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12809"/>
+        <location filename="../ui/observations_tab.py" line="12783"/>
         <source>ML export cancelled.</source>
         <translation>ML-export avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12818"/>
+        <location filename="../ui/observations_tab.py" line="12792"/>
         <source>Export complete. Images: {images}, annotations: {annotations}, skipped: {skipped}.</source>
         <translation>Export slutförd. Bilder: {images}, annotasjoner: {annotations}, huppet over: {skipped}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12825"/>
+        <location filename="../ui/observations_tab.py" line="12799"/>
         <source>Warnings: {count}.</source>
         <translation>Advarsler: {count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12830"/>
+        <location filename="../ui/observations_tab.py" line="12804"/>
         <source>Export failed: {error}</source>
         <translation>Export mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12841"/>
+        <location filename="../ui/observations_tab.py" line="12815"/>
         <source>Wait for Sporely Cloud sync to finish before deleting observations.</source>
         <translation>Vänta tills Sporely Cloud-synkronisering är klar innan du tar bort observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12867"/>
+        <location filename="../ui/observations_tab.py" line="12841"/>
         <source>Delete cloud observation &apos;{species}&apos;?
 
 This will remove it from Sporely Cloud and delete its synced cloud images.</source>
@@ -11332,7 +11343,7 @@ This will remove it from Sporely Cloud and delete its synced cloud images.</sour
 Detta tar bort den från Sporely Cloud och raderar dess synkroniserade molnbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12875"/>
+        <location filename="../ui/observations_tab.py" line="12849"/>
         <source>Delete observation &apos;{species}&apos;?
 
 This will also delete all associated images and measurements.</source>
@@ -11341,7 +11352,7 @@ This will also delete all associated images and measurements.</source>
 Detta kommer också att ta bort alla tillhörande bilder och mätningar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12881"/>
+        <location filename="../ui/observations_tab.py" line="12855"/>
         <source>Delete {count} observations?
 
 Local observations will also delete their images and measurements.
@@ -11352,7 +11363,7 @@ Lokala observationer kommer också att radera sina bilder och mätningar.
 Molnobservationer tas bort från Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12887"/>
+        <location filename="../ui/observations_tab.py" line="12861"/>
         <source>Delete {count} cloud observations?
 
 This will remove them from Sporely Cloud and delete their synced cloud images.</source>
@@ -11361,7 +11372,7 @@ This will remove them from Sporely Cloud and delete their synced cloud images.</
 Detta tar bort dem från Sporely Cloud och raderar deras synkroniserade molnbilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12892"/>
+        <location filename="../ui/observations_tab.py" line="12866"/>
         <source>Delete {count} observations?
 
 This will also delete all associated images and measurements.</source>
@@ -11370,91 +11381,91 @@ This will also delete all associated images and measurements.</source>
 Detta kommer också att ta bort alla tillhörande bilder och mätningar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12943"/>
-        <location filename="../ui/observations_tab.py" line="12954"/>
+        <location filename="../ui/observations_tab.py" line="12917"/>
+        <location filename="../ui/observations_tab.py" line="12928"/>
         <source>Deleting observations...</source>
         <translation>Tar bort observationer...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12962"/>
+        <location filename="../ui/observations_tab.py" line="12936"/>
         <source>cloud observation</source>
         <translation>molnobservation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12964"/>
+        <location filename="../ui/observations_tab.py" line="12938"/>
         <source>Deleting cloud observation {current}/{total}: {name}</source>
         <translation>Tar bort molnobservation {current}/{total}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12993"/>
+        <location filename="../ui/observations_tab.py" line="12967"/>
         <source>observation</source>
         <translation>observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12997"/>
+        <location filename="../ui/observations_tab.py" line="12971"/>
         <source>Deleting observation {current}/{total}: {name}</source>
         <translation>Tar bort observation {current}/{total}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13020"/>
+        <location filename="../ui/observations_tab.py" line="12994"/>
         <source>Deleting local images for {name}: {current}/{total}</source>
         <translation>Tar bort lokala bilder för {name}: {current}/{total}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13085"/>
+        <location filename="../ui/observations_tab.py" line="13059"/>
         <source>Finishing delete...</source>
         <translation>Slutför borttagning...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13113"/>
+        <location filename="../ui/observations_tab.py" line="13087"/>
         <source>Observation deleted with {count} cleanup issue(s).</source>
         <translation>Observation slettet med {count} uppryddingsproblem(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13118"/>
+        <location filename="../ui/observations_tab.py" line="13092"/>
         <source>Cloud observation deleted.</source>
         <translation>Molnobservation raderad.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13120"/>
+        <location filename="../ui/observations_tab.py" line="13094"/>
         <source>Observation deleted.</source>
         <translation>Observation slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13123"/>
+        <location filename="../ui/observations_tab.py" line="13097"/>
         <source>Deleted {count} observations with {issues} cleanup issue(s).</source>
         <translation>Slettet {count} observationer med {issues} uppryddingsproblem(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13132"/>
+        <location filename="../ui/observations_tab.py" line="13106"/>
         <source>Deleted {count} observations.</source>
         <translation>Slettet {count} observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13146"/>
-        <location filename="../ui/observations_tab.py" line="13179"/>
+        <location filename="../ui/observations_tab.py" line="13120"/>
+        <location filename="../ui/observations_tab.py" line="13153"/>
         <source>cloud {id}: not logged in to Sporely Cloud</source>
         <translation>moln {id}: inte inloggad i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13063"/>
-        <location filename="../ui/observations_tab.py" line="13159"/>
-        <location filename="../ui/observations_tab.py" line="13186"/>
+        <location filename="../ui/observations_tab.py" line="13037"/>
+        <location filename="../ui/observations_tab.py" line="13133"/>
+        <location filename="../ui/observations_tab.py" line="13160"/>
         <source>cloud {id}: {error}</source>
         <translation>moln {id}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13169"/>
+        <location filename="../ui/observations_tab.py" line="13143"/>
         <source>cloud observation: invalid row data</source>
         <translation>molnobservation: ogiltiga raddata</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13173"/>
+        <location filename="../ui/observations_tab.py" line="13147"/>
         <source>cloud observation: missing id</source>
         <translation>molnobservation: saknar id</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13308"/>
+        <location filename="../ui/observations_tab.py" line="13282"/>
         <source>Missing image files detected ({count}). Relink or remove them.</source>
         <translation>Oppdaget manglende bildefiler ({count}). Koble til på nytt eller ta bort dem.</translation>
     </message>
@@ -12442,17 +12453,17 @@ Detta kommer också att ta bort alla tillhörande bilder och mätningar.</transl
         <translation>Angiven statistik förkastad. De uppmätta värdena är oförändrade.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4438"/>
+        <location filename="../ui/main_window.py" line="4529"/>
         <source>Save</source>
         <translation>Spara</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4440"/>
+        <location filename="../ui/main_window.py" line="4531"/>
         <source>Delete</source>
         <translation>Ta bort</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4443"/>
+        <location filename="../ui/main_window.py" line="4534"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
@@ -12537,12 +12548,12 @@ Detta kommer också att ta bort alla tillhörande bilder och mätningar.</transl
         <translation>Referens utan titel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4472"/>
+        <location filename="../ui/main_window.py" line="4563"/>
         <source>Delete Reference</source>
         <translation>Delete Reference</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4473"/>
+        <location filename="../ui/main_window.py" line="4564"/>
         <source>Delete the selected stored reference?</source>
         <translation>Delete the selected stored reference?</translation>
     </message>
@@ -13417,32 +13428,32 @@ Att sluta dela kan inte återkalla kopior som andra användare redan har gjort, 
 <context>
     <name>ScaleBarImportDialog</name>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="773"/>
+        <location filename="../ui/image_import_dialog.py" line="775"/>
         <source>Scale bar</source>
         <translation>Skalastrek</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="792"/>
+        <location filename="../ui/image_import_dialog.py" line="794"/>
         <source>Scale bar length:</source>
         <translation>Lengde på skalstreck:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="795"/>
+        <location filename="../ui/image_import_dialog.py" line="797"/>
         <source>Custom scale:</source>
         <translation>Egendefinert skala:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="804"/>
+        <location filename="../ui/image_import_dialog.py" line="806"/>
         <source>Select scale bar endpoints</source>
         <translation>Välj ändpunkter för skalstrecket</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="808"/>
+        <location filename="../ui/image_import_dialog.py" line="810"/>
         <source>Apply scale</source>
         <translation>Använd skala</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="813"/>
+        <location filename="../ui/image_import_dialog.py" line="815"/>
         <source>Close</source>
         <translation>Stäng</translation>
     </message>
@@ -13450,425 +13461,425 @@ Att sluta dela kan inte återkalla kopior som andra användare redan har gjort, 
 <context>
     <name>SettingsHubDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="950"/>
+        <location filename="../ui/main_window.py" line="994"/>
         <source>Preferences</source>
         <translation>Preferenser</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="989"/>
+        <location filename="../ui/main_window.py" line="1033"/>
         <source>Database</source>
         <translation>Databas</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="990"/>
+        <location filename="../ui/main_window.py" line="1034"/>
         <source>Online publishing</source>
         <translation>Onlinepublicering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1119"/>
+        <location filename="../ui/main_window.py" line="1163"/>
         <source>Your profile is used for Sporely Cloud, contributor labels, and image watermarks. When you sign in, the local profile email follows your Sporely Cloud account email.</source>
         <translation>Din profil används för Sporely Cloud, bidragsgivaretiketter och bildvattenstämplar. När du loggar in följer den lokala profilens e-post Sporely Cloud-kontots e-post.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1131"/>
+        <location filename="../ui/main_window.py" line="1175"/>
         <source>Change profile photo</source>
         <translation>Ändra profilbild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1139"/>
+        <location filename="../ui/main_window.py" line="1183"/>
         <source>@username</source>
         <translation>@användarnamn</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1143"/>
+        <location filename="../ui/main_window.py" line="1187"/>
         <source>Short bio</source>
         <translation>Kort bio</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1148"/>
+        <location filename="../ui/main_window.py" line="1192"/>
         <source>Username</source>
         <translation>Användarnamn</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1149"/>
+        <location filename="../ui/main_window.py" line="1193"/>
         <source>Display name</source>
         <translation>Visningsnamn</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1209"/>
+        <location filename="../ui/main_window.py" line="1253"/>
         <source>Sync log</source>
         <translation>Synkroniseringslogg</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1279"/>
+        <location filename="../ui/main_window.py" line="1323"/>
         <source>Language change will apply after restart.</source>
         <translation>Språkändringen träder i kraft efter omstart.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2017"/>
-        <location filename="../ui/main_window.py" line="2020"/>
+        <location filename="../ui/main_window.py" line="2089"/>
+        <location filename="../ui/main_window.py" line="2092"/>
         <source>Could not read profile photo.</source>
         <translation>Kunde inte läsa profilbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2034"/>
+        <location filename="../ui/main_window.py" line="2106"/>
         <source>Could not encode profile photo.</source>
         <translation>Kunde inte koda profilbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="991"/>
+        <location filename="../ui/main_window.py" line="1035"/>
         <source>Language</source>
         <translation>Språk</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="988"/>
+        <location filename="../ui/main_window.py" line="1032"/>
         <source>Profile &amp; Cloud</source>
         <translation>Profil och Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="992"/>
+        <location filename="../ui/main_window.py" line="1036"/>
         <source>Appearance</source>
         <translation>Utseende</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1150"/>
+        <location filename="../ui/main_window.py" line="1194"/>
         <source>Email</source>
         <translation>E-post</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1151"/>
+        <location filename="../ui/main_window.py" line="1195"/>
         <source>Bio</source>
         <translation>Bio</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1034"/>
+        <location filename="../ui/main_window.py" line="1078"/>
         <source>Save</source>
         <translation>Spara</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1031"/>
+        <location filename="../ui/main_window.py" line="1075"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1152"/>
+        <location filename="../ui/main_window.py" line="1196"/>
         <source>Default sharing</source>
         <translation>Standarddelning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1153"/>
+        <location filename="../ui/main_window.py" line="1197"/>
         <source>Cloud sign-in</source>
         <translation>Molninloggning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1161"/>
+        <location filename="../ui/main_window.py" line="1205"/>
         <source>Cloud sync</source>
         <translation>Molnsynkronisering</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1168"/>
+        <location filename="../ui/main_window.py" line="1212"/>
         <source>Not signed in.</source>
         <translation>Inte inloggad.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1181"/>
+        <location filename="../ui/main_window.py" line="1225"/>
         <source>Sync now</source>
         <translation>Synkronisera nu</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1287"/>
+        <location filename="../ui/main_window.py" line="1331"/>
         <source>English</source>
         <translation>Engelska</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1288"/>
+        <location filename="../ui/main_window.py" line="1332"/>
         <source>Norwegian</source>
         <translation>Norska</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1289"/>
+        <location filename="../ui/main_window.py" line="1333"/>
         <source>Swedish</source>
         <translation>Svenska</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1290"/>
+        <location filename="../ui/main_window.py" line="1334"/>
         <source>German</source>
         <translation>Tyska</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1299"/>
+        <location filename="../ui/main_window.py" line="1343"/>
         <source>UI language:</source>
         <translation>Användargränssnittsspråk:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1300"/>
+        <location filename="../ui/main_window.py" line="1344"/>
         <source>Vernacular names:</source>
         <translation>Trivialnamn:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1316"/>
+        <location filename="../ui/main_window.py" line="1360"/>
         <source>Color theme:</source>
         <translation>Färgtema:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1318"/>
+        <location filename="../ui/main_window.py" line="1362"/>
         <source>Auto (follow system)</source>
         <translation>Auto (följ system)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1319"/>
+        <location filename="../ui/main_window.py" line="1363"/>
         <source>Light</source>
         <translation>Ljus</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1320"/>
+        <location filename="../ui/main_window.py" line="1364"/>
         <source>Dark</source>
         <translation>Mörk</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1454"/>
+        <location filename="../ui/main_window.py" line="1498"/>
         <source>Camera connected</source>
         <translation>Kamera ansluten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1459"/>
+        <location filename="../ui/main_window.py" line="1503"/>
         <source>Log only</source>
         <translation>Bara logg</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1516"/>
+        <location filename="../ui/main_window.py" line="1560"/>
         <source>Advanced RAW processing</source>
         <translation>Avancerad RAW-bearbetning</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1548"/>
+        <location filename="../ui/main_window.py" line="1592"/>
         <source>Dark cutoff:</source>
         <translation>Mörk avskärning:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1576"/>
+        <location filename="../ui/main_window.py" line="1620"/>
         <source>Bright cutoff:</source>
         <translation>Ljus avskärning:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2084"/>
+        <location filename="../ui/main_window.py" line="2156"/>
         <source>Could not update profile photo.</source>
         <translation>Kunde inte uppdatera profilbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2284"/>
+        <location filename="../ui/main_window.py" line="2356"/>
         <source>Cloud sync needs review.</source>
         <translation>Molnsynkronisering behöver granskas.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2295"/>
+        <location filename="../ui/main_window.py" line="2367"/>
         <source>Sign in to sync cloud metadata and images.</source>
         <translation>Logga in för att synkronisera molnmetadata och bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1580"/>
+        <location filename="../ui/main_window.py" line="1624"/>
         <source>Prefer RAW</source>
         <translation>Föredra RAW</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="993"/>
+        <location filename="../ui/main_window.py" line="1037"/>
         <source>Image import</source>
         <translation>Bildimport</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1193"/>
+        <location filename="../ui/main_window.py" line="1237"/>
         <source>Download from Cloud</source>
         <translation>Hämta från Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1196"/>
+        <location filename="../ui/main_window.py" line="1240"/>
         <source>Pull cloud observations and images to this device. No local changes are uploaded.</source>
         <translation>Hämta observationer och bilder från Sporely Cloud till den här enheten. Inga lokala ändringar laddas upp.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1257"/>
+        <location filename="../ui/main_window.py" line="1301"/>
         <source>Ask before making observations, spore data or attached references public</source>
         <translation>Fråga innan observationer, spordata eller kopplade referenser görs offentliga</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1261"/>
+        <location filename="../ui/main_window.py" line="1305"/>
         <source>Showing a more precise location on a public observation always asks.</source>
         <translation>Du får alltid en fråga innan en offentlig observation visar en mer exakt plats.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1325"/>
+        <location filename="../ui/main_window.py" line="1369"/>
         <source>Observations table columns:</source>
         <translation>Kolumner i observationstabellen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1334"/>
+        <location filename="../ui/main_window.py" line="1378"/>
         <source>Toggle columns shown in the Observations table. Hover an item to see what it contains.</source>
         <translation>Välj kolumner som visas i observationstabellen. Håll pekaren över ett objekt för att se vad det innehåller.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1449"/>
+        <location filename="../ui/main_window.py" line="1493"/>
         <source>Live lab</source>
         <translation>Live-labb</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1476"/>
+        <location filename="../ui/main_window.py" line="1520"/>
         <source>Choose the microscope capture folder</source>
         <translation>Välj mapp för mikroskopbilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1482"/>
+        <location filename="../ui/main_window.py" line="1526"/>
         <source>Browse</source>
         <translation>Bläddra</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1494"/>
+        <location filename="../ui/main_window.py" line="1538"/>
         <source>Files and SD card</source>
         <translation>Filer och SD-kort</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1497"/>
+        <location filename="../ui/main_window.py" line="1541"/>
         <source>Resize new microscope images to optimal sampling</source>
         <translation>Skala ned nya mikroskopbilder till optimal sampling</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1506"/>
+        <location filename="../ui/main_window.py" line="1550"/>
         <source>Downsamples to the objective&apos;s ideal sampling (a share of the Nyquist limit, set per objective in Calibrate objective). Applies to images added in Images › Files and SD card.</source>
         <translation>Skalar ned till objektivets ideala sampling (en andel av Nyquist-gränsen, satt per objektiv i Kalibrera objektiv). Gäller bilder som läggs till i Bilder › Filer och SD-kort.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1585"/>
+        <location filename="../ui/main_window.py" line="1629"/>
         <source>Use camera JPEG</source>
         <translation>Använd kamerans JPEG</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1589"/>
+        <location filename="../ui/main_window.py" line="1633"/>
         <source>RAW source:</source>
         <translation>RAW-källa:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1593"/>
+        <location filename="../ui/main_window.py" line="1637"/>
         <source>Auto-save RAW</source>
         <translation>Spara RAW automatiskt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1598"/>
+        <location filename="../ui/main_window.py" line="1642"/>
         <source>Review RAW</source>
         <translation>Granska RAW</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1602"/>
+        <location filename="../ui/main_window.py" line="1646"/>
         <source>Capture mode:</source>
         <translation>Upptagningsläge:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1634"/>
+        <location filename="../ui/main_window.py" line="1678"/>
         <source>Choose microscope capture folder</source>
         <translation>Välj mapp för mikroskopbilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2053"/>
+        <location filename="../ui/main_window.py" line="2125"/>
         <source>Sign in to Sporely Cloud before changing your profile photo.</source>
         <translation>Logga in på Sporely Cloud innan du ändrar din profilbild.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2058"/>
+        <location filename="../ui/main_window.py" line="2130"/>
         <source>Choose profile photo</source>
         <translation>Välj profilbild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2060"/>
+        <location filename="../ui/main_window.py" line="2132"/>
         <source>Images (*.jpg *.jpeg *.png *.webp *.heic *.heif);;All files (*.*)</source>
         <translation>Bilder (*.jpg *.jpeg *.png *.webp *.heic *.heif);;Alla filer (*.*)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2082"/>
+        <location filename="../ui/main_window.py" line="2154"/>
         <source>Profile photo updated.</source>
         <translation>Profilbilden har uppdaterats.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2173"/>
+        <location filename="../ui/main_window.py" line="2245"/>
         <source>Profile email is the signed-in Sporely Cloud account.</source>
         <translation>Profilens e-post är det inloggade Sporely Cloud-kontot.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2278"/>
+        <location filename="../ui/main_window.py" line="2350"/>
         <source>Syncing cloud metadata and media…</source>
         <translation>Synkroniserar molnmetadata och media...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2280"/>
+        <location filename="../ui/main_window.py" line="2352"/>
         <source>Sign in to use cloud sync.</source>
         <translation>Logga in för att använda molnsynkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2282"/>
-        <location filename="../ui/main_window.py" line="2364"/>
+        <location filename="../ui/main_window.py" line="2354"/>
+        <location filename="../ui/main_window.py" line="2436"/>
         <source>Last sync: {timestamp}</source>
         <translation>Senaste synkronisering: {timestamp}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2286"/>
+        <location filename="../ui/main_window.py" line="2358"/>
         <source>Ready to sync.</source>
         <translation>Klar att synkronisera.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2290"/>
-        <location filename="../ui/main_window.py" line="2366"/>
+        <location filename="../ui/main_window.py" line="2362"/>
+        <location filename="../ui/main_window.py" line="2438"/>
         <source>Errors: {count}</source>
         <translation>Fel: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2318"/>
+        <location filename="../ui/main_window.py" line="2390"/>
         <source>Cloud sync is not available right now.</source>
         <translation>Molnsynkronisering är inte tillgänglig just nu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2335"/>
+        <location filename="../ui/main_window.py" line="2407"/>
         <source>Cloud sync is already running or could not start.</source>
         <translation>Molnsynkronisering körs redan eller kunde inte startas.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2360"/>
+        <location filename="../ui/main_window.py" line="2432"/>
         <source>Status: {status}</source>
         <translation>Status: {status}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2362"/>
+        <location filename="../ui/main_window.py" line="2434"/>
         <source>Summary: {summary}</source>
         <translation>Sammanfattning: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2369"/>
+        <location filename="../ui/main_window.py" line="2441"/>
         <source>Raw sync errors:</source>
         <translation>Råsynkroniseringsfel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2372"/>
+        <location filename="../ui/main_window.py" line="2444"/>
         <source>No cloud sync details are available yet.</source>
         <translation>Inga molnsynkroniseringsdetaljer är tillgängliga ännu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2446"/>
+        <location filename="../ui/main_window.py" line="2518"/>
         <source>Your Sporely Cloud session expired. Please sign in again.</source>
         <translation>Din Sporely Cloud-session har gått ut. Logga in igen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2448"/>
+        <location filename="../ui/main_window.py" line="2520"/>
         <source>That username is already taken. Please choose a different one.</source>
         <translation>Det användarnamnet är redan upptaget. Välj en annan.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2449"/>
+        <location filename="../ui/main_window.py" line="2521"/>
         <source>The local profile was saved, but Sporely Cloud was not updated.</source>
         <translation>Den lokala profilen sparades, men Sporely Cloud uppdaterades inte.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2470"/>
+        <location filename="../ui/main_window.py" line="2542"/>
         <source>Sporely Cloud session needs sign-in.  Sign in again, then click Sync now.</source>
         <translation>Sporely Cloud-sessionen kräver inloggning. Logga in igen och klicka sedan på Synkronisera nu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2521"/>
+        <location filename="../ui/main_window.py" line="2593"/>
         <source>Saved on this computer only: your Sporely Cloud profile has not loaded yet, so nothing was sent. Reopen Preferences to load it.</source>
         <translation>Sparad bara på den här datorn: din Sporely Cloud-profil har inte laddats än, så inget skickades. Öppna Preferenser igen för att ladda den.</translation>
     </message>
@@ -14665,12 +14676,12 @@ Att sluta dela kan inte återkalla kopior som andra användare redan har gjort, 
 <context>
     <name>_AutoCalibrationWorker</name>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="660"/>
+        <location filename="../ui/calibration_dialog.py" line="662"/>
         <source>Calibration worker requires a raster working path.</source>
         <translation>Kalibreringsarbetare kräver en rasterarbetsbana.</translation>
     </message>
     <message>
-        <location filename="../ui/calibration_dialog.py" line="685"/>
+        <location filename="../ui/calibration_dialog.py" line="687"/>
         <source>Could not prepare a raster crop for calibration.</source>
         <translation>Det gick inte att förbereda en rasterskörd för kalibrering.</translation>
     </message>
@@ -14874,49 +14885,49 @@ Att sluta dela kan inte återkalla kopior som andra användare redan har gjort, 
 <context>
     <name>_ObservationImageBrowser</name>
     <message>
-        <location filename="../ui/observations_tab.py" line="1890"/>
+        <location filename="../ui/observations_tab.py" line="1891"/>
         <source>Previous image (←)</source>
         <translation>Föregående bild (←)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1904"/>
+        <location filename="../ui/observations_tab.py" line="1905"/>
         <source>Next image (→)</source>
         <translation>Nästa bild (→)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1924"/>
-        <location filename="../ui/observations_tab.py" line="2007"/>
+        <location filename="../ui/observations_tab.py" line="1925"/>
+        <location filename="../ui/observations_tab.py" line="2008"/>
         <source>No image selected</source>
         <translation>Ingen bild vald</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1936"/>
+        <location filename="../ui/observations_tab.py" line="1937"/>
         <source>Upload to cloud / publish this image</source>
         <translation>Ladda upp till molnet / publicera den här bilden</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1989"/>
-        <location filename="../ui/observations_tab.py" line="2095"/>
+        <location filename="../ui/observations_tab.py" line="1990"/>
+        <location filename="../ui/observations_tab.py" line="2096"/>
         <source>No image available</source>
         <translation>Ingen bild tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2111"/>
+        <location filename="../ui/observations_tab.py" line="2112"/>
         <source>Failed to load image</source>
         <translation>Kunde inte ladda bilden</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2158"/>
+        <location filename="../ui/observations_tab.py" line="2159"/>
         <source>No stain</source>
         <translation>Ingen färgning</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2174"/>
+        <location filename="../ui/observations_tab.py" line="2175"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2179"/>
+        <location filename="../ui/observations_tab.py" line="2180"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
@@ -15287,7 +15298,7 @@ Att sluta dela kan inte återkalla kopior som andra användare redan har gjort, 
 <context>
     <name>parent</name>
     <message>
-        <location filename="../ui/main_window.py" line="4390"/>
+        <location filename="../ui/main_window.py" line="4481"/>
         <source>Add reference data</source>
         <translation>Legg til referansedata</translation>
     </message>

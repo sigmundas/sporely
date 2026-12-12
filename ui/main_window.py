@@ -1,4 +1,5 @@
 """Main application window with zoom, pan, and measurements table."""
+import threading
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                 QPushButton, QLabel, QFileDialog, QMessageBox,
                                 QGroupBox, QTableWidget, QTableWidgetItem,
@@ -36,6 +37,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     QTimer,
+    QObject,
     QThread,
     Signal,
     QPoint,
@@ -435,6 +437,60 @@ class _CloudOAuthLoginWorker(QThread):
             self.fail.emit(str(e))
 
 
+class _CloudSignOutRelay(QObject):
+    """Carries a revocation result from its worker thread back to the UI thread."""
+
+    done = Signal(object)  # CloudSignOutResult
+
+    def release(self, _result=None) -> None:
+        _PENDING_CLOUD_SIGN_OUTS.discard(self)
+        self.deleteLater()
+
+
+# Relays whose revocation is still running; held so they are not collected.
+_PENDING_CLOUD_SIGN_OUTS: set[_CloudSignOutRelay] = set()
+
+
+def _start_cloud_sign_out_revocation(session, on_done) -> None:
+    """End ``session`` at Supabase on a daemon thread; ``on_done(result)`` runs on the UI thread.
+
+    Local credentials are already cleared. The thread is a daemon so quitting
+    the app never waits for, or aborts on, a slow request; ``on_done`` is
+    dropped if its object was destroyed meanwhile.
+    """
+    from utils.cloud_sync import CloudSignOutResult, revoke_cloud_sign_out_session
+
+    relay = _CloudSignOutRelay()
+    relay.done.connect(on_done)
+    relay.done.connect(relay.release)
+    _PENDING_CLOUD_SIGN_OUTS.add(relay)
+
+    def _run() -> None:
+        try:
+            result = revoke_cloud_sign_out_session(session)
+        except Exception as exc:
+            result = CloudSignOutResult(
+                status="failed", message=f"Could not end the session ({type(exc).__name__})."
+            )
+        try:
+            relay.done.emit(result)
+        except RuntimeError:  # Qt already tore the relay down (app quitting)
+            pass
+
+    thread = threading.Thread(target=_run, name="sporely-cloud-sign-out", daemon=True)
+    relay.thread_ref = thread
+    thread.start()
+
+
+def _wait_for_pending_cloud_sign_outs(timeout_s: float) -> None:
+    """On quit, give running revocations up to ``timeout_s`` in total to reach Supabase."""
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    for relay in list(_PENDING_CLOUD_SIGN_OUTS):
+        thread = getattr(relay, "thread_ref", None)
+        if thread is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+
 class _NotifyingLabel(QLabel):
     """A QLabel that says when its text or visibility changes (for summary lines)."""
 
@@ -587,6 +643,8 @@ class AnalysisGalleryTile(QWidget):
         self._reposition_overlay_buttons()
         super().resizeEvent(event)
 from app_identity import APP_NAME, APP_REPOSITORY_URL, app_data_dir
+from utils.mo_keys import credentials as mo_credentials, set_key as set_mo_key
+from utils.safe_links import MAX_AVATAR_BYTES, safe_avatar_url, safe_release_link
 from config import (
     RAW_COMPANION_SOURCE_PREFERENCE_CAMERA_JPEG,
     RAW_COMPANION_SOURCE_PREFERENCE_PREFER_RAW,
@@ -1980,22 +2038,50 @@ class SettingsHubDialog(QDialog):
         if cached_url == url and isinstance(cached_pixmap, QPixmap) and not cached_pixmap.isNull():
             self._apply_profile_avatar(cached_pixmap)
             return
+        # The URL comes from the profile row: fetch only Supabase storage URLs.
+        if not safe_avatar_url(url):
+            return
         if not hasattr(self, "_profile_avatar_network"):
             self._profile_avatar_network = QNetworkAccessManager(self)
         self._profile_avatar_pending_url = url
-        request = QNetworkRequest(QUrl(url))
+        self._request_profile_avatar(url, url, 0)
+
+    def _request_profile_avatar(self, fetch_url: str, avatar_url: str, hops: int) -> None:
+        request = QNetworkRequest(QUrl(fetch_url))
         request.setAttribute(QNetworkRequest.Attribute.Http2AllowedAttribute, False)
+        # Redirects are checked here, not followed blindly by Qt.
+        request.setAttribute(
+            QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QNetworkRequest.RedirectPolicy.ManualRedirectPolicy,
+        )
         request.setRawHeader(b"User-Agent", b"Sporely/1.0 (Desktop)")
         request.setRawHeader(b"Accept", b"image/webp,image/apng,image/*,*/*;q=0.8")
         reply = self._profile_avatar_network.get(request)
-        reply.finished.connect(lambda: self._handle_profile_avatar_reply(reply, url))
+        reply.setReadBufferSize(MAX_AVATAR_BYTES + 1)  # bounds what Qt buffers
 
-    def _handle_profile_avatar_reply(self, reply, avatar_url: str) -> None:
+        def _limit(received, _total, reply=reply):
+            if received > MAX_AVATAR_BYTES:
+                reply.abort()
+
+        reply.downloadProgress.connect(_limit)
+        reply.finished.connect(lambda: self._handle_profile_avatar_reply(reply, avatar_url, hops))
+
+    def _handle_profile_avatar_reply(self, reply, avatar_url: str, hops: int = 0) -> None:
+        followed = False
         try:
             from PySide6.QtNetwork import QNetworkReply
 
             if reply.error() == QNetworkReply.NoError and str(getattr(self, "_profile_avatar_url", "") or "").strip() == str(avatar_url or "").strip():
+                target = reply.attribute(QNetworkRequest.Attribute.RedirectionTargetAttribute)
+                if target is not None and not target.isEmpty():
+                    next_url = safe_avatar_url(reply.url().resolved(target).toString())
+                    if next_url and hops < 3:
+                        followed = True
+                        self._request_profile_avatar(next_url, avatar_url, hops + 1)
+                    return
                 data = reply.readAll()
+                if len(data) > MAX_AVATAR_BYTES:
+                    return
                 pixmap = QPixmap()
                 if pixmap.loadFromData(data):
                     self._profile_avatar_loaded_url = str(avatar_url or "").strip()
@@ -2005,7 +2091,7 @@ class SettingsHubDialog(QDialog):
         except Exception:
             pass
         finally:
-            if str(getattr(self, "_profile_avatar_pending_url", "") or "").strip() == str(avatar_url or "").strip():
+            if not followed and str(getattr(self, "_profile_avatar_pending_url", "") or "").strip() == str(avatar_url or "").strip():
                 self._profile_avatar_pending_url = ""
             reply.deleteLater()
 
@@ -2754,18 +2840,7 @@ class ArtsobservasjonerSettingsDialog(QDialog):
         return self.tr(label) if label else ""
 
     def _mushroomobserver_credentials(self) -> tuple[str, str]:
-        app_key = (SettingsDB.get_setting(self.SETTING_MO_APP_API_KEY, "") or "").strip()
-        if not app_key:
-            app_key = (os.getenv("MO_APP_API_KEY", "") or "").strip()
-        if not app_key:
-            app_key = (os.getenv("MUSHROOMOBSERVER_APP_API_KEY", "") or "").strip()
-
-        user_key = (SettingsDB.get_setting(self.SETTING_MO_USER_API_KEY, "") or "").strip()
-        if not user_key:
-            user_key = (os.getenv("MO_USER_API_KEY", "") or "").strip()
-        if not user_key:
-            user_key = (os.getenv("MUSHROOMOBSERVER_USER_API_KEY", "") or "").strip()
-        return app_key, user_key
+        return mo_credentials()
 
     def _prompt_mushroomobserver_login(self, require_app_key: bool = False) -> bool:
         dialog = QDialog(self)
@@ -2843,9 +2918,13 @@ class ArtsobservasjonerSettingsDialog(QDialog):
         if dialog.exec() != QDialog.Accepted:
             return False
 
-        if app_key_edit is not None:
-            SettingsDB.set_setting(self.SETTING_MO_APP_API_KEY, app_key_edit.text().strip())
-        SettingsDB.set_setting(self.SETTING_MO_USER_API_KEY, user_key_edit.text().strip())
+        try:
+            if app_key_edit is not None:
+                set_mo_key(self.SETTING_MO_APP_API_KEY, app_key_edit.text().strip())
+            set_mo_key(self.SETTING_MO_USER_API_KEY, user_key_edit.text().strip())
+        except RuntimeError as exc:
+            QMessageBox.warning(self, self.tr("Mushroom Observer login"), str(exc))
+            return False
         return True
 
     def _refresh_cloud_sync_ui(self) -> None:
@@ -3948,14 +4027,42 @@ class ArtsobservasjonerSettingsDialog(QDialog):
         self._update_cloud_controls()
 
     def _logout_cloud(self) -> None:
+        # Explicit sign-out (audit F09): clear local credentials at once, then
+        # end the session at Supabase in the background and report the outcome.
         try:
-            from utils.cloud_sync import SporelyCloudClient
+            from utils.cloud_sync import begin_cloud_sign_out
 
-            SporelyCloudClient.clear_credentials()
-            update_app_settings({"cloud_user_email": None})
+            session = begin_cloud_sign_out()  # also clears cloud_user_email
         except Exception as exc:
             self._show_cloud_notice(self.tr("Could not sign out of Sporely Cloud."), "error", details=str(exc))
             return
+        try:
+            self._finish_cloud_logout()
+        finally:  # a UI refresh error must not leave the session alive at Supabase
+            _start_cloud_sign_out_revocation(session, self._on_cloud_sign_out_revoked)
+
+    def _on_cloud_sign_out_revoked(self, result) -> None:
+        status = str(getattr(result, "status", "") or "")
+        if status == "failed":
+            self._show_cloud_notice(
+                self.tr(
+                    "Signed out on this computer, but Sporely Cloud did not confirm "
+                    "that the session was ended."
+                ),
+                "warning",
+                details=str(getattr(result, "message", "") or "").strip() or None,
+            )
+        elif status == "not_supported":
+            self._show_cloud_notice(
+                self.tr(
+                    "Signed out on this computer. A browser sign-in cannot be ended "
+                    "from the desktop app; it stays valid at Sporely Cloud until it expires."
+                ),
+                "info",
+            )
+
+    def _finish_cloud_logout(self) -> None:
+        """Forget the signed-out account in this dialog, Preferanser and the main window."""
         self._cloud_client = None
         # Invalidate the parent's cached client *before* refreshing this
         # dialog's controls: _update_cloud_controls() reads through
@@ -4153,7 +4260,7 @@ class ArtsobservasjonerSettingsDialog(QDialog):
             return
         if selected_uploader and selected_uploader.key == "mo":
             try:
-                SettingsDB.set_setting(self.SETTING_MO_USER_API_KEY, "")
+                set_mo_key(self.SETTING_MO_USER_API_KEY, "")
             except Exception as exc:
                 self._show_logout_failed(selected_uploader, exc)
                 return
@@ -4946,6 +5053,9 @@ class MainWindow(GeometryMixin, QMainWindow):
                 picker.shutdown()
             except Exception:
                 pass
+        # A sign-out may still be ending the session at Supabase: local
+        # credentials are already gone, so this is its only chance.
+        _wait_for_pending_cloud_sign_outs(5.0)
         # A cloud login worker may still be running if the user quits mid sign-in.
         # Join it with a bounded timeout so it is not destroyed while running.
         login_worker = getattr(self, "_cloud_login_worker", None)
@@ -6018,6 +6128,8 @@ class MainWindow(GeometryMixin, QMainWindow):
                 and self._corner_cloud_user_id(settings) == user_id
             ):
                 data = reply.readAll()
+                if len(data) > MAX_AVATAR_BYTES:
+                    return
                 pixmap = QPixmap()
                 if pixmap.loadFromData(data):
                     self._avatar_pixmap_cached = pixmap
@@ -6101,7 +6213,7 @@ class MainWindow(GeometryMixin, QMainWindow):
                 return
             
             title = title_elem.text.strip()
-            url = link_elem.get('href', '').strip()
+            url = safe_release_link(link_elem.get('href', ''))
             
             # Extract version from title (e.g., "v0.2.2" -> "0.2.2")
             version = title.lower().replace("release", "").strip().lstrip("v").strip()

@@ -1093,9 +1093,19 @@ def _make_logout_dialog(monkeypatch, *, parent, cached_client):
         _cloud_client=cached_client,
         _update_cloud_controls=lambda: events.append("update_controls"),
         _update_status=lambda: events.append("update_status"),
+        _on_cloud_sign_out_revoked=lambda _result: events.append("revoked"),
     )
     _with_host_lookup(dialog)
+    dialog._finish_cloud_logout = MethodType(main_window.ArtsobservasjonerSettingsDialog._finish_cloud_logout, dialog)
     monkeypatch.setattr(cloud_sync.SporelyCloudClient, "clear_credentials", lambda: events.append("clear_credentials"))
+
+    def _begin_sign_out():
+        # begin_cloud_sign_out clears local credentials before any request.
+        cloud_sync.SporelyCloudClient.clear_credentials()
+        return cloud_sync.CloudSignOutSession()
+
+    monkeypatch.setattr(cloud_sync, "begin_cloud_sign_out", _begin_sign_out)
+    monkeypatch.setattr(main_window, "_start_cloud_sign_out_revocation", lambda _session, _on_done: None)
     monkeypatch.setattr(main_window, "update_app_settings", lambda updates: events.append(("update_app_settings", dict(updates))))
     return dialog, events
 
