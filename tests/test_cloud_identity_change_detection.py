@@ -94,6 +94,7 @@ def _baseline(key=UNKNOWN):
 def _classify(local, remote, baseline, *, names_owned=False):
     return cloud_sync._classify_identity_sync_change(
         local, remote, baseline, identification_locally_owned=names_owned,
+        release_resolves_tuple=cloud_sync._installed_release_resolves_tuple,
     )
 
 

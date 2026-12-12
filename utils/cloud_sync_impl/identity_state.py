@@ -11,6 +11,8 @@ from dataclasses import replace
 from database.models import ObservationDB
 from utils.taxon_identity import TaxonIdentity
 
+from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
+
 from utils.cloud_sync_impl.reconciliation.identity import (
     _identification_key,
     _local_identity_is_claim,
@@ -230,7 +232,9 @@ def _apply_remote_identity_to_local(
         return IDENTITY_APPLY_UNCHANGED
     if (
         fail_closed_on_local_claim
-        and _local_identity_resolves_remote_tuple(local_row, remote, claim)
+        and _local_identity_resolves_remote_tuple(
+            local_row, remote, claim, release_resolves_tuple=_installed_release_resolves_tuple,
+        )
     ):
         # The desktop resolved the cloud's own provider tuple: keep the
         # stronger local proof; the push upgrades the cloud row (the same

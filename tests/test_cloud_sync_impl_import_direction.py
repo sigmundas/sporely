@@ -87,6 +87,9 @@ OWNER_LAYERS: dict[str, int] = {
     # Durable observation-delete intent reuses the child owner's settings
     # helper and sits above it.
     "utils.cloud_sync_impl.observation_delete": 6,
+    # Installed taxonomy release lookups: a stateful leaf that the identity
+    # owners pass into the pure identity classifier.
+    "utils.cloud_sync_impl.installed_taxonomy": 0,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

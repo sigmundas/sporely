@@ -370,7 +370,6 @@ from utils.cloud_sync_impl.reconciliation.identity import (  # noqa: F401  (faca
     _identification_key,
     _identity_sync_key,
     _local_identity_is_claim,
-    _installed_release_resolves_tuple,
     _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
     _remote_identity_changed_since,
@@ -504,6 +503,9 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _with_previous_child_baseline,
     forget_judged_child_rows,
     remember_judged_child_row,
+)
+from utils.cloud_sync_impl.installed_taxonomy import (  # noqa: F401  (facade re-export)
+    _installed_release_resolves_tuple,
 )
 from utils.cloud_sync_impl.identity_state import (  # noqa: F401  (facade re-export)
     IDENTITY_APPLY_APPLIED,
@@ -10736,6 +10738,7 @@ def _push_all_once(
             identity_review_pending = bool(
                 cloud_id and remote and not stored_snapshot and _classify_identity_sync_change(
                     push_payload, remote, {}, identification_locally_owned=False,
+                    release_resolves_tuple=_installed_release_resolves_tuple,
                 ) == 'conflict'
             )
             if identity_review_pending:
