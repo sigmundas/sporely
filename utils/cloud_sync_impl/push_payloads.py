@@ -15,6 +15,7 @@ from database.models import ObservationDB
 from database.reverse_location_lookup import normalize_country_code
 from utils.publish_targets import normalize_publish_target
 
+from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
     _classify_identity_sync_change,
     _local_identity_sync_key,
@@ -320,6 +321,7 @@ def _analyze_observation_field_changes(local_obs: dict | None, remote_obs: dict 
         identification_locally_owned=bool(
             {'genus', 'species'} & (set(local_only_fields) | set(conflict_fields))
         ),
+        release_resolves_tuple=_installed_release_resolves_tuple,
     )
     if identity_change == 'remote_only':
         remote_only_fields.append(TAXON_IDENTITY_SYNC_FIELD)
