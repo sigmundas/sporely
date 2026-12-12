@@ -33,7 +33,9 @@ STDLIB = frozenset({"json", "math", "re", "uuid", "datetime", "dataclasses", "ty
 #: constant; importing it performs no I/O.
 EXTERNAL_NAMES: dict[str, frozenset[str]] = {
     # Structured taxonomy identity value type and its column names.
-    "utils.taxon_identity": frozenset({"TaxonIdentity", "IDENTITY_COLUMNS", "STATE_NONE"}),
+    "utils.taxon_identity": frozenset(
+        {"TaxonIdentity", "IDENTITY_COLUMNS", "STATE_NONE", "PROOF_EXTERNAL_ID_RESOLUTION"}
+    ),
     # Media key string helpers (no client): normalize_media_key via common,
     # media_variant_key for measurement compare payloads.
     "utils.r2_storage": frozenset({"normalize_media_key", "media_variant_key"}),

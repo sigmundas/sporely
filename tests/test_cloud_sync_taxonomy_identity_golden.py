@@ -272,9 +272,11 @@ def _compute_case(case: dict) -> dict:
         "baseline_identity_key": _baseline_out(cloud_sync._baseline_identity_key(baseline)),
         "classify_identity_sync_change": {
             "identification_locally_owned=False": cloud_sync._classify_identity_sync_change(
-                local, remote, baseline, identification_locally_owned=False),
+                local, remote, baseline, identification_locally_owned=False,
+                release_resolves_tuple=cloud_sync._installed_release_resolves_tuple),
             "identification_locally_owned=True": cloud_sync._classify_identity_sync_change(
-                local, remote, baseline, identification_locally_owned=True),
+                local, remote, baseline, identification_locally_owned=True,
+                release_resolves_tuple=cloud_sync._installed_release_resolves_tuple),
         },
         "remote_identity_changed_since": cloud_sync._remote_identity_changed_since(remote, baseline),
         "compare_payload_identity": {

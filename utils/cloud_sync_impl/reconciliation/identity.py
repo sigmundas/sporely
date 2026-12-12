@@ -9,9 +9,11 @@ in Stage S4 of the cloud-sync extraction.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 from utils.taxon_identity import (
     IDENTITY_COLUMNS as _TAXON_IDENTITY_COLUMNS,
+    PROOF_EXTERNAL_ID_RESOLUTION,
     TaxonIdentity,
 )
 
@@ -221,12 +223,60 @@ def _local_identity_is_claim(local_obs: dict | None) -> bool:
     )
 
 
+def _local_identity_resolves_remote_tuple(
+    local_obs: dict | None,
+    remote_obs: dict | None,
+    claim: _RemoteIdentityClaim,
+    *,
+    release_resolves_tuple: Callable[[str, str, str, int], bool],
+) -> bool:
+    """A proven local ID the desktop resolved from the cloud's own external tuple.
+
+    Every condition must hold, or the ordinary rules (fail closed) apply:
+
+    - the cloud row holds only an unresolved tuple (no selected ID);
+    - the local proof is ``external_id_resolution`` of exactly that PERSISTED
+      ``(source_system, namespace, external_id)`` — not ``from_row``'s
+      defaults, which fill a missing tuple from the Sporely integer;
+    - local and cloud name the same, non-blank genus and species, so neither
+      a name dispute nor a blank name can stand in for agreement;
+    - the installed release still maps that tuple to the local ID, as
+      ``release_resolves_tuple(source_system, namespace, external_id,
+      sporely_taxon_id)`` reports (the stateful owner is
+      ``installed_taxonomy._installed_release_resolves_tuple``; this package does
+      no I/O).
+    """
+    if claim.kind != 'external':
+        return False
+    row = dict(local_obs or {})
+    persisted_tuple = tuple(
+        str(row.get(column) or '').strip()
+        for column in (
+            'taxon_identity_source_system',
+            'taxon_identity_namespace',
+            'taxon_identity_external_id',
+        )
+    )
+    if not all(persisted_tuple):
+        return False
+    if persisted_tuple != (claim.source_system, claim.namespace, claim.external_id):
+        return False
+    identity = TaxonIdentity.from_row(row)
+    if not (identity.is_proven_sporely and identity.identity_proof == PROOF_EXTERNAL_ID_RESOLUTION):
+        return False
+    local_names = _identification_key(row)
+    if not all(local_names) or local_names != _identification_key(dict(remote_obs or {})):
+        return False
+    return bool(release_resolves_tuple(*persisted_tuple, identity.sporely_taxon_id))
+
+
 def _classify_identity_sync_change(
     local_obs: dict | None,
     remote_obs: dict | None,
     baseline_obs: dict | None,
     *,
     identification_locally_owned: bool,
+    release_resolves_tuple: Callable[[str, str, str, int], bool],
 ) -> str | None:
     """Three-way classification of the taxonomy identity for one observation.
 
@@ -252,6 +302,20 @@ def _classify_identity_sync_change(
         if baseline is not _IDENTITY_BASELINE_UNKNOWN and baseline != remote_key:
             return 'shared'
         return None
+    if (
+        not identification_locally_owned
+        and (baseline is _IDENTITY_BASELINE_UNKNOWN or baseline != local_key)
+        and _local_identity_resolves_remote_tuple(
+            local_obs, remote_obs, claim, release_resolves_tuple=release_resolves_tuple,
+        )
+    ):
+        # The cloud holds only a provider identifier and the desktop resolved
+        # exactly that identifier to a Sporely ID: both sides name the same
+        # identification, the desktop with more evidence, so the RPC upgrades
+        # the cloud row. Excluded: a desktop identity unchanged since a known
+        # baseline (the cloud moved away from it, so the cloud change wins
+        # through the rules below) and a locally edited name.
+        return 'local_only'
     local_is_claim = _local_identity_is_claim(local_obs)
     local_is_proven = TaxonIdentity.from_row(local_obs).is_proven_sporely
     if baseline is _IDENTITY_BASELINE_UNKNOWN:
