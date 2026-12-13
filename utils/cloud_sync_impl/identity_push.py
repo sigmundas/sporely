@@ -111,10 +111,12 @@ class CloudSyncTaxonIdentityMixin:
         """
         identity = TaxonIdentity.from_row(obs)
         if not identity.is_proven_sporely:
+            # A recorded refusal is about a proven identity the row no longer
+            # holds; a later pick of the same ID is a new attempt.
+            clear_identity_release_refusal(cloud_id)
             if identity.state == STATE_NONE and self._maybe_clear_stale_cloud_identity(
                 cloud_id, obs, remote_obs=remote_obs, baseline_obs=baseline_obs,
             ):
-                clear_identity_release_refusal(cloud_id)
                 return
             if identity.sporely_taxon_id is not None or identity.has_external_evidence:
                 logger.info(

@@ -1311,8 +1311,8 @@ is a local-only or conflicting field.
    cloud, removed by Reset cloud link. A push that reads no cloud row (a
    create) records nothing, so its first full pull still flags the identity
    and the next push records it. Any identity RPC the cloud accepts, a cloud
-   row that already holds the local Sporely ID, and a verified explicit clear
-   remove the record. The push-side stale-change check
+   row that already holds the local Sporely ID, and a push of a row whose
+   local identity is no longer proven (cleared or unproven) remove the record. The push-side stale-change check
    (`_local_has_real_changes_since_snapshot`) applies the same rule to the live
    cloud row, and without the live row it never applies it. `sync_status` plays
    no part: the pull stamps rows synced without a push (media retry), so it

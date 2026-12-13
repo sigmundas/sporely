@@ -289,3 +289,26 @@ def test_reset_cloud_link_forgets_refusal_records():
     from database import models as db_models
 
     assert "sporely_cloud_identity_release_refusal_" in db_models._CLOUD_SQLITE_SETTING_PREFIXES
+
+
+def test_a_push_without_a_proven_local_identity_drops_the_refusal(
+    two_desktops, installed_release_maps_the_tuple,
+):
+    """Codex 2026-12-13: a cleared local identity leaves no refusal behind, so
+    a later pick of the same ID is a new attempt, not a settled difference."""
+    from utils.taxon_identity import IDENTITY_COLUMNS
+
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
+    obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
+    assert _push(cloud.client())["errors"] == []
+    cloud_row = copy.deepcopy(cloud.rows("observations")[0])
+    assert _refusal_record(cloud_row["id"])
+
+    cleared = dict(_row("observations", obs_id), sporely_taxon_id=None)
+    cleared.update({column: None for column in IDENTITY_COLUMNS})
+    writes_before = len(cloud.cloud_writes())
+    cloud.client()._sync_observation_selected_taxon(
+        str(cloud_row["id"]), cleared, remote_obs=cloud_row, baseline_obs={},
+    )
+    assert _refusal_record(cloud_row["id"]) == ""
+    assert len(cloud.cloud_writes()) == writes_before
