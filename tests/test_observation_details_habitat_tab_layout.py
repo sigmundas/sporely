@@ -289,8 +289,12 @@ def test_species_tab_puts_determination_flags_and_language_beside_the_card(dialo
     # The red list stays under the card, in the left column.
     badge_row_x = dialog.red_list_status_label.mapTo(page, dialog.red_list_status_label.rect().topLeft()).x()
     assert badge_row_x < card.mapTo(page, card.rect().topRight()).x()
-    # The card keeps most of the width.
-    assert card.width() > dialog.determination_method_combo.width()
+    # The language comes first, above Determination.
+    button = dialog.vernacular_language_btn
+    assert button.mapTo(page, button.rect().bottomLeft()).y() < dialog.determination_method_combo.mapTo(page, QPoint(0, 0)).y()
+    # The species column takes about 60% of the width.
+    share = card.width() / (page.width() - 16)
+    assert 0.5 < share < 0.7, share
 
 
 def test_species_tab_language_button_names_the_current_language(dialog) -> None:
@@ -309,11 +313,11 @@ def test_species_tab_reaches_the_right_column_after_the_card(dialog) -> None:
             order.append(widget)
         widget = widget.nextInFocusChain()
     right = [
+        dialog.vernacular_language_btn,
         dialog.determination_method_combo,
         dialog.unidentified_checkbox,
         dialog.uncertain_checkbox,
         dialog.unspontaneous_checkbox,
-        dialog.vernacular_language_btn,
     ]
     for widget in right:
         assert widget in order, widget

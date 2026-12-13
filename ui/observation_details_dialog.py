@@ -1253,9 +1253,8 @@ class ObservationDetailsDialog(QDialog):
         # Tab 1: Identified (vernacular + genus/species). The species, its
         # red list and the AI note on the left; determination, the flags and
         # the common-name language on the right.
-        # The card's title line does not elide, so it gets the width: the
-        # right column takes only what it needs, and under 600 px it stacks.
-        identified_tab = _TwoColumnTabPage(fields_stretch=1, side_stretch=0, stack_below_width=600)
+        # About 60/40, and under 600 px the right column stacks below.
+        identified_tab = _TwoColumnTabPage(fields_stretch=3, side_stretch=2, stack_below_width=600)
         identified_tab.setObjectName("taxonomyPage")
         identified_layout = identified_tab.fields_column
         identified_layout.setSpacing(4)
@@ -1335,6 +1334,17 @@ class ObservationDetailsDialog(QDialog):
 
         side_column = identified_tab.side_column
         side_column.setSpacing(6)
+        # The language of common names, first: it sets what the species
+        # search finds and the common name stored. The button names it.
+        self.vernacular_language_btn = QPushButton()
+        self.vernacular_language_btn.setObjectName("outlineButton")
+        # Return in another field must not open the menu.
+        self.vernacular_language_btn.setAutoDefault(False)
+        self.vernacular_language_menu = QMenu(self.vernacular_language_btn)
+        self.vernacular_language_btn.setMenu(self.vernacular_language_menu)
+        self._populate_vernacular_language_menu()
+        side_column.addWidget(self.vernacular_language_btn, 0, Qt.AlignLeft)
+        side_column.addSpacing(4)
         determination_label = QLabel(self.tr("Determination:"))
         side_column.addWidget(determination_label)
         self.determination_method_combo = _PageComboBox()
@@ -1377,17 +1387,6 @@ class ObservationDetailsDialog(QDialog):
         self.unspontaneous_checkbox = QCheckBox(self.tr("Alien or cultivated"))
         self.unspontaneous_checkbox.toggled.connect(self._update_taxonomy_tab_indicators)
         side_column.addWidget(self.unspontaneous_checkbox)
-
-        # The language of common names, for the search and the stored name:
-        # the button names the current one.
-        self.vernacular_language_btn = QPushButton()
-        self.vernacular_language_btn.setObjectName("outlineButton")
-        # Return in another field must not open the menu.
-        self.vernacular_language_btn.setAutoDefault(False)
-        self.vernacular_language_menu = QMenu(self.vernacular_language_btn)
-        self.vernacular_language_btn.setMenu(self.vernacular_language_menu)
-        self._populate_vernacular_language_menu()
-        side_column.addWidget(self.vernacular_language_btn, 0, Qt.AlignLeft)
 
         species_page = self._scrolling_taxonomy_page(identified_tab)
         self.species_tab = species_page
