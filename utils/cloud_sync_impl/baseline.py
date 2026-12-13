@@ -522,12 +522,15 @@ def _store_remote_snapshot(
         accepted_asymmetry=accepted_asymmetry,
     )
     previous_observation = previous.get('observation') if isinstance(previous, dict) else None
-    if keep_observation_section and isinstance(previous_observation, dict) and previous_observation:
+    kept_section = bool(
+        keep_observation_section and isinstance(previous_observation, dict) and previous_observation
+    )
+    if kept_section:
         data = json.loads(snapshot)
         data['observation'] = dict(previous_observation)
         snapshot = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     withheld_fields = {str(field or '').strip() for field in (withhold_observation_fields or ())} - {''}
-    if withheld_fields:
+    if withheld_fields and not kept_section:
         snapshot = _with_previous_observation_fields(snapshot, previous, withheld_fields)
     if partial_snapshot:
         snapshot = _with_previous_child_baseline(

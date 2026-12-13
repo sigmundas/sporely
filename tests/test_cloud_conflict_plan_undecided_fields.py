@@ -375,8 +375,9 @@ def test_materializing_media_from_the_snapshot_keeps_its_observation_section(two
     kept = _baseline_observation(obs_cloud_id)
     assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
 
-    cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+    result = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
 
+    assert result["used_snapshot_data"] and result["warnings"] == [], result
     assert _baseline_observation(obs_cloud_id) == kept
 
 
@@ -429,3 +430,28 @@ def test_a_fresh_guess_kept_beside_an_old_name_keeps_its_meaning():
     local = {"id": 1, "genus": "Mycena", "species": "rosea", "species_guess": None}
     remote = {"id": "1", "genus": "Mycena", "species": "alba", "species_guess": "Mycena rosea"}
     assert _guess_change(local, remote, stored) == "local_only_fields"
+
+
+def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktops, tmp_path):
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        genus="Mycena", species="pura", species_guess="Mycena rosea",
+    )
+    _set("observations", obs_id, species_guess="Mycena galericulata", sync_status="dirty")
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+    # A cache without measurements, and a live read that finds no row.
+    stored = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))
+    stored.pop("measurements", None)
+    cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, json.dumps(stored))
+    kept = _baseline_observation(obs_cloud_id)
+    assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
+    client = cloud.client()
+    client.get_observation = lambda cloud_id: None
+
+    result = cloud_sync.materialize_cloud_media_for_observation(client, obs_id)
+
+    assert result["used_live_fallback"], result
+    assert _baseline_observation(obs_cloud_id) == kept

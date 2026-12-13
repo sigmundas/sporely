@@ -13286,6 +13286,9 @@ def materialize_cloud_media_for_observation(
     snapshot_has_media = 'images' in snapshot_data and 'measurements' in snapshot_data
 
     remote = dict(snapshot_data.get('observation') or local_obs or {'id': cloud_id})
+    # Until a live row replaces it, ``remote`` is the stored observation
+    # section itself, to be kept as stored.
+    remote_is_stored_section = bool(snapshot_data.get('observation'))
     remote_images_raw: list[dict] = []
     remote_measurements_source: list[dict] = []
 
@@ -13308,6 +13311,7 @@ def materialize_cloud_media_for_observation(
             else:
                 if isinstance(live_remote, dict) and live_remote:
                     remote = dict(live_remote)
+                    remote_is_stored_section = False
         try:
             remote_images_raw = [
                 dict(row or {})
@@ -13568,9 +13572,9 @@ def materialize_cloud_media_for_observation(
             remote=remote,
             remote_images=remote_images_raw,
             remote_measurements=remote_measurements_source,
-            # ``remote`` is the stored observation section itself: kept as
-            # stored, never rebuilt through the live-row field list.
-            keep_observation_section=snapshot_has_media and bool(snapshot_data.get('observation')),
+            # The stored observation section itself: kept as stored, never
+            # rebuilt through the live-row field list.
+            keep_observation_section=remote_is_stored_section,
         )
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
