@@ -186,6 +186,14 @@ def _observation_compare_payload(record: dict | None, *, local: bool) -> dict:
     return payload
 
 
+#: Snapshot marker: the stored ``species_guess`` is a guess even though it
+#: equals the stored name. Set only where a conflict plan kept an undecided
+#: guess beside a name that moved on (`_with_previous_observation_fields`);
+#: a fresh snapshot never carries it. Normalized payloads carry it too, so a
+#: second normalization keeps the guess.
+EXPLICIT_GUESS_SNAPSHOT_KEY = 'species_guess_explicit'
+
+
 def _baseline_observation_compare_payload(record: dict | None) -> dict:
     """Normalize a stored snapshot observation for fair comparison with live rows."""
     row = dict(record or {})
@@ -200,7 +208,9 @@ def _baseline_observation_compare_payload(record: dict | None) -> dict:
     species = str(payload.get('species') or '').strip()
     species_guess = str(payload.get('species_guess') or '').strip()
     derived_guess = f'{genus} {species}'.strip() if genus and species else ''
-    if species_guess and derived_guess and species_guess == derived_guess:
+    if row.get(EXPLICIT_GUESS_SNAPSHOT_KEY):
+        payload[EXPLICIT_GUESS_SNAPSHOT_KEY] = True
+    elif species_guess and derived_guess and species_guess == derived_guess:
         payload['species_guess'] = None
     # Preserve whether the snapshot recorded an identity at all: a snapshot
     # from before identity joined change detection must stay "unknown".

@@ -472,6 +472,7 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (  # noqa: F401  (fac
     _reconcile_accepted_asymmetry,
 )
 from utils.cloud_sync_impl.push_payloads import (  # noqa: F401  (facade re-export)
+    EXPLICIT_GUESS_SNAPSHOT_KEY,
     _OBS_PUSH_COLS,
     _analyze_observation_field_changes,
     _apply_location_bundle_rules,

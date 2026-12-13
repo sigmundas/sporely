@@ -330,3 +330,29 @@ def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):
         (e["field"], e["action"]) for e in detail["automatic_decisions"]["fields"]
     ) == [("species", "pull_cloud"), ("species_guess", "push_local")]
     assert detail["field_rows"] == []
+
+
+def test_a_kept_explicit_guess_equal_to_the_new_name_stays_a_guess(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        genus="Mycena", species="pura", species_guess="Mycena rosea",
+    )
+    _set("observations", obs_id, species_guess="Mycena galericulata", sync_status="dirty")
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    manual, _ = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+    assert _row("observations", obs_id)["species"] == "rosea", "the automatic part ran"
+    assert _manual_fields(manual[0]) == ["species_guess"]
+    # The web then clears its guess: still a change against "Mycena rosea".
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species_guess=None)
+
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    result = _push(cloud.client())
+
+    assert [row["field"] for row in detail["field_rows"]] == ["species_guess"]
+    assert _cloud_row(cloud, obs_cloud_id)["species_guess"] is None, "the web clear stands"
+    issues = cloud_sync.summarize_sync_issues(result["errors"])
+    assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]

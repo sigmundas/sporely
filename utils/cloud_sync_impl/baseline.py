@@ -44,7 +44,10 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _SNAPSHOT_MEAS_FIELDS,
     _SNAPSHOT_OBS_FIELDS,
 )
-from utils.cloud_sync_impl.push_payloads import _baseline_observation_compare_payload
+from utils.cloud_sync_impl.push_payloads import (
+    EXPLICIT_GUESS_SNAPSHOT_KEY,
+    _baseline_observation_compare_payload,
+)
 from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
 
 
@@ -531,14 +534,21 @@ def _with_previous_observation_fields(snapshot: str, previous: dict, fields: set
     observation = dict(data.get('observation') or {})
     previous_observation = previous.get('observation') if isinstance(previous, dict) else None
     previous_observation = previous_observation if isinstance(previous_observation, dict) else {}
+    observation.pop(EXPLICIT_GUESS_SNAPSHOT_KEY, None)
     for field in fields:
         if field == 'species_guess' and field in previous_observation:
             # A guess equal to the name it was stored with reads as "no
             # guess" (`_baseline_observation_compare_payload`). Kept beside a
-            # name that moved on, it is kept as what it meant then.
-            observation[field] = _normalize_snapshot_value(
+            # name that moved on, it is kept as what it meant then; a guess
+            # that now equals the new name is marked as still a guess.
+            meaning = _normalize_snapshot_value(
                 _baseline_observation_compare_payload(previous_observation).get(field)
             )
+            observation[field] = meaning
+            genus = str(observation.get('genus') or '').strip()
+            species = str(observation.get('species') or '').strip()
+            if meaning and genus and species and str(meaning).strip() == f'{genus} {species}':
+                observation[EXPLICIT_GUESS_SNAPSHOT_KEY] = True
         elif field in previous_observation:
             observation[field] = previous_observation[field]
         else:
