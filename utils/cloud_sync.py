@@ -6416,23 +6416,28 @@ def resolve_conflict_plan(
     # local-only change and a cloud-only change into one already seen.
     try:
         final_remote_obs = client.get_observation(resolved_cloud_id)
+        final_local_obs = ObservationDB.get_observation(int(local_id))
+        if not final_remote_obs or not final_local_obs:
+            raise CloudSyncError(
+                'the cloud observation is gone' if not final_remote_obs
+                else 'the local observation is gone'
+            )
+        previous_baseline_obs = _parse_cloud_observation_snapshot(
+            _load_cloud_observation_snapshot(resolved_cloud_id)
+        ).get('observation') or {}
+        unsettled_fields = _unsettled_observation_fields_after_plan(
+            items,
+            local_obs=_guard_local_location_precision(
+                final_local_obs, previous_baseline_obs, final_remote_obs,
+            ),
+            remote_obs=final_remote_obs,
+            baseline_obs=previous_baseline_obs,
+        )
     except Exception as exc:
         raise _partial_error(
-            f'Could not read the cloud observation to store its snapshot: {exc}',
+            f'Could not read the observation to store its snapshot: {exc}',
             failing={'op': 'store_snapshot'}, cause=exc,
         )
-    previous_baseline_obs = _parse_cloud_observation_snapshot(
-        _load_cloud_observation_snapshot(resolved_cloud_id)
-    ).get('observation') or {}
-    unsettled_fields = _unsettled_observation_fields_after_plan(
-        items,
-        local_obs=_guard_local_location_precision(
-            ObservationDB.get_observation(int(local_id)) or {},
-            previous_baseline_obs, final_remote_obs,
-        ),
-        remote_obs=final_remote_obs,
-        baseline_obs=previous_baseline_obs,
-    )
     withheld_fields = unsettled_fields['conflict'] | unsettled_fields['remote_only']
     try:
         _store_post_push_snapshot(

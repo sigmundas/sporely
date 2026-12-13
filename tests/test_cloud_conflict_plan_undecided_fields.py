@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from utils import cloud_sync
 from utils.cloud_sync_impl.conflict_plan import _unsettled_observation_fields_after_plan
 from utils.taxon_identity import TaxonIdentity
@@ -199,3 +201,110 @@ def test_a_location_bundle_member_left_undecided_keeps_the_whole_bundle():
 
     assert {"gps_latitude", "gps_longitude", "gps_altitude", "gps_accuracy"} <= undecided["conflict"]
     assert decided == {"conflict": set(), "remote_only": set(), "local_only": set()}
+
+
+# ── Automatic work the manual field depends on ────────────────────────────────
+
+def test_a_local_name_edit_behind_an_identity_conflict_waits_for_the_choice(
+    two_desktops, installed_release_maps_the_tuple,
+):
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID, _WEB_ONLY_ID})
+    obs_id = _resolved_observation(_IN_CLOUD_RELEASE_ID)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    # Desktop: renames the genus. Web: selects another taxon, same name.
+    _set("observations", obs_id, genus="Panaeolus", sync_status="dirty")
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id),
+        selected_sporely_taxon_id=_WEB_ONLY_ID, taxon_identity_state="sporely_v2",
+        taxon_identity_source_system="sporely", taxon_identity_namespace="sporely_taxon_id",
+        taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
+        habitat="web habitat",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert errors == []
+    assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
+    assert [c["local_id"] for c in manual] == [obs_id]
+    assert set(_manual_fields(manual[0])) == {"genus", cloud_sync.TAXON_IDENTITY_SYNC_FIELD}
+    remote = _cloud_row(cloud, obs_cloud_id)
+    assert remote["genus"] == "Panaeolina", "the name waits for the identity choice"
+    assert remote["selected_sporely_taxon_id"] == _WEB_ONLY_ID
+    assert _row("observations", obs_id)["sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
+
+
+def test_an_undecided_guess_keeps_the_name_it_was_read_against(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        genus="Mycena", species="pura", species_guess="Mycena pura",
+    )
+    _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    client = cloud.client()
+    before = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    assert [row["field"] for row in before["field_rows"]] == ["species_guess"]
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        client, [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert errors == []
+    assert _row("observations", obs_id)["species"] == "rosea", "the automatic part ran"
+    assert [c["local_id"] for c in manual] == [obs_id]
+    assert _manual_fields(manual[0]) == ["species_guess"]
+    _push(cloud.client())
+    assert _cloud_row(cloud, obs_cloud_id)["species_guess"] == "Mycena pura"
+
+
+# ── A plan that decides nothing for a field, or cannot finish ─────────────────
+
+def test_a_field_item_without_a_choice_decides_nothing(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note")
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "derived_statistics": "unchanged",
+        "items": [{"kind": "field", "field": "notes"}],
+    })
+
+    assert _baseline_observation(obs_cloud_id)["notes"] == "first note"
+    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
+
+
+def test_a_cloud_row_gone_before_the_final_read_is_a_partial_failure(two_desktops, monkeypatch):
+    cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    stored = cloud_sync._load_cloud_observation_snapshot(obs_cloud_id)
+    gone = {"now": False}
+    real_get = client.get_observation
+    monkeypatch.setattr(client, "get_observation", lambda cid: None if gone["now"] else real_get(cid))
+    real_restore = cloud_sync._restore_local_presentation
+
+    def restore_then_lose_the_row(*args, **kwargs):
+        gone["now"] = True
+        return real_restore(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_sync, "_restore_local_presentation", restore_then_lose_the_row)
+
+    with pytest.raises(cloud_sync.PartialConflictPlanError) as raised:
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+            "baseline": detail["plan_baseline"],
+            "derived_statistics": "unchanged",
+            "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+        })
+
+    assert raised.value.partial_result["operations"][-1]["op"] == "store_snapshot"
+    assert cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) == stored
+    assert _row("observations", obs_id)["sync_status"] == "dirty"
