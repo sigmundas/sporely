@@ -270,6 +270,47 @@ def _local_identity_resolves_remote_tuple(
     return bool(release_resolves_tuple(*persisted_tuple, identity.sporely_taxon_id))
 
 
+def _refused_identity_settled(
+    local_obs: dict | None,
+    remote_obs: dict | None,
+    baseline_obs: dict | None,
+    *,
+    release_resolves_tuple: Callable[[str, str, str, int], bool],
+    refused_by_cloud_release: Callable[[str, dict, str], bool] | None,
+) -> bool:
+    """Whether a recorded cloud-release refusal settles the identity difference.
+
+    All of these must hold: the local identity is proven; the cloud row
+    carries identity columns and its identity is the one the known baseline
+    records (the cloud has not moved); the cloud holds no identity, or holds
+    a provider tuple the installed release resolves to the local Sporely ID
+    (both sides name the same concept, never a different species); and the
+    push recorded that the cloud's release refused exactly this local
+    identity, provider tuple included, while the cloud held exactly this
+    identity. See docs/supabase-sync-contract.md rule 1b.
+    """
+    if refused_by_cloud_release is None:
+        return False
+    claim = _remote_identity_claim(remote_obs)
+    if claim is None:
+        return False
+    baseline = _baseline_identity_key(baseline_obs)
+    if baseline is _IDENTITY_BASELINE_UNKNOWN or baseline != claim.key:
+        return False
+    local = TaxonIdentity.from_row(local_obs)
+    if not local.is_proven_sporely or not local.sporely_taxon_id:
+        return False
+    if claim.kind == 'external':
+        if not release_resolves_tuple(
+            claim.source_system, claim.namespace, claim.external_id, int(local.sporely_taxon_id),
+        ):
+            return False
+    elif claim.kind != 'none':
+        return False
+    cloud_id = str((remote_obs or {}).get('id') or '').strip()
+    return bool(cloud_id) and bool(refused_by_cloud_release(cloud_id, dict(local_obs or {}), claim.key))
+
+
 def _classify_identity_sync_change(
     local_obs: dict | None,
     remote_obs: dict | None,
@@ -277,7 +318,7 @@ def _classify_identity_sync_change(
     *,
     identification_locally_owned: bool,
     release_resolves_tuple: Callable[[str, str, str, int], bool],
-    refused_by_cloud_release: Callable[[str, str, str], bool] | None = None,
+    refused_by_cloud_release: Callable[[str, dict, str], bool] | None = None,
 ) -> str | None:
     """Three-way classification of the taxonomy identity for one observation.
 
@@ -291,10 +332,11 @@ def _classify_identity_sync_change(
     remote identity change against a locally edited identification is a
     conflict, never a silent adoption.
 
-    ``refused_by_cloud_release(cloud_id, local_key, cloud_key)`` says whether
+    ``refused_by_cloud_release(cloud_id, local_obs, cloud_key)`` says whether
     a push recorded that the cloud's taxonomy release refused exactly this
     local identity while the cloud held exactly this identity
-    (`utils/cloud_sync_impl/identity_refusals.py`).
+    (`utils/cloud_sync_impl/identity_refusals.py`); see
+    `_refused_identity_settled`.
 
     See docs/supabase-sync-contract.md "Identity in change detection".
     """
@@ -308,14 +350,10 @@ def _classify_identity_sync_change(
         if baseline is not _IDENTITY_BASELINE_UNKNOWN and baseline != remote_key:
             return 'shared'
         return None
-    if (
-        refused_by_cloud_release is not None
-        and not identification_locally_owned
-        and baseline is not _IDENTITY_BASELINE_UNKNOWN
-        and baseline == remote_key
-        and refused_by_cloud_release(
-            str((remote_obs or {}).get('id') or '').strip(), local_key, remote_key,
-        )
+    if not identification_locally_owned and _refused_identity_settled(
+        local_obs, remote_obs, baseline_obs,
+        release_resolves_tuple=release_resolves_tuple,
+        refused_by_cloud_release=refused_by_cloud_release,
     ):
         # The last push sent this identity and the cloud's release refused
         # it, and the cloud has not moved since: the difference is settled

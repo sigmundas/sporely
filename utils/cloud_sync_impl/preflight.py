@@ -33,6 +33,7 @@ from utils.cloud_sync_impl.image_payloads import (
     _remote_image_payload,
 )
 from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
+from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.image_policy import (
     _local_image_is_metadata_only_anchor_source,
     should_pull_cloud_image_to_desktop,
@@ -53,6 +54,7 @@ from utils.cloud_sync_impl.reconciliation.calibrations import _normalize_calibra
 from utils.cloud_sync_impl.reconciliation.identity import (
     _baseline_identity_key,
     _IDENTITY_BASELINE_UNKNOWN,
+    _refused_identity_settled,
     TAXON_IDENTITY_SYNC_FIELD,
 )
 from utils.cloud_sync_impl.reconciliation.images import (
@@ -363,7 +365,9 @@ def _analyze_observation_push_conflicts(
     )
 
 
-def _local_has_real_changes_since_snapshot(local_obs: dict, cloud_id: str | None = None) -> bool:
+def _local_has_real_changes_since_snapshot(
+    local_obs: dict, cloud_id: str | None = None, *, remote_obs: dict | None = None,
+) -> bool:
     cloud_value = str(cloud_id or local_obs.get('cloud_id') or '').strip()
     if not cloud_value:
         return True
@@ -381,14 +385,17 @@ def _local_has_real_changes_since_snapshot(local_obs: dict, cloud_id: str | None
     # A proven identity is the one local identity push can assert (through
     # the RPC); if the baseline does not record it, it still has to go out,
     # unless the last push recorded that the cloud's release refused exactly
-    # this identity while the cloud held the baseline's identity.
+    # this identity and the live cloud row (``remote_obs``) still holds the
+    # baseline's identity, by the same rule as change detection. Without the
+    # live row nothing proves the cloud has not moved.
     if TaxonIdentity.from_row(local_obs).is_proven_sporely:
         baseline_identity = _baseline_identity_key(baseline_obs)
-        local_identity = local_payload.get(TAXON_IDENTITY_SYNC_FIELD)
         if baseline_identity is _IDENTITY_BASELINE_UNKNOWN or (
-            baseline_identity != local_identity
-            and not identity_refused_by_cloud_release(
-                cloud_value, str(local_identity or ''), str(baseline_identity or ''),
+            baseline_identity != local_payload.get(TAXON_IDENTITY_SYNC_FIELD)
+            and not _refused_identity_settled(
+                local_obs, remote_obs, baseline_obs,
+                release_resolves_tuple=_installed_release_resolves_tuple,
+                refused_by_cloud_release=identity_refused_by_cloud_release,
             )
         ):
             return True

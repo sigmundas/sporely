@@ -27,7 +27,6 @@ from utils.cloud_sync_impl.reconciliation.identity import (
     _identification_key,
     _identity_sync_key,
     _IDENTITY_BASELINE_UNKNOWN,
-    _local_identity_sync_key,
     _remote_identity_claim,
 )
 from utils.cloud_sync_impl.reconciliation.values import _normalize_observation_int_value
@@ -115,6 +114,7 @@ class CloudSyncTaxonIdentityMixin:
             if identity.state == STATE_NONE and self._maybe_clear_stale_cloud_identity(
                 cloud_id, obs, remote_obs=remote_obs, baseline_obs=baseline_obs,
             ):
+                clear_identity_release_refusal(cloud_id)
                 return
             if identity.sporely_taxon_id is not None or identity.has_external_evidence:
                 logger.info(
@@ -135,6 +135,8 @@ class CloudSyncTaxonIdentityMixin:
             (remote_obs or {}).get('selected_sporely_taxon_id')
         )
         if remote_taxon_id == taxon_id:
+            # The cloud holds this Sporely ID: no refusal applies to it.
+            clear_identity_release_refusal(cloud_id)
             if _cloud_row_lacks_provider_tuple(identity, remote_obs):
                 # Metadata only: the cloud already holds this species but not
                 # the provider identifier it was resolved from (a row written
@@ -178,10 +180,10 @@ class CloudSyncTaxonIdentityMixin:
             )
             # Change detection reads this pair as settled, so a full pull does
             # not mark the row dirty for a difference no push can resolve
-            # (`utils/cloud_sync_impl/identity_refusals.py`).
-            record_identity_release_refusal(
-                cloud_id, local_key=_local_identity_sync_key(obs), cloud_key=cloud_key,
-            )
+            # (`utils/cloud_sync_impl/identity_refusals.py`). A cloud row read
+            # without identity columns records nothing: its identity is unknown.
+            if cloud_key is not None:
+                record_identity_release_refusal(cloud_id, obs, cloud_key=cloud_key)
             return
         clear_identity_release_refusal(cloud_id)
 
@@ -214,7 +216,7 @@ class CloudSyncTaxonIdentityMixin:
         identity: TaxonIdentity,
         *,
         remote_obs: dict | None,
-    ) -> str:
+    ) -> str | None:
         """Keep a concept the cloud's taxonomy release lacks from blocking the push.
 
         The desktop release holds concepts the scoped cloud release does not
@@ -226,7 +228,8 @@ class CloudSyncTaxonIdentityMixin:
         identity with no non-Sporely tuple (a picker selection) has nothing to
         preserve and stays local; the rest of the observation still syncs.
 
-        Returns the identity key the cloud row holds afterwards.
+        Returns the identity key the cloud row holds afterwards, or ``None``
+        when the cloud row was read without its identity columns.
         """
         claim = _remote_identity_claim(remote_obs)
         if not identity.has_external_evidence or identity.source_system == SPORELY_SOURCE_SYSTEM:
@@ -235,7 +238,7 @@ class CloudSyncTaxonIdentityMixin:
                 "taxonomy release and has no source tuple to preserve; kept local",
                 obs.get('id'), identity.sporely_taxon_id,
             )
-            return claim.key if claim is not None else ''
+            return claim.key if claim is not None else None
         preserved_key = _identity_sync_key(
             'external', None, identity.source_system, identity.namespace, identity.external_id,
         )

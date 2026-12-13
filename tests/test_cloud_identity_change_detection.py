@@ -169,12 +169,21 @@ def test_identity_classification(label, local, remote, baseline, names_owned, ex
 _TUPLE_KEY = "external:nortaxa:nortaxa_taxon_id:53482"
 
 
-def _refused(cloud_id, local_key, cloud_key):
-    """The push recorded that the cloud refused 626909 while it held the tuple,
-    and 625621 (a picker pick) while it held nothing."""
-    return (cloud_id, local_key, cloud_key) in {
-        ("14", "sporely:626909", _TUPLE_KEY),
+_RESOLVED_KEY = "sporely:626909|nortaxa:nortaxa_taxon_id:53482"
+
+
+def _refused(cloud_id, local_obs, cloud_key):
+    """The push recorded that the cloud refused 626909 (resolved from NBIC:53482)
+    while it held the tuple, a picker 625621 while it held nothing, and a
+    picker 625621 / 626909 while it held the tuple or another Sporely ID."""
+    from utils.cloud_sync_impl.identity_refusals import _refused_local_identity_key
+
+    return (cloud_id, _refused_local_identity_key(local_obs), cloud_key) in {
+        ("14", _RESOLVED_KEY, _TUPLE_KEY),
         ("14", "sporely:625621", ""),
+        ("14", "sporely:625621", _TUPLE_KEY),
+        ("14", "sporely:626909", "sporely:99"),
+        ("14", "sporely:626909", ""),
     }
 
 
@@ -189,6 +198,15 @@ def _refused(cloud_id, local_key, cloud_key):
      _local(_NBIC.resolved_to(626909)), _remote_nbic("99999"), _baseline(_TUPLE_KEY), False, "conflict"),
     ("the baseline does not hold the cloud identity: rules apply",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), False, "local_only"),
+    # Codex 2026-12-13: a record never settles a different identification.
+    ("a picker pick against a cloud tuple naming another concept is not settled",
+     _local(_proven(625621)), _remote_nbic("53482"), _baseline(_TUPLE_KEY), False, "local_only"),
+    ("a pick against a different cloud Sporely ID is not settled",
+     _local(_proven(626909)), _remote(99), _baseline("sporely:99"), False, "local_only"),
+    ("a refused pick does not settle a later provider resolution of the same ID",
+     _local(_NBIC.resolved_to(626909)), _remote(None), _baseline(""), False, "local_only"),
+    ("a refused pick of the same ID settles against an empty cloud row",
+     _local(_proven(626909)), _remote(None), _baseline(""), False, None),
     ("a locally edited name is never settled: the push retries",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(_TUPLE_KEY), True, "local_only"),
 ])

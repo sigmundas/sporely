@@ -1289,21 +1289,34 @@ is a local-only or conflicting field.
    observations whose old-release IDs the cloud had replaced with NorTaxa
    tuples, and which the 30 October backfill resolved, looped dirty as false
    conflicts).
-1b. **Refused by the cloud release** → **nothing**, when the last push
-   recorded that the cloud's taxonomy release refused exactly this local
-   identity while the cloud held exactly the identity it holds now, the known
-   baseline records that cloud identity, and the identification (genus/species)
-   is not edited locally. The guarded RPC refuses a Sporely ID missing from the
-   cloud's active release (`22023`); the push then preserves the provider
-   tuple or keeps the pick local (`_preserve_identity_missing_from_cloud_release`)
-   and records the pair (`record_identity_release_refusal`,
-   `utils/cloud_sync_impl/identity_refusals.py`: the local setting
+1b. **Refused by the cloud release** → **nothing**, when all of these hold
+   (`_refused_identity_settled`):
+   - the local identity is proven, and the identification (genus/species) is
+     not edited locally;
+   - the cloud row carries its identity columns, and its identity is the one
+     the known baseline records (the cloud has not moved);
+   - the cloud holds no identity, or a provider tuple the installed release
+     resolves to the local Sporely ID. A cloud row naming a different concept
+     is never settled;
+   - the last push recorded that the cloud's release refused exactly this
+     local identity, with its provider tuple, while the cloud held exactly
+     this identity.
+
+   The guarded RPC refuses a Sporely ID missing from the cloud's active
+   release (`22023`). The push then preserves the provider tuple or keeps the
+   pick local (`_preserve_identity_missing_from_cloud_release`) and records the
+   pair (`record_identity_release_refusal`,
+   `utils/cloud_sync_impl/identity_refusals.py`): the local setting
    `sporely_cloud_identity_release_refusal_<cloud id>`, never sent to the
-   cloud). A different local identity, a different cloud identity, or a later
-   accepted identity RPC (which removes the record) ends the exception. The
-   local-change check (`_local_has_real_changes_since_snapshot`) honours the
-   same record. `sync_status` plays no part: the pull stamps rows synced
-   without a push (media retry), so it proves nothing about the RPC.
+   cloud, removed by Reset cloud link. A push that reads no cloud row (a
+   create) records nothing, so its first full pull still flags the identity
+   and the next push records it. Any identity RPC the cloud accepts, a cloud
+   row that already holds the local Sporely ID, and a verified explicit clear
+   remove the record. The push-side stale-change check
+   (`_local_has_real_changes_since_snapshot`) applies the same rule to the live
+   cloud row, and without the live row it never applies it. `sync_status` plays
+   no part: the pull stamps rows synced without a push (media retry), so it
+   proves nothing about the RPC.
    Limitation: when the cloud release later gains the ID, the upgrade waits for
    the observation's next push for another reason (every push retries the RPC).
    2026-12-13: 32 observations resolved from the cloud's NorTaxa tuple and 2

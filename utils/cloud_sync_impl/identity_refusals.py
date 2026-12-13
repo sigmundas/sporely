@@ -25,12 +25,26 @@ from __future__ import annotations
 import json
 
 from database.models import SettingsDB
+from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, TaxonIdentity
 
 IDENTITY_RELEASE_REFUSAL_SETTING_PREFIX = 'sporely_cloud_identity_release_refusal_'
 
 
 def _identity_release_refusal_setting_key(cloud_id: str) -> str:
     return f'{IDENTITY_RELEASE_REFUSAL_SETTING_PREFIX}{str(cloud_id or "").strip()}'
+
+
+def _refused_local_identity_key(local_obs: dict | None) -> str:
+    """The local identity a refusal is about: the proven Sporely ID, and the
+    provider tuple beside it when there is one (a tuple the cloud could still
+    store makes it a different push)."""
+    identity = TaxonIdentity.from_row(local_obs)
+    if not identity.is_proven_sporely or not identity.sporely_taxon_id:
+        return ''
+    key = f'sporely:{int(identity.sporely_taxon_id)}'
+    if identity.has_external_evidence and identity.source_system != SPORELY_SOURCE_SYSTEM:
+        key += f'|{identity.source_system}:{identity.namespace}:{identity.external_id}'
+    return key
 
 
 def _load_identity_release_refusal(cloud_id: str) -> dict:
@@ -46,10 +60,10 @@ def _load_identity_release_refusal(cloud_id: str) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def record_identity_release_refusal(cloud_id: str, *, local_key: str, cloud_key: str) -> None:
-    """Record that the cloud refused ``local_key`` while it held ``cloud_key``."""
+def record_identity_release_refusal(cloud_id: str, local_obs: dict | None, *, cloud_key: str) -> None:
+    """Record that the cloud refused ``local_obs``'s identity while it held ``cloud_key``."""
     cloud_value = str(cloud_id or '').strip()
-    local_value = str(local_key or '').strip()
+    local_value = _refused_local_identity_key(local_obs)
     if not cloud_value or not local_value:
         return
     record = {'local': local_value, 'cloud': str(cloud_key or '').strip()}
@@ -69,12 +83,12 @@ def clear_identity_release_refusal(cloud_id: str) -> None:
     SettingsDB.set_setting(_identity_release_refusal_setting_key(cloud_value), '')
 
 
-def identity_refused_by_cloud_release(cloud_id: str, local_key: str, cloud_key: str) -> bool:
-    """Whether the cloud refused exactly ``local_key`` while it held ``cloud_key``."""
+def identity_refused_by_cloud_release(cloud_id: str, local_obs: dict | None, cloud_key: str) -> bool:
+    """Whether the cloud refused exactly ``local_obs``'s identity while it held ``cloud_key``."""
     record = _load_identity_release_refusal(cloud_id)
     if not record:
         return False
-    local_value = str(local_key or '').strip()
+    local_value = _refused_local_identity_key(local_obs)
     return bool(local_value) and (
         record.get('local') == local_value
         and record.get('cloud') == str(cloud_key or '').strip()

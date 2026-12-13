@@ -397,6 +397,7 @@ _CLOUD_SQLITE_SETTING_PREFIXES = (
     "sporely_cloud_local_media_sig_obs_",
     "sporely_cloud_explicit_image_restore_source_",
     "sporely_cloud_child_create_pending_obs_",
+    "sporely_cloud_identity_release_refusal_",
 )
 _CLOUD_SQLITE_SETTING_KEYS = {
     "sporely_cloud_media_signature_v1",
