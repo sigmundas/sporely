@@ -57,10 +57,12 @@ def _flammulina_prediction() -> dict:
             "taxon": taxon, "scientificName": "Flammulina velutipes", "vernacularName": "vintersopp"}
 
 
-def _observation_editor(context: ReviewContext, *, draft: dict, with_ai: bool):
+def _observation_editor(context: ReviewContext, *, draft: dict, with_ai: bool, habitat_trees: bool = False):
     """The real observation editor on the tracked taxonomy bundle.
 
-    Isolated: a temporary database, no settings, no cloud client.
+    Isolated: a temporary database, no settings, no cloud client. With
+    habitat_trees, the biotope and substrate tabs load the tracked NiN2 and
+    substrate trees.
     """
     from database import schema as db_schema
     from ui.image_import_dialog import ImageImportResult
@@ -87,7 +89,7 @@ def _observation_editor(context: ReviewContext, *, draft: dict, with_ai: bool):
         (observation_details_dialog, "resolve_vernacular_db_path", lambda _lang: artifact),
         (dialog_cls, "_load_objectives", lambda self: {"default": {"is_default": True}}),
         (dialog_cls, "_load_tag_options", lambda self, category: []),
-        (dialog_cls, "_load_habitat_tree", lambda self, filename: []),
+        *(() if habitat_trees else ((dialog_cls, "_load_habitat_tree", lambda self, filename: []),)),
         (dialog_cls, "_apply_primary_metadata", lambda self: None),
         (dialog_cls, "_apply_suggested_taxon", lambda self: None),
         (dialog_cls, "_sync_taxon_cache", lambda self: None),
@@ -165,7 +167,128 @@ def _search_in_editor(query: str):
     return capture
 
 
+def _habitat_editor(context: ReviewContext):
+    return _observation_editor(context, draft={}, with_ai=False, habitat_trees=True)
+
+
+# The longest NiN2 level-3 name, and a substrate path with a bracketed name.
+_NIN2_LONG_PATH = "[269, 450, 452]"
+_SUBSTRATE_PATH = "[38, 39, 41]"
+
+
+def _habitat_tab(tab: str):
+    def capture(dialog):
+        from PySide6.QtWidgets import QApplication
+
+        _settle_editor_layout(dialog)
+        dialog._apply_habitat_tree_path("nin2", _NIN2_LONG_PATH)
+        dialog._apply_habitat_tree_path("substrate", _SUBSTRATE_PATH)
+        dialog.nin2_note_input.setPlainText("Open shingle beach above the drift line, sparse grass cover.")
+        dialog.substrate_note_input.setPlainText("Among cobbles in coarse sand.")
+        dialog.host_genus_input.setText("Betula")
+        dialog.host_species_input.setText("pendula")
+        dialog.taxonomy_tabs.setCurrentWidget(
+            {"nin2": dialog.nin2_tab, "substrate": dialog.substrate_tab, "grows": dialog.grows_tab}[tab]
+        )
+        QApplication.processEvents()
+        return dialog
+    return capture
+
+
+def _habitat_popup(level: int, path: str | None = None):
+    """Open a NiN2 level popup and capture it: wide names wrap."""
+    def capture(dialog):
+        from PySide6.QtWidgets import QApplication
+
+        _habitat_tab("nin2")(dialog)
+        if path is not None:
+            dialog._apply_habitat_tree_path("nin2", path)
+        combo = dialog._habitat_tree_states["nin2"]["combos"][level]
+        combo.showPopup()
+        QApplication.processEvents()
+        return combo.view().window()
+    return capture
+
+
 def register_observation_scenarios(registry: ScenarioRegistry) -> None:
+    for scenario in (
+        ReviewScenario(
+            id="observations.habitat-biotope",
+            group="observations",
+            title="Observation editor — NiN2 biotope tab",
+            description=(
+                "The longest NiN2 path chosen: the level dropdowns on the left, the biotope note "
+                "on the right."
+            ),
+            viewport=(1280, 1000),
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_tab("nin2"),
+        ),
+        ReviewScenario(
+            id="observations.habitat-biotope-small",
+            group="observations",
+            title="Observation editor — NiN2 biotope tab, small window",
+            description="The biotope tab in a narrow window: the note stacks below the levels.",
+            viewport=(780, 760),
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_tab("nin2"),
+        ),
+        ReviewScenario(
+            id="observations.habitat-biotope-dark",
+            group="observations",
+            title="Observation editor — NiN2 biotope tab, dark theme",
+            description="The biotope tab in the dark theme.",
+            viewport=(1280, 1000),
+            theme="dark",
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_tab("nin2"),
+        ),
+        ReviewScenario(
+            id="observations.habitat-biotope-popup",
+            group="observations",
+            title="Observation editor — NiN2 level 2 popup",
+            description="The level 2 popup for NA H: its 82-character name wraps.",
+            viewport=(1280, 1000),
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_popup(1, "[604]"),
+        ),
+        ReviewScenario(
+            id="observations.habitat-biotope-popup-deep",
+            group="observations",
+            title="Observation editor — NiN2 level 3 popup",
+            description="The level 3 popup for NA T29, with the longest NiN2 name.",
+            viewport=(1280, 1000),
+            theme="dark",
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_popup(2),
+        ),
+        ReviewScenario(
+            id="observations.habitat-substrate",
+            group="observations",
+            title="Observation editor — substrate tab",
+            description="A substrate path chosen, with a substrate note.",
+            viewport=(1280, 1000),
+            locale="de_DE",
+            build=_habitat_editor,
+            capture_target=_habitat_tab("substrate"),
+        ),
+        ReviewScenario(
+            id="observations.habitat-grows-on",
+            group="observations",
+            title="Observation editor — grows-on tab",
+            description="A host species with the grows-on note beside it.",
+            viewport=(1280, 1000),
+            locale="nb_NO",
+            build=_habitat_editor,
+            capture_target=_habitat_tab("grows"),
+        ),
+    ):
+        registry.register(scenario)
     for scenario in (
         ReviewScenario(
             id="observations.taxon-link-offer",

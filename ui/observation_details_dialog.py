@@ -7,6 +7,7 @@ stay there and are imported from it.
 """
 from PySide6.QtWidgets import (
     QWidget,
+    QBoxLayout,
     QVBoxLayout,
     QHBoxLayout,
     QPushButton,
@@ -200,6 +201,130 @@ def _cached_cloud_usage_summary(client) -> dict:
     if isinstance(store, dict) and summary.get("cloud_usage_loaded"):
         store["_sporely_usage_summary"] = (time.monotonic(), dict(summary))
     return summary
+
+
+class _HabitatLevelComboBox(QComboBox):
+    """A narrow habitat-level dropdown whose popup wraps long names.
+
+    The field stays narrow; the popup is at least POPUP_MIN_WIDTH wide and
+    wraps what still does not fit. Qt measures the popup's rows before it
+    sizes the popup, so the list is laid out at its final width first:
+    otherwise wrapped rows are measured as one line and the list is cut off.
+    """
+
+    POPUP_MIN_WIDTH = 420
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(12)
+        # The page scrolls: the wheel scrolls it unless the field has focus.
+        self.setFocusPolicy(Qt.StrongFocus)
+        view = self.view()
+        view.setTextElideMode(Qt.ElideNone)
+        view.setWordWrap(True)
+        if hasattr(view, "setUniformItemSizes"):
+            view.setUniformItemSizes(False)
+
+    def wheelEvent(self, event) -> None:
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+    def showPopup(self) -> None:
+        view = self.view()
+        screen = self.screen()
+        width = max(self.width(), self.POPUP_MIN_WIDTH)
+        if screen is not None:
+            width = min(width, screen.availableGeometry().width())
+        view.setMinimumWidth(width)
+        view.resize(width, view.height())
+        view.doItemsLayout()
+        super().showPopup()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        # Leaving the field shows the start of a long chosen name (its code);
+        # while the field has focus the caret stays where editing left it.
+        # Switching windows or opening the popup is not leaving the field.
+        reason = event.reason()
+        if reason not in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason) and self.currentIndex() > 0:
+            line_edit = self.lineEdit()
+            if line_edit is not None:
+                line_edit.setCursorPosition(0)
+
+
+class _SideNoteTabPage(QWidget):
+    """A habitat tab page: the fields on the left and the note on the right,
+    as tall as the fields. Where its scroll viewport is too narrow for two
+    columns (under STACK_BELOW_WIDTH, or under what the two columns need at
+    the current font), the note stacks below the fields."""
+
+    STACK_BELOW_WIDTH = 520
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page_layout = QVBoxLayout(self)
+        page_layout.setContentsMargins(8, 8, 8, 8)
+        page_layout.setSpacing(0)
+        self._columns = QBoxLayout(QBoxLayout.LeftToRight)
+        self._columns.setContentsMargins(0, 0, 0, 0)
+        self._columns.setSpacing(12)
+        self.fields_column = QVBoxLayout()
+        self.fields_column.setContentsMargins(0, 0, 0, 0)
+        self.fields_column.setSpacing(8)
+        self.fields_column.setAlignment(Qt.AlignTop)
+        self._columns.addLayout(self.fields_column, 1)
+        self._note_column = QVBoxLayout()
+        self._note_column.setContentsMargins(0, 0, 0, 0)
+        self._note_column.setSpacing(4)
+        self._columns.addLayout(self._note_column, 1)
+        page_layout.addLayout(self._columns)
+        page_layout.addStretch(1)
+
+    def is_stacked(self) -> bool:
+        return self._columns.direction() == QBoxLayout.TopToBottom
+
+    def set_note(self, title: str, note_input: QTextEdit) -> None:
+        """Add the note after the fields, so Tab reaches it after them."""
+        self._note_column.addWidget(QLabel(title))
+        # Ignored height: the note fills the row the fields set, never taller.
+        note_input.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
+        note_input.setMinimumHeight(60)
+        note_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self._note_column.addWidget(note_input, 1)
+
+    def track_viewport(self, viewport: QWidget) -> None:
+        """Decide the columns from the scroll viewport's width: the page
+        itself never gets narrower than its two-column minimum."""
+        self._viewport = viewport
+        viewport.installEventFilter(self)
+        self._update_direction()
+
+    def _two_column_width(self) -> int:
+        margins = self.layout().contentsMargins()
+        fields = self.fields_column.minimumSize().width()
+        note = self._note_column.minimumSize().width()
+        return margins.left() + fields + self._columns.spacing() + note + margins.right()
+
+    def _update_direction(self) -> None:
+        viewport = getattr(self, "_viewport", None)
+        available = viewport.width() if viewport is not None else self.width()
+        stack = available < max(self.STACK_BELOW_WIDTH, self._two_column_width())
+        direction = QBoxLayout.TopToBottom if stack else QBoxLayout.LeftToRight
+        if self._columns.direction() != direction:
+            self._columns.setDirection(direction)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "_viewport", None) and event.type() == QEvent.Resize:
+            self._update_direction()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if getattr(self, "_viewport", None) is None:
+            self._update_direction()
 
 
 class ObservationDetailsDialog(QDialog):
@@ -1247,27 +1372,16 @@ class ObservationDetailsDialog(QDialog):
 
         identified_layout.addStretch(1)
 
-        # The page scrolls rather than squashing the identification card when
-        # the taxonomy pane is short.
-        species_page = QScrollArea()
-        species_page.setObjectName("taxonomyPage")
-        species_page.setFrameShape(QFrame.NoFrame)
-        species_page.setWidgetResizable(True)
-        species_page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        species_page.setWidget(identified_tab)
+        species_page = self._scrolling_taxonomy_page(identified_tab)
         self.species_tab = species_page
         self.taxonomy_tabs.addTab(species_page, self.tr("Species"))
 
         # Tab 2: Biotope metadata
         self._habitat_tree_states: dict[str, dict] = {}
         nin2_nodes = self._load_habitat_tree("nin2_biotopes_tree.json")
-        nin2_tab = QWidget()
+        nin2_tab = _SideNoteTabPage()
         nin2_tab.setObjectName("taxonomyPage")
-        self.nin2_tab = nin2_tab
-        nin2_layout = QVBoxLayout(nin2_tab)
-        nin2_layout.setContentsMargins(8, 8, 8, 8)
-        nin2_layout.setSpacing(8)
-        nin2_layout.setAlignment(Qt.AlignTop)
+        nin2_layout = nin2_tab.fields_column
         self._create_habitat_tree_controls(
             nin2_layout,
             self.tr("NIN2 biotope"),
@@ -1283,20 +1397,15 @@ class ObservationDetailsDialog(QDialog):
         self.nin2_note_input = self._make_note_input()
         self.nin2_note_input.setPlaceholderText(self.tr("Biotope note..."))
         self.nin2_note_input.textChanged.connect(self._update_taxonomy_tab_indicators)
-        nin2_layout.addWidget(QLabel(self.tr("Biotope note:")))
-        nin2_layout.addWidget(self.nin2_note_input)
-        nin2_layout.addStretch(1)
-        self.taxonomy_tabs.addTab(nin2_tab, self.tr("Biotope"))
+        nin2_tab.set_note(self.tr("Biotope note:"), self.nin2_note_input)
+        self.nin2_tab = self._scrolling_taxonomy_page(nin2_tab)
+        self.taxonomy_tabs.addTab(self.nin2_tab, self.tr("Biotope"))
 
         # Tab 3: Substrate metadata
         substrate_nodes = self._load_habitat_tree("substrate_tree.json")
-        substrate_tab = QWidget()
+        substrate_tab = _SideNoteTabPage()
         substrate_tab.setObjectName("taxonomyPage")
-        self.substrate_tab = substrate_tab
-        substrate_layout = QVBoxLayout(substrate_tab)
-        substrate_layout.setContentsMargins(8, 8, 8, 8)
-        substrate_layout.setSpacing(8)
-        substrate_layout.setAlignment(Qt.AlignTop)
+        substrate_layout = substrate_tab.fields_column
         self._create_habitat_tree_controls(
             substrate_layout,
             self.tr("Substrate"),
@@ -1311,19 +1420,14 @@ class ObservationDetailsDialog(QDialog):
         self.substrate_note_input = self._make_note_input()
         self.substrate_note_input.setPlaceholderText(self.tr("Substrate note..."))
         self.substrate_note_input.textChanged.connect(self._update_taxonomy_tab_indicators)
-        substrate_layout.addWidget(QLabel(self.tr("Substrate note:")))
-        substrate_layout.addWidget(self.substrate_note_input)
-        substrate_layout.addStretch(1)
-        self.taxonomy_tabs.addTab(substrate_tab, self.tr("Substrate"))
+        substrate_tab.set_note(self.tr("Substrate note:"), self.substrate_note_input)
+        self.substrate_tab = self._scrolling_taxonomy_page(substrate_tab)
+        self.taxonomy_tabs.addTab(self.substrate_tab, self.tr("Substrate"))
 
         # Tab 4: Grows-on species metadata
-        grows_tab = QWidget()
+        grows_tab = _SideNoteTabPage()
         grows_tab.setObjectName("taxonomyPage")
-        self.grows_tab = grows_tab
-        grows_tab_layout = QVBoxLayout(grows_tab)
-        grows_tab_layout.setContentsMargins(8, 8, 8, 8)
-        grows_tab_layout.setSpacing(8)
-        grows_tab_layout.setAlignment(Qt.AlignTop)
+        grows_tab_layout = grows_tab.fields_column
         grows_group, grows_layout = self._create_dialog_box(
             self._grows_on_tab_title(),
             QVBoxLayout,
@@ -1361,10 +1465,9 @@ class ObservationDetailsDialog(QDialog):
         self.grows_on_note_input = self._make_note_input()
         self.grows_on_note_input.setPlaceholderText(self.tr("Grows-on note..."))
         self.grows_on_note_input.textChanged.connect(self._update_taxonomy_tab_indicators)
-        grows_tab_layout.addWidget(QLabel(self.tr("Grows-on note:")))
-        grows_tab_layout.addWidget(self.grows_on_note_input)
-        grows_tab_layout.addStretch(1)
-        self.taxonomy_tabs.addTab(grows_tab, self._grows_on_tab_title())
+        grows_tab.set_note(self.tr("Grows-on note:"), self.grows_on_note_input)
+        self.grows_tab = self._scrolling_taxonomy_page(grows_tab)
+        self.taxonomy_tabs.addTab(self.grows_tab, self._grows_on_tab_title())
 
         left_layout.addWidget(self.taxonomy_tabs)
         taxonomy_layout.addWidget(left_container)
@@ -5517,6 +5620,19 @@ class ObservationDetailsDialog(QDialog):
         note_input.setStyleSheet("QTextEdit { border: 1px solid #bdc3c7; border-radius: 3px; }")
         return note_input
 
+    def _scrolling_taxonomy_page(self, page: QWidget) -> QScrollArea:
+        """A taxonomy tab page that scrolls rather than squashing its fields
+        when the taxonomy pane is short."""
+        scroll = QScrollArea()
+        scroll.setObjectName("taxonomyPage")
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        if isinstance(page, _SideNoteTabPage):
+            page.track_viewport(scroll.viewport())
+        return scroll
+
     def _grows_on_tab_title(self) -> str:
         ui_lang = str(SettingsDB.get_setting("ui_language", "en") or "en").lower()
         return self.tr("Livsmedium") if ui_lang.startswith("no") else self.tr("Grows on")
@@ -6514,8 +6630,22 @@ class ObservationDetailsDialog(QDialog):
                     line_edit.clear()
                     line_edit.setPlaceholderText(self.tr("Select..."))
         combo.blockSignals(False)
+        self._show_habitat_combo_choice(combo)
         if auto_popup and combo.isEditable() and combo.count() > 1 and not combo.view().isVisible():
             combo.showPopup()
+
+    def _show_habitat_combo_choice(self, combo: QComboBox) -> None:
+        """Show the start of a chosen name in the narrow field, and all of it
+        in the tooltip."""
+        chosen = combo.currentIndex() > 0
+        combo.setToolTip(combo.currentText() if chosen else "")
+        line_edit = combo.lineEdit()
+        # The field being edited keeps its caret, also while its own popup
+        # has the keyboard (the window's focus child stays the field); leaving
+        # it shows the start (_HabitatLevelComboBox.focusOutEvent).
+        editing = combo.window().focusWidget() is combo
+        if chosen and line_edit is not None and not editing:
+            line_edit.setCursorPosition(0)
 
     def _clear_habitat_tree_children(self, key: str, from_level: int) -> None:
         state = self._habitat_tree_states.get(key) or {}
@@ -6679,7 +6809,6 @@ class ObservationDetailsDialog(QDialog):
         *,
         expand_fields: bool = False,
     ) -> None:
-        label_width = int(getattr(self, "_taxonomy_label_width", 96) or 96)
         group, group_layout = self._create_dialog_box(
             title,
             QFormLayout,
@@ -6692,7 +6821,9 @@ class ObservationDetailsDialog(QDialog):
         level_count = max(1, min(6, self._tree_depth(roots)))
         combos: list[QComboBox] = []
         for level in range(level_count):
-            combo = QComboBox()
+            # Narrow: long names must not widen the column. The popup wraps
+            # them; the field shows the start and the tooltip the whole name.
+            combo = _HabitatLevelComboBox()
             combo.setEditable(True)
             combo.setInsertPolicy(QComboBox.NoInsert)
             combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -6700,6 +6831,7 @@ class ObservationDetailsDialog(QDialog):
             combo.currentIndexChanged.connect(
                 lambda _idx, tree_key=key, tree_level=level: self._on_habitat_tree_level_changed(tree_key, tree_level)
             )
+            combo.currentIndexChanged.connect(lambda _idx, c=combo: self._show_habitat_combo_choice(c))
             combo.activated.connect(
                 lambda idx, tree_key=key, tree_level=level: self._on_habitat_tree_level_activated(tree_key, tree_level, idx)
             )
@@ -6726,7 +6858,6 @@ class ObservationDetailsDialog(QDialog):
             row_layout.addWidget(combo, 1)
             row_layout.addWidget(clear_btn, 0)
             level_label = QLabel(self.tr("Level {n}:").format(n=level + 1))
-            level_label.setFixedWidth(label_width)
             group_layout.addRow(level_label, row_widget)
             combos.append(combo)
         tree_index = self._build_habitat_tree_index(roots)
