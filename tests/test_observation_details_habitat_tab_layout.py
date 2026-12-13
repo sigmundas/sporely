@@ -1,5 +1,6 @@
-"""The biotope, substrate and grows-on tabs: fields on the left, note on the
-right; narrow level dropdowns whose popups wrap long names."""
+"""The taxonomy tabs in two columns. Biotope, substrate and grows-on: fields
+on the left, note on the right; narrow level dropdowns whose popups wrap long
+names. Species: the card on the left, determination and flags on the right."""
 from __future__ import annotations
 
 import os
@@ -261,3 +262,159 @@ def test_large_font_in_a_narrow_pane_still_stacks(dialog) -> None:
     note = dialog.substrate_note_input
     note_right = note.mapTo(scroll.viewport(), note.rect().topRight()).x()
     assert note_right <= scroll.viewport().width()
+
+
+# The Species tab uses the same two columns: the species card, red list and
+# AI note on the left; determination, the flags and the common-name language
+# on the right.
+
+def _right_of(widget, other, page) -> bool:
+    return widget.mapTo(page, widget.rect().topLeft()).x() > other.mapTo(page, other.rect().topRight()).x()
+
+
+def test_species_tab_puts_determination_flags_and_language_beside_the_card(dialog) -> None:
+    _show_tab(dialog, dialog.species_tab)
+    page = dialog.species_tab.widget()
+    assert not page.is_stacked()
+    card = dialog.taxon_picker
+    for widget in (
+        dialog.determination_method_combo,
+        dialog.unidentified_checkbox,
+        dialog.uncertain_checkbox,
+        dialog.unspontaneous_checkbox,
+        dialog.vernacular_language_btn,
+    ):
+        assert widget.isVisibleTo(page), widget
+        assert _right_of(widget, card, page), widget
+    # The red list stays under the card, in the left column.
+    badge_row_x = dialog.red_list_status_label.mapTo(page, dialog.red_list_status_label.rect().topLeft()).x()
+    assert badge_row_x < card.mapTo(page, card.rect().topRight()).x()
+    # The card keeps most of the width.
+    assert card.width() > dialog.determination_method_combo.width()
+
+
+def test_species_tab_language_button_names_the_current_language(dialog) -> None:
+    text = dialog.vernacular_language_btn.text()
+    assert text.startswith("🌐 ") and len(text) > 2
+    assert dialog.vernacular_language_btn.menu() is dialog.vernacular_language_menu
+
+
+def test_species_tab_reaches_the_right_column_after_the_card(dialog) -> None:
+    _show_tab(dialog, dialog.species_tab)
+    page = dialog.species_tab.widget()
+    order = []
+    widget = page.nextInFocusChain()
+    while widget is not page:
+        if page.isAncestorOf(widget) and widget.focusPolicy() & Qt.TabFocus and widget.isVisibleTo(page):
+            order.append(widget)
+        widget = widget.nextInFocusChain()
+    right = [
+        dialog.determination_method_combo,
+        dialog.unidentified_checkbox,
+        dialog.uncertain_checkbox,
+        dialog.unspontaneous_checkbox,
+        dialog.vernacular_language_btn,
+    ]
+    for widget in right:
+        assert widget in order, widget
+    positions = [order.index(w) for w in right]
+    assert positions == sorted(positions)
+    card_widgets = [w for w in order if dialog.taxon_picker.isAncestorOf(w)]
+    assert card_widgets and order.index(card_widgets[-1]) < positions[0]
+
+
+def test_narrow_species_tab_stacks_the_right_column_below_the_card(dialog) -> None:
+    _show_tab(dialog, dialog.species_tab)
+    page = dialog.species_tab.widget()
+    total = sum(dialog.taxonomy_row_splitter.sizes())
+    dialog.taxonomy_row_splitter.setSizes([360, total - 360])
+    QApplication.processEvents()
+    assert page.is_stacked()
+    card = dialog.taxon_picker
+    combo = dialog.determination_method_combo
+    assert combo.mapTo(page, combo.rect().topLeft()).y() > card.mapTo(page, card.rect().bottomLeft()).y()
+
+
+def test_narrow_species_tab_stacks_when_new_content_widens_the_card(dialog) -> None:
+    _show_tab(dialog, dialog.species_tab)
+    scroll = dialog.species_tab
+    page = scroll.widget()
+    assert not page.is_stacked()
+    # The viewport keeps its width; only the card's content grows.
+    width_before = scroll.viewport().width()
+    dialog.taxon_picker.setMinimumWidth(width_before - 40)
+    QApplication.processEvents()
+    QApplication.processEvents()
+    assert scroll.viewport().width() == width_before
+    assert page.is_stacked()
+    combo = dialog.determination_method_combo
+    assert combo.mapTo(scroll.viewport(), combo.rect().topRight()).x() <= scroll.viewport().width()
+
+
+def test_wheel_over_unfocused_determination_scrolls_instead_of_changing_it(dialog) -> None:
+    _show_tab(dialog, dialog.species_tab)
+    combo = dialog.determination_method_combo
+    combo.setCurrentIndex(0)
+    assert not combo.hasFocus()
+    center = QPointF(combo.rect().center())
+    event = QWheelEvent(
+        center, QPointF(combo.mapToGlobal(combo.rect().center())), QPoint(0, 0), QPoint(0, -120),
+        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False,
+    )
+    QApplication.sendEvent(combo, event)
+    assert combo.currentIndex() == 0
+
+
+def test_return_elsewhere_does_not_open_the_language_menu(dialog) -> None:
+    assert dialog.vernacular_language_btn.autoDefault() is False
+
+
+def test_choosing_a_language_renames_the_button_in_the_embedded_form(dialog, monkeypatch) -> None:
+    settings = {"vernacular_language": "no"}
+    monkeypatch.setattr(observations_tab.SettingsDB, "get_setting",
+                        lambda key, default=None: settings.get(key, default))
+    monkeypatch.setattr(observations_tab.SettingsDB, "set_setting",
+                        lambda key, value: settings.__setitem__(key, value))
+    import ui.observation_details_dialog as details
+    monkeypatch.setattr(details, "update_app_settings", lambda values: None)
+    # Embedded in Rediger: not a top-level widget.
+    monkeypatch.setattr(QApplication, "topLevelWidgets", staticmethod(lambda: []))
+    dialog._populate_vernacular_language_menu()
+    assert dialog.vernacular_language_btn.text() == "🌐 Norwegian"
+    dialog._on_vernacular_language_selected("sv")
+    assert dialog.vernacular_language_btn.text() == "🌐 Swedish"
+    # Changed in Settings while this form showed Swedish: picking the saved
+    # language from the stale menu still brings the form up to date.
+    settings["vernacular_language"] = "de"
+    dialog._on_vernacular_language_selected("de")
+    assert dialog.vernacular_language_btn.text() == "🌐 German"
+
+
+def test_language_button_shows_the_translated_language_name(dialog) -> None:
+    from pathlib import Path
+    from PySide6.QtCore import QTranslator
+
+    translator = QTranslator()
+    qm = Path(__file__).resolve().parents[1] / "i18n" / "Sporely_nb_NO.qm"
+    assert translator.load(str(qm))
+    QApplication.installTranslator(translator)
+    try:
+        dialog._populate_vernacular_language_menu()
+        assert dialog.vernacular_language_btn.text() == "🌐 Norsk"
+        assert "Norsk" in [a.text() for a in dialog.vernacular_language_menu.actions()]
+    finally:
+        QApplication.removeTranslator(translator)
+
+
+def test_settings_language_change_reaches_the_embedded_rediger_form(monkeypatch) -> None:
+    from ui.main_window import MainWindow
+
+    calls = []
+    editor = SimpleNamespace(apply_vernacular_language_change=lambda: calls.append("editor"))
+    window = SimpleNamespace(
+        observations_tab=SimpleNamespace(apply_vernacular_language_change=lambda: calls.append("table")),
+        edit_page=SimpleNamespace(editor=lambda: editor),
+    )
+    monkeypatch.setattr(QApplication, "topLevelWidgets", staticmethod(lambda: []))
+    MainWindow.apply_vernacular_language_change(window)
+    assert calls == ["table", "editor"]

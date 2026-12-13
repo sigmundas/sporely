@@ -46,6 +46,7 @@ from PySide6.QtCore import (
     QThread,
     QSettings,
     QModelIndex,
+    QCoreApplication,
 )
 from PySide6.QtGui import (
     QAction,
@@ -203,7 +204,22 @@ def _cached_cloud_usage_summary(client) -> dict:
     return summary
 
 
-class _HabitatLevelComboBox(QComboBox):
+class _PageComboBox(QComboBox):
+    """A dropdown on a scrolling page: the wheel scrolls the page unless the
+    field has focus, so scrolling past it never changes the value."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, event) -> None:
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
+class _HabitatLevelComboBox(_PageComboBox):
     """A narrow habitat-level dropdown whose popup wraps long names.
 
     The field stays narrow; the popup is at least POPUP_MIN_WIDTH wide and
@@ -218,19 +234,11 @@ class _HabitatLevelComboBox(QComboBox):
         super().__init__(parent)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(12)
-        # The page scrolls: the wheel scrolls it unless the field has focus.
-        self.setFocusPolicy(Qt.StrongFocus)
         view = self.view()
         view.setTextElideMode(Qt.ElideNone)
         view.setWordWrap(True)
         if hasattr(view, "setUniformItemSizes"):
             view.setUniformItemSizes(False)
-
-    def wheelEvent(self, event) -> None:
-        if not self.hasFocus():
-            event.ignore()
-            return
-        super().wheelEvent(event)
 
     def showPopup(self) -> None:
         view = self.view()
@@ -255,16 +263,26 @@ class _HabitatLevelComboBox(QComboBox):
                 line_edit.setCursorPosition(0)
 
 
-class _SideNoteTabPage(QWidget):
-    """A habitat tab page: the fields on the left and the note on the right,
-    as tall as the fields. Where its scroll viewport is too narrow for two
+class _TwoColumnTabPage(QWidget):
+    """A taxonomy tab page in two columns: the fields on the left and the
+    side column (a habitat note, or the Species tab's determination and
+    flags) on the right. Where its scroll viewport is too narrow for two
     columns (under STACK_BELOW_WIDTH, or under what the two columns need at
-    the current font), the note stacks below the fields."""
+    the current font), the side column stacks below the fields."""
 
     STACK_BELOW_WIDTH = 520
 
-    def __init__(self, parent=None):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        fields_stretch: int = 1,
+        side_stretch: int = 1,
+        stack_below_width: int | None = None,
+    ):
         super().__init__(parent)
+        if stack_below_width is not None:
+            self.STACK_BELOW_WIDTH = stack_below_width
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(8, 8, 8, 8)
         page_layout.setSpacing(0)
@@ -275,11 +293,12 @@ class _SideNoteTabPage(QWidget):
         self.fields_column.setContentsMargins(0, 0, 0, 0)
         self.fields_column.setSpacing(8)
         self.fields_column.setAlignment(Qt.AlignTop)
-        self._columns.addLayout(self.fields_column, 1)
-        self._note_column = QVBoxLayout()
-        self._note_column.setContentsMargins(0, 0, 0, 0)
-        self._note_column.setSpacing(4)
-        self._columns.addLayout(self._note_column, 1)
+        self._columns.addLayout(self.fields_column, fields_stretch)
+        self.side_column = QVBoxLayout()
+        self.side_column.setContentsMargins(0, 0, 0, 0)
+        self.side_column.setSpacing(4)
+        self.side_column.setAlignment(Qt.AlignTop)
+        self._columns.addLayout(self.side_column, side_stretch)
         page_layout.addLayout(self._columns)
         page_layout.addStretch(1)
 
@@ -288,12 +307,13 @@ class _SideNoteTabPage(QWidget):
 
     def set_note(self, title: str, note_input: QTextEdit) -> None:
         """Add the note after the fields, so Tab reaches it after them."""
-        self._note_column.addWidget(QLabel(title))
+        self.side_column.setAlignment(Qt.Alignment())
+        self.side_column.addWidget(QLabel(title))
         # Ignored height: the note fills the row the fields set, never taller.
         note_input.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
         note_input.setMinimumHeight(60)
         note_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        self._note_column.addWidget(note_input, 1)
+        self.side_column.addWidget(note_input, 1)
 
     def track_viewport(self, viewport: QWidget) -> None:
         """Decide the columns from the scroll viewport's width: the page
@@ -305,8 +325,8 @@ class _SideNoteTabPage(QWidget):
     def _two_column_width(self) -> int:
         margins = self.layout().contentsMargins()
         fields = self.fields_column.minimumSize().width()
-        note = self._note_column.minimumSize().width()
-        return margins.left() + fields + self._columns.spacing() + note + margins.right()
+        side = self.side_column.minimumSize().width()
+        return margins.left() + fields + self._columns.spacing() + side + margins.right()
 
     def _update_direction(self) -> None:
         viewport = getattr(self, "_viewport", None)
@@ -325,6 +345,14 @@ class _SideNoteTabPage(QWidget):
         super().resizeEvent(event)
         if getattr(self, "_viewport", None) is None:
             self._update_direction()
+
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        # New content (a picked taxon, a longer name) can widen a column
+        # without resizing the viewport: decide again.
+        if event.type() == QEvent.LayoutRequest:
+            self._update_direction()
+        return handled
 
 
 class ObservationDetailsDialog(QDialog):
@@ -1222,13 +1250,15 @@ class ObservationDetailsDialog(QDialog):
             pass
         self.taxonomy_tabs.currentChanged.connect(self.on_taxonomy_tab_changed)
 
-        # Tab 1: Identified (vernacular + genus/species)
-        identified_tab = QWidget()
+        # Tab 1: Identified (vernacular + genus/species). The species, its
+        # red list and the AI note on the left; determination, the flags and
+        # the common-name language on the right.
+        # The card's title line does not elide, so it gets the width: the
+        # right column takes only what it needs, and under 600 px it stacks.
+        identified_tab = _TwoColumnTabPage(fields_stretch=1, side_stretch=0, stack_below_width=600)
         identified_tab.setObjectName("taxonomyPage")
-        identified_layout = QVBoxLayout(identified_tab)
-        identified_layout.setContentsMargins(8, 8, 8, 8)
+        identified_layout = identified_tab.fields_column
         identified_layout.setSpacing(4)
-        identified_layout.setAlignment(Qt.AlignTop)
         self._taxonomy_label_width = 96
         taxonomy_label_width = self._taxonomy_label_width
 
@@ -1257,30 +1287,15 @@ class ObservationDetailsDialog(QDialog):
         for widget in (self.vernacular_input, self.genus_input, self.species_input, self.scientific_name_input):
             widget.textChanged.connect(self._schedule_taxon_picker_sync)
 
-        taxon_row = QHBoxLayout()
-        taxon_row.setContentsMargins(0, 0, 0, 0)
-        taxon_row.setSpacing(4)
+        # Labels above the fields in this tab: the card needs the width.
         taxon_label = QLabel(self.tr("Species:"))
-        taxon_label.setFixedWidth(taxonomy_label_width)
-        taxon_row.addWidget(taxon_label, 0, Qt.AlignTop)
+        identified_layout.addWidget(taxon_label)
         self.taxon_picker = TaxonPicker()
         self.taxon_picker.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        taxon_label.setMinimumHeight(self.taxon_picker.search_input.sizeHint().height())
         self.taxon_picker.concept_picked.connect(self._on_taxon_picker_concept)
         self.taxon_picker.free_text_committed.connect(self._on_taxon_picker_free_name)
         self.taxon_picker.cleared.connect(self._on_taxon_picker_cleared)
-        taxon_row.addWidget(self.taxon_picker, 1)
-        # The language of common names, for the search and the stored name.
-        self.vernacular_language_btn = QToolButton()
-        self.vernacular_language_btn.setText("🌐")
-        self.vernacular_language_btn.setPopupMode(QToolButton.InstantPopup)
-        self.vernacular_language_menu = QMenu(self.vernacular_language_btn)
-        self.vernacular_language_btn.setMenu(self.vernacular_language_menu)
-        input_height = max(18, int(self.taxon_picker.search_input.sizeHint().height()))
-        self.vernacular_language_btn.setFixedSize(input_height, input_height)
-        self._populate_vernacular_language_menu()
-        taxon_row.addWidget(self.vernacular_language_btn, 0, Qt.AlignTop)
-        identified_layout.addLayout(taxon_row)
+        identified_layout.addWidget(self.taxon_picker)
 
         # Offered, never applied: a provider identifier that resolves to one
         # Sporely taxon matching the entered name, for an observation without
@@ -1289,7 +1304,6 @@ class ObservationDetailsDialog(QDialog):
         offer_row = QHBoxLayout()
         offer_row.setContentsMargins(0, 0, 0, 0)
         offer_row.setSpacing(4)
-        offer_row.addSpacing(taxonomy_label_width + 4)
         self.identity_offer_row = QLabel("")
         self.identity_offer_row.setWordWrap(True)
         self.identity_offer_row.setStyleSheet("color: #6b7280; font-size: 11px;")
@@ -1305,7 +1319,6 @@ class ObservationDetailsDialog(QDialog):
 
         red_list_row = QHBoxLayout()
         red_list_label = QLabel(self.tr("Red list:"))
-        red_list_label.setFixedWidth(taxonomy_label_width)
         red_list_row.addWidget(red_list_label)
         from ui.delegates import RedListCircleWidget
         self.red_list_badge_widget = RedListCircleWidget()
@@ -1320,11 +1333,11 @@ class ObservationDetailsDialog(QDialog):
         red_list_row.addWidget(self.red_list_status_label, 1, Qt.AlignVCenter)
         identified_layout.addLayout(red_list_row)
 
-        determination_row = QHBoxLayout()
+        side_column = identified_tab.side_column
+        side_column.setSpacing(6)
         determination_label = QLabel(self.tr("Determination:"))
-        determination_label.setFixedWidth(taxonomy_label_width)
-        determination_row.addWidget(determination_label)
-        self.determination_method_combo = QComboBox()
+        side_column.addWidget(determination_label)
+        self.determination_method_combo = _PageComboBox()
         self.determination_method_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.determination_method_combo.addItem("", None)
         self.determination_method_combo.addItem(self.tr("Microscopy"), 1)
@@ -1333,8 +1346,7 @@ class ObservationDetailsDialog(QDialog):
         self.determination_method_combo.setToolTip(self.tr("Optional method used for determination."))
         self._style_dropdown_popup_readability(self.determination_method_combo.view(), self.determination_method_combo)
         self.determination_method_combo.currentIndexChanged.connect(self._update_taxonomy_tab_indicators)
-        determination_row.addWidget(self.determination_method_combo, 1)
-        identified_layout.addLayout(determination_row)
+        side_column.addWidget(self.determination_method_combo)
 
         self.ai_selected_summary_label = QLabel("")
         self.ai_selected_summary_label.setWordWrap(True)
@@ -1352,25 +1364,30 @@ class ObservationDetailsDialog(QDialog):
         self.publish_target_hint.setStyleSheet("color: #6b7280; font-size: 11px;")
         self.publish_target_hint.setVisible(False)
 
-        # Uidentifisert, Usikker and Fremmed eller dyrket in one row (9g3a).
-        flags_row = QHBoxLayout()
-        flags_row.setContentsMargins(0, 2, 0, 0)
-        flags_row.setSpacing(16)
-        flags_row.addSpacing(taxonomy_label_width)
+        # Uidentifisert, Usikker and Fremmed eller dyrket, one per row under
+        # the determination field (9g3a).
+        side_column.addSpacing(2)
         self.unidentified_checkbox = QCheckBox(self.tr("Unidentified"))
         self.unidentified_checkbox.toggled.connect(self._on_unidentified_toggled)
-        flags_row.addWidget(self.unidentified_checkbox)
+        side_column.addWidget(self.unidentified_checkbox)
         self.uncertain_checkbox = QCheckBox(self.tr("Uncertain"))
         self.uncertain_checkbox.toggled.connect(self._update_taxonomy_tab_indicators)
         self.uncertain_checkbox.toggled.connect(self.taxon_picker.set_uncertain)
-        flags_row.addWidget(self.uncertain_checkbox)
+        side_column.addWidget(self.uncertain_checkbox)
         self.unspontaneous_checkbox = QCheckBox(self.tr("Alien or cultivated"))
         self.unspontaneous_checkbox.toggled.connect(self._update_taxonomy_tab_indicators)
-        flags_row.addWidget(self.unspontaneous_checkbox)
-        flags_row.addStretch(1)
-        identified_layout.addLayout(flags_row)
+        side_column.addWidget(self.unspontaneous_checkbox)
 
-        identified_layout.addStretch(1)
+        # The language of common names, for the search and the stored name:
+        # the button names the current one.
+        self.vernacular_language_btn = QPushButton()
+        self.vernacular_language_btn.setObjectName("outlineButton")
+        # Return in another field must not open the menu.
+        self.vernacular_language_btn.setAutoDefault(False)
+        self.vernacular_language_menu = QMenu(self.vernacular_language_btn)
+        self.vernacular_language_btn.setMenu(self.vernacular_language_menu)
+        self._populate_vernacular_language_menu()
+        side_column.addWidget(self.vernacular_language_btn, 0, Qt.AlignLeft)
 
         species_page = self._scrolling_taxonomy_page(identified_tab)
         self.species_tab = species_page
@@ -1379,7 +1396,7 @@ class ObservationDetailsDialog(QDialog):
         # Tab 2: Biotope metadata
         self._habitat_tree_states: dict[str, dict] = {}
         nin2_nodes = self._load_habitat_tree("nin2_biotopes_tree.json")
-        nin2_tab = _SideNoteTabPage()
+        nin2_tab = _TwoColumnTabPage()
         nin2_tab.setObjectName("taxonomyPage")
         nin2_layout = nin2_tab.fields_column
         self._create_habitat_tree_controls(
@@ -1403,7 +1420,7 @@ class ObservationDetailsDialog(QDialog):
 
         # Tab 3: Substrate metadata
         substrate_nodes = self._load_habitat_tree("substrate_tree.json")
-        substrate_tab = _SideNoteTabPage()
+        substrate_tab = _TwoColumnTabPage()
         substrate_tab.setObjectName("taxonomyPage")
         substrate_layout = substrate_tab.fields_column
         self._create_habitat_tree_controls(
@@ -1425,7 +1442,7 @@ class ObservationDetailsDialog(QDialog):
         self.taxonomy_tabs.addTab(self.substrate_tab, self.tr("Substrate"))
 
         # Tab 4: Grows-on species metadata
-        grows_tab = _SideNoteTabPage()
+        grows_tab = _TwoColumnTabPage()
         grows_tab.setObjectName("taxonomyPage")
         grows_tab_layout = grows_tab.fields_column
         grows_group, grows_layout = self._create_dialog_box(
@@ -5629,7 +5646,7 @@ class ObservationDetailsDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(page)
-        if isinstance(page, _SideNoteTabPage):
+        if isinstance(page, _TwoColumnTabPage):
             page.track_viewport(scroll.viewport())
         return scroll
 
@@ -5740,7 +5757,7 @@ class ObservationDetailsDialog(QDialog):
         for code in list_available_vernacular_languages():
             norm_code = normalize_vernacular_language(code)
             label = vernacular_language_label(norm_code) or norm_code
-            action = QAction(self.tr(label), menu)
+            action = QAction(self._vernacular_language_display(label), menu)
             action.setData(norm_code)
             action.setCheckable(True)
             action.setChecked(norm_code == current)
@@ -5753,9 +5770,16 @@ class ObservationDetailsDialog(QDialog):
             language_group.addAction(action)
             menu.addAction(action)
         current_label = vernacular_language_label(current) or current
+        current_display = self._vernacular_language_display(current_label)
+        button.setText(f"🌐 {current_display}")
         button.setToolTip(
-            self.tr("Common-name language: {lang}").format(lang=self.tr(current_label))
+            self.tr("Common-name language: {lang}").format(lang=current_display)
         )
+
+    @staticmethod
+    def _vernacular_language_display(label: str) -> str:
+        # The language names are translated with Settings' language picker.
+        return QCoreApplication.translate("SettingsHubDialog", label)
 
     def _on_vernacular_language_selected(self, code: str, checked: bool = True) -> None:
         if not checked:
@@ -5763,11 +5787,19 @@ class ObservationDetailsDialog(QDialog):
         selected = normalize_vernacular_language(code)
         stored = SettingsDB.get_setting("vernacular_language", "no")
         current = resolve_available_vernacular_language(stored) or normalize_vernacular_language(stored)
-        if not selected or selected == current:
+        if not selected:
+            return
+        if selected == current:
+            # Saved already (from Settings, say): bring this form up to date.
+            self.apply_vernacular_language_change()
             return
         SettingsDB.set_setting("vernacular_language", selected)
         update_app_settings({"vernacular_language": selected})
+        # Embedded in Rediger, this form is not a top-level widget.
+        self.apply_vernacular_language_change()
         for widget in QApplication.topLevelWidgets():
+            if widget is self:
+                continue
             if hasattr(widget, "apply_vernacular_language_change"):
                 try:
                     widget.apply_vernacular_language_change()

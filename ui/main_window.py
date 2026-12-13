@@ -18633,6 +18633,14 @@ class MainWindow(GeometryMixin, QMainWindow):
     def apply_vernacular_language_change(self):
         if hasattr(self, "observations_tab"):
             self.observations_tab.apply_vernacular_language_change()
+        # Rediger's form is embedded, not a top-level widget.
+        edit_page = getattr(self, "edit_page", None)
+        editor = edit_page.editor() if edit_page is not None else None
+        if editor is not None and hasattr(editor, "apply_vernacular_language_change"):
+            try:
+                editor.apply_vernacular_language_change()
+            except Exception:
+                pass
         for widget in QApplication.topLevelWidgets():
             if widget is self:
                 continue
