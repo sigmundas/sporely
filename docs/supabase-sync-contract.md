@@ -1289,6 +1289,18 @@ is a local-only or conflicting field.
    observations whose old-release IDs the cloud had replaced with NorTaxa
    tuples, and which the 30 October backfill resolved, looped dirty as false
    conflicts).
+1b. **Settled tuple** → **nothing**, when 1a's conditions hold, the known
+   baseline records exactly the tuple the cloud holds now, and the local row is
+   not dirty. A push has run since that baseline and the cloud still holds the
+   tuple: the cloud's release refuses the Sporely ID (`22023`), and
+   `_preserve_identity_missing_from_cloud_release` finds the tuple already
+   there and writes nothing. The tuple is then the cloud form of the desktop
+   identity, as the push-side read-back already records it. While the row is
+   dirty (for instance left pending by the no-snapshot pull) 1a still applies,
+   and any later push of the observation retries the RPC (2026-12-13: 32 of
+   those observations re-dirtied on every full pull, because the cloud's
+   scoped release holds none of their IDs; a row the pull leaves dirty also
+   keeps its old snapshot, so the next full pull compared it again).
 2. Unknown baseline:
    - local claim and a remote identity that differs → **conflict**;
    - proven local, nothing in the cloud → **local-only** (the RPC asserts it);

@@ -1,0 +1,180 @@
+"""A desktop resolution the cloud's taxonomy release refuses never loops dirty.
+
+2026-12-13: after PR #105, a Download from Cloud (full pull) still marked 34
+observations dirty with ``local_only_fields=['taxon_identity']``, and the next
+Sync now pushed them as no-ops. The desktop had resolved each cloud row's
+NorTaxa tuple to a Sporely ID, but the cloud's scoped active release lacks
+every one of those IDs: ``set_observation_identification_v2`` refuses them
+(``22023``), and ``_preserve_identity_missing_from_cloud_release`` finds the
+tuple already in the cloud and writes nothing. That preserved tuple is the
+cloud form of the desktop identity, so the next full pull must not read it as
+a pending local change again.
+
+The real client, ``push_all``, ``pull_all``, ``sync_all`` and SQLite run
+against the shared fake cloud of ``test_sync_key_child_identity``; the fake's
+identity RPC applies the server's release-membership guard.
+"""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from utils import cloud_sync
+from utils.cloud_sync_impl import conflict_detail, identity_state, push_payloads
+from utils.taxon_identity import TaxonIdentity
+from tests.test_sync_key_child_identity import ChildCloud, _observation, _row, _set
+from tests.test_sync_key_observation_identity import (
+    USER_ID,
+    _FakeResponse,
+    _error,
+    _now,
+    two_desktops,  # noqa: F401  (fixture)
+)
+
+#: NorTaxa 52330 (Panaeolina foenisecii), resolved by the desktop release to a
+#: concept the scoped cloud release does not hold.
+_TUPLE = ("nortaxa", "nortaxa_taxon_id", "52330")
+_DESKTOP_ONLY_ID = 624659
+_IN_CLOUD_RELEASE_ID = 40673
+
+
+class ScopedReleaseCloud(ChildCloud):
+    """``set_observation_identification_v2`` with the server's guards: the
+    caller owns the row, and a Sporely ID must be in the active release."""
+
+    def __init__(self, release: set[int]):
+        super().__init__()
+        self.release = set(release)
+
+    def handle(self, method, url, *, headers, payload):
+        if "/rest/v1/rpc/set_observation_identification_v2" not in url:
+            return super().handle(method, url, headers=headers, payload=payload)
+        body = dict(payload or {})
+        self.requests.append({"method": method.upper(), "table": "rpc",
+                              "path": "rpc/set_observation_identification_v2",
+                              "params": [], "headers": dict(headers), "payload": copy.deepcopy(body)})
+        taxon_id = body.get("p_sporely_taxon_id")
+        if taxon_id is not None and int(taxon_id) not in self.release:
+            return _error(400, "22023",
+                          f"sporely_taxon_id {taxon_id} is missing from the active taxonomy-v2 release")
+        rows = [r for r in self.tables["observations"]
+                if r["id"] == int(body["p_observation_id"]) and r["user_id"] == USER_ID]
+        if not rows:
+            return _error(403, "42501", "observation not found or caller does not own it")
+        rows[0].update({
+            "selected_sporely_taxon_id": taxon_id,
+            "taxon_identity_state": body.get("p_identity_state"),
+            "taxon_identity_source_system": body.get("p_source_system"),
+            "taxon_identity_namespace": body.get("p_namespace"),
+            "taxon_identity_external_id": body.get("p_external_id"),
+            "taxon_identity_raw_external_id": body.get("p_raw_external_id"),
+            "updated_at": _now(),
+        })
+        return _FakeResponse(200, None)
+
+    def identity_rpcs(self) -> list[dict]:
+        return [r["payload"] for r in self.requests if r["path"] == "rpc/set_observation_identification_v2"]
+
+    def cloud_writes(self) -> list[dict]:
+        return [r for r in self.requests if r["method"] in {"POST", "PATCH", "DELETE"}]
+
+
+@pytest.fixture
+def installed_release_maps_the_tuple(monkeypatch):
+    """The desktop release maps NorTaxa 52330 to both IDs used here."""
+    def resolves(source, namespace, external_id, sporely_id):
+        return (source, namespace, external_id) == _TUPLE and int(sporely_id) in {
+            _DESKTOP_ONLY_ID, _IN_CLOUD_RELEASE_ID,
+        }
+
+    for module in (cloud_sync, push_payloads, identity_state, conflict_detail):
+        monkeypatch.setattr(module, "_installed_release_resolves_tuple", resolves)
+    monkeypatch.setattr(cloud_sync, "_installed_taxon_concept", lambda sid: None)
+
+
+def _resolved_observation(sporely_id: int) -> int:
+    identity = TaxonIdentity.from_prefixed_external_id(
+        "NBIC:52330", scientific_name="Panaeolina foenisecii",
+    ).resolved_to(sporely_id)
+    assert identity.is_proven_sporely
+    return _observation(genus="Panaeolina", species="foenisecii", **identity.to_row())
+
+
+def _push(client) -> dict:
+    return cloud_sync.push_all(
+        client, sync_images=False, prepare_images_cb=None,
+        remote_obs=client.list_remote_observations(), sync_calibrations=False,
+        full_pull=False, verify_stamped_measurements=False,
+    )
+
+
+def _download_from_cloud(client) -> list[str]:
+    """Settings › Cloud sync › Download from Cloud; the observation errors
+    (the fake cloud serves no reference-library feeds)."""
+    result = cloud_sync.sync_all(client, sync_images=False, materialize_remote_images=False, pull_only=True)
+    return [e for e in result["errors"] if not str(e).startswith("reference pull:")]
+
+
+def _status(obs_id: int) -> str:
+    return str(_row("observations", obs_id).get("sync_status") or "")
+
+
+def test_a_resolution_the_cloud_release_refuses_settles_after_one_push(
+    two_desktops, installed_release_maps_the_tuple, capsys,
+):
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
+    obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
+
+    # First push: the row is created, the release refuses the desktop's ID,
+    # and the tuple is preserved as external_unresolved (the shape the live
+    # cloud rows hold).
+    assert _push(cloud.client())["errors"] == []
+    cloud_row = cloud.rows("observations")[0]
+    assert cloud_row["selected_sporely_taxon_id"] is None
+    assert cloud_row["taxon_identity_state"] == "external_unresolved"
+    assert (cloud_row["taxon_identity_source_system"], cloud_row["taxon_identity_namespace"],
+            cloud_row["taxon_identity_external_id"]) == _TUPLE
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [_DESKTOP_ONLY_ID, None]
+
+    # Any cloud change makes the pull compare the row field by field. Before
+    # the fix that comparison read the preserved tuple as a pending local
+    # identity: the pull left the row dirty without refreshing its snapshot,
+    # so every later full pull compared it again (2026-12-13: full pull →
+    # dirty, push → no-op, repeat).
+    cloud.edit_elsewhere("observations", cloud_row["id"], notes="checked on the web")
+    for _ in range(3):
+        capsys.readouterr()
+        assert _download_from_cloud(cloud.client()) == []
+        assert _status(obs_id) != "dirty", capsys.readouterr().out
+        writes_before = len(cloud.cloud_writes())
+        assert _push(cloud.client())["errors"] == []
+        assert _status(obs_id) != "dirty"
+    assert _row("observations", obs_id)["notes"] == "checked on the web"
+
+    # The desktop keeps its stronger proof; the cloud keeps the preserved tuple.
+    local = TaxonIdentity.from_row(_row("observations", obs_id))
+    assert local.is_proven_sporely and local.sporely_taxon_id == _DESKTOP_ONLY_ID
+    assert cloud.rows("observations")[0]["taxon_identity_state"] == "external_unresolved"
+    assert len(cloud.cloud_writes()) == writes_before
+
+
+def test_a_dirty_observation_still_upgrades_the_tuple_when_the_cloud_release_has_the_id(
+    two_desktops, installed_release_maps_the_tuple,
+):
+    """Settling the refused case must not stop the upgrade PR #105 enabled:
+    any push of the observation still sends the resolution through the RPC."""
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
+    obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
+    assert _push(cloud.client())["errors"] == []
+    assert _download_from_cloud(cloud.client()) == []
+
+    # A later desktop release resolves the tuple to a concept the cloud holds,
+    # and the observation is edited (dirty) before the next Sync now.
+    _set("observations", obs_id, sporely_taxon_id=_IN_CLOUD_RELEASE_ID,
+         notes="seen again", sync_status="dirty")
+
+    assert _push(cloud.client())["errors"] == []
+    cloud_row = cloud.rows("observations")[0]
+    assert cloud_row["selected_sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
+    assert cloud.identity_rpcs()[-1]["p_sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID

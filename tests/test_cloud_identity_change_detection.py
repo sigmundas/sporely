@@ -128,9 +128,17 @@ def _classify(local, remote, baseline, *, names_owned=False):
     # (2026-12-01: 33 observations looped dirty as a false conflict).
     ("desktop resolved the cloud's own tuple, unknown baseline",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), False, "local_only"),
-    ("desktop resolved the cloud's own tuple, baseline holds it",
-     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline("external:nortaxa:nortaxa_taxon_id:53482"),
-     False, "local_only"),
+    ("desktop resolved the cloud's own tuple, baseline holds it, not pushed yet",
+     _local(_NBIC.resolved_to(626909), sync_status="dirty"), _remote_nbic("53482"),
+     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, "local_only"),
+    # A push ran and the cloud still holds the tuple: its release refused the
+    # ID and the tuple is the settled cloud form (2026-12-13 dirty loop).
+    ("desktop resolved the cloud's own tuple, baseline holds it, pushed",
+     _local(_NBIC.resolved_to(626909), sync_status="synced"), _remote_nbic("53482"),
+     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, None),
+    ("a cloud move off the settled tuple is still a conflict",
+     _local(_NBIC.resolved_to(626909), sync_status="synced"), _remote_nbic("99999"),
+     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, "conflict"),
     ("a locally edited name keeps the resolution out (fail closed)",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), True, "conflict"),
     ("cloud and desktop both moved from no identity to the same tuple",
@@ -446,7 +454,7 @@ def test_no_snapshot_pull_keeps_a_resolution_of_the_cloud_tuple_pending(real_db,
 def test_a_cloud_clear_after_a_no_snapshot_pending_upgrade_is_a_conflict():
     """Round-2 review: the no-snapshot pull records the observed tuple as the
     baseline, so a later cloud clear is never overwritten by the push."""
-    local = _local(_NBIC.resolved_to(626909))
+    local = _local(_NBIC.resolved_to(626909), sync_status="dirty")  # left pending by the pull
     stored = cloud_sync._cloud_observation_snapshot(_remote_nbic("53482"), [], [])
     baseline = cloud_sync._baseline_observation_compare_payload(json.loads(stored)["observation"])
     assert _classify(local, _remote_nbic("53482"), baseline) == "local_only"
