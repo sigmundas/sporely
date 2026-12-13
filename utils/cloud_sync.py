@@ -372,6 +372,7 @@ from utils.cloud_sync_impl.reconciliation.identity import (  # noqa: F401  (faca
     _local_identity_is_claim,
     _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
+    _refused_identity_settled,
     _remote_identity_changed_since,
     _remote_identity_claim,
     _remote_name_snapshot,
@@ -506,6 +507,15 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.installed_taxonomy import (  # noqa: F401  (facade re-export)
     _installed_release_resolves_tuple,
+)
+from utils.cloud_sync_impl.identity_refusals import (  # noqa: F401  (facade re-export)
+    IDENTITY_RELEASE_REFUSAL_SETTING_PREFIX,
+    _identity_release_refusal_setting_key,
+    _load_identity_release_refusal,
+    _refused_local_identity_key,
+    clear_identity_release_refusal,
+    identity_refused_by_cloud_release,
+    record_identity_release_refusal,
 )
 from utils.cloud_sync_impl.identity_state import (  # noqa: F401  (facade re-export)
     IDENTITY_APPLY_APPLIED,
@@ -2626,11 +2636,13 @@ def _table_columns_for_conflict_marker(cursor) -> set[str]:
         return set()
 
 
-def _clear_observation_dirty_if_no_real_changes(local_id: int, cloud_id: str) -> bool:
+def _clear_observation_dirty_if_no_real_changes(
+    local_id: int, cloud_id: str, *, remote_obs: dict | None = None,
+) -> bool:
     local_obs = ObservationDB.get_observation(int(local_id))
     if not local_obs:
         return False
-    if _local_has_real_changes_since_snapshot(local_obs, cloud_id):
+    if _local_has_real_changes_since_snapshot(local_obs, cloud_id, remote_obs=remote_obs):
         return False
     conn = get_connection()
     try:
@@ -10488,7 +10500,9 @@ def _push_all_once(
                     [str(row.get('id') or '').strip() for row in remote_images if str(row.get('id') or '').strip()],
                 )
                 remote_snapshot = _cloud_observation_snapshot(remote, remote_images, remote_measurements)
-                if remote_snapshot != stored_snapshot and _clear_observation_dirty_if_no_real_changes(int(obs['id']), cloud_id):
+                if remote_snapshot != stored_snapshot and _clear_observation_dirty_if_no_real_changes(
+                    int(obs['id']), cloud_id, remote_obs=remote,
+                ):
                     _advance_progress(progress_state, 1)
                     _emit_progress(
                         progress_cb,
@@ -12170,7 +12184,9 @@ def pull_all(
                 # No client writes an identity onto an existing cloud row.
                 # The local cloud_id is the link.
                 local_dirty = str(local_obs.get('sync_status') or '').strip().lower() == 'dirty'
-                if local_dirty and cloud_id and _clear_observation_dirty_if_no_real_changes(local_id, cloud_id):
+                if local_dirty and cloud_id and _clear_observation_dirty_if_no_real_changes(
+                    local_id, cloud_id, remote_obs=remote,
+                ):
                     local_obs = ObservationDB.get_observation(local_id) or local_obs
                     local_dirty = False
                 remote_images_raw = [dict(row or {}) for row in remote_images_by_obs.get(cloud_id, [])] if cloud_id else []

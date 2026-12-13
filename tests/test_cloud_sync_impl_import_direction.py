@@ -90,6 +90,7 @@ OWNER_LAYERS: dict[str, int] = {
     # Installed taxonomy release lookups: a stateful leaf that the identity
     # owners pass into the pure identity classifier.
     "utils.cloud_sync_impl.installed_taxonomy": 0,
+    "utils.cloud_sync_impl.identity_refusals": 1,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

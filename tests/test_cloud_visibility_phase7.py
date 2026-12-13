@@ -4012,7 +4012,9 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
         "_backfill_missing_exif_on_cloud_images",
         lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
     )
-    monkeypatch.setattr(cloud_sync, "_clear_observation_dirty_if_no_real_changes", lambda *args: False)
+    monkeypatch.setattr(
+        cloud_sync, "_clear_observation_dirty_if_no_real_changes", lambda *args, **kwargs: False,
+    )
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *args: [])
 
     cloud_sync.pull_all(
