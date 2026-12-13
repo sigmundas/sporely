@@ -910,8 +910,9 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
   left (the automatic part `finalize_sync_candidates` runs beside manual
   work), and left dirty, not synced, when only one-sided fields are left (a
   reviewed plan that omitted an automatic change); ordinary sync finishes
-  those. A kept `species_guess` keeps the genus and species it was stored
-  with, since a guess equal to its name reads as no guess. Only a `field`
+  those. A kept `species_guess` keeps what it meant against the name it was
+  stored with (a guess equal to that name reads as no guess), so a name
+  that moved on beside it does not change its meaning. Only a `field`
   item with a `local` or `cloud` choice decides its field.
 - While the taxonomy identity is in conflict, a one-sided local genus or
   species edit is reviewed with it (`get_conflict_detail`), never pushed

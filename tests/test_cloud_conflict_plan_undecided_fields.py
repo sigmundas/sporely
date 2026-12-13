@@ -237,7 +237,7 @@ def test_a_local_name_edit_behind_an_identity_conflict_waits_for_the_choice(
     assert _row("observations", obs_id)["sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
 
 
-def test_an_undecided_guess_keeps_the_name_it_was_read_against(two_desktops):
+def test_an_undecided_guess_keeps_its_meaning_beside_a_pulled_name(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(
         genus="Mycena", species="pura", species_guess="Mycena pura",
     )
@@ -308,3 +308,25 @@ def test_a_cloud_row_gone_before_the_final_read_is_a_partial_failure(two_desktop
     assert raised.value.partial_result["operations"][-1]["op"] == "store_snapshot"
     assert cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) == stored
     assert _row("observations", obs_id)["sync_status"] == "dirty"
+
+
+def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        genus="Mycena", species="pura", species_guess="Mycena pura",
+    )
+    _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+    assert _baseline_observation(obs_cloud_id)["species"] == "rosea", "the converged name moved on"
+    # The web corrects the name back later; the desktop never touched it.
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species="pura")
+
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+
+    # The web name took the cloud guess back to "no guess" (it names it
+    # again): only the desktop guess is left as a change.
+    assert sorted(
+        (e["field"], e["action"]) for e in detail["automatic_decisions"]["fields"]
+    ) == [("species", "pull_cloud"), ("species_guess", "push_local")]
+    assert detail["field_rows"] == []

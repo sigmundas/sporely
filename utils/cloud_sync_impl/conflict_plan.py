@@ -72,7 +72,7 @@ def _plan_decided_observation_fields(items: list[dict]) -> set[str]:
     for item in items or []:
         if not isinstance(item, dict) or item.get('kind') != 'field':
             continue
-        if item.get('choice') not in {'local', 'cloud'}:
+        if item.get('choice') not in ('local', 'cloud'):
             continue
         field = str(item.get('field') or '').strip()
         if field:
@@ -113,12 +113,6 @@ def _unsettled_observation_fields_after_plan(
         fields = set(analysis.get(category) or []) - decided
         if fields & _LOCATION_BUNDLE_SNAPSHOT_KEYS:
             fields |= _LOCATION_BUNDLE_SNAPSHOT_KEYS - decided
-        if key != 'local_only' and 'species_guess' in fields:
-            # A guess equal to the name it was stored with reads as "no
-            # guess" (`_baseline_observation_compare_payload`): a kept guess
-            # keeps that name too, or a pulled name would change its meaning.
-            # Converged on both sides, the kept name itself reads as shared.
-            fields |= {'genus', 'species'}
         result[key] = fields
     return result
 
