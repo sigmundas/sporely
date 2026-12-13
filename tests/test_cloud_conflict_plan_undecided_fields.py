@@ -1,0 +1,201 @@
+"""A conflict plan never moves the baseline past an observation field it left
+undecided.
+
+Found reviewing PR #112 (2026-12-13): the gate (``finalize_sync_candidates``)
+ran the automatic part of a conflict and ``resolve_conflict_plan`` then stored
+a fresh copy of the whole cloud row as the baseline. A field edited on both
+sides, which the automatic plan does not decide, so read as a local-only
+change: the dialog never showed it, the row was stamped synced, and the next
+push of the row would have sent the desktop value over the web edit. A
+cloud-only change a reviewed plan left out was likewise recorded as already
+seen and never reached the desktop.
+
+The real client, ``push_all``, ``pull_all``, ``finalize_sync_candidates``,
+``resolve_conflict_plan`` and SQLite run against the shared fake cloud of
+``test_sync_key_child_identity``; the identity case uses the fake cloud of
+``test_cloud_identity_cloud_release_refusal``, whose identity RPCs apply the
+server's guards.
+"""
+from __future__ import annotations
+
+import json
+
+from utils import cloud_sync
+from utils.cloud_sync_impl.conflict_plan import _unsettled_observation_fields_after_plan
+from utils.taxon_identity import TaxonIdentity
+from tests.test_cloud_identity_cloud_release_refusal import (
+    _DESKTOP_ONLY_ID,
+    _IN_CLOUD_RELEASE_ID,
+    ScopedReleaseCloud,
+    _resolved_observation,
+    installed_release_maps_the_tuple,  # noqa: F401  (fixture)
+)
+from tests.test_sync_key_child_identity import (
+    ChildCloud,
+    _observation,
+    _push,
+    _row,
+    _set,
+    two_desktops,  # noqa: F401  (fixture)
+)
+
+_WEB_ONLY_ID = 77777
+
+
+def _baseline_observation(obs_cloud_id) -> dict:
+    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot(str(obs_cloud_id)) or '{}')
+    return snapshot.get("observation") or {}
+
+
+def _linked_observation(cloud=None, **values) -> tuple:
+    obs_id = _observation(**values)
+    cloud = cloud or ChildCloud()
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    assert obs_cloud_id
+    return cloud, obs_id, str(obs_cloud_id)
+
+
+def _cloud_row(cloud, obs_cloud_id) -> dict:
+    return cloud.client().get_observation(obs_cloud_id)
+
+
+def _manual_fields(candidate: dict) -> list[str]:
+    return [row["field"] for row in candidate["detail"]["field_rows"]]
+
+
+# ── The gate: automatic work beside a manual field conflict ──────────────────
+
+def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert errors == []
+    assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
+    assert [c["local_id"] for c in manual] == [obs_id], "the notes conflict still reaches the dialog"
+    assert _manual_fields(manual[0]) == ["notes"]
+    baseline = _baseline_observation(obs_cloud_id)
+    assert baseline["notes"] == "first note", "the baseline kept the undecided field"
+    assert baseline["habitat"] == "web habitat", "the decided field moved on"
+    row = _row("observations", obs_id)
+    assert row["sync_status"] == "dirty"
+    assert row["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+
+    result = _push(cloud.client())
+
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note", "never pushed over the web edit"
+    assert _row("observations", obs_id)["notes"] == "desktop note"
+    issues = cloud_sync.summarize_sync_issues(result["errors"])
+    assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
+
+
+def test_choosing_the_field_afterwards_settles_it(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    [candidate], _ = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": candidate["detail"]["plan_baseline"],
+        "derived_statistics": "unchanged",
+        "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+    })
+
+    assert _row("observations", obs_id)["notes"] == "web note"
+    assert _baseline_observation(obs_cloud_id)["notes"] == "web note"
+    assert _row("observations", obs_id)["sync_status"] == "synced"
+    assert not cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)["has_manual_conflicts"]
+
+
+def test_automatic_work_beside_a_manual_identity_conflict_keeps_it_in_review(
+    two_desktops, installed_release_maps_the_tuple,
+):
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID, _DESKTOP_ONLY_ID, _WEB_ONLY_ID})
+    obs_id = _resolved_observation(_IN_CLOUD_RELEASE_ID)
+    _set("observations", obs_id, habitat="first habitat")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    old_key = _baseline_observation(obs_cloud_id)["taxon_identity"]
+    # Desktop: another proven resolution. Web: another selection.
+    local_identity = TaxonIdentity.from_prefixed_external_id(
+        "NBIC:52330", scientific_name="Panaeolina foenisecii",
+    ).resolved_to(_DESKTOP_ONLY_ID)
+    _set("observations", obs_id, sync_status="dirty", **local_identity.to_row())
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id),
+        selected_sporely_taxon_id=_WEB_ONLY_ID, taxon_identity_state="sporely_v2",
+        taxon_identity_source_system="sporely", taxon_identity_namespace="sporely_taxon_id",
+        taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
+        habitat="web habitat",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert errors == []
+    assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
+    assert [c["local_id"] for c in manual] == [obs_id]
+    assert _manual_fields(manual[0]) == [cloud_sync.TAXON_IDENTITY_SYNC_FIELD]
+    assert _baseline_observation(obs_cloud_id)["taxon_identity"] == old_key
+
+    _push(cloud.client())
+
+    assert _cloud_row(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == _WEB_ONLY_ID
+    assert not cloud.identity_rpcs()[1:], "no identity RPC after the first push"
+    assert _row("observations", obs_id)["sporely_taxon_id"] == _DESKTOP_ONLY_ID
+
+
+# ── A reviewed plan that leaves an automatic change out ──────────────────────
+
+def test_cloud_only_change_left_out_of_a_plan_still_reaches_the_desktop(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    # Only the manual choice: the cloud-only habitat change is not in the plan.
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "derived_statistics": "unchanged",
+        "items": [{"kind": "field", "field": "notes", "choice": "local"}],
+    })
+
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "desktop note"
+    assert _baseline_observation(obs_cloud_id)["habitat"] == "first habitat", "not recorded as seen"
+    row = _row("observations", obs_id)
+    assert row["sync_status"] == "dirty" and not row["sync_blocked_reason"]
+    after = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    assert [(e["field"], e["action"]) for e in after["automatic_decisions"]["fields"]] == [
+        ("habitat", "pull_cloud"),
+    ]
+
+
+# ── The rule itself ───────────────────────────────────────────────────────────
+
+def test_a_location_bundle_member_left_undecided_keeps_the_whole_bundle():
+    baseline = {"id": "1", "gps_latitude": 60.0, "gps_longitude": 10.0, "notes": "b"}
+    local = {"id": 1, "cloud_id": "1", "gps_latitude": 61.0, "gps_longitude": 10.0, "notes": "b"}
+    remote = {"id": "1", "gps_latitude": 62.0, "gps_longitude": 10.0, "notes": "b"}
+
+    undecided = _unsettled_observation_fields_after_plan(
+        [], local_obs=local, remote_obs=remote, baseline_obs=baseline,
+    )
+    decided = _unsettled_observation_fields_after_plan(
+        [{"kind": "field", "field": "gps_latitude", "choice": "local"}],
+        local_obs=local, remote_obs=remote, baseline_obs=baseline,
+    )
+
+    assert {"gps_latitude", "gps_longitude", "gps_altitude", "gps_accuracy"} <= undecided["conflict"]
+    assert decided == {"conflict": set(), "remote_only": set(), "local_only": set()}

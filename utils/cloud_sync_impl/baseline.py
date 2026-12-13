@@ -365,6 +365,7 @@ def _store_remote_snapshot(
     accepted_asymmetry: dict | None = None,
     before_store_images=None,
     withhold_image_ids: set[str] | frozenset[str] = frozenset(),
+    withhold_observation_fields: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     """Store the observation's baseline from the current cloud rows.
 
@@ -372,6 +373,10 @@ def _store_remote_snapshot(
     row is still undecided (no baseline row, no explicit choice): they get no
     baseline row, so every later push and pull still treats them as
     unreviewed instead of reading the cloud copy as the agreed state.
+
+    ``withhold_observation_fields`` names snapshot observation keys whose
+    difference is still undecided the same way: they keep the previous
+    baseline's value, or stay unrecorded when it had none.
     """
     cloud_value = str(cloud_id or '').strip()
     if not cloud_value:
@@ -505,6 +510,9 @@ def _store_remote_snapshot(
         include_measurements=include_measurements,
         accepted_asymmetry=accepted_asymmetry,
     )
+    withheld_fields = {str(field or '').strip() for field in (withhold_observation_fields or ())} - {''}
+    if withheld_fields:
+        snapshot = _with_previous_observation_fields(snapshot, previous, withheld_fields)
     if partial_snapshot:
         snapshot = _with_previous_child_baseline(
             snapshot,
@@ -513,6 +521,22 @@ def _store_remote_snapshot(
             keep_measurements=not include_measurements,
         )
     _store_cloud_observation_snapshot(cloud_value, snapshot)
+
+
+def _with_previous_observation_fields(snapshot: str, previous: dict, fields: set[str]) -> str:
+    """``snapshot`` with ``fields`` of its observation part taken from the
+    parsed ``previous`` snapshot (removed where that one did not record them)."""
+    data = json.loads(snapshot)
+    observation = dict(data.get('observation') or {})
+    previous_observation = previous.get('observation') if isinstance(previous, dict) else None
+    previous_observation = previous_observation if isinstance(previous_observation, dict) else {}
+    for field in fields:
+        if field in previous_observation:
+            observation[field] = previous_observation[field]
+        else:
+            observation.pop(field, None)
+    data['observation'] = observation
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
 def _with_previous_child_baseline(

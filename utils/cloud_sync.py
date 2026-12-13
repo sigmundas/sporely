@@ -502,6 +502,7 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _store_remote_snapshot,
     _with_judged_child_rows,
     _with_previous_child_baseline,
+    _with_previous_observation_fields,
     forget_judged_child_rows,
     remember_judged_child_row,
 )
@@ -855,6 +856,9 @@ from utils.cloud_sync_impl.conflict_plan import (  # noqa: F401  (facade re-expo
     _find_by_cloud_id_then_key,
     _sync_key_pairing_conflict,
     _build_plan_from_automatic_decisions,
+    _unsettled_observation_fields_after_plan,
+    _LOCATION_BUNDLE_SNAPSHOT_KEYS,
+    _plan_decided_observation_fields,
     _bundle_coordinate_field_ops,
     _conflict_plan_local_observation_fingerprint,
     _conflict_plan_remote_observation_fingerprint,
@@ -6405,11 +6409,38 @@ def resolve_conflict_plan(
             _load_cloud_observation_snapshot(resolved_cloud_id)
         ).get('images') or [],
     ) - decided_image_cloud_ids
+    # Likewise an observation field this plan made no choice for and whose
+    # sides still differ (manual work beside an automatic plan, or an
+    # automatic change a reviewed plan left out) keeps its old baseline
+    # value: a fresh cloud value would turn a two-sided conflict into a
+    # local-only change and a cloud-only change into one already seen.
+    try:
+        final_remote_obs = client.get_observation(resolved_cloud_id)
+    except Exception as exc:
+        raise _partial_error(
+            f'Could not read the cloud observation to store its snapshot: {exc}',
+            failing={'op': 'store_snapshot'}, cause=exc,
+        )
+    previous_baseline_obs = _parse_cloud_observation_snapshot(
+        _load_cloud_observation_snapshot(resolved_cloud_id)
+    ).get('observation') or {}
+    unsettled_fields = _unsettled_observation_fields_after_plan(
+        items,
+        local_obs=_guard_local_location_precision(
+            ObservationDB.get_observation(int(local_id)) or {},
+            previous_baseline_obs, final_remote_obs,
+        ),
+        remote_obs=final_remote_obs,
+        baseline_obs=previous_baseline_obs,
+    )
+    withheld_fields = unsettled_fields['conflict'] | unsettled_fields['remote_only']
     try:
         _store_post_push_snapshot(
             client, resolved_cloud_id, int(local_id),
+            remote=final_remote_obs,
             accepted_asymmetry=merged_asymmetry,
             withhold_image_ids=undecided_image_cloud_ids,
+            withhold_observation_fields=withheld_fields,
         )
     except Exception as exc:
         raise _partial_error(
@@ -6417,8 +6448,11 @@ def resolve_conflict_plan(
             failing={'op': 'store_snapshot'}, cause=exc,
         )
     _refresh_local_cloud_media_signature(int(local_id))
-    if undecided_image_cloud_ids:
+    if undecided_image_cloud_ids or unsettled_fields['conflict']:
         _set_observation_conflict_review_pending(int(local_id))
+    elif unsettled_fields['remote_only'] or unsettled_fields['local_only']:
+        # One-sided work the plan left: ordinary sync finishes it.
+        _set_observation_sync_state(int(local_id), resolved_cloud_id, dirty=True, synced_at=None)
     else:
         _stamp_observation_synced(int(local_id), resolved_cloud_id)
 
