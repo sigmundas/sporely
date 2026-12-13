@@ -128,17 +128,9 @@ def _classify(local, remote, baseline, *, names_owned=False):
     # (2026-12-01: 33 observations looped dirty as a false conflict).
     ("desktop resolved the cloud's own tuple, unknown baseline",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), False, "local_only"),
-    ("desktop resolved the cloud's own tuple, baseline holds it, not pushed yet",
-     _local(_NBIC.resolved_to(626909), sync_status="dirty"), _remote_nbic("53482"),
-     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, "local_only"),
-    # A push ran and the cloud still holds the tuple: its release refused the
-    # ID and the tuple is the settled cloud form (2026-12-13 dirty loop).
-    ("desktop resolved the cloud's own tuple, baseline holds it, pushed",
-     _local(_NBIC.resolved_to(626909), sync_status="synced"), _remote_nbic("53482"),
-     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, None),
-    ("a cloud move off the settled tuple is still a conflict",
-     _local(_NBIC.resolved_to(626909), sync_status="synced"), _remote_nbic("99999"),
-     _baseline("external:nortaxa:nortaxa_taxon_id:53482"), False, "conflict"),
+    ("desktop resolved the cloud's own tuple, baseline holds it",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline("external:nortaxa:nortaxa_taxon_id:53482"),
+     False, "local_only"),
     ("a locally edited name keeps the resolution out (fail closed)",
      _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), True, "conflict"),
     ("cloud and desktop both moved from no identity to the same tuple",
@@ -170,6 +162,55 @@ def _classify(local, remote, baseline, *, names_owned=False):
 ])
 def test_identity_classification(label, local, remote, baseline, names_owned, expected):
     assert _classify(local, remote, baseline, names_owned=names_owned) == expected, label
+
+
+# ── A recorded cloud-release refusal (2026-12-13 dirty loop) ─────────────────
+
+_TUPLE_KEY = "external:nortaxa:nortaxa_taxon_id:53482"
+
+
+def _refused(cloud_id, local_key, cloud_key):
+    """The push recorded that the cloud refused 626909 while it held the tuple,
+    and 625621 (a picker pick) while it held nothing."""
+    return (cloud_id, local_key, cloud_key) in {
+        ("14", "sporely:626909", _TUPLE_KEY),
+        ("14", "sporely:625621", ""),
+    }
+
+
+@pytest.mark.parametrize("label, local, remote, baseline, names_owned, expected", [
+    ("refused resolution of the cloud tuple is settled",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(_TUPLE_KEY), False, None),
+    ("refused picker pick against an empty cloud row is settled",
+     _local(_proven(625621)), _remote(None), _baseline(""), False, None),
+    ("a different local identity is not the refused one",
+     _local(_proven(83668)), _remote_nbic("53482"), _baseline(_TUPLE_KEY), False, "local_only"),
+    ("the cloud moved off the refused pair: conflict",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("99999"), _baseline(_TUPLE_KEY), False, "conflict"),
+    ("the baseline does not hold the cloud identity: rules apply",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(), False, "local_only"),
+    ("a locally edited name is never settled: the push retries",
+     _local(_NBIC.resolved_to(626909)), _remote_nbic("53482"), _baseline(_TUPLE_KEY), True, "local_only"),
+])
+def test_a_recorded_release_refusal_settles_only_that_exact_pair(
+        label, local, remote, baseline, names_owned, expected):
+    result = cloud_sync._classify_identity_sync_change(
+        local, remote, baseline, identification_locally_owned=names_owned,
+        release_resolves_tuple=cloud_sync._installed_release_resolves_tuple,
+        refused_by_cloud_release=_refused,
+    )
+    assert result == expected, label
+
+
+def test_without_a_refusal_record_a_synced_row_still_upgrades_the_tuple():
+    """sync_status plays no part: a row the pull stamped synced without a push
+    (media retry) still pushes the upgrade the cloud would accept."""
+    local = _local(_NBIC.resolved_to(626909), sync_status="synced")
+    assert cloud_sync._classify_identity_sync_change(
+        local, _remote_nbic("53482"), _baseline(_TUPLE_KEY), identification_locally_owned=False,
+        release_resolves_tuple=cloud_sync._installed_release_resolves_tuple,
+        refused_by_cloud_release=lambda *_: False,
+    ) == "local_only"
 
 
 def test_a_row_without_identity_columns_is_never_classified():
@@ -454,7 +495,7 @@ def test_no_snapshot_pull_keeps_a_resolution_of_the_cloud_tuple_pending(real_db,
 def test_a_cloud_clear_after_a_no_snapshot_pending_upgrade_is_a_conflict():
     """Round-2 review: the no-snapshot pull records the observed tuple as the
     baseline, so a later cloud clear is never overwritten by the push."""
-    local = _local(_NBIC.resolved_to(626909), sync_status="dirty")  # left pending by the pull
+    local = _local(_NBIC.resolved_to(626909))
     stored = cloud_sync._cloud_observation_snapshot(_remote_nbic("53482"), [], [])
     baseline = cloud_sync._baseline_observation_compare_payload(json.loads(stored)["observation"])
     assert _classify(local, _remote_nbic("53482"), baseline) == "local_only"

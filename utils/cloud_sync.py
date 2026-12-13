@@ -372,7 +372,6 @@ from utils.cloud_sync_impl.reconciliation.identity import (  # noqa: F401  (faca
     _local_identity_is_claim,
     _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
-    _local_row_is_dirty,
     _remote_identity_changed_since,
     _remote_identity_claim,
     _remote_name_snapshot,
@@ -507,6 +506,14 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.installed_taxonomy import (  # noqa: F401  (facade re-export)
     _installed_release_resolves_tuple,
+)
+from utils.cloud_sync_impl.identity_refusals import (  # noqa: F401  (facade re-export)
+    IDENTITY_RELEASE_REFUSAL_SETTING_PREFIX,
+    _identity_release_refusal_setting_key,
+    _load_identity_release_refusal,
+    clear_identity_release_refusal,
+    identity_refused_by_cloud_release,
+    record_identity_release_refusal,
 )
 from utils.cloud_sync_impl.identity_state import (  # noqa: F401  (facade re-export)
     IDENTITY_APPLY_APPLIED,

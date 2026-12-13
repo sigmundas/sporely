@@ -50,6 +50,7 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (
     _filter_accepted_one_sided_measurements,
 )
 from utils.cloud_sync_impl.reconciliation.location_provenance import LOCATION_COORDINATE_FIELDS
+from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
 from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
     _classify_identity_sync_change,
@@ -506,6 +507,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             for entry in automatic_field_decisions
         ),
         release_resolves_tuple=_installed_release_resolves_tuple,
+        refused_by_cloud_release=identity_refused_by_cloud_release,
     )
     identity_values = {
         'local': local_payload.get(TAXON_IDENTITY_SYNC_FIELD),

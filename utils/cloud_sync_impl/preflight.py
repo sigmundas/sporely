@@ -32,6 +32,7 @@ from utils.cloud_sync_impl.image_payloads import (
     _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
+from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
 from utils.cloud_sync_impl.image_policy import (
     _local_image_is_metadata_only_anchor_source,
     should_pull_cloud_image_to_desktop,
@@ -378,12 +379,17 @@ def _local_has_real_changes_since_snapshot(local_obs: dict, cloud_id: str | None
         if not _observation_field_values_match(field, local_payload.get(field), baseline_obs.get(field)):
             return True
     # A proven identity is the one local identity push can assert (through
-    # the RPC); if the baseline does not record it, it still has to go out.
+    # the RPC); if the baseline does not record it, it still has to go out,
+    # unless the last push recorded that the cloud's release refused exactly
+    # this identity while the cloud held the baseline's identity.
     if TaxonIdentity.from_row(local_obs).is_proven_sporely:
         baseline_identity = _baseline_identity_key(baseline_obs)
-        if (
-            baseline_identity is _IDENTITY_BASELINE_UNKNOWN
-            or baseline_identity != local_payload.get(TAXON_IDENTITY_SYNC_FIELD)
+        local_identity = local_payload.get(TAXON_IDENTITY_SYNC_FIELD)
+        if baseline_identity is _IDENTITY_BASELINE_UNKNOWN or (
+            baseline_identity != local_identity
+            and not identity_refused_by_cloud_release(
+                cloud_value, str(local_identity or ''), str(baseline_identity or ''),
+            )
         ):
             return True
 

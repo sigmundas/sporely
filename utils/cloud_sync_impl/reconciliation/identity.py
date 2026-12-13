@@ -270,11 +270,6 @@ def _local_identity_resolves_remote_tuple(
     return bool(release_resolves_tuple(*persisted_tuple, identity.sporely_taxon_id))
 
 
-def _local_row_is_dirty(local_obs: dict | None) -> bool:
-    """Whether the local row records changes no push has sent yet."""
-    return str((local_obs or {}).get('sync_status') or '').strip().lower() == 'dirty'
-
-
 def _classify_identity_sync_change(
     local_obs: dict | None,
     remote_obs: dict | None,
@@ -282,6 +277,7 @@ def _classify_identity_sync_change(
     *,
     identification_locally_owned: bool,
     release_resolves_tuple: Callable[[str, str, str, int], bool],
+    refused_by_cloud_release: Callable[[str, str, str], bool] | None = None,
 ) -> str | None:
     """Three-way classification of the taxonomy identity for one observation.
 
@@ -295,6 +291,11 @@ def _classify_identity_sync_change(
     remote identity change against a locally edited identification is a
     conflict, never a silent adoption.
 
+    ``refused_by_cloud_release(cloud_id, local_key, cloud_key)`` says whether
+    a push recorded that the cloud's taxonomy release refused exactly this
+    local identity while the cloud held exactly this identity
+    (`utils/cloud_sync_impl/identity_refusals.py`).
+
     See docs/supabase-sync-contract.md "Identity in change detection".
     """
     claim = _remote_identity_claim(remote_obs)
@@ -307,28 +308,27 @@ def _classify_identity_sync_change(
         if baseline is not _IDENTITY_BASELINE_UNKNOWN and baseline != remote_key:
             return 'shared'
         return None
-    resolves_remote_tuple = (
+    if (
+        refused_by_cloud_release is not None
+        and not identification_locally_owned
+        and baseline is not _IDENTITY_BASELINE_UNKNOWN
+        and baseline == remote_key
+        and refused_by_cloud_release(
+            str((remote_obs or {}).get('id') or '').strip(), local_key, remote_key,
+        )
+    ):
+        # The last push sent this identity and the cloud's release refused
+        # it, and the cloud has not moved since: the difference is settled
+        # until either side changes. Reading it as a pending local change
+        # would mark the row dirty again on every full pull (2026-12-13).
+        return None
+    if (
         not identification_locally_owned
+        and (baseline is _IDENTITY_BASELINE_UNKNOWN or baseline != local_key)
         and _local_identity_resolves_remote_tuple(
             local_obs, remote_obs, claim, release_resolves_tuple=release_resolves_tuple,
         )
-    )
-    if (
-        resolves_remote_tuple
-        and baseline is not _IDENTITY_BASELINE_UNKNOWN
-        and baseline == remote_key
-        and not _local_row_is_dirty(local_obs)
     ):
-        # A push has run since the last sync recorded this tuple, and the
-        # cloud still holds it: that is the settled cloud form of this desktop
-        # identity when the cloud's release refuses the Sporely ID (the push
-        # preserves the tuple and writes nothing,
-        # `_preserve_identity_missing_from_cloud_release`). Reading it as a
-        # pending local change would re-dirty the row on every full pull
-        # (2026-12-13). While the row is dirty the upgrade is still pending
-        # (below), and any later push of the observation retries the RPC.
-        return None
-    if resolves_remote_tuple and (baseline is _IDENTITY_BASELINE_UNKNOWN or baseline != local_key):
         # The cloud holds only a provider identifier and the desktop resolved
         # exactly that identifier to a Sporely ID: both sides name the same
         # identification, the desktop with more evidence, so the RPC upgrades

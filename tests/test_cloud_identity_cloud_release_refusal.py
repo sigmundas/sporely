@@ -6,9 +6,10 @@ Sync now pushed them as no-ops. The desktop had resolved each cloud row's
 NorTaxa tuple to a Sporely ID, but the cloud's scoped active release lacks
 every one of those IDs: ``set_observation_identification_v2`` refuses them
 (``22023``), and ``_preserve_identity_missing_from_cloud_release`` finds the
-tuple already in the cloud and writes nothing. That preserved tuple is the
-cloud form of the desktop identity, so the next full pull must not read it as
-a pending local change again.
+tuple already in the cloud and writes nothing. Two picker picks the cloud
+also lacks looped the same way. The push now records each refusal
+(``utils/cloud_sync_impl/identity_refusals.py``), and change detection treats
+that exact local/cloud pair as settled.
 
 The real client, ``push_all``, ``pull_all``, ``sync_all`` and SQLite run
 against the shared fake cloud of ``test_sync_key_child_identity``; the fake's
@@ -20,6 +21,7 @@ import copy
 
 import pytest
 
+from database import models
 from utils import cloud_sync
 from utils.cloud_sync_impl import conflict_detail, identity_state, push_payloads
 from utils.taxon_identity import TaxonIdentity
@@ -37,22 +39,39 @@ from tests.test_sync_key_observation_identity import (
 _TUPLE = ("nortaxa", "nortaxa_taxon_id", "52330")
 _DESKTOP_ONLY_ID = 624659
 _IN_CLOUD_RELEASE_ID = 40673
+_IDENTITY_COLUMNS = (
+    "selected_sporely_taxon_id",
+    "taxon_identity_state",
+    "taxon_identity_source_system",
+    "taxon_identity_namespace",
+    "taxon_identity_external_id",
+    "taxon_identity_raw_external_id",
+)
+_IDENTITY_RPCS = {
+    "rpc/set_observation_identification_v2",
+    "rpc/set_observation_selected_taxon_v2",
+}
 
 
 class ScopedReleaseCloud(ChildCloud):
-    """``set_observation_identification_v2`` with the server's guards: the
-    caller owns the row, and a Sporely ID must be in the active release."""
+    """The identity RPCs with the server's guards: the caller owns the row,
+    and a Sporely ID must be in the active release."""
 
     def __init__(self, release: set[int]):
         super().__init__()
         self.release = set(release)
 
     def handle(self, method, url, *, headers, payload):
-        if "/rest/v1/rpc/set_observation_identification_v2" not in url:
-            return super().handle(method, url, headers=headers, payload=payload)
+        path = next((p for p in _IDENTITY_RPCS if f"/rest/v1/{p}" in url), None)
+        if path is None:
+            response = super().handle(method, url, headers=headers, payload=payload)
+            # The server's identity columns exist on every row (NULL by default).
+            for row in self.tables["observations"]:
+                for column in _IDENTITY_COLUMNS:
+                    row.setdefault(column, None)
+            return response
         body = dict(payload or {})
-        self.requests.append({"method": method.upper(), "table": "rpc",
-                              "path": "rpc/set_observation_identification_v2",
+        self.requests.append({"method": method.upper(), "table": "rpc", "path": path,
                               "params": [], "headers": dict(headers), "payload": copy.deepcopy(body)})
         taxon_id = body.get("p_sporely_taxon_id")
         if taxon_id is not None and int(taxon_id) not in self.release:
@@ -62,6 +81,10 @@ class ScopedReleaseCloud(ChildCloud):
                 if r["id"] == int(body["p_observation_id"]) and r["user_id"] == USER_ID]
         if not rows:
             return _error(403, "42501", "observation not found or caller does not own it")
+        if path == "rpc/set_observation_selected_taxon_v2":
+            body.update({"p_identity_state": "sporely_v2", "p_source_system": "sporely",
+                         "p_namespace": "sporely_taxon_id", "p_external_id": str(taxon_id),
+                         "p_raw_external_id": None})
         rows[0].update({
             "selected_sporely_taxon_id": taxon_id,
             "taxon_identity_state": body.get("p_identity_state"),
@@ -74,7 +97,7 @@ class ScopedReleaseCloud(ChildCloud):
         return _FakeResponse(200, None)
 
     def identity_rpcs(self) -> list[dict]:
-        return [r["payload"] for r in self.requests if r["path"] == "rpc/set_observation_identification_v2"]
+        return [r["payload"] for r in self.requests if r["path"] in _IDENTITY_RPCS]
 
     def cloud_writes(self) -> list[dict]:
         return [r for r in self.requests if r["method"] in {"POST", "PATCH", "DELETE"}]
@@ -114,6 +137,12 @@ def _download_from_cloud(client) -> list[str]:
     (the fake cloud serves no reference-library feeds)."""
     result = cloud_sync.sync_all(client, sync_images=False, materialize_remote_images=False, pull_only=True)
     return [e for e in result["errors"] if not str(e).startswith("reference pull:")]
+
+
+def _refusal_record(cloud_id) -> str:
+    return str(models.SettingsDB.get_setting(
+        f"sporely_cloud_identity_release_refusal_{cloud_id}", "",
+    ) or "")
 
 
 def _status(obs_id: int) -> str:
@@ -178,3 +207,51 @@ def test_a_dirty_observation_still_upgrades_the_tuple_when_the_cloud_release_has
     cloud_row = cloud.rows("observations")[0]
     assert cloud_row["selected_sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
     assert cloud.identity_rpcs()[-1]["p_sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
+
+
+def test_a_picker_pick_the_cloud_release_refuses_settles_after_one_push(two_desktops):
+    """Obs 1043 shape: a taxon-picker pick the cloud release lacks, against a
+    cloud row with no identity. Nothing can be preserved (no provider tuple),
+    the row keeps its local pick, and the next full pulls leave it alone."""
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
+    pick = TaxonIdentity.from_taxonomy_v2_artifact(625621, scientific_name="Mycena sp.", rank="species")
+    obs_id = _observation(genus="Mycena", species="sp.", **pick.to_row())
+
+    assert _push(cloud.client())["errors"] == []
+    cloud_row = cloud.rows("observations")[0]
+    assert cloud_row["selected_sporely_taxon_id"] is None
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [625621]
+    assert _refusal_record(cloud_row["id"])
+
+    cloud.edit_elsewhere("observations", cloud_row["id"], notes="checked on the web")
+    for _ in range(2):
+        assert _download_from_cloud(cloud.client()) == []
+        assert _status(obs_id) != "dirty"
+        assert _push(cloud.client())["errors"] == []
+    assert TaxonIdentity.from_row(_row("observations", obs_id)).sporely_taxon_id == 625621
+
+
+def test_a_new_resolution_is_not_hidden_by_an_old_refusal_on_a_synced_row(
+    two_desktops, installed_release_maps_the_tuple,
+):
+    """Codex 2026-12-13: sync_status is no proof that a push ran (the pull's
+    media retry stamps rows synced). A refusal record covers only the exact
+    identity the cloud refused, so a changed resolution on a row that is not
+    dirty still reaches the cloud through the next full pull and push, and
+    the accepted RPC removes the record."""
+    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
+    obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
+    assert _push(cloud.client())["errors"] == []
+    cloud_id = cloud.rows("observations")[0]["id"]
+    assert _refusal_record(cloud_id)
+
+    _set("observations", obs_id, sporely_taxon_id=_IN_CLOUD_RELEASE_ID, sync_status="synced")
+    cloud.edit_elsewhere("observations", cloud_id, notes="checked on the web")
+    assert _download_from_cloud(cloud.client()) == []
+    assert _status(obs_id) == "dirty"
+
+    assert _push(cloud.client())["errors"] == []
+    assert cloud.rows("observations")[0]["selected_sporely_taxon_id"] == _IN_CLOUD_RELEASE_ID
+    assert _refusal_record(cloud_id) == ""
+    assert _download_from_cloud(cloud.client()) == []
+    assert _status(obs_id) != "dirty"
