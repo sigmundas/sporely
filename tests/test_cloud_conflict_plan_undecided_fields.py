@@ -356,3 +356,76 @@ def test_a_kept_explicit_guess_equal_to_the_new_name_stays_a_guess(two_desktops)
     assert _cloud_row(cloud, obs_cloud_id)["species_guess"] is None, "the web clear stands"
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
+
+
+def test_materializing_media_from_the_snapshot_keeps_its_observation_section(two_desktops, tmp_path):
+    from tests.test_sync_key_child_identity import _image
+
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        genus="Mycena", species="pura", species_guess="Mycena rosea",
+    )
+    _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    _set("observations", obs_id, species_guess="Mycena galericulata", sync_status="dirty")
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+    kept = _baseline_observation(obs_cloud_id)
+    assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
+
+    cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+
+    assert _baseline_observation(obs_cloud_id) == kept
+
+
+# ── The writer: a guess and a name from different snapshots ──────────────────
+
+def _stored_after_withholding(previous: dict, fresh: dict, fields: set[str]) -> dict:
+    from utils.cloud_sync_impl.baseline import _with_previous_observation_fields
+
+    snapshot = json.dumps({"schema_version": 2, "observation": fresh})
+    return json.loads(_with_previous_observation_fields(
+        snapshot, {"observation": previous}, fields,
+    ))["observation"]
+
+
+def _guess_change(local: dict, remote: dict, baseline: dict) -> str | None:
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
+
+    analysis = _analyze_observation_field_changes(local, remote, baseline)
+    for category in ("conflict_fields", "local_only_fields", "remote_only_fields"):
+        if "species_guess" in analysis[category]:
+            return category
+    return None
+
+
+def test_a_kept_name_and_guess_are_restored_together_before_the_guess_is_marked():
+    previous = {"id": "1", "genus": "Mycena", "species": "rosea", "species_guess": "Mycena rosea",
+                cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY: True}
+    fresh = {"id": "1", "genus": "Mycena", "species": "alba", "species_guess": "Mycena haematopus"}
+
+    stored = _stored_after_withholding(previous, fresh, {"species", "species_guess", "notes"})
+
+    assert stored["species"] == "rosea"
+    assert stored["species_guess"] == "Mycena rosea"
+    assert stored.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
+    local = {"id": 1, "genus": "Mycena", "species": "rosea", "species_guess": "Mycena galericulata"}
+    remote = {"id": "1", "genus": "Mycena", "species": "alba", "species_guess": None}
+    assert _guess_change(local, remote, stored) == "conflict_fields"
+
+
+def test_a_fresh_guess_kept_beside_an_old_name_keeps_its_meaning():
+    previous = {"id": "1", "genus": "Mycena", "species": "rosea", "species_guess": "Mycena rosea",
+                cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY: True}
+    fresh = {"id": "1", "genus": "Mycena", "species": "alba", "species_guess": "Mycena rosea"}
+
+    stored = _stored_after_withholding(previous, fresh, {"species"})
+
+    assert stored["species"] == "rosea"
+    assert stored.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
+    # The desktop cleared its guess; the cloud still holds it.
+    local = {"id": 1, "genus": "Mycena", "species": "rosea", "species_guess": None}
+    remote = {"id": "1", "genus": "Mycena", "species": "alba", "species_guess": "Mycena rosea"}
+    assert _guess_change(local, remote, stored) == "local_only_fields"

@@ -910,11 +910,12 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
   left (the automatic part `finalize_sync_candidates` runs beside manual
   work), and left dirty, not synced, when only one-sided fields are left (a
   reviewed plan that omitted an automatic change); ordinary sync finishes
-  those. A kept `species_guess` keeps what it meant against the name it was
-  stored with (a guess equal to that name reads as no guess), so a name
-  that moved on beside it does not change its meaning; a kept guess that
-  equals the new name is marked `species_guess_explicit` in the snapshot,
-  which the baseline comparison honours and carries. Only a `field`
+  those. A guess equal to the name stored with it reads as no guess. When a
+  kept name or guess puts a guess beside a name from another snapshot, the
+  guess keeps what it meant against its own name, and one that equals the
+  stored name is marked `species_guess_explicit`, which the baseline
+  comparison honours and carries. Media materialized from the cached
+  snapshot keeps its observation section as stored. Only a `field`
   item with a `local` or `cloud` choice decides its field.
 - While the taxonomy identity is in conflict, a one-sided local genus or
   species edit is reviewed with it (`get_conflict_detail`), never pushed

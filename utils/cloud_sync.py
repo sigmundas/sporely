@@ -504,6 +504,8 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _with_judged_child_rows,
     _with_previous_child_baseline,
     _with_previous_observation_fields,
+    _GUESS_NAME_FIELDS,
+    _guess_meaning,
     forget_judged_child_rows,
     remember_judged_child_row,
 )
@@ -13566,6 +13568,9 @@ def materialize_cloud_media_for_observation(
             remote=remote,
             remote_images=remote_images_raw,
             remote_measurements=remote_measurements_source,
+            # ``remote`` is the stored observation section itself: kept as
+            # stored, never rebuilt through the live-row field list.
+            keep_observation_section=snapshot_has_media and bool(snapshot_data.get('observation')),
         )
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
