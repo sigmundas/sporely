@@ -29,6 +29,7 @@ from database.models import ObservationDB
 from utils import cloud_sync
 from tests.test_sync_key_child_identity import (
     ChildCloud,
+    _create_full,
     _observation,
     _push,
     _row,
@@ -374,6 +375,60 @@ def test_every_blocking_field_conflict_can_be_resolved_in_the_dialog(two_desktop
     assert "habitat_host_genus" in [row["field"] for row in detail["field_rows"]], (
         "the push blocks on a field the conflict dialog cannot show or resolve"
     )
+
+
+# ── D8. An automatic plan beside an undecided, already-baselined image ──────
+
+def _image_baseline_notes(obs_cloud_id: str) -> list:
+    raw = cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) or "{}"
+    return [row.get("notes") for row in json.loads(raw).get("images") or []]
+
+
+def _linked_image_conflict(tmp_path) -> tuple[ChildCloud, int, int, str]:
+    """A linked observation whose baselined image notes changed on both
+    sides, beside a cloud-only habitat edit the automatic plan can take.
+    The same on main and on #113 (checked 2026-12-14)."""
+    cloud = ChildCloud()
+    obs_id, image_id, _measurement_id = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    assert _image_baseline_notes(obs_cloud_id) == [None]
+    _set("images", image_id, notes="desktop image note")
+    _set("observations", obs_id, sync_status="dirty")
+    cloud.edit_elsewhere("observation_images", int(_row("images", image_id)["cloud_id"]), notes="web image note")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
+    assert cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)["has_manual_conflicts"]
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    return cloud, obs_id, image_id, obs_cloud_id
+
+
+@pytest.mark.xfail(strict=True, reason="audit D8: the plan baselines a baselined, undecided image")
+def test_an_automatic_plan_never_baselines_an_undecided_image_conflict(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, obs_cloud_id = _linked_image_conflict(tmp_path)
+
+    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+
+    assert _image_baseline_notes(obs_cloud_id) == [None], (
+        "the plan recorded the web image note as seen while the image conflict is undecided"
+    )
+    row = _row("observations", obs_id)
+    assert row["sync_status"] == "dirty", "stamped synced over an undecided image conflict"
+
+
+def test_an_undecided_image_conflict_is_still_not_pushed_over_after_finalize(two_desktops, tmp_path):
+    """D8's consequence is bounded today: the dialog still lists the
+    conflict and a later desktop edit does not overwrite the web note."""
+    cloud, obs_id, image_id, obs_cloud_id = _linked_image_conflict(tmp_path)
+    manual, _errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+    assert [c["local_id"] for c in manual] == [obs_id]
+
+    _desktop_edit(obs_id, notes="later desktop edit")
+    _push(cloud.client())
+
+    assert [r["notes"] for r in cloud.rows("observation_images")] == ["web image note"]
+    assert _row("images", image_id)["notes"] == "desktop image note"
 
 
 # ── E. Explicit conflict resolution ──────────────────────────────────────────
