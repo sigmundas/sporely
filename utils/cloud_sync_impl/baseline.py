@@ -44,6 +44,10 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _SNAPSHOT_MEAS_FIELDS,
     _SNAPSHOT_OBS_FIELDS,
 )
+from utils.cloud_sync_impl.push_payloads import (
+    EXPLICIT_GUESS_SNAPSHOT_KEY,
+    _baseline_observation_compare_payload,
+)
 from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
 
 
@@ -365,6 +369,8 @@ def _store_remote_snapshot(
     accepted_asymmetry: dict | None = None,
     before_store_images=None,
     withhold_image_ids: set[str] | frozenset[str] = frozenset(),
+    withhold_observation_fields: set[str] | frozenset[str] = frozenset(),
+    keep_observation_section: bool = False,
 ) -> None:
     """Store the observation's baseline from the current cloud rows.
 
@@ -372,6 +378,16 @@ def _store_remote_snapshot(
     row is still undecided (no baseline row, no explicit choice): they get no
     baseline row, so every later push and pull still treats them as
     unreviewed instead of reading the cloud copy as the agreed state.
+
+    ``withhold_observation_fields`` names snapshot observation keys whose
+    difference is still undecided the same way: they keep the previous
+    baseline's value, or stay unrecorded when it had none.
+
+    ``keep_observation_section`` stores the previous baseline's observation
+    section verbatim: for a caller whose ``remote`` is that section itself
+    (media materialized from cached snapshot data), which a rebuild through
+    the live-row field list would lose keys of (the identity key, the
+    explicit-guess marker).
     """
     cloud_value = str(cloud_id or '').strip()
     if not cloud_value:
@@ -505,6 +521,17 @@ def _store_remote_snapshot(
         include_measurements=include_measurements,
         accepted_asymmetry=accepted_asymmetry,
     )
+    previous_observation = previous.get('observation') if isinstance(previous, dict) else None
+    kept_section = bool(
+        keep_observation_section and isinstance(previous_observation, dict) and previous_observation
+    )
+    if kept_section:
+        data = json.loads(snapshot)
+        data['observation'] = dict(previous_observation)
+        snapshot = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+    withheld_fields = {str(field or '').strip() for field in (withhold_observation_fields or ())} - {''}
+    if withheld_fields and not kept_section:
+        snapshot = _with_previous_observation_fields(snapshot, previous, withheld_fields)
     if partial_snapshot:
         snapshot = _with_previous_child_baseline(
             snapshot,
@@ -513,6 +540,50 @@ def _store_remote_snapshot(
             keep_measurements=not include_measurements,
         )
     _store_cloud_observation_snapshot(cloud_value, snapshot)
+
+
+_GUESS_NAME_FIELDS = frozenset(('genus', 'species', 'species_guess'))
+
+
+def _guess_meaning(observation: dict):
+    """What a snapshot observation's ``species_guess`` means: ``None`` when
+    it only repeats that observation's own name (unless marked explicit)."""
+    return _normalize_snapshot_value(
+        _baseline_observation_compare_payload(observation).get('species_guess')
+    )
+
+
+def _with_previous_observation_fields(snapshot: str, previous: dict, fields: set[str]) -> str:
+    """``snapshot`` with ``fields`` of its observation part taken from the
+    parsed ``previous`` snapshot (removed where that one did not record them).
+
+    A guess equal to the name it is stored with reads as "no guess"
+    (`_baseline_observation_compare_payload`). When the guess and the name
+    come from different snapshots, the guess keeps what it meant against its
+    own name, and a guess that equals the final name is marked explicit.
+    """
+    data = json.loads(snapshot)
+    observation = dict(data.get('observation') or {})
+    previous_observation = previous.get('observation') if isinstance(previous, dict) else None
+    previous_observation = previous_observation if isinstance(previous_observation, dict) else {}
+    mixes_name_and_guess = bool(fields & _GUESS_NAME_FIELDS)
+    guess_source = previous_observation if 'species_guess' in fields else observation
+    guess_recorded = 'species_guess' in guess_source
+    meaning = _guess_meaning(guess_source) if mixes_name_and_guess and guess_recorded else None
+    for field in fields:
+        if field in previous_observation:
+            observation[field] = previous_observation[field]
+        else:
+            observation.pop(field, None)
+    observation.pop(EXPLICIT_GUESS_SNAPSHOT_KEY, None)
+    if mixes_name_and_guess and guess_recorded:
+        observation['species_guess'] = meaning
+        genus = str(observation.get('genus') or '').strip()
+        species = str(observation.get('species') or '').strip()
+        if meaning and genus and species and str(meaning).strip() == f'{genus} {species}':
+            observation[EXPLICIT_GUESS_SNAPSHOT_KEY] = True
+    data['observation'] = observation
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
 def _with_previous_child_baseline(

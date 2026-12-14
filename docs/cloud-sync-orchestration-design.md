@@ -57,7 +57,6 @@ Observation-level helpers in `utils/cloud_sync.py` that wrap these primitives:
 | `_stamp_observation_synced` | `_set_observation_sync_state(dirty=False)`. |
 | `_clear_observation_dirty_if_no_real_changes` | Writes `synced` and clears errors when `_local_has_real_changes_since_snapshot` is false. **Does not store a snapshot.** |
 | `_set_observation_conflict_review_pending` | `dirty` + review marker. |
-| `_clear_observation_conflict_review_pending` | Clears the marker only. |
 | `_set_observation_sync_blocked` / `_set_observation_privacy_blocked` | **`sync_status='blocked'`** with error code and reason. (The stage brief lists the privacy writer as writing `dirty`. The code writes `blocked`.) |
 | `_set_observation_plan_image_retryable` | `dirty` + `image_too_large_for_plan` error, clears blocked reason. |
 | `_set_observation_sync_error_detail_only` | Error code and message only. Status and marker are unchanged. |
@@ -224,7 +223,7 @@ Per candidate (existing local row):
 | `resolve_conflict_keep_cloud` | apply fields, images and measurements locally → stamp `synced` → signature → snapshot | A measurement `failed` raises before the stamp. Image application warnings do **not** block the stamp. A snapshot failure after the stamp leaves the row `synced` with the old baseline. |
 | `resolve_conflict_merge` | apply remote images → push obs → **stamp `synced`** → images → snapshot | Image failure: dirty + raise. No measurement push. A privacy limit gives `blocked`. |
 | `resolve_conflict_plan` | drift check → operations → mosaic (best-effort, recorded) → **snapshot → signature → stamp** | A snapshot failure raises `PartialConflictPlanError` before the stamp, so the conflict stays unsealed. **This is the only path that already has the target order.** |
-| `finalize_sync_candidates` | runs `resolve_conflict_plan` for automatic decisions, rereads, and calls `_clear_observation_conflict_review_pending` when nothing manual remains | It does not write `sync_status` or the snapshot itself. |
+| `finalize_sync_candidates` | runs `resolve_conflict_plan` for automatic decisions, rereads, and reports a candidate that is still marked but has nothing manual to decide | It does not write `sync_status`, the marker or the snapshot itself: `resolve_conflict_plan` clears the marker when it settles everything and keeps it for a conflict it left. |
 
 ### 1.7 Other writers
 

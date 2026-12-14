@@ -472,6 +472,7 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (  # noqa: F401  (fac
     _reconcile_accepted_asymmetry,
 )
 from utils.cloud_sync_impl.push_payloads import (  # noqa: F401  (facade re-export)
+    EXPLICIT_GUESS_SNAPSHOT_KEY,
     _OBS_PUSH_COLS,
     _analyze_observation_field_changes,
     _apply_location_bundle_rules,
@@ -502,6 +503,9 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _store_remote_snapshot,
     _with_judged_child_rows,
     _with_previous_child_baseline,
+    _with_previous_observation_fields,
+    _GUESS_NAME_FIELDS,
+    _guess_meaning,
     forget_judged_child_rows,
     remember_judged_child_row,
 )
@@ -855,6 +859,9 @@ from utils.cloud_sync_impl.conflict_plan import (  # noqa: F401  (facade re-expo
     _find_by_cloud_id_then_key,
     _sync_key_pairing_conflict,
     _build_plan_from_automatic_decisions,
+    _unsettled_observation_fields_after_plan,
+    _LOCATION_BUNDLE_SNAPSHOT_KEYS,
+    _plan_decided_observation_fields,
     _bundle_coordinate_field_ops,
     _conflict_plan_local_observation_fingerprint,
     _conflict_plan_remote_observation_fingerprint,
@@ -2596,26 +2603,6 @@ def _set_observation_conflict_review_pending(local_id: int) -> None:
             sync_status='dirty',
             sync_blocked_reason=CONFLICT_REVIEW_PENDING_MARKER,
             sync_blocked_at=datetime.now(timezone.utc).isoformat(),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _clear_observation_conflict_review_pending(local_id: int) -> None:
-    """Clear the conflict-review marker without disturbing other sync error state."""
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        columns = _table_columns_for_conflict_marker(cursor)
-        if 'sync_blocked_reason' not in columns:
-            return
-        # Only clear when the current marker is our review flag so we do not
-        # step on privacy/plan blocked reasons written by other paths.
-        cursor.execute(
-            "UPDATE observations SET sync_blocked_reason = NULL, sync_blocked_at = NULL "
-            "WHERE id = ? AND sync_blocked_reason = ?",
-            (int(local_id), CONFLICT_REVIEW_PENDING_MARKER),
         )
         conn.commit()
     finally:
@@ -4812,13 +4799,13 @@ def finalize_sync_candidates(
             continue
         if final_detail.get('has_manual_conflicts'):
             manual_candidates.append({**candidate, 'detail': final_detail})
-        elif has_automatic:
-            _clear_observation_conflict_review_pending(local_id)
         elif _observation_conflict_review_pending(local_id):
-            # The push gate blocked it for review but review finds nothing to
-            # decide: never dropped silently. It stays dirty and marked for
-            # review (the next push re-checks it) and is reported. Without
-            # the marker the candidate has simply converged.
+            # Still marked but review finds nothing to decide: never dropped
+            # silently. It stays dirty and marked for review (the next push
+            # re-checks it) and is reported. An automatic plan leaves the
+            # marker only for a conflict it could not settle, and clears it
+            # itself when nothing is left; without the marker the candidate
+            # has simply converged.
             automatic_errors.append({
                 'local_id': local_id, 'cloud_id': cloud_id,
                 'phase': 'classify',
@@ -6418,11 +6405,43 @@ def resolve_conflict_plan(
             _load_cloud_observation_snapshot(resolved_cloud_id)
         ).get('images') or [],
     ) - decided_image_cloud_ids
+    # Likewise an observation field this plan made no choice for and whose
+    # sides still differ (manual work beside an automatic plan, or an
+    # automatic change a reviewed plan left out) keeps its old baseline
+    # value: a fresh cloud value would turn a two-sided conflict into a
+    # local-only change and a cloud-only change into one already seen.
+    try:
+        final_remote_obs = client.get_observation(resolved_cloud_id)
+        final_local_obs = ObservationDB.get_observation(int(local_id))
+        if not final_remote_obs or not final_local_obs:
+            raise CloudSyncError(
+                'the cloud observation is gone' if not final_remote_obs
+                else 'the local observation is gone'
+            )
+        previous_baseline_obs = _parse_cloud_observation_snapshot(
+            _load_cloud_observation_snapshot(resolved_cloud_id)
+        ).get('observation') or {}
+        unsettled_fields = _unsettled_observation_fields_after_plan(
+            items,
+            local_obs=_guard_local_location_precision(
+                final_local_obs, previous_baseline_obs, final_remote_obs,
+            ),
+            remote_obs=final_remote_obs,
+            baseline_obs=previous_baseline_obs,
+        )
+    except Exception as exc:
+        raise _partial_error(
+            f'Could not read the observation to store its snapshot: {exc}',
+            failing={'op': 'store_snapshot'}, cause=exc,
+        )
+    withheld_fields = unsettled_fields['conflict'] | unsettled_fields['remote_only']
     try:
         _store_post_push_snapshot(
             client, resolved_cloud_id, int(local_id),
+            remote=final_remote_obs,
             accepted_asymmetry=merged_asymmetry,
             withhold_image_ids=undecided_image_cloud_ids,
+            withhold_observation_fields=withheld_fields,
         )
     except Exception as exc:
         raise _partial_error(
@@ -6430,8 +6449,11 @@ def resolve_conflict_plan(
             failing={'op': 'store_snapshot'}, cause=exc,
         )
     _refresh_local_cloud_media_signature(int(local_id))
-    if undecided_image_cloud_ids:
+    if undecided_image_cloud_ids or unsettled_fields['conflict']:
         _set_observation_conflict_review_pending(int(local_id))
+    elif unsettled_fields['remote_only'] or unsettled_fields['local_only']:
+        # One-sided work the plan left: ordinary sync finishes it.
+        _set_observation_sync_state(int(local_id), resolved_cloud_id, dirty=True, synced_at=None)
     else:
         _stamp_observation_synced(int(local_id), resolved_cloud_id)
 
@@ -13269,6 +13291,9 @@ def materialize_cloud_media_for_observation(
     snapshot_has_media = 'images' in snapshot_data and 'measurements' in snapshot_data
 
     remote = dict(snapshot_data.get('observation') or local_obs or {'id': cloud_id})
+    # Until a live row replaces it, ``remote`` is the stored observation
+    # section itself, to be kept as stored.
+    remote_is_stored_section = bool(snapshot_data.get('observation'))
     remote_images_raw: list[dict] = []
     remote_measurements_source: list[dict] = []
 
@@ -13291,6 +13316,7 @@ def materialize_cloud_media_for_observation(
             else:
                 if isinstance(live_remote, dict) and live_remote:
                     remote = dict(live_remote)
+                    remote_is_stored_section = False
         try:
             remote_images_raw = [
                 dict(row or {})
@@ -13551,6 +13577,9 @@ def materialize_cloud_media_for_observation(
             remote=remote,
             remote_images=remote_images_raw,
             remote_measurements=remote_measurements_source,
+            # The stored observation section itself: kept as stored, never
+            # rebuilt through the live-row field list.
+            keep_observation_section=remote_is_stored_section,
         )
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):

@@ -20,7 +20,10 @@ from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.errors import CloudSyncError
 from utils.cloud_sync_impl.image_payloads import _remote_image_payload
 from utils.cloud_sync_impl.preflight import _local_image_snapshot_payload
-from utils.cloud_sync_impl.push_payloads import _observation_compare_payload
+from utils.cloud_sync_impl.push_payloads import (
+    _analyze_observation_field_changes,
+    _observation_compare_payload,
+)
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
     LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
     LOCATION_COORDINATE_FIELDS,
@@ -53,6 +56,65 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
     _observation_field_values_match,
 )
+
+
+#: The location bundle's snapshot keys: coordinates, their provenance pair
+#: and the cloud-only members. They are decided, and kept, as one unit.
+_LOCATION_BUNDLE_SNAPSHOT_KEYS = frozenset((
+    *LOCATION_COORDINATE_FIELDS, *LOCATION_PROVENANCE_FIELDS, *LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
+))
+
+
+def _plan_decided_observation_fields(items: list[dict]) -> set[str]:
+    """The observation fields a plan's ``field`` items choose a side for (an
+    item without a valid choice dispatches nothing and decides nothing)."""
+    decided: set[str] = set()
+    for item in items or []:
+        if not isinstance(item, dict) or item.get('kind') != 'field':
+            continue
+        if item.get('choice') not in ('local', 'cloud'):
+            continue
+        field = str(item.get('field') or '').strip()
+        if field:
+            decided.add('visibility' if field == 'sharing_scope' else field)
+    if decided & set(LOCATION_COORDINATE_FIELDS):
+        decided |= _LOCATION_BUNDLE_SNAPSHOT_KEYS
+    return decided
+
+
+def _unsettled_observation_fields_after_plan(
+    items: list[dict],
+    *,
+    local_obs: dict | None,
+    remote_obs: dict | None,
+    baseline_obs: dict | None,
+) -> dict[str, set[str]]:
+    """Observation fields an applied plan left as they were: no choice, and
+    the two sides still differ.
+
+    ``baseline_obs`` is the stored snapshot observation from before the plan.
+    The comparison is ordinary sync's three-way analysis of the state after
+    the plan. Returns ``{'conflict', 'remote_only', 'local_only'}`` sets of
+    snapshot keys; a location bundle member brings the whole bundle.
+
+    The plan's new baseline must keep the old value of every such field: a
+    fresh cloud value would read a two-sided difference the plan never
+    decided as a local-only change (pushed over the cloud edit without
+    review), and a cloud-only change as already seen (never applied).
+    """
+    analysis = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
+    decided = _plan_decided_observation_fields(items)
+    result: dict[str, set[str]] = {}
+    for key, category in (
+        ('conflict', 'conflict_fields'),
+        ('remote_only', 'remote_only_fields'),
+        ('local_only', 'local_only_fields'),
+    ):
+        fields = set(analysis.get(category) or []) - decided
+        if fields & _LOCATION_BUNDLE_SNAPSHOT_KEYS:
+            fields |= _LOCATION_BUNDLE_SNAPSHOT_KEYS - decided
+        result[key] = fields
+    return result
 
 
 def _build_plan_from_automatic_decisions(detail: dict) -> dict:

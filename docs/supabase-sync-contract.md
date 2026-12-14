@@ -896,6 +896,32 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
 - Block automatic push and pull for that observation.
 - Show affected categories: details, images, measurements, calibrations, or deletion.
 - Offer "use this device," "use Sporely Cloud," or a future field-level merge.
+- A conflict plan moves the baseline only for what it settled
+  (2026-12-13). `resolve_conflict_plan` re-runs the three-way field analysis
+  (`_analyze_observation_field_changes`, taxonomy identity and location bundle
+  included) on the state after its writes, against the baseline from before
+  the plan (`_unsettled_observation_fields_after_plan`). A field the plan made
+  no choice for and whose two sides still differ keeps its old baseline value
+  (`_store_remote_snapshot(withhold_observation_fields=...)`), as an undecided
+  image keeps no baseline row. A fresh cloud value there would turn a
+  two-sided edit into a local-only change, pushed over the cloud edit without
+  review, and a cloud-only change into one already seen, never applied. After
+  such a plan the observation is marked for review when a two-sided field is
+  left (the automatic part `finalize_sync_candidates` runs beside manual
+  work), and left dirty, not synced, when only one-sided fields are left (a
+  reviewed plan that omitted an automatic change); ordinary sync finishes
+  those. A guess equal to the name stored with it reads as no guess. When a
+  kept name or guess puts a guess beside a name from another snapshot, the
+  guess keeps what it meant against its own name, and one that equals the
+  stored name is marked `species_guess_explicit`, which the baseline
+  comparison honours and carries. Media materialized from the cached
+  snapshot keeps its observation section as stored. Only a `field`
+  item with a `local` or `cloud` choice decides its field.
+- While the taxonomy identity is in conflict, a one-sided local genus or
+  species edit is reviewed with it (`get_conflict_detail`), never pushed
+  automatically: once both names agree nothing records that the desktop
+  changed the identification, and the identity would follow the cloud
+  without a choice.
 
 ## Desired image sync
 
