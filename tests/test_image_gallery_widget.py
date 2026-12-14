@@ -275,6 +275,48 @@ def test_set_items_preserve_keeps_gallery_pinned_to_right_edge(qapp, tmp_path):
     assert scrollbar.value() == scrollbar.maximum()
 
 
+def test_scroll_and_center_retries_use_the_gallerys_own_timers(monkeypatch, qapp, tmp_path):
+    """No retry creates a self-deleting QTimer.singleShot(ms > 0, callable) timer.
+
+    Chains of those (dozens per second while thumbnails render) corrupted the
+    heap on Linux CI and aborted the run in Shiboken::Object::destroy.
+    """
+    from PySide6.QtCore import QTimer
+
+    delayed = []
+    original = QTimer.singleShot
+
+    def recording_single_shot(*args):
+        if args and isinstance(args[0], int) and args[0] > 0:
+            delayed.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(QTimer, "singleShot", staticmethod(recording_single_shot))
+    widget = ImageGalleryWidget("Images")
+    widget.resize(500, 140)
+    widget.show()
+    qapp.processEvents()
+    assert widget._scroll_follow_timer.parent() is widget
+    assert widget._center_retry_timer.parent() is widget
+
+    widget.set_items(_build_gallery_items(tmp_path, count=12), reveal="new_at_end")
+    for _ in range(12):
+        qapp.processEvents()
+        QTest.qWait(16)
+    scrollbar = widget._scroll.horizontalScrollBar()
+    assert scrollbar.maximum() > 0 and scrollbar.value() == scrollbar.maximum()
+
+    # A center request for a thumbnail not rendered yet retries on the owned timer.
+    widget._center_request_generation = 7
+    widget._center_request_key = "not-rendered"
+    widget._center_on_key_if_current(7, "not-rendered", retries=2)
+    assert widget._center_retry_timer.isActive()
+    QTest.qWait(80)
+    assert not widget._center_retry_timer.isActive()  # gave up after its retries
+
+    assert delayed == []
+
+
 def test_select_image_updates_only_previous_and_new_frame_state(monkeypatch, qapp):
     widget = ImageGalleryWidget("Images")
     frames = []

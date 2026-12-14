@@ -637,6 +637,22 @@ class ImageGalleryWidget(QGroupBox):
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render_next_batch)
+        # The short retries below reuse one timer each, owned by the gallery.
+        # A QTimer.singleShot(ms > 0, callable) creates a Python QTimer that
+        # deletes itself after it fires; chains of them (dozens per second
+        # while thumbnails render) corrupted the heap on Linux and aborted the
+        # test run in Shiboken::Object::destroy. These timers also stop with
+        # the gallery, so no retry reaches a deleted scroll bar.
+        self._center_retry_timer = QTimer(self)
+        self._center_retry_timer.setSingleShot(True)
+        self._center_retry_timer.setInterval(16)
+        self._center_retry_timer.timeout.connect(self._retry_center_request)
+        self._center_retry: tuple[int, object, int] | None = None
+        self._scroll_follow_timer = QTimer(self)
+        self._scroll_follow_timer.setSingleShot(True)
+        self._scroll_follow_timer.timeout.connect(self._on_scroll_follow_tick)
+        self._scroll_follow: tuple[str, int | None, bool] | None = None
+        self._scroll_follow_retries = 0
         self._observation_load_generation = 0
         self._observation_loaders: set[_ObservationGalleryLoader] = set()
         self._content = QWidget(self)
@@ -913,6 +929,16 @@ class ImageGalleryWidget(QGroupBox):
         self._center_request_key = key
         QTimer.singleShot(0, lambda gen=generation, requested_key=key: self._center_on_key_if_current(gen, requested_key))
 
+    def _schedule_center_retry(self, generation: int, key, retries: int) -> None:
+        # One pending retry is enough: a newer request has a newer generation.
+        self._center_retry = (generation, key, retries)
+        self._center_retry_timer.start()
+
+    def _retry_center_request(self) -> None:
+        request, self._center_retry = self._center_retry, None
+        if request is not None:
+            self._center_on_key_if_current(*request)
+
     def _center_on_key_if_current(self, generation: int, key, retries: int = 3) -> None:
         if generation != self._center_request_generation or key != self._center_request_key:
             return
@@ -926,10 +952,7 @@ class ImageGalleryWidget(QGroupBox):
             # will land on scroll=0 whenever the target isn't in the first
             # batch.
             if retries > 0:
-                QTimer.singleShot(
-                    16,
-                    lambda gen=generation, k=key, r=retries - 1: self._center_on_key_if_current(gen, k, r),
-                )
+                self._schedule_center_retry(generation, key, retries - 1)
             return
         scrollbar = self._scroll.horizontalScrollBar()
         viewport = self._scroll.viewport()
@@ -954,10 +977,7 @@ class ImageGalleryWidget(QGroupBox):
         frame_geometry = _layout_geometry(frame)
         if frame_geometry.width() <= 0 and retries > 0:
             # Layout hasn't settled yet — try again shortly.
-            QTimer.singleShot(
-                16,
-                lambda gen=generation, k=key, r=retries - 1: self._center_on_key_if_current(gen, k, r),
-            )
+            self._schedule_center_retry(generation, key, retries - 1)
             return
         index = self._index_for_key(key)
         previous_frame = self._frames[index - 1] if index is not None and index > 0 and index - 1 < len(self._frames) else None
@@ -1884,35 +1904,41 @@ class ImageGalleryWidget(QGroupBox):
     ) -> None:
         if mode is None or self._scroll is None:
             return
-        scrollbar = self._scroll.horizontalScrollBar()
-        if scrollbar is None:
-            return
-
-        def _apply(retries: int = 8):
-            try:
-                current_max = int(scrollbar.maximum())
-                follow_end = mode == "new_at_end" or (mode == "preserve" and stick_to_end)
-                if follow_end:
-                    target = current_max
-                elif mode == "preserve":
-                    target = int(snapshot if snapshot is not None else scrollbar.value())
-                else:
-                    return
-                clamped = max(int(scrollbar.minimum()), min(int(scrollbar.maximum()), target))
-                scrollbar.setValue(clamped)
-                if follow_end and retries > 0:
-                    # Thumbnail/layout updates can change the range after an
-                    # apparently stable tick. Keep following the right edge
-                    # briefly instead of stopping at the first stable value.
-                    QTimer.singleShot(16, lambda remaining=retries - 1: _apply(remaining))
-            except RuntimeError:
-                pass
-
+        # The latest request replaces one still being followed.
+        self._scroll_follow = (mode, snapshot, bool(stick_to_end))
+        self._scroll_follow_retries = 8
         # Immediate best-effort; then re-apply on the next event-loop tick
         # so the scrollbar range has had a chance to grow as Qt lays out
         # the freshly-added frames.
-        _apply()
-        QTimer.singleShot(0, _apply)
+        self._apply_scroll_follow()
+        self._scroll_follow_timer.start(0)
+
+    def _apply_scroll_follow(self) -> bool:
+        """Set the scroll position the pending request asks for; True while it follows the end."""
+        request = self._scroll_follow
+        scrollbar = self._scroll.horizontalScrollBar() if self._scroll is not None else None
+        if request is None or scrollbar is None:
+            return False
+        mode, snapshot, stick_to_end = request
+        follow_end = mode == "new_at_end" or (mode == "preserve" and stick_to_end)
+        if follow_end:
+            target = int(scrollbar.maximum())
+        elif mode == "preserve":
+            target = int(snapshot if snapshot is not None else scrollbar.value())
+        else:
+            return False
+        scrollbar.setValue(max(int(scrollbar.minimum()), min(int(scrollbar.maximum()), target)))
+        return follow_end
+
+    def _on_scroll_follow_tick(self) -> None:
+        if self._apply_scroll_follow() and self._scroll_follow_retries > 0:
+            # Thumbnail/layout updates can change the range after an
+            # apparently stable tick. Keep following the right edge
+            # briefly instead of stopping at the first stable value.
+            self._scroll_follow_retries -= 1
+            self._scroll_follow_timer.start(16)
+        else:
+            self._scroll_follow = None
 
     def eventFilter(self, obj, event):
         if (
