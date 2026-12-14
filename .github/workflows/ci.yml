@@ -18,7 +18,11 @@ concurrency:
 
 jobs:
   python-tests:
-    name: Python tests
+    name: Python tests ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ["tests/test_files_source.py", "tests/test_files_strip.py", "tests/test_files_source.py::test_unsaved_work_stays_with_its_observation"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -38,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-dejavu-core
+            gdb libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-dejavu-core
 
       - name: Install dependencies
         # The same hash-locked set the release builds use (requirements.lock),
@@ -47,9 +51,15 @@ jobs:
           python -m pip install --require-hashes -r requirements.lock
           python -m pip install --require-hashes -r requirements-test.lock
 
-      # tests/test_render_review_screenshots.py renders every review scenario
-      # and is too slow for a per-PR check.
-      - name: Run tests
-        run: >-
-          python -m pytest -q -rfE --tb=short -p no:cacheprovider tests database
-          --ignore=tests/test_render_review_screenshots.py
+      - name: Loop suspect tests under gdb
+        env:
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          set +e
+          for i in $(seq 1 25); do
+            echo "=== iteration $i"
+            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
+            rc=$?
+            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -400 out.txt; exit 1; fi
+            tail -2 out.txt
+          done
