@@ -11,6 +11,13 @@ Tests marked ``xfail(strict=True)`` reproduce a defect recorded in
 ``docs/plans/active/2026-12-14-sync-integrity-audit.md``; each assertion
 states the invariant the sync should keep. When the fix lands the test
 passes, strict xfail fails, and the marker is removed in the fix's PR.
+
+Each race has two kinds of test. A *safety* test checks the moment right
+after the race: nothing either user saved is overwritten, and the desktop
+edit is still held (in the cloud, or locally and still dirty or flagged).
+A refusal that keeps both edits passes it, as a conditional write may
+refuse. A *convergence* test (``..._converges``) then runs ordinary syncs
+until they are quiet and checks that both sides hold both edits.
 """
 from __future__ import annotations
 
@@ -111,6 +118,31 @@ def _desktop_edit(obs_id: int, **values) -> None:
     ObservationDB.update_observation(obs_id, **values)
 
 
+def _desktop_edit_held(cloud, obs_id: int, obs_cloud_id: str, field: str, value) -> bool:
+    """The desktop edit is in the cloud, or still waiting locally to be sent."""
+    row = _row("observations", obs_id)
+    if row[field] != value:
+        return False
+    return _cloud(cloud, obs_cloud_id)[field] == value or row["sync_status"] == "dirty"
+
+
+def _sync_until_quiet(client, *, rounds: int = 3) -> None:
+    """Ordinary syncs (push, then fast pull), then one full pull."""
+    for _ in range(rounds):
+        _push(client, images=False)
+        _pull(client, full=False)
+    _pull(client, full=True)
+
+
+def _converged(cloud, obs_id: int, obs_cloud_id: str, **expected) -> None:
+    row = _row("observations", obs_id)
+    remote = _cloud(cloud, obs_cloud_id)
+    for field, value in expected.items():
+        assert remote[field] == value, f"cloud {field}: {remote[field]!r}"
+        assert row[field] == value, f"desktop {field}: {row[field]!r}"
+    assert row["sync_status"] == "synced", "both sides agree, so nothing is left to send"
+
+
 # ── A. Concurrent cloud edit around an ordinary push ─────────────────────────
 
 @pytest.mark.xfail(strict=True, reason="audit D1: the observation PATCH has no precondition")
@@ -127,10 +159,26 @@ def test_a_web_edit_between_the_sync_read_and_the_patch_is_never_overwritten(two
     _push_with(client, remote_rows)
 
     assert cloud.fired == ["before PATCH observations"]
-    assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note"
     assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat", (
         "the desktop PATCH sent its stale habitat over the web edit"
     )
+    assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "desktop note")
+
+
+@pytest.mark.xfail(strict=True, reason="audit D1: the observation PATCH has no precondition")
+def test_a_web_edit_between_the_sync_read_and_the_patch_converges(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
+    client = cloud.client()
+    _desktop_edit(obs_id, notes="desktop note")
+    remote_rows = client.list_remote_observations()
+    cloud.at("before", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), habitat="web habitat",
+    ))
+    _push_with(client, remote_rows)
+
+    _sync_until_quiet(client)
+
+    _converged(cloud, obs_id, obs_cloud_id, notes="desktop note", habitat="web habitat")
 
 
 @pytest.mark.xfail(strict=True, reason="audit D2: the post-push snapshot is a fresh read")
@@ -184,11 +232,28 @@ def test_a_web_edit_baked_into_the_baseline_is_not_pushed_over_later(two_desktop
 
     # A later, unrelated desktop edit sends the row again.
     _desktop_edit(obs_id, notes="second desktop note")
-    assert _push(client, images=False)["errors"] == []
+    _push(client, images=False)
 
     assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat", (
         "the stale local habitat read as a local change against the advanced baseline"
     )
+    assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "second desktop note")
+
+
+@pytest.mark.xfail(strict=True, reason="audit D2: an unseen web edit becomes a local change")
+def test_a_web_edit_between_the_patch_and_the_snapshot_converges(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
+    client = cloud.client()
+    _desktop_edit(obs_id, notes="desktop note")
+    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), habitat="web habitat",
+    ))
+    assert _push(client, images=False)["errors"] == []
+    _desktop_edit(obs_id, notes="second desktop note")
+
+    _sync_until_quiet(client)
+
+    _converged(cloud, obs_id, obs_cloud_id, notes="second desktop note", habitat="web habitat")
 
 
 # ── B. Concurrent desktop edit during a push ─────────────────────────────────
@@ -212,6 +277,19 @@ def test_a_desktop_edit_made_while_the_push_runs_is_still_pushed(two_desktops):
     assert row["sync_status"] == "dirty" or _cloud(cloud, obs_cloud_id)["habitat"] == "desktop habitat", (
         "the edit was stamped synced without being pushed and no later sync sends it"
     )
+
+
+@pytest.mark.xfail(strict=True, reason="audit D3: the synced stamp has no edit generation")
+def test_a_desktop_edit_made_while_the_push_runs_converges(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
+    client = cloud.client()
+    _desktop_edit(obs_id, notes="desktop note")
+    cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
+    _push(client, images=False)
+
+    _sync_until_quiet(client)
+
+    _converged(cloud, obs_id, obs_cloud_id, notes="desktop note", habitat="desktop habitat")
 
 
 def test_a_desktop_edit_made_while_the_push_runs_is_not_overwritten_by_a_later_pull(two_desktops):
@@ -343,8 +421,32 @@ def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_
     })
     assert cloud.fired == ["after PATCH observations"]
     _desktop_edit(obs_id, habitat="desktop habitat")
-    assert _push(client, images=False)["errors"] == []
+    _push(client, images=False)
 
     assert _cloud(cloud, obs_cloud_id)["notes"] == "second web note", (
         "the plan baselined the later web note, so the desktop note read as a local change"
     )
+    assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "habitat", "desktop habitat")
+
+
+@pytest.mark.xfail(strict=True, reason="audit D2: the plan's final read is unconditional")
+def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_converges(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note")
+    client = cloud.client()
+    _set("observations", obs_id, notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), notes="second web note",
+    ))
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "derived_statistics": "unchanged",
+        "items": [{"kind": "field", "field": "notes", "choice": "local"}],
+    })
+    _desktop_edit(obs_id, habitat="desktop habitat")
+
+    _sync_until_quiet(client)
+
+    # The later web note is a cloud-only change against the chosen value.
+    _converged(cloud, obs_id, obs_cloud_id, notes="second web note", habitat="desktop habitat")
