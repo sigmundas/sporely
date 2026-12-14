@@ -341,34 +341,10 @@ def test_a_cloud_altitude_change_beside_a_desktop_move_stays_a_bundle_conflict(t
 
 # ── D. finalize_sync_candidates: a non-reviewable two-sided field ─────────────
 
-@pytest.mark.xfail(strict=True, reason="audit D5: the automatic branch clears the review marker")
-def test_an_automatic_plan_beside_an_unreviewable_conflict_keeps_it_flagged(two_desktops):
-    cloud, obs_id, obs_cloud_id = _linked(habitat="first habitat", habitat_host_genus="Betula")
-    _set("observations", obs_id, habitat_host_genus="Alnus", sync_status="dirty")
-    cloud.edit_elsewhere(
-        "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
-    )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
-
-    manual, errors = cloud_sync.finalize_sync_candidates(
-        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
-    )
-
-    assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
-    assert manual == [], "habitat_host_genus is not a dialog field"
-    assert _baseline(obs_cloud_id)["habitat_host_genus"] == "Betula", "the baseline was withheld"
-    row = _row("observations", obs_id)
-    assert row["sync_status"] == "dirty"
-    assert row["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER, (
-        "finalize cleared the marker resolve_conflict_plan set for the unsettled conflict"
-    )
-    assert [e["local_id"] for e in errors] == [obs_id], (
-        "the unresolved, unreviewable conflict was not reported"
-    )
-
-
 def test_an_unreviewable_conflict_is_never_pushed_over_after_finalize(two_desktops):
-    """D5's consequence is bounded: the next push gate re-blocks the row."""
+    """D5 (fixed in #113, where its regression test now lives): even
+    before the fix the next push gate re-blocked the row and overwrote
+    nothing."""
     cloud, obs_id, obs_cloud_id = _linked(habitat="first habitat", habitat_host_genus="Betula")
     _set("observations", obs_id, habitat_host_genus="Alnus", sync_status="dirty")
     cloud.edit_elsewhere(
