@@ -1,4 +1,4 @@
-"""The per-unit intent rules, end to end on today's sync (D0 revision 5).
+"""The per-unit intent rules, end to end on today's sync (D0 revision 5.1).
 
 Spec: ``docs/plans/active/2026-12-14-sync-intent-spec.md``; the reference
 model is ``tests/sync_spec/intent_model.py``. These tests drive the real
@@ -37,9 +37,10 @@ def _revert_after_a_lost_answer():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §3.3: no pre-send record; the revert reads "
+@pytest.mark.xfail(strict=True, reason="intent spec §3.3: no attempt record; the revert reads "
                                        "as no local change and the pull applies the lost write")
 def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_desktops):
+    """Before D3 the outcome is unknown: the revert is kept and reviewed (B2)."""
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
 
     _push(client, images=False)
@@ -48,7 +49,8 @@ def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_deskto
     assert _row("observations", obs_id)["notes"] == "first note", "the pull applied the lost write"
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §3.3: no pre-send record")
+@pytest.mark.xfail(strict=True, reason="intent spec §3.3: converges without a user choice only "
+                                       "with D3's server receipt (D0 §6)")
 def test_a_same_field_revert_after_a_lost_answer_converges(two_desktops):
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
 
@@ -110,3 +112,4 @@ def test_an_assessment_for_a_replaced_taxon_never_lands_beside_the_new_taxon(two
         "the cloud holds the Amanita assessment beside Boletus edulis"
     )
     assert _row("observations", obs_id)["red_list_category"] == "VU", "the user's edit is kept"
+    assert _row("observations", obs_id)["sync_status"] == "dirty", "it waits for the user's choice"

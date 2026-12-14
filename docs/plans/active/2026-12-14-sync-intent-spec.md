@@ -1,4 +1,4 @@
-# Per-unit edit intents: the executable specification (D0 revision 5)
+# Per-unit edit intents: the executable specification (D0 revision 5.1)
 
 This is revision 5 of `2026-12-14-d0-save-observation-contract.md`, for the
 local side that B2 and C1 build on. The owner decided (2026-12-14) to build it
@@ -37,156 +37,204 @@ A per-row edit counter cannot carry this. A per-unit intent can.
   - AI selection;
   - assessment, which depends on identity;
   - `spore_statistics`;
-  - identity;
+  - identity: the name and the complete tuple, `common_name` included;
   - point;
-  - geography, which depends on point;
+  - geography (`country_code`), which depends on point;
+  - `region_id`, which is **preserve-only**: no intent and no writer, and the
+    server clears it on a horizontal move;
   - child units: each image row and each measurement row.
-- **Intent:** a record created by a **user writer**, in the same SQLite
-  transaction as the edit. It holds the unit, the complete new unit value, a
-  **context** (the values of the units it depends on, as the user saw them),
-  and a monotonic intent id.
-  - There is at most one live intent per unit. A newer user edit to the unit
-    replaces it (supersedes it).
-  - **Sync-owned writes never create, change or consume intents directly.**
-    These are the pull's apply, media materialization, link repair and baseline
-    writes. They consume intents only through §3.4's acknowledgement.
-- **Pending:** a row is pending when it has any of these:
-  - a live intent;
-  - a pending child;
-  - a pre-send record (§3.3);
-  - a reconcile flag;
-  - a review.
+- **Intent.** A **user writer** creates it in the same SQLite transaction as
+  the edit. It holds:
+  - the unit;
+  - the complete new value;
+  - a **context**: the dependency values **the user saw**, recorded as their
+    local projections. An editor may stay open across a pull, so the writer
+    passes what it displayed;
+  - an intent id.
 
-  "Blocked" (privacy or quota) is a separate state. Push, pull pruning and the
-  UI selectors use these same definitions.
+  There is at most one live intent per unit, and a newer edit to the unit
+  supersedes it.
+  - **An edit to a dependency** (identity, point) decides its dependents in
+    the same writer. It either carries **companions** (the assessment chosen
+    for the new taxon, the country chosen for the new point), or it sends
+    every live dependent intent decided for another value to review.
+  - **A date edit that changes only the time of day** creates no intent: the
+    wire carries only the day.
+  - **Sync-owned writes** (the pull's apply, materialization, link repair,
+    baseline writes) never create or change intents. They consume intents only
+    through §3.4.
+- **Attempt:** the pre-send record of one save (§3.3). There is at most one
+  per observation (decision b).
+- **Review:** the units awaiting the user's choice.
+- **Pending:** a row with a live intent, an attempt, a review, or a pending
+  child. "Blocked" is a separate state.
 
 ## 3. Rules
 
-`B` is the base, `L` the local value, `R` the remote value. Equality is the
-unit's merge comparator unless marked *exact*.
+`B` is the base, `L` the local value, `R` the remote value, and `=` is the
+unit's merge comparator. A dependency context is compared on local
+projections, so a point's cloud-only altitude and accuracy never look like a
+move.
 
 ### 3.1 Classification of a unit
 
-1. **No intent.**
-   - `R = B`: `unchanged`.
-   - `R ≠ B`: `apply_remote`.
+Dependencies are classified before their dependents.
 
-   A local difference without an intent is never a local change: it is
-   overwritten by `apply_remote`, or kept by `unchanged`. Migration (§6)
-   creates intents for existing local changes, so this loses nothing.
-2. **Intent `I`.**
-   1. If a pre-send record holds `S` for the unit and `R = S`, the effective
-      base is `S`: the write landed, and it is agreed.
-   2. **Dependency check.** For each dependency `d` in `I.context`, if
-      `R[d] ≠ I.context[d]`, the unit is `conflict`: the thing it describes
-      moved under it.
-      - **Exception:** `d` itself is decided `send` or `shared_same` in the
-        same classification, with an intent value equal to
-        `I.context[d]`. Then the two travel together.
-      - Dependencies are classified before their dependents.
-   3. `R = I.value`: `shared_same` (converged).
-   4. `R = effective base`: `send`.
-   5. Otherwise: `conflict`.
-3. **A row under review** sends nothing, except §4.4. The rest of the
-   classification still runs, and `apply_remote` units are held until the
-   review is resolved (rule 7.1.6 of the plan).
+1. **No intent.**
+   - The unit is under review: `shared_same` if `L = R`, else `conflict`.
+   - `B` is unknown (§6): `unchanged` if `L = R`, else `conflict`.
+   - Otherwise: `unchanged` if `R = B`, else `apply_remote`.
+2. **Intent `I`:**
+   1. `R = I.value`: `shared_same`. It converged, whatever happened.
+   2. The unit is under review: `conflict`.
+   3. The unit is in an unresolved attempt: `conflict`. The outcome is
+      unknown (§3.3).
+   4. A dependency `d` with `R[d] ≠ I.context[d]` makes it `conflict`.
+      **Exception:** `d` is decided `send` in the same classification, with an
+      intent value equal to `I.context[d]`.
+   5. `B` known and `R = B`: `send`.
+   6. Otherwise: `conflict`.
+3. **Review.** A classification with any `conflict` puts the row under
+   review. Under review:
+   - nothing is sent except §4.4;
+   - `apply_remote` is held (rule 7.1.6);
+   - `send` units wait.
 
 ### 3.2 What a save carries
 
-Only `send` units, each as its complete unit value. Unchanged columns are never
-sent. When a `send` unit has a dependency that is also `send`, both travel in
-the same save.
+- The `send` units.
+- **Companions:** every dependent intent whose dependency is sent travels with
+  it, even when the dependent alone would be `shared_same`. Example: the
+  country `NO` chosen for a move must reach the server, even though the old
+  country was also `NO`, because D0 clears an omitted country on a horizontal
+  move.
+- Never `region_id`, and never an unchanged column.
 
-### 3.3 The pre-send record
+### 3.3 Attempts, and outcomes that are unknown
 
-Before dispatch, in its own commit, the record holds the intent id and the sent
-value for each `send` unit.
-- It is cleared only in the acknowledging transaction (§3.4).
-- A crash, a lost answer, a partial sequence or a refusal leaves it in place.
-- It feeds §3.1 rule 2.1.
+- **Before dispatch,** in its own commit, the attempt records the intent id
+  and sent value of each unit, and the base revision.
+- **A crash, a lost answer or a refusal** leaves it unresolved.
+- **Before D3, an unresolved attempt is settled read-only,** at the start of
+  the next sync:
+  - a unit whose cloud value equals its live intent converges;
+  - **every other unit goes to review.**
+
+  A matching cloud value never proves who wrote it. Treating "cloud equals
+  what we sent" as agreed would republish an audience the web user
+  deliberately reverted, or take as agreed a value the web chose itself after
+  the desktop crashed before sending. Revision 5's inference to that effect is
+  withdrawn.
+- **In D3,** the server receipt makes the outcome exact (D0 §6), and the
+  attempt is acknowledged by its replay.
 
 ### 3.4 Acknowledgement
 
-`A` is the acknowledged image: the returned row in D3, or, before D3, the
-values of a request that answered success. This happens in one guarded
-transaction per row, conditional on the link. For each unit:
+There is one guarded acknowledgement per classification.
 
-| Decision at classification | Base becomes | Local and intent |
+- **It is ignored** if the attempt it names is not the current one, or if the
+  base revision moved since the attempt was recorded.
+- **`evidence`** is the set of units the answer covers: before D3, only the
+  sent units; in D3, the whole returned row. **Units outside `evidence` are
+  never touched.**
+
+For each unit in `evidence`:
+
+| Decision | Base | Local and intent |
 |---|---|---|
-| `send` (intent `i` sent) | `A[u]` | If the live intent is still `i`: consume it, and set local to `apply(L, A[u])` (§5). If a newer intent exists, it stays; local is untouched. |
-| `shared_same` | `A[u]` | consume the intent if it is still the classified one; local to `apply(L, A[u])` |
-| `unchanged` | `A[u]` | if no intent exists now: local to `apply(L, A[u])`. Otherwise local is untouched, and the intent is classified next time. |
-| `apply_remote` | `A[u]` if applied; otherwise unchanged | applied only if no intent was created for the unit since classification. Otherwise not applied, and the base stays: a real conflict next time. |
-| `conflict` | unchanged | unchanged; the unit is under review |
+| a sent unit (`send`, or a companion) | the acknowledged value, unless a dependency of its live, sent intent differs from its context (then review) | if the live intent is the sent one: consume it, and set local to `apply(L, A)`. A newer intent stays, and local is untouched. |
+| not sent, and `A ≠` the classified read | unchanged | unchanged: there is no evidence the classified value still stands |
+| `apply_remote` | `A`, unless under review or an intent now exists | `apply(L, A)` under the same condition |
+| `shared_same` | `A`, and leaves review | consume the classified intent and `apply(L, A)`. With a newer intent, local is untouched. |
+| `unchanged` | `A` | `apply(L, A)` if no intent exists |
+| `conflict` | unchanged | the unit goes to review |
 
-- **Dependency at acknowledgement.** A dependent unit (assessment, geography)
-  is acknowledged as `send` only if `A[d]` equals its intent context.
-  Otherwise its intent stays, and it is marked `conflict`.
-- **The pre-send record** is cleared for the acknowledged units.
+The base revision increases with every acknowledgement.
 
-**This removes the comparator ambiguity.** For `unchanged`, local takes `A`
-whenever there is no intent, so the next comparison is exact. When there is an
-intent, the intent decides. There is no case in which a local difference
-without an intent survives as an apparent edit.
+### 3.5 Resolving a review
+
+The user's choice for a unit under review:
+
+- **Remote:** drop the intent; base and local take the cloud value.
+- **Local:** a fresh intent, whose context is the cloud's current
+  dependencies; the base takes the cloud value, so the next sync sends the
+  local value.
+
+A unit also leaves review by itself when both sides converge (§3.1, rule 1).
 
 ## 4. Unit policies
 
 ### 4.1 Assessment and identity
 
-- An assessment intent's context is the identity as the user saw it.
-- A save that replaces the identity also carries an assessment unit (D0 §4.4):
-  the user's own, or an explicit clear chosen by the identity writer at the
-  time of the edit.
+- An assessment intent's context is the identity the user saw.
+- An identity edit either carries a companion assessment, which may be an
+  explicit clear, or sends a live assessment intent for the old taxon to
+  review. While that review is open, the new identity waits too: there are no
+  writes beside manual work.
 
 ### 4.2 Point and geography
 
 - A geography intent's context is the point it was decided for. The dialog
   already remembers which coordinates produced a country lookup
   (`ui/observation_details_dialog.py:4155`).
-- A move creates a point intent, and a geography intent with that point as its
-  context.
+- A move carries its country as a companion.
+- The context is compared on local projections, so editing the country of a
+  phone-recorded point (one with altitude and accuracy) is not a dependency
+  move.
 
 ### 4.3 Identity evidence
 
-- Intents and bases hold the wire identity (the name and the complete tuple,
-  with `raw` exactly as received).
+- Intents and bases hold the wire identity: the name, `common_name`, and the
+  complete tuple with `raw` exactly as received.
 - The local proof projection is separate and is never an intent value.
 - First import and update share one projection, which never promotes
   suggestion text into a name.
+- The model represents the identity as one opaque value. C1 implements the
+  projections and tests them.
 
 ### 4.4 Visibility narrowing during review
 
-A `visibility` intent whose value is strictly narrower than `R`, with
-`R = B` (the cloud did not change the audience), is sent **alone**, even under
-review.
-- **`R ≠ B`:** the ordinary rules apply. A two-sided change is `conflict`; it
-  is never sent, and never widens anything.
-- **No intent:** a local value narrower than the cloud is not evidence of
-  anything; that is `apply_remote` or `unchanged`.
+Under review, a `visibility` intent is sent **alone** only when all of these
+hold:
+- its decision is `send`, so its attempt is not unresolved;
+- `R = B` **literally**, not against an effective base;
+- its value is strictly narrower than `R`.
+
+Its acknowledgement settles only visibility: identity, notes and every other
+unit keep their intents and their review state.
+
+Outside review, visibility is an ordinary unit. A local narrower value without
+an intent is evidence of nothing.
 
 ## 5. Lossless apply
 
-`apply(L, A[u])` changes only what the wire representation can carry.
+`apply(L, A)` changes only what the wire carries:
 
-- **`date`:** the wire holds the day only. Apply sets the day and **keeps the
-  local time of day**. If the days are equal, local is unchanged.
-- **Point:** the wire includes altitude and accuracy; local has neither, so
-  apply sets the coordinates and the pair only.
-- **Identity:** apply sets the wire identity. The local proof projection is
-  recomputed and never replaced by a cloud value.
+- **`date`:** the day only. The local time of day is kept. If the days are
+  equal, local is unchanged.
+- **Point:** coordinates and the pair only. Local holds no altitude or
+  accuracy.
+- **Identity:** the wire identity. The proof projection is recomputed locally.
 
 ## 6. Migration (B2)
 
-- **Existing linked dirty rows:** an intent for every unit whose local value
-  differs from the base. The context is the current local dependencies.
-- **Linked rows without a usable base:** an intent for every unit that differs
-  from the remote at the first classification, plus a reconcile flag. These
-  rows are classified conservatively: no `apply_remote` over a differing unit
-  until it is reviewed.
-- **Clean rows:** no intents.
-- **Unlinked rows:** intents are irrelevant; the create path sends the row.
+Migration never invents an edit and never discards one:
+
+- **A linked row whose base is missing or unusable** gets the base `UNKNOWN`.
+  At the first classification, every unit where local and remote differ goes
+  to review. Nothing is sent and nothing is applied until the user decides.
+- **A linked row with a usable base, whose local value differs from the base
+  in the local projection** (a legacy dirty row, or a row stamped synced over
+  an in-flight edit, the B4 scenario): that unit goes to review once. A
+  difference that disappears under projection, such as media-only dirtiness
+  or the point's cloud-only members, is not a difference.
+- **Clean rows:** no intents, no review.
+- **Unlinked rows:** the create path sends them.
 - **The `settings` key/value snapshots** move to the baseline table in one
   transaction, with their child sections and accepted decisions.
+
+The owner is the only desktop user, so a one-time review of legacy
+differences is accepted (owner decision, 2026-12-14: no compatibility code).
 
 ## 7. What the model does not cover
 
@@ -195,5 +243,26 @@ These stay in D0 and are checked by their own tests:
 - deletion (D0 §9);
 - the D1 items of D0 §14.2.
 
-The model covers the local decision and acknowledgement rules, which B2 and C1
-implement.
+C1 tests these local parts separately:
+- the identity projections (§4.3);
+- child units;
+- AI selection;
+- `spore_statistics`.
+
+## 8. Review history
+
+- **Revision 5:** the Codex challenge held the oracle. Every trace it gave is
+  now a named test in `test_intent_model.py`:
+  - a pre-send match that cannot establish authorship;
+  - a partial answer that nulled the omitted units;
+  - context taken from the current row instead of what the user saw;
+  - companions dropped from the payload;
+  - reviews that never cleared;
+  - a missing attempt guard;
+  - the narrowing scope;
+  - migration;
+  - the point context;
+  - a vacuous enumeration.
+- **Revision 5.1:** the enumeration checks the exact decision and outcome of
+  every scalar state, and both resolutions of every review. A mutation test
+  proves it rejects a model that sends every intent to review.
