@@ -3764,6 +3764,10 @@ def _remote_snapshot_has_meaningful_changes(
             continue
         if not _observation_field_values_match(field, remote_payload.get(field), baseline_obs.get(field)):
             return True
+    # Altitude and accuracy are location-bundle members outside the field
+    # list above; the three-way classifier counts them, so this check must too.
+    if cloud_only_bundle_changed(remote, snapshot.get('observation') or {}):
+        return True
     if _remote_identity_changed_since(remote, baseline_obs):
         return True
     baseline_images = [dict(row or {}) for row in (snapshot.get('images') or [])]

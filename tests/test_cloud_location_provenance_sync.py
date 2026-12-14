@@ -631,6 +631,45 @@ def test_concurrent_cloud_accuracy_change_blocks_an_attributed_local_push(penv):
     assert cloud.rows[cloud_id]["gps_latitude"] == 63.4
 
 
+@pytest.mark.parametrize("field", ["gps_altitude", "gps_accuracy"])
+@pytest.mark.parametrize("full_pull", [False, True])
+def test_a_pull_keeps_a_cloud_only_bundle_change_beside_a_desktop_move_in_conflict(
+    penv, field, full_pull,
+):
+    """The pull's change check sees altitude and accuracy (audit D4, PR #114).
+
+    It used to compare only the snapshot field list, so a cloud-only altitude
+    or accuracy change counted as no change: the pull stored the new value
+    as seen and the location conflict disappeared."""
+    cloud, local_id, cloud_id = penv
+    # Both sides hold the same pair, so the pair check beside the change
+    # check cannot notice the cloud change on its own.
+    cloud.rows[cloud_id].update(
+        gps_altitude=120.0, gps_accuracy=10.0,
+        location_source="manual", location_status="acquired",
+    )
+    cloud.rows[cloud_id]["updated_at"] = _now_text()
+    assert _sync(cloud)["errors"] == []
+    assert _pair(_local(local_id)) == ("manual", "acquired")
+    models.ObservationDB.update_observation(
+        local_id, gps_latitude=60.0, gps_longitude=10.0,
+        location_source="manual", location_status="acquired",
+    )
+    cloud.edit_from_other_device(cloud_id, **{field: 3.0})
+    assert cloud_sync.get_conflict_detail(cloud, local_id)["has_manual_conflicts"]
+
+    cloud_sync.pull_all(
+        cloud, remote_obs=cloud.list_remote_observations(), sync_calibrations=False,
+        materialize_remote_images=False, sync_images=False, full_pull=full_pull,
+    )
+
+    assert _baseline(cloud_id)[field] == {"gps_altitude": 120.0, "gps_accuracy": 10.0}[field]
+    assert _local(local_id)["gps_latitude"] == 60.0, "the desktop move is kept"
+    assert _is_dirty(local_id)
+    assert cloud_sync.get_conflict_detail(cloud, local_id)["has_manual_conflicts"]
+    assert cloud.rows[cloud_id]["gps_latitude"] == 63.4, "the pull writes nothing to the cloud"
+
+
 def test_plan_resolves_both_coordinates_from_one_side():
     from utils.cloud_sync_impl.conflict_plan import _build_plan_operations
 
