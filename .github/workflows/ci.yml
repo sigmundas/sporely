@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [log, log, wait_loaders, wait_loaders]
+        mode: [log, wait_loaders]
+        replica: [1, 2]
         target: ["tests/test_files_source.py"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
