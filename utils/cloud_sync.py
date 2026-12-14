@@ -2609,26 +2609,6 @@ def _set_observation_conflict_review_pending(local_id: int) -> None:
         conn.close()
 
 
-def _clear_observation_conflict_review_pending(local_id: int) -> None:
-    """Clear the conflict-review marker without disturbing other sync error state."""
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        columns = _table_columns_for_conflict_marker(cursor)
-        if 'sync_blocked_reason' not in columns:
-            return
-        # Only clear when the current marker is our review flag so we do not
-        # step on privacy/plan blocked reasons written by other paths.
-        cursor.execute(
-            "UPDATE observations SET sync_blocked_reason = NULL, sync_blocked_at = NULL "
-            "WHERE id = ? AND sync_blocked_reason = ?",
-            (int(local_id), CONFLICT_REVIEW_PENDING_MARKER),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def _observation_conflict_review_pending(local_id: int) -> bool:
     """True when the observation carries the conflict-review marker."""
     record = ObservationDB.get_observation(int(local_id)) or {}
@@ -4806,13 +4786,13 @@ def finalize_sync_candidates(
             continue
         if final_detail.get('has_manual_conflicts'):
             manual_candidates.append({**candidate, 'detail': final_detail})
-        elif has_automatic:
-            _clear_observation_conflict_review_pending(local_id)
         elif _observation_conflict_review_pending(local_id):
-            # The push gate blocked it for review but review finds nothing to
-            # decide: never dropped silently. It stays dirty and marked for
-            # review (the next push re-checks it) and is reported. Without
-            # the marker the candidate has simply converged.
+            # Still marked but review finds nothing to decide: never dropped
+            # silently. It stays dirty and marked for review (the next push
+            # re-checks it) and is reported. An automatic plan leaves the
+            # marker only for a conflict it could not settle, and clears it
+            # itself when nothing is left; without the marker the candidate
+            # has simply converged.
             automatic_errors.append({
                 'local_id': local_id, 'cloud_id': cloud_id,
                 'phase': 'classify',
