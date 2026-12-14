@@ -7,13 +7,20 @@ as tests plus a specification rather than another paper round.
 The rules are **executable**:
 - `tests/sync_spec/intent_model.py` is a pure reference model of them;
 - `tests/sync_spec/test_intent_model.py` checks the model against every open
-  finding of the fourth challenge and the B2 check, and enumerates all small
-  scenarios to check the invariants exhaustively;
+  finding of the fourth challenge and the B2 check and every reproduced trace
+  of the Codex challenges (§8), and enumerates all small scalar states with an
+  exact oracle and mutation tests;
 - `tests/test_cloud_sync_intent_e2e.py` drives the real sync through the B4
   harness, with strict xfails where today's code breaks a rule.
 
 B2 and C1 must agree with the model. Their tests are parametrised over the
 model and the implementation.
+
+**Status (2026-12-14, after three challenge rounds of 5.2):** the last Codex
+challenge still held the oracle, with findings that rounds of narrow fixes
+keep uncovering. B2.0 design work may proceed; B2 and C1 must not use the
+model as their conformance oracle until a challenge passes. §9 lists the
+decisions left to the owner.
 
 ## 1. Why intents
 
@@ -45,11 +52,16 @@ A per-row edit counter cannot carry this. A per-unit intent can.
     and on a country change;
   - child units: each image row and each measurement row.
 - **Comparisons.** `=` is the unit's wire comparator (merge equality; the
-  point's horizontal tolerance makes it non-transitive). **Every comparison
-  that involves a local value, an intent value or a dependency context uses
-  local projections,** so a point's cloud-only altitude and accuracy never
-  look like a difference. Two exceptions are exact: the server's test of a
-  move (D0 §5.1), and whether the cloud holds a point the user moved (§4.2).
+  point's horizontal tolerance makes it non-transitive; assessment JSON
+  compares structurally, as JSONB does). **Every comparison that involves a
+  local value, an intent value or a dependency context uses local
+  projections,** so a point's cloud-only altitude and accuracy never look
+  like a difference. **Comparisons of two cloud values** (a read against the
+  base, an answer against the base) **are exact for a point**: the tolerance
+  only absorbs local float noise, so a small web move is a change. Also
+  exact: the server's test of a move (D0 §5.1), whether the cloud holds a
+  point the user moved, and the stale-editor check of a coordinate edit
+  (§4.2).
 - **Revision:** a per-row counter that **every local commit** increments:
   user edits, resolutions, pre-send records, acknowledgements, settlements.
   **Every commit derived from a read is refused if the revision moved since
@@ -59,7 +71,9 @@ A per-row edit counter cannot carry this. A per-unit intent can.
   accepted pre-D3 spurious review). D3's unit-by-unit acknowledgement across
   a concurrent edit is D0 §7.3's, outside this model.
 - **Read:** a complete read of the cloud row, with its version. **A read
-  covers every unit; an absent key is never NULL** and is not a read.
+  covers every unit and the version; an absent key is never NULL** and is
+  not a read. Every read-derived record (classification, attempt) is bound
+  to its observation and link generation.
 - **Intent.** A **user writer** creates it in the same SQLite transaction as
   the edit. It holds the unit, the complete new value, an intent id, and a
   **context**: the dependency values the user chose or the editor showed, as
@@ -74,8 +88,9 @@ A per-row edit counter cannot carry this. A per-unit intent can.
     and the time of a date; the coordinates and the pair of a point.
   - **A unit written from a shown value the row no longer holds, or written
     while under review, is (still) under review, and its review entry
-    becomes "not read"**, so a dialog opened before the edit cannot resolve
-    it. This applies to every unit the writer writes, companions included.
+    becomes "not read" under a new review generation**, so a dialog opened
+    before the edit cannot resolve it, even after a later read shows the
+    same values. This applies to every unit the writer writes, companions included.
     Only a resolution or convergence ends a review.
   - **An edit to a dependency** may carry **companions**: the assessment
     chosen for the new taxon, the country chosen for the new point. A
@@ -87,11 +102,12 @@ A per-row edit counter cannot carry this. A per-unit intent can.
   - **Sync-owned writes** (the pull's apply, materialization, link repair,
     baseline writes) never create or change intents. They consume intents only
     through §3.4 and §3.3.
-- **Classification:** one frozen record of a sync's decisions for a row: the
-  revision when its read started, the read, the decision of each unit, the
-  payload, the intent id of each sent unit, and the review entries of its
-  conflicts. It flows unchanged from `classify` through the pre-send record
-  to the acknowledgement.
+- **Classification:** one immutable record of a sync's decisions for a row:
+  the revision when its read started, the read, the decision of each unit,
+  the payload, the intent id of each sent unit, and the review entries of its
+  conflicts and of the units already under review (refreshed to the read). It
+  flows unchanged from `classify` through the pre-send record to the
+  acknowledgement, and the request is dispatched from the recorded copy.
 - **Attempt:** the pre-send record of one save (§3.3). There is at most one
   per observation (decision b). It carries its classification: the only one
   its answer can acknowledge.
@@ -100,7 +116,8 @@ A per-row edit counter cannot carry this. A per-unit intent can.
   the save would leave.
 - **Held:** a unit that a full read must still reconcile: the row does not
   hold a cloud value an acknowledgement saw, an answer did not cover it, a
-  settlement ran, or its base is unknown or differed at migration.
+  settlement ran, an acknowledgement was ignored, or its base is unknown or
+  differed at migration.
 - **Pending:** a row with a live intent, an attempt, a review or a held unit,
   or a pending child. A pending row is read on the next sync. "Blocked" is a
   separate state.
@@ -162,26 +179,30 @@ coordinates with the new pair), otherwise `R`.
 ### 3.3 Attempts, and outcomes that are unknown
 
 - **Before dispatch,** in its own commit, the attempt records its
-  classification (base revision, and each sent unit with its intent id, none
-  for a default, and sent value). **The same commit records the
+  classification (its read revision, and each sent unit with its intent id,
+  none for a default, and sent value). **The same commit records the
   classification's conflicts in review.** The record is refused if the
   revision moved since the read started: the row is classified again, so a
   superseded or newly ineligible value is never dispatched.
+- **The handoff** of the recorded request to the transport is serialised
+  with the user writers. If the revision moved since the record, the request
+  is never handed off: the attempt is abandoned and the row held.
 - **A crash, a lost answer or a refusal** leaves it unresolved.
 - **Before D3, an unresolved attempt is settled read-only,** by a read that
   started after its request could no longer commit (the client's dispatch
   window after the record, retries included, plus the server's statement
   timeout, plus a margin) and after the row's last local commit. Until then
   the row waits. The deadline is a stated pre-D3 assumption (§9).
-- **Settlement,** for each attempt unit with a live intent:
-  - if the cloud value equals the intent, and the cloud's dependencies equal
-    its context, the unit converges: it takes the cloud value, the intent is
-    consumed, and it leaves review;
-  - otherwise it goes to review.
+- **Settlement,** for each attempt unit with a live intent, dependencies
+  first:
+  - if the cloud value equals the intent, the cloud's dependencies equal its
+    context, and no dependency still has a live intent, the unit converges:
+    it takes the cloud value, the intent is consumed, and it leaves review;
+  - otherwise it goes to review (a companion waits for its parent).
 
   Every unit is then held: settlement and the classification that follows
-  use the same read, as one step, and that classification's acknowledgement
-  reconciles the rest. A matching cloud value never proves who wrote it, so
+  use the same read, as **one step** (`settle_and_classify`), and that
+  classification's acknowledgement reconciles the rest. A matching cloud value never proves who wrote it, so
   settlement never infers agreement from "cloud equals what we sent"
   (revision 5's inference is withdrawn).
 - **In D3,** the server receipt makes the outcome exact (D0 §6), and the
@@ -197,11 +218,14 @@ Each classification has at most one acknowledgement.
   sent nothing is acknowledged with its own read. By the save's
   precondition, the answer's unsent units equal the read except for the
   server's own effects of the save (a cleared region).
-- **It is ignored** if the revision moved since the read started (for a
-  pull) or since the pre-send record (for a save); if the attempt is not the
-  current one or carries another classification; if it does not cover every
-  sent unit (the attempt then stays for settlement); or, for a pull, while an
-  attempt is outstanding.
+- **It is ignored** if it belongs to another row; if the revision moved since
+  the read started (for a pull) or since the pre-send record (for a save); if
+  the attempt is not the current one or carries another classification; if
+  the answer does not cover every sent unit, or lacks a unit it claims (the
+  attempt then stays for settlement); or, for a pull, if its answer is not
+  its own read, or while an attempt is outstanding. **An ignored
+  acknowledgement holds the row,** so a read that lost a race is never the
+  last word: the next sync reads again.
 - **`evidence`** is the set of units the answer covers: before D3, only the
   sent units; in D3, the whole returned row. **Units outside `evidence` are
   never touched**, and are held.
@@ -260,7 +284,11 @@ intent is consumed (§3.3, §3.4).
 - **A point intent records whether the user moved the point:** whether the
   submitted coordinates differ exactly from the coordinates the editor
   showed, or a superseded live intent had moved it. It is never inferred by
-  comparing values across the tolerance.
+  comparing values across the tolerance. A local resolution keeps the
+  reviewed intent's operation; with no intent, choosing local coordinates
+  that differ exactly from the shown cloud point is a move. A migration
+  candidate moves if its local coordinates differ from a usable base, or the
+  base is unknown.
 - **A moved point is compared exactly:** the cloud holds it only if its
   coordinates are exactly the intent's (and the pair equal). An unmoved
   point intent compares with the tolerance.
@@ -312,14 +340,13 @@ evidence of nothing.
 edit and never discards one:
 
 - **A unit whose base is missing or unusable,** including a key absent from a
-  partial snapshot (absent is not NULL) and a value of the wrong shape, gets
-  the base `UNKNOWN` and is held, so the row is read first. That
-  classification sends every such unit whose local and remote projections
-  differ to review (§3.1).
-- **A unit whose local projection differs from a usable base** (a legacy
-  dirty row, or a row stamped synced over an in-flight edit, the B4
-  scenario) becomes a **candidate**: an intent for its local value, with the
-  local dependency values as context, under review. It is sent only after
+  partial snapshot (absent is not NULL) and a value of the wrong shape or
+  with unusable members, gets the base `UNKNOWN`.
+- **Each unit with an unknown base, or whose local projection differs from a
+  usable base** (a legacy dirty row, or a row stamped synced over an
+  in-flight edit, the B4 scenario), becomes a **candidate**: an intent for
+  its local value, with the local dependency values as context, under
+  review, and held so the row is read first. It is sent only after
   the user resolves it, and a legacy dependent stays bound to its legacy
   dependency (a legacy country travels with its legacy point). A difference
   that disappears under projection, such as a time of day, media-only
@@ -467,6 +494,39 @@ C1 tests these local parts separately:
   sent unit is reviewed. This is the audit plan's accepted B2 rule ("can show
   a spurious conflict, but never loses data").
 
+- **Revision 5.2, challenge round 3** (Codex `gpt-6.2-astra`, 2026-12-14),
+  the last round the task allowed: the oracle was held, with 20 findings,
+  all reproduced on `975fd4f`. 16 were fixed; findings 1 and 9 are owner
+  decisions (§9); finding 12 is a recorded limitation.
+
+  | # | Finding | Disposition | Test |
+  |---|---|---|---|
+  | 1 | A web change and revert completed before the read let a widening through, by value | **owner decision** (§9, item 3) | — |
+  | 2 | A withdrawn widening was dispatched after the record | the handoff is serialised with writers (§3.3) | `test_an_edit_before_the_handoff_abandons_the_recorded_request` |
+  | 3 | Two pull answers left the row clean at an old version | an ignored acknowledgement holds the row (§3.4) | `test_two_pull_answers_never_leave_the_row_clean_at_an_old_version` |
+  | 4 | Settlement consumed a companion before its parent | companions wait in settlement too (§3.3) | `test_a_settlement_keeps_a_companion_while_its_parent_waits` |
+  | 5 | A legacy country with a missing base converged with the old point | unknown-base units are candidates (§6) | `test_a_legacy_country_without_a_base_stays_bound_to_the_legacy_point` |
+  | 6 | Keeping a refused annotation made a `set_point` | a resolution keeps the operation (§4.2) | `test_keeping_a_refused_annotation_keeps_it_an_annotation` |
+  | 7 | A small web move at the origin, and a second local coordinate edit, went unseen | cloud-to-cloud and coordinate-editor comparisons are exact (§2) | `test_a_web_move_inside_the_tolerance_conflicts_with_a_desktop_move`, `test_a_coordinate_edit_from_a_stale_editor_is_reviewed_exactly` |
+  | 8 | A re-read revalidated a dialog from before an edit | review generations (§2) | `test_a_reread_review_never_revalidates_a_dialog_from_before_an_edit` |
+  | 9 | A half-applied legacy location sequence (moved point, old region) was certified clean | **owner decision** with §9 item 1: the model's saves are atomic, as D3's are; how B2 makes its compound saves atomic, or detects a partial one, is the pre-D3 transport choice | — |
+  | 10 | A malformed legacy point raised | members are validated (§6) | `test_a_malformed_legacy_point_is_unknown` |
+  | 11 | A waiting companion offered an obsolete cloud value | entries of units under review are refreshed by every read (§2) | `test_a_waiting_companion_shows_the_current_cloud_value` |
+  | 12 | A chosen cloud assessment shows beside the held local taxon until the review ends | **limitation**, not fixed: transient local display, no wrong write; making the dependency and dependent apply together locally is left to C1's UI | — |
+  | 13 | A truncated answer read as NULL | answers must hold what they claim; a pull acknowledges only its own read (§3.4) | `test_an_answer_must_hold_what_it_claims_and_a_pull_only_its_own_read` |
+  | 14 | A mutable payload; identity-only comparison | immutable classification, compared by value, dispatched from the record (§2) | `test_a_classification_is_immutable_and_compared_by_value` |
+  | 15 | A classification was accepted by another row | bound to its row (§2) | `test_an_acknowledgement_for_another_row_is_ignored` |
+  | 16 | Reads without a version; a country with no point unbound | §2, §3.2 | `test_a_read_needs_its_version_and_a_country_without_a_point_is_bound_to_none` |
+  | 17 | The public functions could not compose settlement and classification | `settle_and_classify` (§3.3) | `test_settlement_and_classification_are_one_step` |
+  | 18 | Equivalent JSON was written; a no-change save bumped the version | structural JSON; D0 `no_change` (§2) | `test_equivalent_wire_values_are_not_written` |
+  | 19 | The enumeration missed unrelated cloud writes and explicit clears | whole-row outcome checks, `None` as a value, two new mutants | `test_the_enumeration_rejects_a_wrong_model` |
+  | 20 | The e2e assessment test passes with sync disabled | today's code has no review store; the test names what B2/C1 must assert when it removes the marker | the e2e docstring |
+
+  Side effect of round 3's exact cloud comparison: annotate's installed
+  coordinates can no longer differ from the intent's beyond the tolerance,
+  so round 2's installed-coordinate mutant became unobservable and was
+  removed. The planned-operation rule stays as the definition.
+
 ## 9. Open decisions for the owner
 
 The model encodes the target behaviour. These pre-D3 points are not the
@@ -490,3 +550,12 @@ model's to decide:
    bounded client retry window and a known statement timeout for the API
    role, and it assumes that no proxy queues a request beyond that. D3's
    receipts remove the assumption.
+3. **A web change and revert before the desktop's read (round 3, finding
+   1).** The desktop compares the cloud with its base **by value**. If the
+   web widens and then narrows back to exactly the value the desktop last
+   saw, all before the desktop's read, a pending desktop widening is sent:
+   the desktop user decided against that same value. Making it a review
+   instead needs a per-unit cloud history (for example a per-unit version, or
+   the row version recorded with each base), and turns every unrelated web
+   edit into a review unless it is per unit. The owner decides whether
+   visibility (or every unit) needs that.

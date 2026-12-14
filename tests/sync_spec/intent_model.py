@@ -13,8 +13,10 @@ from a read is guarded by the row's local revision when that read started.
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 
 # ── Units ───────────────────────────────────────────────────────────────────
 
@@ -80,6 +82,11 @@ def wire(unit: str, value):
         return value
     if UNITS[unit].kind == "date":
         return str(value)[:10]
+    if unit == "assessment" and isinstance(value[1], str):
+        try:                                     # JSONB compares structurally
+            return (value[0], json.dumps(json.loads(value[1]), sort_keys=True))
+        except ValueError:
+            return value
     return value
 
 
@@ -111,6 +118,14 @@ def merge_eq(unit: str, a, b) -> bool:
 def local_eq(unit: str, a, b) -> bool:
     """Equality of local projections."""
     return merge_eq(unit, projection(unit, a), projection(unit, b))
+
+
+def cloud_eq(unit: str, a, b) -> bool:
+    """Equality of two cloud values (a read and a base, or an answer): exact
+    for a point, whose tolerance only absorbs local float noise."""
+    if UNITS[unit].kind == "point" and not isinstance(a, _Sentinel) and not isinstance(b, _Sentinel):
+        return a == b
+    return merge_eq(unit, a, b)
 
 
 def same_coordinates(a, b) -> bool:
@@ -155,10 +170,10 @@ def _dependents(unit: str) -> list[str]:
     return [u for u, spec in UNITS.items() if unit in spec.depends_on]
 
 
-def _covers(read: dict) -> None:
-    missing = set(UNITS) - set(read)
+def _covers(read) -> None:
+    missing = (set(UNITS) | {VERSION}) - set(read)
     if missing:
-        raise ValueError(f"a read covers every unit; absent is not NULL: {sorted(missing)}")
+        raise ValueError(f"a read covers every unit and the version; absent is not NULL: {sorted(missing)}")
 
 
 # ── Rows ────────────────────────────────────────────────────────────────────
@@ -188,6 +203,7 @@ class ReviewEntry:
     """What the review dialog shows beside the local value (spec §3.5)."""
     remote: object                  # the cloud value, or NOT_READ
     dependencies: tuple = ()        # ((dependency, value the save would leave), ...)
+    generation: int = 0             # the unit's review generation: a user edit bumps it
 
 
 @dataclass
@@ -200,10 +216,16 @@ class Row:
     held: set = field(default_factory=set)          # units a full read must still reconcile
     revision: int = 0                               # bumped by every local commit
     next_id: int = 1
+    review_generation: dict = field(default_factory=dict)   # unit -> int
+    key: object = field(default_factory=object)     # the observation and its link generation
 
     def copy(self) -> "Row":
         return replace(self, local=dict(self.local), base=dict(self.base),
-                       intents=dict(self.intents), review=dict(self.review), held=set(self.held))
+                       intents=dict(self.intents), review=dict(self.review), held=set(self.held),
+                       review_generation=dict(self.review_generation))
+
+    def entry(self, unit: str, remote, dependencies: tuple = ()) -> ReviewEntry:
+        return ReviewEntry(remote, tuple(dependencies), self.review_generation.get(unit, 0))
 
     @property
     def pending(self) -> bool:
@@ -242,7 +264,7 @@ def user_edit(row: Row, unit: str, value, *, seen: dict | None = None,
     previous = new.intents.get(unit)
     _write(new, unit, composed, shown, tuple(
         (dep, context_value(dep, seen.get(dep, new.local.get(dep)))) for dep in UNITS[unit].depends_on
-    ), moves=moved or (previous is not None and previous.moves))
+    ), moves=moved or (previous is not None and previous.moves), exact=moved)
     chosen = shown if UNITS[unit].kind == "point" and not moved else value
     for dependent, companion in (companions or {}).items():
         if unit not in UNITS[dependent].depends_on:
@@ -268,15 +290,18 @@ def _compose(unit: str, value, shown, current):
     return tuple(coordinates) + (None, None) + tuple(pair), True
 
 
-def _write(row: Row, unit: str, value, shown, context: tuple, moves: bool = False) -> None:
-    stale = not local_eq(unit, shown, row.local.get(unit))
+def _write(row: Row, unit: str, value, shown, context: tuple, moves: bool = False,
+           exact: bool = False) -> None:
+    current = row.local.get(unit)
+    stale = (shown != current) if exact else not local_eq(unit, shown, current)   # a move is checked exactly
     row.local[unit] = value
     row.intents[unit] = Intent(unit, value, context, row.next_id, moves)
     row.next_id += 1
     if stale or unit in row.review:
         # Decided from a value the row no longer holds, or edited under review:
         # the unit stays under review, and any open dialog must read again.
-        row.review[unit] = ReviewEntry(NOT_READ)
+        row.review_generation[unit] = row.review_generation.get(unit, 0) + 1
+        row.review[unit] = row.entry(unit, NOT_READ)
 
 
 def resolve(row: Row, unit: str, choice: str, *, shown_local, shown: ReviewEntry) -> Row:
@@ -295,11 +320,16 @@ def resolve(row: Row, unit: str, choice: str, *, shown_local, shown: ReviewEntry
         raise ValueError(choice)
     new = _commit(row)
     del new.review[unit]
+    previous = new.intents.get(unit)
     if choice == "remote":
         new.local[unit] = apply_lossless(unit, new.local.get(unit), entry.remote)
+        moves = False
+    else:                                        # keep the reviewed operation (§4.2)
+        moves = previous.moves if previous is not None else (
+            UNITS[unit].kind == "point" and not same_coordinates(new.local[unit], entry.remote))
     new.intents[unit] = Intent(unit, new.local[unit], tuple(
         (dep, context_value(dep, value)) for dep, value in entry.dependencies
-    ), new.next_id, UNITS[unit].kind == "point" and not same_coordinates(new.local[unit], entry.remote))
+    ), new.next_id, moves)
     new.next_id += 1
     new.base[unit] = entry.remote                # the cloud value the user saw
     return new
@@ -318,17 +348,22 @@ class Decision:
 @dataclass(frozen=True)
 class Classification:
     """One frozen classification: what was read, decided and would be sent."""
+    key: object                     # the row it belongs to
     revision: int                   # the row's revision when the read started
-    read: dict
-    decisions: dict
-    payload: dict                   # unit -> wire value (an operation for point and geography)
-    sent_ids: dict                  # unit -> intent id, or None for a replacement default
-    review: dict                    # unit -> ReviewEntry, for every conflict
+    read: MappingProxyType
+    decisions: MappingProxyType
+    payload: MappingProxyType       # unit -> wire value (an operation for point and geography)
+    sent_ids: MappingProxyType      # unit -> intent id, or None for a replacement default
+    review: MappingProxyType        # unit -> ReviewEntry: every conflict, and every unit already under review
     waiting: bool = False           # an attempt is outstanding: nothing is decided
 
     @property
     def under_review(self) -> bool:
-        return bool(self.review)
+        return any(d.kind == "conflict" for d in self.decisions.values())
+
+
+def _frozen(**mappings) -> dict:
+    return {name: MappingProxyType(dict(value)) for name, value in mappings.items()}
 
 
 def point_operation(intent: Intent, remote):
@@ -360,14 +395,14 @@ def decide_units(row: Row, remote: dict) -> dict[str, Decision]:
         base, r, local = row.base.get(unit), remote.get(unit), row.local.get(unit)
         intent = row.intents.get(unit)
         if spec.kind == "preserve":
-            decisions[unit] = Decision("unchanged" if merge_eq(unit, r, base) else "apply_remote")
+            decisions[unit] = Decision("unchanged" if cloud_eq(unit, r, base) else "apply_remote")
             continue
         if intent is None:
             if unit in row.review or base is UNKNOWN:
                 decisions[unit] = (Decision("shared_same") if local_eq(unit, local, r)
                                    else Decision("conflict", reason="awaiting choice"))
             else:
-                decisions[unit] = Decision("unchanged" if merge_eq(unit, r, base) else "apply_remote")
+                decisions[unit] = Decision("unchanged" if cloud_eq(unit, r, base) else "apply_remote")
             continue
         iid = intent.intent_id
         if any(not context_eq(dep, seen, _installed(row, remote, decisions, dep))
@@ -377,7 +412,7 @@ def decide_units(row: Row, remote: dict) -> dict[str, Decision]:
             decisions[unit] = Decision("shared_same", iid)        # converged, whatever happened
         elif unit in row.review:
             decisions[unit] = Decision("conflict", iid, "awaiting choice")
-        elif base is not UNKNOWN and merge_eq(unit, r, base):
+        elif base is not UNKNOWN and cloud_eq(unit, r, base):
             decisions[unit] = Decision("send", iid)
         else:
             decisions[unit] = Decision("conflict", iid, "both sides changed")
@@ -393,17 +428,18 @@ def classify(row: Row, remote: dict, decide=decide_units, read_revision: int | N
     _covers(remote)
     revision = row.revision if read_revision is None else read_revision
     if row.attempt is not None:
-        return Classification(revision, dict(remote), {}, {}, {}, {}, waiting=True)
+        return Classification(row.key, revision, waiting=True, **_frozen(
+            read=remote, decisions={}, payload={}, sent_ids={}, review={}))
     decisions = decide(row, remote)
     review = {
-        unit: ReviewEntry(remote.get(unit), tuple(
+        unit: row.entry(unit, remote.get(unit), (
             (dep, _installed(row, remote, decisions, dep)) for dep in UNITS[unit].depends_on
         ))
-        for unit, d in decisions.items() if d.kind == "conflict"
+        for unit, d in decisions.items() if d.kind == "conflict" or unit in row.review
     }
     payload: dict = {}
     sent_ids: dict = {}
-    if review:                                  # under review: a narrowing alone (spec §4.4)
+    if any(d.kind == "conflict" for d in decisions.values()):   # a narrowing alone (spec §4.4)
         d, intent = decisions["visibility"], row.intents.get("visibility")
         if d.kind == "send" and is_strictly_narrower(intent.value, remote.get("visibility")):
             payload["visibility"], sent_ids["visibility"] = intent.value, intent.intent_id
@@ -421,10 +457,11 @@ def classify(row: Row, remote: dict, decide=decide_units, read_revision: int | N
                 live = row.intents.get(dependent)
                 payload[dependent] = wire(dependent, live.value) if live else REPLACEMENT_DEFAULT[dependent]
                 sent_ids[dependent] = live.intent_id if live else None
-        if "geography" in payload and "point" not in payload and remote.get("point") is not None:
-            point = remote["point"]             # a country alone is bound to its point (D0 §5.2)
-            payload["geography"] = ("at", (point[0], point[1]), payload["geography"])
-    return Classification(revision, dict(remote), decisions, payload, sent_ids, review)
+        if "geography" in payload and "point" not in payload:
+            point = remote.get("point")         # a country alone is bound to its point (D0 §5.2)
+            payload["geography"] = ("at", point and (point[0], point[1]), payload["geography"])
+    return Classification(row.key, revision, **_frozen(
+        read=remote, decisions=decisions, payload=payload, sent_ids=sent_ids, review=review))
 
 
 # ── Attempts and acknowledgement (spec §3.3, §3.4) ──────────────────────────
@@ -443,7 +480,7 @@ def begin_send(row: Row, cls: Classification, now: float = 0.0) -> Row:
     classification's conflicts recorded in review in the same commit."""
     if cls.waiting or row.attempt is not None:
         raise AssertionError("one outstanding save per observation (decision b)")
-    if row.revision != cls.revision:
+    if cls.key is not row.key or row.revision != cls.revision:
         raise Stale("the row changed since the read: classify again")
     if not cls.payload:
         raise ValueError("nothing to send")
@@ -452,6 +489,33 @@ def begin_send(row: Row, cls: Classification, now: float = 0.0) -> Row:
     new.attempt = Attempt(new.next_id, new.revision, cls, now)
     new.next_id += 1
     return new
+
+
+def dispatch(row: Row) -> tuple[Row, bool]:
+    """The handoff of the recorded request to the transport, serialised with
+    the user writers. If the row changed since the pre-send record, the
+    request is never handed off and the attempt is abandoned."""
+    if row.attempt is None:
+        raise ValueError("no attempt to dispatch")
+    if row.revision == row.attempt.revision:
+        return row, True
+    new = _commit(row)
+    new.attempt = None
+    new.held |= set(UNITS)
+    return new, False
+
+
+def settle_and_classify(row: Row, cloud: dict, read_started_at: float | None = None,
+                        read_revision: int | None = None, classifier=None) -> tuple[Row, Classification]:
+    """One read, one step: settle an outstanding attempt read-only (if it can
+    be), then classify the settled row against the same read. A read that
+    started before the row's last local commit settles nothing, and its
+    classification will be refused (spec §3.3)."""
+    classifier = classifier or classify
+    if read_revision is not None and read_revision != row.revision:
+        return row, classifier(row, cloud, read_revision=read_revision)
+    row = settle_attempt_read_only(row, cloud, read_started_at)
+    return row, classifier(row, cloud)
 
 
 def acknowledge(row: Row, cls: Classification, answer: dict, evidence: set,
@@ -468,19 +532,26 @@ def acknowledge(row: Row, cls: Classification, answer: dict, evidence: set,
     """
     if cls.waiting:
         return row
+    attempt = row.attempt
     if cls.payload:
-        attempt = row.attempt
-        if (attempt is None or attempt.attempt_id != attempt_id or attempt.classification is not cls
-                or row.revision != attempt.revision or not set(cls.payload) <= evidence):
-            return row
-    elif row.attempt is not None or row.revision != cls.revision:
+        fresh = (attempt is not None and attempt.attempt_id == attempt_id and attempt.classification == cls
+                 and row.revision == attempt.revision and set(cls.payload) <= evidence <= set(answer))
+    else:
+        fresh = attempt is None and row.revision == cls.revision and answer == cls.read and evidence <= set(answer)
+    if cls.key is not row.key:
         return row
+    if not fresh:                                 # ignored; the row is read again
+        if row.held >= set(UNITS):
+            return row
+        held = row.copy()
+        held.held |= set(UNITS)
+        return held
     new = _commit(row)
     new.review.update(cls.review)
     for unit in UNITS:
         if unit not in evidence:
             continue
-        a, intent, d = answer.get(unit), new.intents.get(unit), cls.decisions[unit]
+        a, intent, d = answer[unit], new.intents.get(unit), cls.decisions[unit]
         if unit in cls.payload:
             _take(new, unit, a)
         elif d.kind == "shared_same":
@@ -495,7 +566,7 @@ def acknowledge(row: Row, cls: Classification, answer: dict, evidence: set,
     for unit in evidence:
         a = answer.get(unit)
         if unit in new.intents or unit in new.review or (
-            merge_eq(unit, new.base.get(unit), a) and local_eq(unit, new.local.get(unit), a)
+            cloud_eq(unit, new.base.get(unit), a) and local_eq(unit, new.local.get(unit), a)
         ):
             new.held.discard(unit)
         else:
@@ -528,16 +599,16 @@ def settle_attempt_read_only(row: Row, cloud: dict, read_started_at: float | Non
         return row
     _covers(cloud)
     new = _commit(row)
-    for unit in attempt.classification.payload:
+    for unit in UNITS:                            # dependencies before dependents
         intent = new.intents.get(unit)
-        if intent is None:
+        if unit not in attempt.classification.payload or intent is None:
             continue
         if intent_eq(intent, cloud.get(unit)) and all(
-            context_eq(dep, seen, cloud.get(dep)) for dep, seen in intent.context
+            context_eq(dep, seen, cloud.get(dep)) and dep not in new.intents for dep, seen in intent.context
         ):
             _take(new, unit, cloud.get(unit))
-        else:
-            new.review[unit] = ReviewEntry(cloud.get(unit), tuple(
+        else:                                     # a companion also waits for its parent
+            new.review[unit] = new.entry(unit, cloud.get(unit), (
                 (dep, cloud.get(dep)) for dep in UNITS[unit].depends_on
             ))
     new.held |= set(UNITS)                        # the next full read reconciles the rest
@@ -548,20 +619,32 @@ def settle_attempt_read_only(row: Row, cloud: dict, read_started_at: float | Non
 # ── Migration (spec §6) ─────────────────────────────────────────────────────
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _usable(unit: str, value):
+    """A legacy base value the comparators can use, or UNKNOWN."""
     arity = UNITS[unit].arity
     if value is None or value is UNKNOWN or arity is None:
         return value
-    return value if isinstance(value, tuple) and len(value) == arity else UNKNOWN
+    if not (isinstance(value, tuple) and len(value) == arity):
+        return UNKNOWN
+    if UNITS[unit].kind == "point" and not (
+        (value[0] is None and value[1] is None) or (_number(value[0]) and _number(value[1]))
+    ):
+        return UNKNOWN
+    return value
 
 
 def migrate(local: dict, legacy_base: dict | None, *, linked: bool = True) -> Row | None:
     """B2's one-time conversion of a legacy row. ``None``: the create path sends it.
 
-    Every unit whose base is absent or unusable is UNKNOWN; every unit whose
-    local projection differs from a usable base becomes a candidate intent
-    under review (preserve-only units are only held). Every such unit is held
-    until a full read.
+    Every unit whose base is absent or unusable is UNKNOWN. Every unit with an
+    UNKNOWN base, or whose local projection differs from a usable base,
+    becomes a candidate: an intent for its local value, bound to the local
+    dependencies, under review (preserve-only units are only held). Every
+    such unit is held until a full read.
     """
     if not linked:
         return None
@@ -571,13 +654,14 @@ def migrate(local: dict, legacy_base: dict | None, *, linked: bool = True) -> Ro
         if base[unit] is not UNKNOWN and local_eq(unit, local.get(unit), base[unit]):
             continue
         row.held.add(unit)
-        if spec.kind == "preserve" or base[unit] is UNKNOWN:
+        if spec.kind == "preserve":
             continue
+        moves = spec.kind == "point" and (base[unit] is UNKNOWN or not same_coordinates(local.get(unit), base[unit]))
         row.intents[unit] = Intent(unit, local.get(unit), tuple(
             (dep, context_value(dep, local.get(dep))) for dep in spec.depends_on
-        ), row.next_id, spec.kind == "point" and not same_coordinates(local.get(unit), base[unit]))
+        ), row.next_id, moves)
         row.next_id += 1
-        row.review[unit] = ReviewEntry(NOT_READ)
+        row.review[unit] = row.entry(unit, NOT_READ)
     return row
 
 
@@ -606,7 +690,7 @@ def server_write(cloud: dict, changes: dict, *, expected: dict) -> tuple[dict, b
     current = cloud.get("point")
     country = changes.get("geography")
     if isinstance(country, tuple) and country[0] == "at":
-        if current is None or (current[0], current[1]) != country[1]:
+        if (None if current is None else (current[0], current[1])) != country[1]:
             return cloud, True                    # point_moved: writes nothing
         changes["geography"] = country[2]
     if "identity" in changes and changes["identity"] != cloud.get("identity") and "assessment" not in changes:
@@ -626,7 +710,8 @@ def server_write(cloud: dict, changes: dict, *, expected: dict) -> tuple[dict, b
     if "geography" in changes and changes["geography"] != cloud.get("geography"):
         new["region"] = None
     new.update(changes)
-    new[VERSION] = (cloud.get(VERSION) or 0) + 1
+    if new != cloud:                              # D0 no_change: the version stays
+        new[VERSION] = (cloud.get(VERSION) or 0) + 1
     return new, False
 
 
@@ -641,8 +726,7 @@ def sync_round(row: Row, cloud: dict, *, lose_answer: bool = False,
     pre-D3 answer that covers only the sent units; ``"full"`` models D3's
     returned row.
     """
-    row = settle_attempt_read_only(row, cloud, now)
-    cls = classifier(row, cloud)
+    row, cls = settle_and_classify(row, cloud, now, classifier=classifier)
     if cls.waiting:
         return row, cloud
     attempt_id = None
@@ -650,7 +734,9 @@ def sync_round(row: Row, cloud: dict, *, lose_answer: bool = False,
         row = begin_send(row, cls, 0.0 if now is None else now)
         if crash_before_dispatch:
             return row, cloud
-        cloud, refused = server_write(cloud, cls.payload, expected=cls.read)
+        row, _handed_off = dispatch(row)       # nothing interleaves in one round
+        recorded = row.attempt.classification
+        cloud, refused = server_write(cloud, recorded.payload, expected=recorded.read)
         if refused or lose_answer:
             return row, cloud
         attempt_id = row.attempt.attempt_id

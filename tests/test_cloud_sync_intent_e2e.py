@@ -122,6 +122,13 @@ def _assessment_edit_beside_a_web_reidentification():
 @pytest.mark.xfail(strict=True, reason="intent spec §4.1: the assessment carries no identity "
                                        "context and is pushed beside the web's new taxon")
 def test_an_assessment_for_a_replaced_taxon_never_lands_beside_the_new_taxon(two_desktops):
+    """Its final assertions also hold if no sync runs at all: today's code has
+    no review store to observe. When B2/C1 removes this marker, it must also
+    assert the stored assessment review (cloud identity Boletus edulis, cloud
+    assessment empty, the local VU), resolve it, and check the local, cloud
+    and baseline values, as the model test
+    ``test_resolving_a_dependent_locally_binds_it_to_the_taxon_the_dialog_showed``
+    does."""
     cloud, client, obs_id, obs_cloud_id = _assessment_edit_beside_a_web_reidentification()
 
     _sync_until_quiet(client)
