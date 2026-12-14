@@ -18,13 +18,13 @@ concurrency:
 
 jobs:
   python-tests:
-    name: Python tests ${{ matrix.target }}
+    name: Full suite under gdb ${{ matrix.replica }}
     strategy:
       fail-fast: false
       matrix:
-        target: ["tests/test_files_source.py", "tests/test_files_strip.py", "tests/test_files_source.py::test_unsaved_work_stays_with_its_observation"]
+        replica: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -51,15 +51,14 @@ jobs:
           python -m pip install --require-hashes -r requirements.lock
           python -m pip install --require-hashes -r requirements-test.lock
 
-      - name: Loop suspect tests under gdb
+      - name: Full suite under gdb
         env:
           PYTHONFAULTHANDLER: "1"
         run: |
           set +e
-          for i in $(seq 1 25); do
-            echo "=== iteration $i"
-            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
-            rc=$?
-            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -400 out.txt; exit 1; fi
-            tail -2 out.txt
-          done
+          gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 60" --args python -m pytest -v -rfE --tb=short -p no:cacheprovider tests database --ignore=tests/test_render_review_screenshots.py > out.txt 2>&1
+          rc=$?
+          echo "rc=$rc"
+          grep -n "PASSED\|FAILED\|ERROR" out.txt | tail -3
+          tail -300 out.txt
+          exit $rc
