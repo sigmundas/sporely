@@ -90,6 +90,7 @@ def test_a_notes_only_sync_keeps_the_local_time_of_day(two_desktops):
 
     assert _row("observations", obs_id)["date"] == "2026-12-14 15:20:00"
     assert str(_cloud(cloud, obs_cloud_id)["date"])[:10] == "2026-12-14"
+    _converged(cloud, obs_id, obs_cloud_id, notes="desktop note")   # the acknowledgement happened
 
 
 @pytest.mark.xfail(strict=True, reason="intent spec §5: the pull applies the cloud day over the "

@@ -18,6 +18,7 @@ import pytest
 from tests.sync_spec import intent_model as model
 from tests.sync_spec.intent_model import (
     NOT_READ,
+    VERSION,
     SETTLE_AFTER,
     UNITS,
     UNKNOWN,
@@ -34,6 +35,7 @@ from tests.sync_spec.intent_model import (
     settle_attempt_read_only,
     sync_round,
     user_edit,
+    web_write,
 )
 
 IDENTITY_A = ("Amanita", "muscaria", "fluesopp", 101, "sporely_v2", None, None, None, None)
@@ -240,17 +242,22 @@ def test_only_one_save_is_outstanding():
         begin_send(row, cls)
 
 
-def test_an_older_acknowledgement_never_consumes_a_newer_intent():
+def test_an_edit_during_a_push_is_never_consumed_and_is_reviewed_before_d3():
+    """An edit after the pre-send record makes the answer stale (spec §3.4).
+    Before D3 the outcome then settles read-only: the edit is kept and the
+    user decides (the owner's accepted pre-D3 spurious review)."""
     row, cloud = _synced(notes="A")
     row = user_edit(row, "notes", "B")
     row, cls = _send(row, cloud)
     row = user_edit(row, "notes", "C")
     answer = _write(cloud, cls)
 
-    row = acknowledge(row, cls, answer, set(UNITS), row.attempt.attempt_id)
+    before = model.snapshot(row)
+    assert model.snapshot(acknowledge(row, cls, answer, set(UNITS), row.attempt.attempt_id)) == before
 
-    assert row.base["notes"] == "B" and row.local["notes"] == "C"
     row, cloud = _quiet(row, answer)
+    assert cloud["notes"] == "B" and row.local["notes"] == "C" and row.review["notes"].remote == "B"
+    row, cloud = _quiet(_resolve(row, "notes", "local"), cloud)
     assert cloud["notes"] == "C" and not row.pending
 
 
@@ -492,7 +499,9 @@ def test_a_dependency_edit_after_the_pre_send_record_never_settles_the_old_count
     row = acknowledge(row, cls, answer, set(UNITS), row.attempt.attempt_id)
 
     row, cloud = _quiet(row, answer)
+    assert (cloud["point"], cloud["geography"]) == (POINT_Q, "SE") and "point" in row.review
 
+    row, cloud = _quiet(_resolve(row, "point", "local"), cloud)
     assert cloud["point"] == POINT_C and cloud["geography"] is None and not row.pending
 
 
@@ -622,16 +631,18 @@ def test_a_narrowing_never_overrides_a_concurrent_cloud_audience():
 
 
 def test_an_ambiguous_narrowing_under_review_is_not_resent():
+    """Rev 5.2 round 2 #18: the narrowing is dispatched under review, its
+    outcome is lost, and it is never sent again without the user."""
     row, cloud = _synced(visibility="public", notes="A")
-    row = user_edit(row, "visibility", "friends")
-    row, cloud = sync_round(row, cloud, lose_answer=True)     # friends landed, answer lost
-    row = user_edit(row, "visibility", "private")
-    row = user_edit(row, "notes", "desktop")
+    row = user_edit(user_edit(row, "visibility", "friends"), "notes", "desktop")
     cloud = {**cloud, "notes": "web"}
+    row, cloud = sync_round(row, cloud, crash_before_dispatch=True)   # under review; never landed
+    assert row.attempt.classification.payload == {"visibility": "friends"}
 
-    row, cloud = sync_round(row, cloud)
-
-    assert cloud["visibility"] == "friends", "the cloud audience moved from the base: held"
+    for _ in range(3):
+        row, after = sync_round(row, cloud)
+        assert after == cloud, "nothing is dispatched again"
+    assert row.review["visibility"].remote == "public" and "notes" in row.review
 
 
 def test_a_widening_intent_against_a_narrower_cloud_is_a_conflict():
@@ -875,21 +886,33 @@ def test_a_coordinate_edit_is_a_move():
 
 
 def test_a_country_is_checked_against_the_coordinates_the_annotation_keeps():
-    """Rev 5.2 round 1 #10: the context was checked against the intent's
-    coordinates, but annotate keeps the cloud's."""
-    def at(lat, status="acquired"):
-        return (lat, 10.0, None, None, "manual", status)
+    """Rev 5.2 round 1 #10 and round 2 #16: the context must be checked
+    against the coordinates annotate keeps (the cloud's), not the intent's."""
+    def at(lat, source="device_gps"):
+        return (lat, 10.0, None, None, source, "acquired")
 
-    row, cloud = _synced(point=at(60.0000016), geography="NO")
-    seen = dict(row.local)
-    row = user_edit(row, "geography", "SE", seen=seen | {"point": at(60.0)})   # decided for 60.0
-    row = user_edit(row, "point", at(60.0000016, "estimated"))                  # a pair edit
+    _, base = _synced(point=at(60.0), geography="NO")
+    row = migrate({u: model.projection(u, v) for u, v in base.items()} | {"point": at(59.9999992)}, base)
+    row = user_edit(row, "point", at(59.9999992, "manual"), companions={"geography": "SE"})
+    cloud = {**base, "point": at(60.0000008)}
 
-    row, cloud = _quiet(row, cloud)
-    assert cloud["geography"] == "NO" and "geography" in row.review
+    assert classify(row, cloud).decisions["geography"].kind == "conflict", (
+        "annotate keeps 60.0000008, outside the tolerance of 59.9999992"
+    )
 
 
-# ── Lossless date (C1 #3) ────────────────────────────────────────────────────
+def test_the_installed_coordinate_test_rejects_the_intent_coordinates(monkeypatch):
+    good = model._installed
+
+    def broken(row, remote, decisions, dep):
+        if dep == "point" and decisions[dep].kind == "send":
+            return row.intents[dep].value
+        return good(row, remote, decisions, dep)
+
+    monkeypatch.setattr(model, "_installed", broken)
+    with pytest.raises(AssertionError):
+        test_a_country_is_checked_against_the_coordinates_the_annotation_keeps()
+
 
 def test_the_local_time_of_day_survives_every_acknowledgement():
     row, cloud = _synced(date="2026-12-14", notes="A")
@@ -943,26 +966,37 @@ def test_the_non_transitive_tolerance_never_invents_an_edit(local_lat):
 
 
 def test_a_converged_intent_is_consumed_only_by_an_answer_equal_to_it():
-    """Rev 5.1 missing transition: the comparator is not transitive."""
-    user_point = (60.0, 10.0, None, None, "manual", "acquired")
-    read_point = (60.0000008, 10.0, None, None, "manual", "acquired")
-    answer_point = (60.0000016, 10.0, None, None, "manual", "acquired")
-    row, cloud = _synced(point=(59.0, 10.0, None, None, "manual", "acquired"))
-    row = user_edit(row, "point", user_point)
-    cls = classify(row, {**cloud, "point": read_point})
+    """Rev 5.1 missing transition, and rev 5.2 round 1 #9: the comparator is
+    not transitive, and an unproven intent must not advance the base."""
+    def at(lat, status):
+        return (lat, 10.0, None, None, "manual", status)
+
+    row, cloud = _synced(point=at(60.0, "acquired"), geography="NO")
+    row = user_edit(row, "point", at(60.0, "estimated"))      # a pair edit
+    read = web_write(cloud, point=at(60.0000008, "estimated"))
+    cls = classify(row, read)
     assert cls.decisions["point"].kind == "shared_same"
 
-    row = acknowledge(row, cls, {**cloud, "point": answer_point}, set(UNITS))
+    answer = {**read, "point": at(60.0000016, "estimated")}
+    row = acknowledge(row, cls, answer, set(UNITS))
 
-    assert "point" in row.intents and row.local["point"] == user_point
-    assert row.base["point"] == cloud["point"], "the base keeps its predecessor"
-
-    row, cloud = _quiet(row, {**cloud, "point": answer_point, "geography": "NO"})
-    assert cloud["point"] == answer_point and cloud["geography"] == "NO", "no destructive move"
-    assert "point" in row.review
+    assert "point" in row.intents and row.base["point"] == at(60.0, "acquired"), "unproven"
+    row, answer = _quiet(row, answer)
+    assert answer["point"] == at(60.0000016, "estimated") and answer["geography"] == "NO"
+    assert "point" in row.review, "no destructive write; the user decides"
 
 
-# ── Refusal follow-up (D1 #9) ───────────────────────────────────────────────
+def test_an_explicit_move_inside_the_tolerance_is_a_move():
+    """Rev 5.2 round 2 #10: the tolerance discarded a move the user typed."""
+    row, cloud = _synced(point=POINT_P, geography="NO", region="3401")
+    moved = (60.10 + 5e-7, 10.20, None, None, "manual", "acquired")
+    row = user_edit(row, "point", moved, companions={"geography": "SE"})
+
+    assert classify(row, cloud).payload["point"] == ("set_point", moved)
+    row, cloud = _quiet(row, cloud)
+    assert cloud["point"] == moved and cloud["geography"] == "SE" and cloud["region"] is None
+    assert row.local["point"] == moved and not row.pending
+
 
 def test_a_follow_up_after_an_unknown_outcome_never_overwrites_a_newer_web_edit():
     row, cloud = _synced(notes="A", identity=IDENTITY_A)
@@ -1039,13 +1073,13 @@ def test_a_legacy_dirty_unit_is_reviewed_once_and_clean_units_are_not():
     local = {u: model.projection(u, v) for u, v in base.items()} | {"notes": "edited", "region": "2"}
     row = migrate(local, base)
 
-    assert set(row.review) == {"notes"} and not row.intents
+    assert set(row.review) == set(row.intents) == {"notes"} and row.held == {"notes", "region"}
     row, cloud = _quiet(row, dict(base))
-    assert cloud["notes"] == "A" and set(row.review) == {"notes"}
+    assert cloud["notes"] == "A" and set(row.review) == {"notes"} and "region" in row.held
 
     row = _resolve(row, "notes", "local")
     row, cloud = _quiet(row, cloud)
-    assert cloud["notes"] == "edited" and not row.pending
+    assert cloud["notes"] == "edited" and row.local["region"] == "1" and not row.pending
 
 
 def test_a_clean_legacy_row_has_nothing_pending_and_an_unlinked_one_goes_to_the_create_path():
@@ -1061,19 +1095,23 @@ VALUES = ("A", "B", "C")
 
 
 def _scenarios():
+    """(base, local, remote, intent, attempt, in_review). ``intent`` is
+    None (no intent), "new" (an intent made after any attempt), or "sent"
+    (the attempt's own intent is still live, so local equals the sent value)."""
     for base, local, remote in itertools.product((*VALUES, UNKNOWN), VALUES, VALUES):
         for in_review in (False, True):
-            yield base, local, remote, False, None, in_review
-            yield base, local, remote, True, None, in_review
+            yield base, local, remote, None, None, in_review
+            yield base, local, remote, "new", None, in_review
             for attempt in VALUES:
-                yield base, local, remote, True, attempt, in_review
+                yield base, local, remote, "new", attempt, in_review
+            yield base, local, remote, "sent", local, in_review
 
 
-def _expected(base, local, remote, has_intent, attempt, in_review) -> str:
+def _expected(base, local, remote, intent, attempt, in_review) -> str:
     """The decision after any settlement: the spec's rules, restated directly."""
     if attempt is not None:                                  # settlement converged, or reviewed
         return "unchanged" if remote == local else "conflict"
-    if not has_intent:
+    if intent is None:
         if in_review or base is UNKNOWN:
             return "shared_same" if remote == local else "conflict"
         return "unchanged" if remote == base else "apply_remote"
@@ -1084,59 +1122,63 @@ def _expected(base, local, remote, has_intent, attempt, in_review) -> str:
     return "send" if remote == base else "conflict"
 
 
-def _row_for(base, local, has_intent, attempt, in_review) -> Row:
+def _row_for(base, local, intent, attempt, in_review) -> Row:
     before = local if base is UNKNOWN else base
     row = Row(local={u: None for u in UNITS} | {"notes": before},
               base={u: None for u in UNITS} | {"notes": base})
     if attempt is not None:                                  # the sent intent has its own id
         row = user_edit(row, "notes", attempt)
-        sent_id = row.intents["notes"].intent_id
-        row.attempt = model.Attempt(row.next_id, row.base_revision, (("notes", sent_id, attempt),))
+        sent = model.Classification(row.revision, {}, {}, {"notes": attempt},
+                                    {"notes": row.intents["notes"].intent_id}, {})
+        row.attempt = model.Attempt(row.next_id, row.revision, sent)
         row.next_id += 1
-    if has_intent:
+    if intent == "new":
         row = user_edit(row, "notes", local)
-    else:
+    elif intent is None:
         row.local["notes"] = local                           # a local value with no intent
     if in_review:                                            # e.g. a stale editor, or migration
         row.review["notes"] = model.ReviewEntry(NOT_READ)
     return row
 
 
-def check_decision(classifier, base, local, remote, has_intent, attempt, in_review) -> None:
-    row = _row_for(base, local, has_intent, attempt, in_review)
-    cloud = {u: None for u in UNITS} | {"notes": remote}
-    got = classifier(settle_attempt_read_only(row, cloud), cloud).decisions["notes"].kind
-    assert got == _expected(base, local, remote, has_intent, attempt, in_review)
+def _cloud(remote):
+    return {u: None for u in UNITS} | {"notes": remote}
 
 
-def _assert_settled(row, cloud, value) -> None:
+def check_decision(classifier, base, local, remote, intent, attempt, in_review) -> None:
+    row = _row_for(base, local, intent, attempt, in_review)
+    got = classifier(settle_attempt_read_only(row, _cloud(remote)), _cloud(remote)).decisions["notes"].kind
+    assert got == _expected(base, local, remote, intent, attempt, in_review)
+
+
+def _assert_settled(row, cloud, value, classifier) -> None:
     """Cloud, local and base agree on ``value``, nothing is left, and a later
     edit lands (a wrong base would make it conflict)."""
     assert cloud["notes"] == row.local["notes"] == row.base["notes"] == value
     assert not row.pending and row.attempt is None and not row.intents and not row.held
-    later, cloud = _quiet(user_edit(row, "notes", "Z"), cloud)
+    later, cloud = _quiet(user_edit(row, "notes", "Z"), cloud, classifier=classifier)
     assert cloud["notes"] == later.local["notes"] == later.base["notes"] == "Z" and not later.pending
 
 
-def check_outcome(classifier, base, local, remote, has_intent, attempt, in_review) -> None:
-    row = _row_for(base, local, has_intent, attempt, in_review)
-    cloud = {u: None for u in UNITS} | {"notes": remote}
-    expected = _expected(base, local, remote, has_intent, attempt, in_review)
+def check_outcome(classifier, base, local, remote, intent, attempt, in_review) -> None:
+    row = _row_for(base, local, intent, attempt, in_review)
+    expected = _expected(base, local, remote, intent, attempt, in_review)
 
-    after, cloud_after = sync_round(row, cloud, classifier=classifier)
+    after, cloud = sync_round(row, _cloud(remote), classifier=classifier)
 
     if expected in ("unchanged", "apply_remote", "shared_same"):
-        _assert_settled(after, cloud_after, remote)
+        _assert_settled(after, cloud, remote, classifier)
     elif expected == "send":
-        _assert_settled(after, cloud_after, local)
+        _assert_settled(after, cloud, local, classifier)
     else:
-        assert cloud_after["notes"] == remote, "a concurrent cloud value is never overwritten"
-        assert after.local["notes"] == local and after.base["notes"] is base
-        assert after.attempt is None and "notes" in after.review
-        assert after.review["notes"].remote == remote
+        assert cloud["notes"] == remote, "a concurrent cloud value is never overwritten"
+        assert after.local["notes"] == local and after.base["notes"] is base and after.attempt is None
+        live = after.intents.get("notes")
+        assert (live.value if live else None) == (local if intent else None), "the user's edit is kept"
+        assert after.review["notes"].remote == remote and not after.held
         for choice, value in (("local", local), ("remote", remote)):
-            chosen, c = _quiet(_resolve(after, "notes", choice), cloud_after, classifier=classifier)
-            _assert_settled(chosen, c, value)
+            chosen, c = _quiet(_resolve(after, "notes", choice), cloud, classifier=classifier)
+            _assert_settled(chosen, c, value, classifier)
 
 
 SCENARIOS = list(_scenarios())
@@ -1214,3 +1256,248 @@ def test_the_outcome_check_rejects_a_wrong_acknowledgement(monkeypatch, mutation
 def test_merge_equality_is_the_wire_equality_for_dates():
     assert merge_eq("date", "2026-12-14 15:20:00", "2026-12-14")
     assert not merge_eq("date", "2026-12-14", "2026-12-15")
+
+
+# ── Codex challenge of revision 5.2, round 2 ────────────────────────────────
+
+def _pt(lat, source="device_gps", altitude=120.0, accuracy=8.0):
+    return (lat, 10.0, altitude, accuracy, source, "acquired")
+
+
+def test_a_read_that_started_before_an_edit_never_consumes_it():
+    """Round 2 #1: a slow GET's image was classified after the user's edit."""
+    row, cloud = _synced(visibility="private")
+    slow, started = dict(cloud), row.revision                # the first GET starts here
+    row, cloud = sync_round(row, web_write(cloud, visibility="public"))
+    row = user_edit(row, "visibility", "private")
+
+    cls = classify(row, slow, read_revision=started)
+    before = model.snapshot(row)
+    assert model.snapshot(acknowledge(row, cls, slow, set(UNITS))) == before
+
+    row, cloud = _quiet(row, cloud)
+    assert cloud["visibility"] == "private" and not row.pending
+
+
+def test_a_settling_read_that_started_before_an_edit_never_consumes_it():
+    """Round 2 #1: the settling read predated the live intent it consumed."""
+    row, cloud = _synced(visibility="public")
+    row, cloud = sync_round(user_edit(row, "visibility", "friends"), cloud, lose_answer=True)
+    cloud = web_write(cloud, visibility="private")
+    slow, started = dict(cloud), row.revision
+    cloud = web_write(cloud, visibility="public")
+    row = user_edit(row, "visibility", "private")
+
+    before = model.snapshot(row)
+    after = settle_attempt_read_only(row, slow, read_started_at=SETTLE_AFTER + 1, read_revision=started)
+    assert model.snapshot(after) == before
+
+    row, cloud = _quiet(row, cloud)
+    assert cloud["visibility"] == "public" and "visibility" in row.review
+
+
+def test_a_web_change_and_revert_between_the_read_and_the_save_refuses_the_save():
+    """Round 2 #2: equal values hid a change of the row version."""
+    row, cloud = _synced(visibility="private")
+    row = user_edit(row, "visibility", "public")
+    row, cls = _send(row, cloud)
+    cloud = web_write(web_write(cloud, visibility="public"), visibility="private")
+
+    after, refused = server_write(cloud, cls.payload, expected=cls.read)
+
+    assert refused and after["visibility"] == "private" and after[VERSION] == cloud[VERSION]
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+def test_an_ordinary_edit_never_dismisses_a_review(migrated):
+    """Round 2 #3: editing public to friends dismissed the web's private choice."""
+    row, cloud = _synced(visibility="private")
+    if migrated:
+        row = migrate(row.local | {"visibility": "public"}, cloud)
+    else:
+        row, cloud = sync_round(user_edit(row, "visibility", "public"), cloud, lose_answer=True)
+        row, cloud = sync_round(row, web_write(cloud, visibility="private"))
+        assert row.review["visibility"].remote == "private"
+
+    row = user_edit(row, "visibility", "friends")
+    row, cloud = _quiet(row, cloud)
+
+    assert cloud["visibility"] == "private" and "visibility" in row.review
+
+
+def test_a_conflict_created_after_the_read_stops_the_widening():
+    """Round 2 #4: an edit to an unsent unit made the widening ineligible."""
+    row, cloud = _synced(visibility="private", notes="A")
+    row = user_edit(row, "visibility", "public")
+    cloud = web_write(cloud, notes="web")
+    cls = classify(row, cloud)
+    row = user_edit(row, "notes", "desktop")
+
+    with pytest.raises(Stale):
+        begin_send(row, cls)
+    row, cloud = _quiet(row, cloud)
+    assert cloud["visibility"] == "private"
+
+
+def test_an_edit_under_review_invalidates_the_open_dialog():
+    """Round 2 #5: an older dialog for taxon A resolved after the user chose
+    the same assessment for taxon B."""
+    row, cloud = _synced(identity=IDENTITY_A, assessment=("LC", "{}"))
+    row = user_edit(row, "assessment", ("VU", "{}"))
+    row, cloud = sync_round(row, web_write(cloud, assessment=("EN", "{}")))
+    old = row.review["assessment"]
+    cls = classify(row, cloud)
+    row = user_edit(row, "identity", IDENTITY_B, companions={"assessment": ("VU", "{}")})
+
+    assert row.review["assessment"].remote is NOT_READ
+    row = acknowledge(row, cls, cloud, set(UNITS))
+    with pytest.raises(Stale):
+        resolve(row, "assessment", "remote", shown_local=("VU", "{}"), shown=old)
+
+
+def test_a_settlement_holds_every_unit_until_a_full_read():
+    """Round 2 #6: the region the save cleared and a seen habitat change were left on a clean row."""
+    row, cloud = _synced(point=POINT_P, geography="NO", region="3401", habitat="oak")
+    row = user_edit(row, "geography", "SE")
+    cloud = {**cloud, "habitat": "birch"}
+    row, cls = _send(row, cloud)
+    cloud = _write(cloud, cls)
+
+    row = settle_attempt_read_only(row, cloud)
+
+    assert row.pending and {"region", "habitat"} <= row.held
+    row, cloud = sync_round(row, cloud)
+    assert (row.local["region"], row.local["habitat"]) == (None, "birch") and not row.pending
+
+
+def test_an_incomplete_read_is_never_evidence():
+    """Round 2 #7: an absent key read as a NULL that converged."""
+    row, cloud = _synced(notes="A", habitat="oak")
+    with pytest.raises(ValueError):
+        sync_round(row, {"notes": "A"})
+    row, cloud = sync_round(user_edit(row, "notes", None), cloud, crash_before_dispatch=True)
+    with pytest.raises(ValueError):
+        settle_attempt_read_only(row, {})
+
+
+def test_a_pair_edit_from_an_editor_behind_a_tiny_pull_move_is_an_annotation():
+    """Round 2 #8: the composed coordinates were compared with the shown ones."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO")
+    seen = dict(row.local)
+    row, cloud = sync_round(row, web_write(cloud, point=_pt(60.0000005)))
+    row = user_edit(row, "point", _pt(60.0, "manual", None, None), seen=seen)
+
+    assert classify(row, cloud).payload["point"][0] == "annotate"
+    row, cloud = _quiet(row, cloud)
+    assert cloud["point"] == (60.0000005, 10.0, 120.0, 8.0, "manual", "acquired") and cloud["geography"] == "NO"
+
+
+def test_a_move_back_to_the_cloud_point_keeps_the_measurements():
+    """Round 2 #8: a superseded move made the remaining pair edit a set_point."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO", region="3401")
+    row = user_edit(row, "point", _pt(61.0, "manual", None, None))
+    row = user_edit(row, "point", _pt(60.0, "manual", None, None))
+
+    assert classify(row, cloud).payload["point"][0] == "annotate"
+    row, cloud = _quiet(row, cloud)
+    assert cloud["point"] == _pt(60.0, "manual") and cloud["geography"] == "NO" and cloud["region"] == "3401"
+
+
+def test_a_stale_editors_country_stays_bound_to_the_point_it_showed():
+    """Round 2 #9: the country was rebound to the pulled point."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO")
+    seen = dict(row.local)
+    row, cloud = sync_round(row, web_write(cloud, point=_pt(61.0)))
+    row = user_edit(row, "point", _pt(60.0, "manual", None, None), seen=seen,
+                    companions={"geography": "SE"})
+
+    row, cloud = sync_round(row, cloud)
+    assert row.intents["geography"].context == (("point", (60.0, 10.0)),)
+    row = _resolve(row, "point", "remote")
+    row, cloud = _quiet(row, cloud)
+
+    assert cloud["point"][0] == 61.0 and cloud["geography"] == "NO" and "geography" in row.review
+
+
+def test_a_legacy_country_travels_with_its_legacy_point():
+    """Round 2 #11: the legacy country converged with the cloud's old point,
+    and the chosen legacy point then cleared it."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO")
+    row = migrate(row.local | {"point": _pt(61.0, "manual", None, None), "geography": "SE"}, cloud)
+    row, cloud = sync_round(row, web_write(cloud, geography="SE"))
+    assert set(row.review) == {"point", "geography"}
+
+    row = _resolve(row, "point", "local")
+    row, cloud = _quiet(row, cloud)
+
+    assert cloud["point"][0] == 61.0 and cloud["geography"] == "SE" and not row.pending
+
+
+def test_a_sent_companion_retires_its_review():
+    """Round 2 #12: the old dialog still offered DK after SE converged."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO")
+    row = user_edit(row, "point", _pt(61.0, "manual", None, None), companions={"geography": "SE"})
+    row, cloud = sync_round(row, web_write(cloud, geography="DK"))
+    shown = row.review["geography"]
+    row, cloud = _quiet(row, web_write(cloud, geography="SE"))
+
+    assert "geography" not in row.review and cloud["geography"] == "SE" and not row.pending
+    with pytest.raises(Stale):
+        resolve(row, "geography", "remote", shown_local="SE", shown=shown)
+
+
+def test_an_unusable_legacy_unit_is_unknown_and_a_preserve_mismatch_is_held():
+    """Round 2 #13."""
+    row, cloud = _synced(point=_pt(60.0), region="R")
+    held = migrate(row.local | {"region": "old"}, cloud)
+    assert held.held == {"region"} and not held.review
+    held, cloud2 = _quiet(held, cloud)
+    assert held.local["region"] == "R" and not held.pending
+
+    unusable = migrate(row.local, cloud | {"point": (60.0, 10.0)})
+    assert unusable.base["point"] is UNKNOWN and unusable.pending
+
+
+def test_an_answer_for_another_classification_is_ignored():
+    """Round 2 #14: the attempt's answer acknowledged a crossed classification."""
+    row, cloud = _synced(visibility="private", notes="A")
+    row = user_edit(row, "notes", "B")
+    one = classify(row, cloud)
+    row = user_edit(row, "visibility", "friends")
+    two = classify(row, cloud)
+    row = begin_send(row, two)
+    cloud = _write(cloud, two)
+
+    before = model.snapshot(row)
+    assert model.snapshot(acknowledge(row, one, cloud, set(UNITS), row.attempt.attempt_id)) == before
+
+
+def test_a_country_alone_is_bound_to_its_point():
+    """Round 2 #15: a country-only save had no point binding (D0 §5.2)."""
+    row, cloud = _synced(point=_pt(60.0), geography="NO")
+    cls = classify(user_edit(row, "geography", "SE"), cloud)
+    assert cls.payload == {"geography": ("at", (60.0, 10.0), "SE")}
+    moved = {**cloud, "point": _pt(61.0)}
+    assert server_write(moved, cls.payload, expected=moved)[1]
+
+
+def test_the_outcome_check_rejects_dropping_a_conflicting_intent(monkeypatch):
+    """Round 2 #17: the outcome check accepted an acknowledgement that
+    deleted every conflicting intent."""
+    good = model.acknowledge
+
+    def broken(row, cls, *args):
+        out = good(row, cls, *args)
+        for unit in cls.review:
+            out.intents.pop(unit, None)
+        return out
+
+    monkeypatch.setattr(model, "acknowledge", broken)
+    assert _caught(check_outcome, classify) > 0
+
+
+def test_the_later_edit_uses_the_candidate_classifier():
+    """Round 2 #17: a candidate that fails only on the later edit survived."""
+    bad = _mutant(lambda row, u, d: model.Decision("conflict", d.intent_id)
+                  if u == "notes" and row.local[u] == "Z" else d)
+    assert _caught(check_outcome, bad) > 0

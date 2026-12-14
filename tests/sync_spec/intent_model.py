@@ -6,10 +6,10 @@ used as an oracle: B2 and C1 must reach the same decisions. It has no I/O and
 no dependency on the production sync code.
 
 A unit's value is one hashable object (``None``, a string, or a tuple for
-bundles). Rows and clouds are dicts of unit -> value. One frozen
-``Classification`` flows from ``classify`` through ``begin_send`` to
-``acknowledge``; nothing after ``classify`` re-reads the row's intents to
-decide what was sent.
+bundles). Rows and clouds are dicts of unit -> value; a cloud may also carry
+a row version under ``VERSION``. One frozen ``Classification`` flows from
+``classify`` through ``begin_send`` to ``acknowledge``. Every commit derived
+from a read is guarded by the row's local revision when that read started.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 class UnitSpec:
     kind: str = "scalar"            # scalar | date | visibility | point | identity | preserve
     depends_on: tuple[str, ...] = ()
+    arity: int | None = None        # the tuple length of a usable value
 
 
 UNITS: dict[str, UnitSpec] = {
@@ -33,11 +34,11 @@ UNITS: dict[str, UnitSpec] = {
     # (genus, species, common_name, concept, state, source_system, namespace, external_id, raw)
     "identity": UnitSpec(kind="identity"),
     # (category, categories_json)
-    "assessment": UnitSpec(depends_on=("identity",)),
+    "assessment": UnitSpec(depends_on=("identity",), arity=2),
     # (lat, lon, altitude, accuracy, source, status); altitude and accuracy are
     # cloud-only members the desktop never stores.
-    "point": UnitSpec(kind="point"),
-    # country_code; it describes a point.
+    "point": UnitSpec(kind="point", arity=6),
+    # country_code; it describes a point's coordinates.
     "geography": UnitSpec(depends_on=("point",)),
     # region_id: preserve-only. Never an intent, never sent, never reviewed;
     # the server clears it on a horizontal move or a country change.
@@ -46,15 +47,15 @@ UNITS: dict[str, UnitSpec] = {
 
 GPS_TOLERANCE = 1e-6
 VISIBILITY_RANK = {"private": 0, "friends": 1, "public": 2}
+VERSION = "__version__"             # the cloud row version (D0 §2)
 
 # What a replaced dependency carries for a dependent the user did not decide
-# (spec §3.2): a new taxon clears the assessment, a moved point clears the
-# country (D0 §4.4, §5.1).
+# (spec §3.2): a new taxon clears the assessment, a moved point the country.
 REPLACEMENT_DEFAULT = {"assessment": (None, None), "geography": None}
 
-# Before D3 (spec §3.3): an unresolved attempt is settled only once its
-# request can no longer commit: the client's dispatch window, plus the
-# server's statement timeout, plus a margin. Abstract time units here.
+# Before D3 (spec §3.3, §9): an unresolved attempt is settled only by a read
+# that started once its request could no longer commit: the client's
+# dispatch window, plus the server's statement timeout, plus a margin.
 SETTLE_AFTER = 1.0
 
 
@@ -71,7 +72,7 @@ NOT_READ = _Sentinel("NOT_READ")    # a review whose cloud value no classificati
 
 
 class Stale(Exception):
-    """A classification or review resolution that no longer matches the row."""
+    """A commit whose inputs no longer match the row."""
 
 
 def wire(unit: str, value):
@@ -108,9 +109,15 @@ def merge_eq(unit: str, a, b) -> bool:
 
 
 def local_eq(unit: str, a, b) -> bool:
-    """Equality of local projections: every comparison involving a local value
-    or an intent (an intent value is local)."""
+    """Equality of local projections."""
     return merge_eq(unit, projection(unit, a), projection(unit, b))
+
+
+def same_coordinates(a, b) -> bool:
+    """Exact equality of latitude and longitude (D0 §5.1: the server's test)."""
+    if a is None or b is None:
+        return a is None and b is None
+    return (a[0], a[1]) == (b[0], b[1])
 
 
 def context_value(dep: str, value):
@@ -127,13 +134,6 @@ def context_eq(dep: str, seen, value) -> bool:
     if UNITS[dep].kind == "point" and a is not None and b is not None:
         return _close(a[0], b[0]) and _close(a[1], b[1])
     return merge_eq(dep, a, b)
-
-
-def same_coordinates(a, b) -> bool:
-    """Exact equality of latitude and longitude (D0 §5.1: the server's test)."""
-    if a is None or b is None:
-        return a is None and b is None
-    return (a[0], a[1]) == (b[0], b[1])
 
 
 def apply_lossless(unit: str, local, acknowledged):
@@ -155,6 +155,12 @@ def _dependents(unit: str) -> list[str]:
     return [u for u, spec in UNITS.items() if unit in spec.depends_on]
 
 
+def _covers(read: dict) -> None:
+    missing = set(UNITS) - set(read)
+    if missing:
+        raise ValueError(f"a read covers every unit; absent is not NULL: {sorted(missing)}")
+
+
 # ── Rows ────────────────────────────────────────────────────────────────────
 
 
@@ -162,9 +168,19 @@ def _dependents(unit: str) -> list[str]:
 class Intent:
     unit: str
     value: object
-    context: tuple                  # ((dependency, context_value the user saw), ...)
+    context: tuple                  # ((dependency, context_value the user chose or saw), ...)
     intent_id: int
     moves: bool = False             # point only: the user changed the coordinates (§4.2)
+
+
+def intent_eq(intent: Intent, remote) -> bool:
+    """Whether the cloud holds the intent's value. A move is compared exactly
+    on the coordinates; everything else on local projections."""
+    if UNITS[intent.unit].kind == "point" and intent.moves:
+        if intent.value is None or remote is None:
+            return intent.value is None and remote is None
+        return same_coordinates(intent.value, remote) and tuple(intent.value[4:]) == tuple(remote[4:])
+    return local_eq(intent.unit, intent.value, remote)
 
 
 @dataclass(frozen=True)
@@ -174,23 +190,15 @@ class ReviewEntry:
     dependencies: tuple = ()        # ((dependency, value the save would leave), ...)
 
 
-@dataclass(frozen=True)
-class Attempt:
-    attempt_id: int
-    base_revision: int
-    units: tuple                    # ((unit, intent id or None for a default, sent value), ...)
-    recorded_at: float = 0.0
-
-
 @dataclass
 class Row:
     local: dict
     base: dict
     intents: dict = field(default_factory=dict)     # unit -> Intent
-    attempt: Attempt | None = None                  # at most one (decision b)
+    attempt: "Attempt | None" = None                # at most one (decision b)
     review: dict = field(default_factory=dict)      # unit -> ReviewEntry
-    held: set = field(default_factory=set)          # units whose seen cloud value was not taken
-    base_revision: int = 0
+    held: set = field(default_factory=set)          # units a full read must still reconcile
+    revision: int = 0                               # bumped by every local commit
     next_id: int = 1
 
     def copy(self) -> "Row":
@@ -202,49 +210,52 @@ class Row:
         return bool(self.intents or self.attempt or self.review or self.held)
 
 
+def _commit(row: Row) -> Row:
+    new = row.copy()
+    new.revision += 1
+    return new
+
+
 # ── User writers (spec §2) ──────────────────────────────────────────────────
 
 
 def user_edit(row: Row, unit: str, value, *, seen: dict | None = None,
               companions: dict | None = None) -> Row:
-    """A user writer: the edit and its intent in one transaction (spec §2).
+    """A user writer: the edit and its intent in one transaction.
 
     ``seen`` holds what the editor showed: the unit, its dependencies and its
     companions' prior values (an editor may stay open across a pull). It
-    defaults to the row's current local values. The writer takes from the
-    edit only the parts the user changed relative to what was shown. A unit
-    written from a value the row no longer holds goes to review.
-    ``companions`` are dependents decided with the edit (the country beside a
-    move, the assessment beside a new taxon).
+    defaults to the row's current local values. ``companions`` are dependents
+    decided with the edit (the country beside a move, the assessment beside a
+    new taxon).
     """
     if UNITS[unit].kind == "preserve":
         raise ValueError(f"{unit} is preserve-only and has no user writer")
-    new = row.copy()
+    new = _commit(row)
     seen = dict(seen or {})
     shown, current = seen.get(unit, new.local.get(unit)), new.local.get(unit)
-    value, edited = _compose(unit, value, shown, current)
+    composed, edited = _compose(unit, value, shown, current)
     if not edited:
-        new.local[unit] = value                  # a time-only change: nothing to sync
+        new.local[unit] = composed               # a time-only change: nothing to sync
         return new
+    moved = UNITS[unit].kind == "point" and not same_coordinates(value, shown)
     previous = new.intents.get(unit)
-    moves = UNITS[unit].kind == "point" and (
-        not same_coordinates(value, shown) or (previous is not None and previous.moves)
-    )
-    _write(new, unit, value, shown, tuple(
+    _write(new, unit, composed, shown, tuple(
         (dep, context_value(dep, seen.get(dep, new.local.get(dep)))) for dep in UNITS[unit].depends_on
-    ), moves)
+    ), moves=moved or (previous is not None and previous.moves))
+    chosen = shown if UNITS[unit].kind == "point" and not moved else value
     for dependent, companion in (companions or {}).items():
         if unit not in UNITS[dependent].depends_on:
             raise ValueError(f"{dependent} is not a dependent of {unit}")
         _write(new, dependent, companion, seen.get(dependent, new.local.get(dependent)),
-               ((unit, context_value(unit, value)),))
+               ((unit, context_value(unit, chosen)),))
     return new
 
 
 def _compose(unit: str, value, shown, current):
-    """The new local value: the edited parts from ``value``, the others from
-    ``current`` (date: day and time; point: coordinates and pair). Returns
-    the value and whether the wire unit was edited."""
+    """The new local value: the parts the user changed relative to ``shown``
+    from ``value``, the others from ``current`` (date: day and time; point:
+    coordinates and pair). Returns it and whether the wire unit was edited."""
     kind = UNITS[unit].kind
     if None in (value, shown, current) or kind not in ("date", "point"):
         return value, True
@@ -260,22 +271,19 @@ def _compose(unit: str, value, shown, current):
 def _write(row: Row, unit: str, value, shown, context: tuple, moves: bool = False) -> None:
     stale = not local_eq(unit, shown, row.local.get(unit))
     row.local[unit] = value
-    _add_intent(row, unit, value, context, moves)
-    if stale:
-        row.review[unit] = ReviewEntry(NOT_READ)  # decided from a value the row no longer holds
-
-
-def _add_intent(row: Row, unit: str, value, context: tuple, moves: bool = False) -> None:
     row.intents[unit] = Intent(unit, value, context, row.next_id, moves)
     row.next_id += 1
-    row.review.pop(unit, None)                   # a new decision by the user
+    if stale or unit in row.review:
+        # Decided from a value the row no longer holds, or edited under review:
+        # the unit stays under review, and any open dialog must read again.
+        row.review[unit] = ReviewEntry(NOT_READ)
 
 
 def resolve(row: Row, unit: str, choice: str, *, shown_local, shown: ReviewEntry) -> Row:
     """The user's choice for a unit under review (spec §3.5).
 
-    ``shown_local`` and ``shown`` are what the dialog showed; the resolution is
-    rejected if the row no longer holds them, or while an attempt is
+    ``shown_local`` and ``shown`` are what the dialog showed; the resolution
+    is rejected if the row no longer holds them, or while an attempt is
     outstanding. The chosen value becomes a fresh intent bound to the shown
     dependencies.
     """
@@ -283,17 +291,17 @@ def resolve(row: Row, unit: str, choice: str, *, shown_local, shown: ReviewEntry
     if (row.attempt is not None or entry is None or entry.remote is NOT_READ
             or entry != shown or row.local.get(unit) != shown_local):
         raise Stale(f"the review of {unit} changed since the dialog read it")
-    new = row.copy()
+    if choice not in ("local", "remote"):
+        raise ValueError(choice)
+    new = _commit(row)
     del new.review[unit]
     if choice == "remote":
         new.local[unit] = apply_lossless(unit, new.local.get(unit), entry.remote)
-    elif choice != "local":
-        raise ValueError(choice)
-    _add_intent(new, unit, new.local[unit], tuple(
+    new.intents[unit] = Intent(unit, new.local[unit], tuple(
         (dep, context_value(dep, value)) for dep, value in entry.dependencies
-    ), UNITS[unit].kind == "point" and not same_coordinates(new.local[unit], entry.remote))
+    ), new.next_id, UNITS[unit].kind == "point" and not same_coordinates(new.local[unit], entry.remote))
+    new.next_id += 1
     new.base[unit] = entry.remote                # the cloud value the user saw
-    new.base_revision += 1
     return new
 
 
@@ -310,10 +318,10 @@ class Decision:
 @dataclass(frozen=True)
 class Classification:
     """One frozen classification: what was read, decided and would be sent."""
-    base_revision: int
+    revision: int                   # the row's revision when the read started
     read: dict
     decisions: dict
-    payload: dict                   # unit -> wire value (a point operation for point)
+    payload: dict                   # unit -> wire value (an operation for point and geography)
     sent_ids: dict                  # unit -> intent id, or None for a replacement default
     review: dict                    # unit -> ReviewEntry, for every conflict
     waiting: bool = False           # an attempt is outstanding: nothing is decided
@@ -323,9 +331,19 @@ class Classification:
         return bool(self.review)
 
 
+def point_operation(intent: Intent, remote):
+    """``set_point`` when the user moved or cleared the point to coordinates
+    the cloud does not hold exactly; otherwise ``annotate`` at the cloud's
+    exact coordinates, which keeps its altitude, accuracy and geography
+    (D0 §5.1, §5.2)."""
+    if intent.value is None or remote is None or (intent.moves and not same_coordinates(intent.value, remote)):
+        return ("set_point", intent.value)
+    return ("annotate", (remote[0], remote[1]), tuple(intent.value[4:]))
+
+
 def _installed(row: Row, remote: dict, decisions: dict, dep: str):
-    """The dependency value the save leaves on the row: what the planned
-    operation installs if the dependency is sent, otherwise the remote value."""
+    """The dependency value the save leaves on the row: what its planned
+    operation installs if it is sent, otherwise the remote value."""
     if decisions[dep].kind != "send":
         return remote.get(dep)
     intent = row.intents[dep]
@@ -355,7 +373,7 @@ def decide_units(row: Row, remote: dict) -> dict[str, Decision]:
         if any(not context_eq(dep, seen, _installed(row, remote, decisions, dep))
                for dep, seen in intent.context):
             decisions[unit] = Decision("conflict", iid, "dependency differs from its context")
-        elif local_eq(unit, intent.value, r):
+        elif intent_eq(intent, r):
             decisions[unit] = Decision("shared_same", iid)        # converged, whatever happened
         elif unit in row.review:
             decisions[unit] = Decision("conflict", iid, "awaiting choice")
@@ -366,28 +384,16 @@ def decide_units(row: Row, remote: dict) -> dict[str, Decision]:
     return decisions
 
 
-def point_operation(intent: Intent, remote):
-    """An intent that did not change the coordinates is ``annotate`` at the
-    cloud's exact coordinates, keeping its altitude, accuracy and geography;
-    a move or a clear is ``set_point`` (D0 §5.1, §5.2)."""
-    if not intent.moves and intent.value is not None and remote is not None:
-        return ("annotate", (remote[0], remote[1]), tuple(intent.value[4:]))
-    return ("set_point", intent.value)
-
-
-def _wire_payload(intent: Intent, remote: dict):
-    if UNITS[intent.unit].kind == "point":
-        return point_operation(intent, remote.get(intent.unit))
-    return wire(intent.unit, intent.value)
-
-
 def _replaces(unit: str, sent) -> bool:
     return UNITS[unit].kind == "identity" or (UNITS[unit].kind == "point" and sent[0] == "set_point")
 
 
-def classify(row: Row, remote: dict, decide=decide_units) -> Classification:
+def classify(row: Row, remote: dict, decide=decide_units, read_revision: int | None = None) -> Classification:
+    """``read_revision``: the row's revision when the read started (default: now)."""
+    _covers(remote)
+    revision = row.revision if read_revision is None else read_revision
     if row.attempt is not None:
-        return Classification(row.base_revision, dict(remote), {}, {}, {}, {}, waiting=True)
+        return Classification(revision, dict(remote), {}, {}, {}, {}, waiting=True)
     decisions = decide(row, remote)
     review = {
         unit: ReviewEntry(remote.get(unit), tuple(
@@ -404,23 +410,32 @@ def classify(row: Row, remote: dict, decide=decide_units) -> Classification:
     else:
         for unit, d in decisions.items():
             if d.kind == "send":
-                payload[unit] = _wire_payload(row.intents[unit], remote)
+                intent = row.intents[unit]
+                payload[unit] = (point_operation(intent, remote.get(unit)) if UNITS[unit].kind == "point"
+                                 else wire(unit, intent.value))
                 sent_ids[unit] = d.intent_id
         for parent in list(payload):            # a replacement carries every dependent
             if not _replaces(parent, payload[parent]):
                 continue
             for dependent in _dependents(parent):
                 live = row.intents.get(dependent)
-                if live is not None:
-                    payload[dependent] = wire(dependent, live.value)
-                    sent_ids[dependent] = live.intent_id
-                else:
-                    payload[dependent] = REPLACEMENT_DEFAULT[dependent]
-                    sent_ids[dependent] = None
-    return Classification(row.base_revision, dict(remote), decisions, payload, sent_ids, review)
+                payload[dependent] = wire(dependent, live.value) if live else REPLACEMENT_DEFAULT[dependent]
+                sent_ids[dependent] = live.intent_id if live else None
+        if "geography" in payload and "point" not in payload and remote.get("point") is not None:
+            point = remote["point"]             # a country alone is bound to its point (D0 §5.2)
+            payload["geography"] = ("at", (point[0], point[1]), payload["geography"])
+    return Classification(revision, dict(remote), decisions, payload, sent_ids, review)
 
 
 # ── Attempts and acknowledgement (spec §3.3, §3.4) ──────────────────────────
+
+
+@dataclass(frozen=True)
+class Attempt:
+    attempt_id: int
+    revision: int                   # the row's revision right after the pre-send record
+    classification: Classification  # the only classification its answer can acknowledge
+    recorded_at: float = 0.0
 
 
 def begin_send(row: Row, cls: Classification, now: float = 0.0) -> Row:
@@ -428,18 +443,13 @@ def begin_send(row: Row, cls: Classification, now: float = 0.0) -> Row:
     classification's conflicts recorded in review in the same commit."""
     if cls.waiting or row.attempt is not None:
         raise AssertionError("one outstanding save per observation (decision b)")
-    if row.base_revision != cls.base_revision or any(
-        getattr(row.intents.get(unit), "intent_id", None) != iid for unit, iid in cls.sent_ids.items()
-    ):
-        raise Stale("the row changed since the classification: classify again")
+    if row.revision != cls.revision:
+        raise Stale("the row changed since the read: classify again")
     if not cls.payload:
         raise ValueError("nothing to send")
-    new = row.copy()
+    new = _commit(row)
     new.review.update(cls.review)
-    new.attempt = Attempt(
-        new.next_id, cls.base_revision,
-        tuple((u, cls.sent_ids[u], v) for u, v in cls.payload.items()), now,
-    )
+    new.attempt = Attempt(new.next_id, new.revision, cls, now)
     new.next_id += 1
     return new
 
@@ -451,149 +461,172 @@ def acknowledge(row: Row, cls: Classification, answer: dict, evidence: set,
     ``answer`` is the server's row after the save, or, for a classification
     that sent nothing, its own read. ``evidence``: the units the answer covers
     (before D3, only the sent units; in D3, the whole returned row). Ignored
-    when stale: the base revision moved since classification, the attempt is
-    not the current one, the answer does not cover every sent unit, or (for a
-    classification that sent nothing) an attempt is outstanding.
+    when the row changed since the read (or since the pre-send record), when
+    the attempt or its classification is not the current one, when the answer
+    does not cover every sent unit, or, for a classification that sent
+    nothing, while an attempt is outstanding.
     """
-    if cls.waiting or row.base_revision != cls.base_revision:
+    if cls.waiting:
         return row
     if cls.payload:
-        if row.attempt is None or row.attempt.attempt_id != attempt_id or not set(cls.payload) <= evidence:
+        attempt = row.attempt
+        if (attempt is None or attempt.attempt_id != attempt_id or attempt.classification is not cls
+                or row.revision != attempt.revision or not set(cls.payload) <= evidence):
             return row
-    elif row.attempt is not None:
+    elif row.attempt is not None or row.revision != cls.revision:
         return row
-    new = row.copy()
+    new = _commit(row)
     new.review.update(cls.review)
     for unit in UNITS:
         if unit not in evidence:
             continue
-        a = answer.get(unit)
-        intent = new.intents.get(unit)
-        d = cls.decisions[unit]
-        classified = getattr(intent, "intent_id", None) == (
-            cls.sent_ids[unit] if unit in cls.payload else d.intent_id
-        )
+        a, intent, d = answer.get(unit), new.intents.get(unit), cls.decisions[unit]
         if unit in cls.payload:
-            new.base[unit] = a
-            if classified:
-                new.intents.pop(unit, None)
-                new.local[unit] = apply_lossless(unit, new.local.get(unit), a)
-            continue
-        if d.kind == "shared_same":
-            if not classified:
-                new.base[unit] = a                # a newer intent keeps its local value and review
-                continue
-            if intent is not None and (not local_eq(unit, intent.value, a) or any(
+            _take(new, unit, a)
+        elif d.kind == "shared_same":
+            if intent is not None and (not intent_eq(intent, a) or any(
                 dep in new.intents for dep, _seen in intent.context
             )):
-                continue                          # not equal to the answer, or bound to an unsent parent
-            new.base[unit] = a
-            new.review.pop(unit, None)
-            new.intents.pop(unit, None)
-            new.local[unit] = apply_lossless(unit, new.local.get(unit), a)
-        elif d.kind in ("unchanged", "apply_remote") and not cls.under_review and intent is None:
-            new.base[unit] = a
-            new.local[unit] = apply_lossless(unit, new.local.get(unit), a)
+                continue                          # not proven by the answer, or a companion waiting for its parent
+            _take(new, unit, a)
+        elif d.kind in ("unchanged", "apply_remote") and not cls.under_review:
+            _take(new, unit, a)
     new.held |= set(UNITS) - evidence             # not covered: a full read must reconcile them
     for unit in evidence:
-        if unit in new.intents or unit in new.review or merge_eq(unit, new.base.get(unit), answer.get(unit)):
+        a = answer.get(unit)
+        if unit in new.intents or unit in new.review or (
+            merge_eq(unit, new.base.get(unit), a) and local_eq(unit, new.local.get(unit), a)
+        ):
             new.held.discard(unit)
         else:
             new.held.add(unit)                    # a cloud value seen and not taken
-    if cls.payload:
-        new.attempt = None
-    new.base_revision += 1
+    new.attempt = None
     return new
 
 
-def settle_attempt_read_only(row: Row, cloud: dict, read_started_at: float | None = None) -> Row:
+def _take(row: Row, unit: str, value) -> None:
+    """The unit takes the cloud value: base, local, and its intent and review retire."""
+    row.base[unit] = value
+    row.local[unit] = apply_lossless(unit, row.local.get(unit), value)
+    row.intents.pop(unit, None)
+    row.review.pop(unit, None)
+
+
+def settle_attempt_read_only(row: Row, cloud: dict, read_started_at: float | None = None,
+                             read_revision: int | None = None) -> Row:
     """Before D3, an unresolved attempt is settled by exact convergence only,
-    by a read that started after its request could no longer commit
-    (spec §3.3). ``read_started_at=None`` means long after every deadline.
+    by a read that started after its request could no longer commit and
+    after the row's last local change (spec §3.3). ``None`` means: a read
+    that starts now, long after every deadline.
     """
     attempt = row.attempt
-    if attempt is None or (read_started_at is not None
-                           and read_started_at < attempt.recorded_at + SETTLE_AFTER):
+    if attempt is None:
         return row
-    new = row.copy()
-    for unit, _iid, _value in attempt.units:
+    if read_started_at is not None and read_started_at < attempt.recorded_at + SETTLE_AFTER:
+        return row
+    if read_revision is not None and read_revision != row.revision:
+        return row
+    _covers(cloud)
+    new = _commit(row)
+    for unit in attempt.classification.payload:
         intent = new.intents.get(unit)
         if intent is None:
-            new.held.add(unit)                    # no user edit at stake: classification decides
             continue
-        if local_eq(unit, intent.value, cloud.get(unit)) and all(
+        if intent_eq(intent, cloud.get(unit)) and all(
             context_eq(dep, seen, cloud.get(dep)) for dep, seen in intent.context
         ):
-            new.base[unit] = cloud.get(unit)
-            del new.intents[unit]
-            new.review.pop(unit, None)
-            new.local[unit] = apply_lossless(unit, new.local.get(unit), cloud.get(unit))
+            _take(new, unit, cloud.get(unit))
         else:
             new.review[unit] = ReviewEntry(cloud.get(unit), tuple(
                 (dep, cloud.get(dep)) for dep in UNITS[unit].depends_on
             ))
+    new.held |= set(UNITS)                        # the next full read reconciles the rest
     new.attempt = None
-    new.base_revision += 1
     return new
 
 
 # ── Migration (spec §6) ─────────────────────────────────────────────────────
 
 
+def _usable(unit: str, value):
+    arity = UNITS[unit].arity
+    if value is None or value is UNKNOWN or arity is None:
+        return value
+    return value if isinstance(value, tuple) and len(value) == arity else UNKNOWN
+
+
 def migrate(local: dict, legacy_base: dict | None, *, linked: bool = True) -> Row | None:
     """B2's one-time conversion of a legacy row. ``None``: the create path sends it.
 
-    A missing base becomes UNKNOWN for every unit; a usable base sends each
-    unit whose local projection differs from it to review once.
+    Every unit whose base is absent or unusable is UNKNOWN; every unit whose
+    local projection differs from a usable base becomes a candidate intent
+    under review (preserve-only units are only held). Every such unit is held
+    until a full read.
     """
     if not linked:
         return None
-    base = {unit: (legacy_base or {}).get(unit, UNKNOWN) for unit in UNITS}   # absent is not NULL
-    review = {
-        unit: ReviewEntry(NOT_READ)
-        for unit, spec in UNITS.items()
-        if spec.kind != "preserve" and base[unit] is not UNKNOWN
-        and not local_eq(unit, local.get(unit), base[unit])
-    }
-    held = {unit for unit in UNITS if base[unit] is UNKNOWN}    # read before anything else
-    return Row(local=dict(local), base=base, review=review, held=held)
+    base = {unit: _usable(unit, (legacy_base or {}).get(unit, UNKNOWN)) for unit in UNITS}
+    row = Row(local=dict(local), base=base)
+    for unit, spec in UNITS.items():
+        if base[unit] is not UNKNOWN and local_eq(unit, local.get(unit), base[unit]):
+            continue
+        row.held.add(unit)
+        if spec.kind == "preserve" or base[unit] is UNKNOWN:
+            continue
+        row.intents[unit] = Intent(unit, local.get(unit), tuple(
+            (dep, context_value(dep, local.get(dep))) for dep in spec.depends_on
+        ), row.next_id, spec.kind == "point" and not same_coordinates(local.get(unit), base[unit]))
+        row.next_id += 1
+        row.review[unit] = ReviewEntry(NOT_READ)
+    return row
 
 
 # ── A simulated server and one sync round ───────────────────────────────────
+
+
+def web_write(cloud: dict, **changes) -> dict:
+    """Another client's write: it advances the row version."""
+    return {**cloud, **changes, VERSION: (cloud.get(VERSION) or 0) + 1}
 
 
 def server_write(cloud: dict, changes: dict, *, expected: dict) -> tuple[dict, bool]:
     """The D0 effects of a save. Returns the new cloud and whether it was refused.
 
     ``expected`` is the classification's read: the save is refused if the row
-    changed since (D0 §3.1 step 8's row version; spec §3.3).
-    ``set_point`` with a horizontal move (exact comparison) clears the region
-    and sets the country to the supplied value or NULL; ``annotate`` is refused
-    unless the point is still exactly at ``at``, and keeps the coordinates,
-    altitude and accuracy. A country change clears the region. An identity
-    replacement without the assessment is refused (D0 §4.4).
+    (its version) changed since (D0 §3.1 step 8; spec §3.2). ``set_point``
+    with a horizontal move (exact) clears the region and sets the country to
+    the supplied value or NULL; ``annotate``, and a country bound ``at`` a
+    point, are refused unless the point is still exactly there. A country
+    change clears the region. An identity replacement without the assessment,
+    and any preserve-only unit, are refused (D0 §4.4).
     """
     if cloud != expected or any(UNITS[unit].kind == "preserve" for unit in changes):
         return cloud, True
-    new = dict(cloud)
+    changes = dict(changes)
+    current = cloud.get("point")
+    country = changes.get("geography")
+    if isinstance(country, tuple) and country[0] == "at":
+        if current is None or (current[0], current[1]) != country[1]:
+            return cloud, True                    # point_moved: writes nothing
+        changes["geography"] = country[2]
     if "identity" in changes and changes["identity"] != cloud.get("identity") and "assessment" not in changes:
         return cloud, True
+    new = dict(cloud)
     if "point" in changes:
-        operation = changes["point"]
-        current = cloud.get("point")
+        operation = changes.pop("point")
         if operation[0] == "annotate":
             if current is None or (current[0], current[1]) != operation[1]:
                 return cloud, True                # point_moved: writes nothing
             new["point"] = tuple(current[:4]) + tuple(operation[2])
         else:
-            value = operation[1]
-            if not same_coordinates(current, value):
+            if not same_coordinates(current, operation[1]):
                 new["region"] = None
                 new["geography"] = changes.get("geography")
-            new["point"] = value
+            new["point"] = operation[1]
     if "geography" in changes and changes["geography"] != cloud.get("geography"):
         new["region"] = None
-    new.update({unit: value for unit, value in changes.items() if unit != "point"})
+    new.update(changes)
+    new[VERSION] = (cloud.get(VERSION) or 0) + 1
     return new, False
 
 
@@ -602,11 +635,11 @@ def sync_round(row: Row, cloud: dict, *, lose_answer: bool = False,
                now: float | None = None, classifier=classify) -> tuple[Row, dict]:
     """One sync of one row against a cloud with no interference during the round.
 
-    The round's read starts at ``now``. Before D3 an attempt left by an
-    earlier round is settled read-only first, if that read started after its
-    deadline (spec §3.3); otherwise the row waits.
-    ``evidence="sent"`` models a pre-D3 answer that covers only the sent units;
-    ``"full"`` models D3's returned row.
+    The round's read starts at ``now``. Settlement of an earlier attempt and
+    the classification use that one read as one step (spec §3.3); a row
+    whose attempt cannot settle yet waits. ``evidence="sent"`` models a
+    pre-D3 answer that covers only the sent units; ``"full"`` models D3's
+    returned row.
     """
     row = settle_attempt_read_only(row, cloud, now)
     cls = classifier(row, cloud)
@@ -627,4 +660,4 @@ def sync_round(row: Row, cloud: dict, *, lose_answer: bool = False,
 
 def snapshot(row: Row) -> tuple:
     return (dict(row.local), dict(row.base), dict(row.intents), row.attempt,
-            dict(row.review), set(row.held), row.base_revision)
+            dict(row.review), set(row.held), row.revision)
