@@ -1,4 +1,8 @@
-# D0: the `save_observation` server contract (revision 4, 2026-12-14)
+# D0: the `save_observation` server contract (revision 4.1, 2026-12-14)
+
+Revision 4.1 closes the D1 server items of §14.2 (see §15). It changes only
+the server and recovery rules D1 implements. §7 and the C1 items of §14.1 are
+unchanged.
 
 Milestone D0 of `2026-12-14-sync-integrity-audit.md`. This fixes the server
 contract that B2 (local edit generation and sync commit), C1 (field registry)
@@ -77,11 +81,13 @@ In both cases the cloud value is kept.
 ### 1.4 `species_guess`
 
 - It is never an input.
-- When the identity operation writes a name, the server sets
-  `species_guess := "<genus> <species>"`, or NULL when either is empty. The
-  value is derived only from the accepted name in the operation.
-- Without an identity operation it is untouched, so a legacy guess-only row
-  keeps its guess.
+- When the identity operation changes the identity unit (§4.1), the server
+  sets `species_guess := "<genus> <species>"`, or NULL when either is empty
+  after trimming. The value is derived only from the accepted name in the
+  operation.
+- Without an identity operation, or when the operation leaves the unit as it
+  was (a no-op, `enrichment_refused`), it is untouched. A legacy guess-only
+  row keeps its guess.
 - On INSERT the creating client sends the derived value or none.
 - No sync path promotes suggestion text into a name (§4.5).
 
@@ -134,7 +140,10 @@ save_observation(
   anonymous call is refused by the ACL, before the function runs.
 - **The UPDATE** uses a fixed column-to-input mapping and bound values only.
 - **Isolation.** It runs at `READ COMMITTED` (PostgREST's default), so each
-  statement sees what was committed before that statement started.
+  statement sees what was committed before that statement started. It checks
+  this on entry, before step 1, and otherwise fails with `P0001` /
+  `sporely_requires_read_committed`, as the media-key code does
+  (`20261126120000:197`).
 
 ### 3.1 Order of operations
 
@@ -159,11 +168,12 @@ All of this runs in one transaction.
 4. **Serialise the mutation id.**
    `pg_advisory_xact_lock(hashtextextended(auth.uid()::text || ':' ||
    p_mutation_id::text, 7741))`: one `bigint` key.
-5. **Writer checks** (§3.5), in this precedence:
-   1. suspended or missing profile: `42501` / `sporely_account_suspended`;
-   2. account being deleted: `P0001` / `sporely_account_deleting`;
-   3. old client blocked, or the sync brake: `P0001` /
-      `sporely_upgrade_required`.
+5. **Writer checks** (§3.5), in the order the same triggers fire for direct
+   DML:
+   1. the desktop write stop (blocked client version), then the sync brake:
+      `P0001` / `sporely_upgrade_required`;
+   2. suspended or missing profile: `42501` / `sporely_account_suspended`;
+   3. account being deleted: `P0001` / `sporely_account_deleting`.
 6. **Replay.** A new statement, run after step 4's lock was granted, so it sees
    a winner that committed meanwhile, reads the receipt by
    `(auth.uid(), p_mutation_id)`.
@@ -171,30 +181,42 @@ All of this runs in one transaction.
      envelope (§6). A mismatch fails with `22023` / `mutation_id_reused`.
    - **No receipt:** the request is treated as new. The server makes no claim
      about an earlier delivery that left no receipt.
-7. **Budget** (§6): admit one new receipt atomically, or answer
-   `rate_limited`. A replay never reaches this step.
+7. **Budget check** (§6). Lock the caller's budget row (`SELECT … FOR
+   UPDATE`) and check that one more receipt fits the window. If it does not,
+   answer `rate_limited`. The check charges nothing: the budget is charged
+   only together with a receipt insert (steps 10 and 11.3, and `refused`).
+   The row lock is held to the end of the call, so a check and its charge are
+   atomic. A replay never reaches this step.
 8. **Version check.** A different `row_version` returns
-   `{status: 'conflict', row}`. Nothing is written or recorded.
+   `{status: 'conflict', row}`. Nothing is written, recorded or charged.
 9. **Resolve** the identity (§4) and location (§5) operations into final
-   values. A binding failure (§5.2) returns `{status: 'conflict', row,
-   reason: 'point_moved'}`.
+   values. The active taxonomy release is read **once** here, and that single
+   value decides membership and is reported as `release_id`. A binding
+   failure (§5.2) returns `{status: 'conflict', row, reason:
+   'point_moved'}`. A missing assessment for a replacement (§4.4) fails with
+   `22023` / `invalid_input`.
 10. **Change set.** If no column differs from the locked row, record the
-    receipt and return `no_change` with the locked row.
+    receipt, charge the budget and return `no_change` with the locked row.
 11. **Write, in a fixed order:**
-    1. **The first UPDATE** names every changed column: scalars, identity
-       (taxon columns included) and the location values. Before it runs, the
-       RPC resets `response.status` to the empty string.
+    1. **The first UPDATE** names exactly the changed columns: scalars,
+       identity (taxon columns included), the derived `species_guess` and the
+       location values, the pair included. Before it runs, the RPC resets
+       `response.status` to the empty string.
        - **Zero rows with `response.status = '429'`:** the taxon rate guard
-         suppressed it. Nothing else has run, so the transaction has written
-         nothing. Return `rate_limited`, with HTTP 429 and `Retry-After`. The
-         budget admission of step 7 is rolled back with everything else.
+         suppressed it. The only write the call has made is the shared
+         limiter's own bucket count, which a direct UPDATE makes too. No
+         receipt is recorded and the budget is not charged. Return
+         `rate_limited`, with HTTP 429 and `Retry-After`.
        - **Zero rows otherwise:** `P0001` / `sporely_save_suppressed`.
-    2. **The pair reattachment UPDATE** runs only when the point operation set
-       a non-NULL pair (§5.1). It names no taxon column, so the rate guard
-       never suppresses it.
-    3. **Record the receipt** and return `updated` with the final row.
+    2. **The pair reattachment UPDATE** runs only when the pair the row holds
+       after the first UPDATE differs from the pair the operation set. That
+       happens when the invalidation trigger nulled it because a coordinate
+       changed. It sets only `location_source` and `location_status`, names
+       no taxon column, and so the rate guard never suppresses it.
+    3. **Record the receipt, charge the budget,** and return `updated` with
+       the final row.
 12. **Guard errors** raised by an UPDATE propagate with their SQLSTATE and
-    hint. The transaction rolls back and nothing is recorded.
+    hint. The transaction rolls back and nothing is recorded or charged.
 
 ### 3.2 Answers
 
@@ -211,7 +233,12 @@ All of this runs in one transaction.
   including `row_version` and every derived effect.
 - `updated`, `no_change` and `refused` also carry
   `identity_outcome ∈ {none, applied, preserved_unresolved,
-  enrichment_refused, refused}` and the active `release_id`.
+  enrichment_refused, refused}` and the active `release_id` (read once,
+  step 9). `release_id` is NULL when no release is active.
+- `rate_limited` carries `retry_after_seconds`, the same value as the
+  `Retry-After` header, and `reason ∈ {taxon_rate, save_budget}`.
+- The budget is charged exactly when a receipt is recorded: `updated`,
+  `no_change` and `refused`.
 
 ### 3.3 Errors
 
@@ -222,6 +249,7 @@ All of this runs in one transaction.
 | `P0001` | `sporely_account_deleting` | the erasure fence (`20261126120000:543`) |
 | `P0001` | `sporely_upgrade_required` | the client block and the sync brake (`20261014120000:67`, `20261015090000:134`) |
 | `P0001` | `sporely_save_suppressed` | this RPC |
+| `P0001` | `sporely_requires_read_committed` | this RPC, on entry |
 | `23514` | `sporely_privacy_quota` | the quota check. D1 adds this hint at the source (`20260626110000:128`); other CHECK failures keep their constraint names. |
 | `22023` | `invalid_input`, `mutation_id_reused`, `invalid_identity` | this RPC |
 | `40P01`, `40001` | — | a transaction abort; nothing is recorded |
@@ -232,16 +260,20 @@ All of this runs in one transaction.
   `Retry-After`. The client persists the next-eligible time, because waits can
   be longer than the desktop's 60-second sleep cap (`cloud_sync.py:1870`).
 - **A transport failure, `40P01` or `40001`:** retry the same request with the
-  same id, up to 3 times. After that the attempt stays pending.
+  same id, up to 3 times. After that the attempt has an unknown outcome
+  (§3.6).
 - **An attempt sent before an ambiguous failure** (a transport error or lost
   answer) **has an unknown outcome.** If a retry then answers with a writer
   refusal (`sporely_account_suspended`, `sporely_account_deleting`,
-  `sporely_upgrade_required`), that does **not** prove the original failed:
-  the attempt stays pending, its outcome unknown. The upgrade latch is kept.
-  It is resolved read-only, by comparing the current row unit by unit, once
+  `sporely_upgrade_required`), that does **not** prove the original failed.
+  The upgrade latch is kept, and the attempt is resolved by §3.6 rule 1 once
   the writer is allowed again.
 - **Every other answer** to a request that was delivered once is final for
   that id.
+- **Who retries.** The attempt scheduler of D3 owns every retry and every
+  `Retry-After` wait for `save_observation`. The shared HTTP helper sends a
+  `save_observation` request exactly once and never retries it or sleeps on
+  a 429 itself (today it does both, `cloud_sync.py:1933`–`:1966`).
 
 ### 3.5 Writer-check predicates
 
@@ -250,18 +282,74 @@ All of this runs in one transaction.
   the definer RPC calls them. The existing triggers stay exactly as they are,
   with their invoker or definer context, their nested-write and tombstone
   exceptions, and their privileges.
+- **The predicates mirror the latest trigger definitions:**
+  - the desktop write stop of `20261014120000` (a listed
+    `x-sporely-client-version` with an `x-sporely-sync-identity` header);
+  - the sync brake as redefined by `20261126120000` §11: an API request
+    with an `authenticated` or `anon` JWT, an `x-sporely-sync-identity` that
+    is neither `2` nor `3`, and a `python-requests/` User-Agent;
+  - the ban check of `20261125233000`;
+  - the erasure fence of `20261126120000` (the marker in
+    `private.reference_account_deletions`).
 - **Equivalence tests.** pgTAP runs the trigger and the predicate over the
   same matrix of cases (suspended, missing profile, account deleting, blocked
-  client header, sync-brake user agent) and asserts they agree. The
-  exceptions differ by design: the RPC is never a nested write or a
-  tombstone.
+  client header, the brake's user agent with identity absent, `2` and `3`,
+  and two refusals at once) and asserts they agree on whether the write is
+  refused, with which SQLSTATE and hint. That includes precedence: the
+  predicates run in the order the triggers fire (step 5).
+- **Exceptions, by design.** The trigger and the predicate differ only in
+  these cases, and the pgTAP matrix asserts each difference explicitly:
+  - **Nested writes and tombstones.** The ban and fence triggers let a write
+    issued by another trigger pass, and the ban trigger lets a tombstone
+    UPDATE pass. The RPC is never a nested write, and it writes no tombstone.
+  - **A banned or profile-less caller's no-op.** The ban trigger lets an
+    UPDATE pass when the row it writes equals the old row. The RPC refuses
+    the caller at step 5, before it knows whether the save changes anything,
+    so a suspended account never records a receipt.
+  - **Checks that are not writer checks.** For direct DML the quota trigger,
+    the identity guard and the taxon rate guard sort before the sync brake.
+    So a direct UPDATE from a braked client can be answered with a quota
+    error or a 429. The RPC runs all writer checks first, so the same client
+    gets `sporely_upgrade_required`.
+  - **The RPC's own UPDATE** still passes through every trigger. The
+    predicates add a check before any write; they do not replace one.
 - **The account-deleting predicate** takes the erasure fence's advisory key,
   `hashtextextended(user_id::text, 7301)`, in **shared** mode
   (`pg_advisory_xact_lock_shared`), before it reads the marker. The fence takes
   that key exclusively when it installs the marker (`20261126120000:1325`). So
   saves do not block each other, but a fence and a save cannot interleave. So a
-  receipt is never created for an account whose erasure has started. The
-  erasure job deletes the account's receipts as owner, in the same plan.
+  receipt is never created for an account whose erasure has started.
+- **Erasure of receipts and budgets.** Both private tables reference
+  `public.profiles(id) ON DELETE CASCADE`, and receipts also cascade from
+  their observation. The erasure plan already deletes the profile
+  (`delete-account/plan.js`, stage `delete_profile`), so both go with the
+  account and the plan needs no new stage. pgTAP asserts the cascade.
+
+### 3.6 Recovery
+
+Three cases have their own rule. None re-sends a request whose outcome is
+unknown.
+
+1. **Unknown outcome** (retries exhausted, a lost answer, or a retry answered
+   by a writer refusal). The attempt is never sent again, with this id or
+   another. It is resolved read-only, no earlier than 10 minutes after its
+   last send, which is longer than any statement can run. Read the current
+   row:
+   - **`row_version` equals the attempt's expected version:** nothing wrote
+     the row since classification, so the attempt did not apply. It is
+     discarded, and the row is classified again from its unchanged base.
+   - **Otherwise,** for each unit the attempt sent, the rule of §7.0 decides:
+     local equals cloud is converged; cloud equals the sent unit, compared on
+     the whole unit, is agreed; anything else goes to review.
+2. **Unknown age** (a restored queue, a clock that went back, or no
+   trustworthy send time). Its deadline cannot be checked, so it is treated
+   as an unknown outcome under rule 1, with the 10-minute wait already
+   passed.
+3. **A missing image** (a replay of `updated` whose receipt stored no
+   `acknowledged_image`, §6). The original applied, but `A` is not known:
+   - **The current `row_version` equals `acknowledged_row_version`:** `A` is
+     the current row.
+   - **Otherwise,** each sent unit is decided by rule 1's second branch.
 
 ## 4. Identity operation
 
@@ -283,24 +371,54 @@ become NULL.
 Those are the only states the cloud allows (`20260922120000:40`). The server
 stores the tuple exactly as sent.
 
+**Input shape.** `p_identity` is a JSON object with exactly these keys:
+- `action`: one of the three above. Required.
+- `genus`, `species`, `common_name`: all three required, each a string or
+  null.
+- `sporely_taxon_id`: a positive integer. Required for `set_sporely`,
+  forbidden otherwise.
+- `provider`: an object with exactly `source_system`, `namespace`,
+  `external_id` (non-blank strings) and `raw_external_id` (a string or null).
+  Required for `set_external_unresolved`, optional for `set_sporely`,
+  forbidden for `clear`.
+- `fallback`: the string `external_unresolved`. Allowed only for
+  `set_sporely` with a `provider`.
+
+Any other key, a missing required key or a wrong type fails with `22023` /
+`invalid_identity` at step 2.
+
 ### 4.2 Release refusal and enrichment
 
-Under `set_sporely` with a concept absent from the active release:
+The release decision is taken once per call (step 9): one read of the active
+release decides membership and is the `release_id` reported. Under
+`set_sporely` with a concept absent from that release, the cases are tried in
+this order:
 
-- **The locked row already holds that concept** and only the provider tuple
-  differs (enrichment): the RPC never applies a fallback, which would clear a
-  selection the cloud holds. It leaves the identity unit unchanged and reports
-  `identity_outcome: 'enrichment_refused'`. The rest of the save proceeds.
-  This is today's rule (`identity_push.py:139`–`:160`).
-- **Otherwise, with a provider tuple** and `fallback: 'external_unresolved'`
-  in the request, the RPC writes `set_external_unresolved` with that tuple and
-  the name, in the same call. It reports
-  `identity_outcome: 'preserved_unresolved'`. The client asks for the fallback
-  exactly where #112's policy does: the identity has external evidence that is
-  not Sporely's own.
-- **Otherwise** it answers `refused`, writing nothing, with reason
-  `not_in_release`.
-- **Malformed input** fails with `22023` / `invalid_identity`.
+1. **The locked row already holds that concept**
+   (`selected_sporely_taxon_id` equals the requested id), whatever else
+   differs: the name, the provider tuple, or both. The RPC never applies a
+   fallback here, which would clear a selection the cloud holds. It leaves
+   the whole identity unit unchanged and reports
+   `identity_outcome: 'enrichment_refused'`. The rest of the save proceeds.
+   This extends today's rule (`identity_push.py:139`–`:160`) to a name
+   change made together with the enrichment: the client keeps its own name
+   as part of the accepted pair (§4.3).
+2. **Otherwise, with a provider tuple** and `fallback: 'external_unresolved'`
+   in the request, the RPC writes `set_external_unresolved` with that tuple and
+   the name, in the same call. It reports
+   `identity_outcome: 'preserved_unresolved'`. The client asks for the fallback
+   exactly where #112's policy does: the identity has external evidence that is
+   not Sporely's own.
+3. **Otherwise** it answers `refused`, writing nothing, with reason
+   `not_in_release`.
+
+**Malformed input** fails with `22023` / `invalid_identity`.
+
+**Learning of a new release without writing.** D1 adds the read-only
+`public.get_active_taxonomy_release()`, granted to `authenticated`, which
+returns `{release_id}` (NULL when none is active). A client re-sends an
+accepted pair or a refusal (§4.3) when this value differs from the release
+recorded with it.
 
 ### 4.3 What the desktop keeps after a refusal or fallback
 
@@ -321,15 +439,29 @@ preserved tuple (`test_cloud_identity_cloud_release_refusal.py:184`).
     withholding the assessment (§4.4).
   - Before any follow-up, a replayed refusal is reclassified against the
     current identity.
+  - **The reduced save never takes a newer version on trust.** It is sent
+    with the refused request's expected version, so a web edit made since
+    turns it into a `conflict`. It may use a newer version (for example the
+    `row` of a replay) only after **every** surviving unit has been
+    classified again against that row; a unit the cloud changed is then
+    decided by classification, never overwritten by the reduced save.
 - **Re-sending.** An accepted pair, or a refusal, is re-sent only when the
   local identity, the cloud identity or the active release changes.
 
 ### 4.4 Assessment dependency
 
-- **A taxon replacement** is any identity operation whose result differs from
-  the locked row's identity unit under the identity comparator (§7.1). That
-  includes name-only, provider-to-provider and `clear` changes, not only a
-  concept change.
+- **A taxon replacement** is any identity operation whose requested unit (as
+  sent, before any release decision) differs from the locked row's identity
+  unit. The server compares all nine identity columns exactly, after the
+  NULL mapping of §4.1. That includes name-only, provider-to-provider and
+  `clear` changes, not only a concept change. Deciding on the request rather
+  than the outcome makes the rule independent of the release: a request that
+  ends `refused` or `enrichment_refused` must still carry the assessment if
+  it asked for a replacement.
+- **The assessment is applied whenever the save writes,** whatever the
+  identity outcome. Under `enrichment_refused` it belongs to the concept the
+  row still holds. Under `preserved_unresolved` it belongs to the name that
+  is written.
 - **A save that makes a replacement must carry the assessment unit:** both
   members (values, or both NULL for an explicit clear). Otherwise the RPC
   rejects it with `22023` / `invalid_input`. This also applies to creation
@@ -358,10 +490,15 @@ display and proof projections:
 
 ## 5. Location operations
 
+`p_location` is a JSON object whose `op` key names the operation. Each
+operation's other keys are listed below; any other key, a missing required
+key or a wrong type fails with `22023` / `invalid_input`. Numbers are JSON
+numbers, the pair members and `country_code` JSON strings or null.
+
 ### 5.1 `set_point`
 
-Shape: `{latitude, longitude, altitude, accuracy, source, status,
-country_code?}`. All keys are required except `country_code`.
+Shape: `{op: 'set_point', latitude, longitude, altitude, accuracy, source,
+status, country_code?}`. All keys are required except `country_code`.
 
 **It replaces all four coordinate values.** Any of them may change:
 - altitude-only and accuracy-only updates at the same latitude and longitude;
@@ -377,18 +514,27 @@ country_code?}`. All keys are required except `country_code`.
 - the desktop sends NULL altitude and accuracy for its own point.
 
 **Effects:**
-- **Any change to the four values** leaves the pair as supplied: the
-  reattachment UPDATE (§3.1 step 11) restores a non-NULL pair after the
-  invalidation trigger nulled it. A NULL pair stays NULL.
-- **A horizontal move** (latitude or longitude changes, compared exactly with
-  the locked row) also sets `region_id := NULL`, and `country_code :=` the
-  supplied value if the key is present, otherwise NULL.
-- **An altitude-only or accuracy-only change** keeps geography.
+- **The pair ends as supplied.** The first UPDATE writes it; if the
+  invalidation trigger nulled it because a coordinate changed, the
+  reattachment UPDATE (§3.1 step 11.2) restores it. A NULL pair stays NULL.
+- **Geography,** with "moved" meaning latitude or longitude differs from the
+  locked row, compared exactly:
+
+  | | `country_code` key present | key absent |
+  |---|---|---|
+  | **moved** | `country_code :=` supplied; `region_id := NULL` | both NULL |
+  | **not moved** (altitude-only, accuracy-only, pair-only or no change) | `country_code :=` supplied; `region_id := NULL` if the country changed, else kept | both kept |
+
+  So an altitude change and a country correction at the same point go in
+  one `set_point`, and the region survives unless the country changed.
 
 ### 5.2 `annotate_point`
 
-Shape: `{at: {latitude, longitude}, pair?: {source, status}, country_code?}`,
-with at least one of `pair` and `country_code`.
+Shape: `{op: 'annotate_point', at: {latitude, longitude}, pair?: {source,
+status}, country_code?}`, with at least one of `pair` and `country_code`.
+`at` holds two non-null numbers: annotating "no point" is a `set_point`
+clear. A supplied `pair` must pass the provenance CHECK for the point at
+`at`, so only an `acquired` pair can be annotated.
 
 - **Same-point provenance and country corrections, in one operation.** This
   covers a pair change, a country correction after a reverse lookup
@@ -417,7 +563,11 @@ with at least one of `pair` and `country_code`.
   - an attributed horizontal move;
   - a move of unknown origin;
   - an altitude-only update (geography kept);
+  - an altitude update with a country correction (region kept when the
+    country is unchanged, cleared when it changes);
   - a full clear;
+  - the reattachment UPDATE skipped when the pair survived the first
+    UPDATE;
   - `annotate_point` with the pair, with the country, and with both;
   - `annotate_point` refused after a move;
   - range and pairing rejections;
@@ -425,29 +575,47 @@ with at least one of `pair` and `country_code`.
 
 ## 6. Mutation ids and receipts
 
-**The table.** `private.observation_save_receipts(user_id uuid, mutation_id
-uuid, observation_id bigint REFERENCES public.observations(id) ON DELETE
-CASCADE, fingerprint bytea, original_status text, original_reason text,
-identity_outcome text, release_id text, acknowledged_row_version bigint,
-acknowledged_image jsonb NULL, created_at timestamptz, PRIMARY KEY (user_id,
-mutation_id))`.
+**The table.** `private.observation_save_receipts(user_id uuid REFERENCES
+public.profiles(id) ON DELETE CASCADE, mutation_id uuid, observation_id bigint
+REFERENCES public.observations(id) ON DELETE CASCADE, fingerprint bytea,
+original_status text, original_reason text, identity_outcome text, release_id
+text, acknowledged_row_version bigint, acknowledged_image jsonb NULL,
+image_bytes integer, created_at timestamptz, PRIMARY KEY (user_id,
+mutation_id))`, with indexes on `observation_id` (the cascade) and
+`(user_id, created_at)` (the purge).
 
 - **Contents.** `acknowledged_image` (the §1.1 columns as written) is stored
-  for `updated` only, and only up to 256 KiB. A larger image is not stored;
-  its replay is then resolved read-only, as an uncertain outcome. `no_change`
-  and `refused` store no content.
-- **Erasure.** Receipts go with the observation (the cascade) and with the
-  account (the erasure plan deletes them by `user_id`, under the lock of
-  §3.5).
-- **Privileges.** No grants to any API role, `service_role` included. pgTAP
-  checks the effective privileges.
-- **Budget.** It is atomic, per owner, and independent of receipt deletion:
-  `private.observation_save_budget(user_id pk, window_start, admitted)`, taken
-  with `UPDATE … RETURNING` under its row lock before any observation write
-  (step 7). This is the pattern of the shared-reference limiter
-  (`20260830193144:91`). The limit is 600 new receipts per hour; a replay is
-  free.
-- **Purge.** Receipts older than 30 days, using an index on `created_at`.
+  for `updated` only, when it fits both byte bounds below. Otherwise it is not
+  stored, and its replay is resolved by §3.6 rule 3. `no_change` and
+  `refused` store no content.
+- **Erasure.** Receipts go with the observation and with the profile (both
+  cascades, §3.5).
+- **Privileges.** RLS enabled with no policies, and no grants to any API
+  role, `service_role` included. pgTAP checks the effective privileges.
+- **Budget.** `private.observation_save_budget(user_id uuid PRIMARY KEY
+  REFERENCES public.profiles(id) ON DELETE CASCADE, window_start timestamptz,
+  admitted integer, image_window_start timestamptz, image_bytes bigint)`,
+  with the same privileges as the receipts. It is per owner and independent
+  of receipt deletion.
+  - **Check** at step 7 under the row lock (`SELECT … FOR UPDATE`); a missing
+    row counts as an empty window. The lock is held to the end of the call.
+  - **Charge** together with the receipt insert: `INSERT … ON CONFLICT DO
+    UPDATE` that starts a new window when the hour has passed and otherwise
+    adds one. A call that records no receipt (`conflict`, `rate_limited`, an
+    error) charges nothing. This is the shape of the shared-reference
+    limiter (`20260830193144:91`), with the charge moved to the receipt.
+  - **The limit** is 600 receipts per owner per hour. The `Retry-After` of a
+    budget refusal is the time to the end of the window, at least 1 second.
+    A replay is free.
+- **Byte bounds.** An image is stored only if it is at most 64 KiB, and only
+  while the owner's stored image bytes in the current 30-day image window
+  stay at or below 8 MiB. Receipts live at most 30 days, so an owner's live
+  images span at most two image windows: at most 16 MiB. Row count is bounded
+  by the hourly limit and the 30-day life.
+- **Purge.** Every receipt insert first deletes the caller's own receipts
+  older than 30 days (the `(user_id, created_at)` index). A private
+  `purge_observation_save_receipts()` does the same for all owners, for an
+  operator or a scheduled job. D1 schedules nothing.
 - **Fingerprint.** SHA-256 over a canonical encoding of the operation name,
   `p_observation_id`, `p_expected_row_version` and the typed inputs, with
   nested key presence kept.
@@ -649,6 +817,9 @@ Its obligations:
    - Each object gets a terminal outcome: deleted, retained as shared, or
      failed and retrying.
    - A worker lease that can be taken over, and an operator recovery path.
+   - The recovery work is created in the same transaction as the claim.
+     Abandoned claims are picked up automatically, and finish checks the
+     lease generation it was given (§14.2 item 14).
    - The parent deletion commits atomically with a **separate completion
      receipt** that survives it, looked up by owner, claim id and observation
      id under a stated retention.
@@ -672,8 +843,18 @@ Its obligations:
    - not in the web queue (`sync-queue.js:1415`).
 3. **After an ambiguous failure,** the client first looks the row up by owner
    and `sync_key`:
-   - **Found:** adopt it with the existing full comparison. The adopted link
-     persists the row's version and complete classified identity.
+   - **Found:** adopt it only if it matches the **frozen create marker**,
+     not the current local row. Every column of the marker's INSERT payload
+     must equal the row's, compared with the merge comparator. The complete
+     identity unit (name, concept, state and tuple) and the assessment unit
+     must each be either as the INSERT left them or equal to the marker's
+     phase-2 values. Comparing only `selected_sporely_taxon_id` is not
+     enough. This is the web queue's rule (`sync-queue.js:1097`–`:1114`).
+     Any other difference means someone else wrote the row: it goes to
+     review and is never PATCHed on adoption. The adopted link persists the
+     row's version and complete classified identity. Local edits made after
+     the marker was frozen are then ordinary local changes against that
+     base.
    - **The lookup succeeded and found nothing:** the observation is
      **create uncertain**. It is never re-INSERTed automatically; the user
      chooses whether to recreate it.
@@ -682,7 +863,8 @@ Its obligations:
    => <the persisted version of the classified representation>)` for
    `set_sporely` or `set_external_unresolved`, carrying the assessment unit
    (§4.4), with its own mutation id. It is skipped only when that version
-   already holds the same identity unit under the identity comparator.
+   already holds the same identity unit under the identity comparator, and
+   the assessment the marker carries.
 
 ## 11. What each gate covers
 
@@ -712,6 +894,8 @@ Its obligations:
    revert, answered by §7.0) and the C1 and D1 items below.
 4. **Revision 4** answers them and goes to a fourth challenge for the C1 and
    D1 gate.
+5. **Revision 4.1** closes the D1 items of §14.2 (§15) and goes to a focused
+   challenge of the D1 part before the D1 migration starts.
 
 ### 12.1 Third-challenge findings and their resolution
 
@@ -830,7 +1014,7 @@ B2.1.
      cloud identity and the deciding release. Today's refusal record and
      comparison key are too coarse.
 
-### 14.2 Open: D1
+### 14.2 D1 (closed in revision 4.1, see §15)
 
 7. **The budget debit.** A normal `conflict` or `rate_limited` return commits
    the debit without a receipt. Check the budget first, and charge it with the
@@ -881,3 +1065,27 @@ B2 and C1 design stage rather than another paper round. The rules are written
 as an executable specification, failing tests on the B4 harness (PR #116), and
 Codex challenges the tests and the specification together. The D1 items above
 are independent server details, and are fixed in the same revision.
+
+## 15. Revision 4.1: the D1 items of §14.2
+
+| §14.2 item | Resolution |
+|---|---|
+| 7. The budget debit | The budget is checked at step 7 under its row lock and charged only with a receipt insert (steps 10, 11.3, `refused`). `conflict`, `rate_limited` and errors charge nothing (§3.1, §3.2, §6). |
+| 8. Fallback clearing a held concept; one release decision; learning of a release | Equal selected ids are tried first and always give `enrichment_refused`, whatever else differs (§4.2 case 1). One read of the active release per call (step 9). `get_active_taxonomy_release()` lets clients see a new release without writing (§4.2). |
+| 9. A replayed refusal followed by a reduced save | The reduced save keeps the refused request's expected version, or reclassifies every surviving unit before using a newer one (§4.3). |
+| 10. Recovery | Three rules: unknown outcome, unknown age, missing image (§3.6). The D3 attempt scheduler owns retries and 429 waits; the shared HTTP helper sends `save_observation` once (§3.4). |
+| 11. Creation adoption | Compared with the frozen create marker, on the complete identity and the assessment, as the web queue does (§10). |
+| 12. Budget in erasure; a byte bound | Both private tables cascade from the profile, which the erasure plan deletes; receipts also cascade from their observation (§3.5). Images are bounded per receipt (64 KiB) and per owner (8 MiB per 30-day window, so at most 16 MiB live) (§6). |
+| 13a. Pair reattachment on the actual pair | The second UPDATE runs only when the pair after the first UPDATE differs from the requested pair (step 11.2). |
+| 13b. Altitude change with a country correction | `set_point` may carry `country_code` without a horizontal move; the region is kept unless the country changes (§5.1). |
+| 13c. Predicate equivalence exceptions | Listed in §3.5: nested writes and tombstones, the banned or profile-less no-op, and checks that are not writer checks. Precedence follows the direct-DML trigger order (step 5). |
+| 13d. The latest brake definition | `20261126120000` §11: identity `2` or `3` passes (§3.5). |
+| 14. Deletion activation | Added to the deletion design's obligations (§9.3). Not part of D1. |
+
+Other changes in this revision, needed to implement D1:
+- the `p_identity` shape (§4.1) and the `p_location` `op` key (§5);
+- `species_guess` is derived only when the identity unit changes (§1.4);
+- the replacement that requires the assessment is decided on the request,
+  not on the release outcome (§4.4);
+- the READ COMMITTED check on entry (§3);
+- `rate_limited` carries `retry_after_seconds` and a `reason` (§3.2).
