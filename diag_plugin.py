@@ -53,3 +53,47 @@ def pytest_runtest_teardown(item):
     result = yield
     LOG.write(f"=== teardown done {item.nodeid}\n")
     return result
+
+
+# --- singleShot tracing -------------------------------------------------------
+import itertools as _itertools
+import traceback as _traceback
+
+_SEQ = _itertools.count(1)
+
+
+def _describe(fn):
+    name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None) or repr(fn)
+    code = getattr(fn, "__code__", None) or getattr(getattr(fn, "__func__", None), "__code__", None)
+    where = f"{code.co_filename.rsplit('/', 1)[-1]}:{code.co_firstlineno}" if code else ""
+    owner = getattr(fn, "__self__", None)
+    return f"{name} {where} self={type(owner).__name__ if owner is not None else '-'}"
+
+
+def _install_timer_trace():
+    from PySide6.QtCore import QTimer
+
+    original = QTimer.singleShot
+
+    def singleShot(*args):  # noqa: N802
+        if len(args) == 2 and callable(args[1]) and not hasattr(args[1], "emit"):
+            msec, fn = args
+            n = next(_SEQ)
+            caller = _traceback.extract_stack(limit=3)[0]
+            LOG.write(f"ss#{n} schedule {msec}ms {_describe(fn)} from {caller.filename.rsplit('/', 1)[-1]}:{caller.lineno}\n")
+
+            def run(fn=fn, n=n):
+                LOG.write(f"ss#{n} fire\n")
+                try:
+                    return fn()
+                finally:
+                    LOG.write(f"ss#{n} done\n")
+
+            return original(msec, run)
+        return original(*args)
+
+    QTimer.singleShot = staticmethod(singleShot)
+
+
+if MODE == "trace_timers":
+    _install_timer_trace()

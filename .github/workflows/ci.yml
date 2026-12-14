@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [log, wait_loaders]
-        replica: [1, 2]
+        mode: [trace_timers]
+        replica: [1, 2, 3, 4]
         target: ["tests/test_files_source.py"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -65,6 +65,6 @@ jobs:
             echo "=== iteration $i"
             gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p diag_plugin -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
             rc=$?
-            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -120 out.txt; echo "--- deleteLater log"; tail -80 /tmp/dl.log; exit 1; fi
+            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -120 out.txt; echo "--- deleteLater log"; grep -v "^deleteLater" /tmp/dl.log | tail -60; exit 1; fi
             tail -2 out.txt
           done
