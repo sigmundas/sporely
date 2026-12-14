@@ -109,8 +109,24 @@ def merge_eq(unit: str, a, b) -> bool:
 
 def local_eq(unit: str, a, b) -> bool:
     """Equality of local projections: every comparison involving a local value
-    or an intent (an intent value is local), and every dependency context."""
+    or an intent (an intent value is local)."""
     return merge_eq(unit, projection(unit, a), projection(unit, b))
+
+
+def context_value(dep: str, value):
+    """The part of a dependency its dependents are decided for: the
+    coordinates of a point (spec §4.2), otherwise the local projection."""
+    if UNITS[dep].kind == "point" and value is not None and not isinstance(value, _Sentinel):
+        return (value[0], value[1])
+    return projection(dep, value)
+
+
+def context_eq(dep: str, seen, value) -> bool:
+    """Whether a dependency still has the value a dependent was decided for."""
+    a, b = context_value(dep, seen), context_value(dep, value)
+    if UNITS[dep].kind == "point" and a is not None and b is not None:
+        return _close(a[0], b[0]) and _close(a[1], b[1])
+    return merge_eq(dep, a, b)
 
 
 def same_coordinates(a, b) -> bool:
@@ -146,7 +162,7 @@ def _dependents(unit: str) -> list[str]:
 class Intent:
     unit: str
     value: object
-    context: tuple                  # ((dependency, local projection the user saw), ...)
+    context: tuple                  # ((dependency, context_value the user saw), ...)
     intent_id: int
 
 
@@ -209,7 +225,7 @@ def user_edit(row: Row, unit: str, value, *, seen: dict | None = None,
         return new
     new.local[unit] = value
     _add_intent(new, unit, value, tuple(
-        (dep, projection(dep, seen.get(dep, new.local.get(dep)))) for dep in UNITS[unit].depends_on
+        (dep, context_value(dep, seen.get(dep, new.local.get(dep)))) for dep in UNITS[unit].depends_on
     ))
     if not local_eq(unit, seen.get(unit, current), current):
         new.review[unit] = ReviewEntry(NOT_READ)  # decided from a value the row no longer holds
@@ -217,7 +233,7 @@ def user_edit(row: Row, unit: str, value, *, seen: dict | None = None,
         if unit not in UNITS[dependent].depends_on:
             raise ValueError(f"{dependent} is not a dependent of {unit}")
         new.local[dependent] = companion
-        _add_intent(new, dependent, companion, ((unit, projection(unit, value)),))
+        _add_intent(new, dependent, companion, ((unit, context_value(unit, value)),))
     return new
 
 
@@ -244,7 +260,7 @@ def resolve(row: Row, unit: str, choice: str, *, shown_local, shown_remote) -> R
         new.local[unit] = apply_lossless(unit, new.local.get(unit), entry.remote)
     elif choice == "local":
         _add_intent(new, unit, new.local.get(unit), tuple(
-            (dep, projection(dep, value)) for dep, value in entry.dependencies
+            (dep, context_value(dep, value)) for dep, value in entry.dependencies
         ))
     else:
         raise ValueError(choice)
@@ -303,7 +319,7 @@ def decide_units(row: Row, remote: dict) -> dict[str, Decision]:
                 decisions[unit] = Decision("unchanged" if merge_eq(unit, r, base) else "apply_remote")
             continue
         iid = intent.intent_id
-        if any(not local_eq(dep, seen, _installed(row, remote, decisions, dep))
+        if any(not context_eq(dep, seen, _installed(row, remote, decisions, dep))
                for dep, seen in intent.context):
             decisions[unit] = Decision("conflict", iid, "dependency differs from its context")
         elif local_eq(unit, intent.value, r):
@@ -420,7 +436,7 @@ def acknowledge(row: Row, cls: Classification, answer: dict, evidence: set,
             sent_iid = cls.sent_ids[unit]
             is_sent = intent.intent_id == sent_iid if intent is not None else sent_iid is None
             if is_sent and intent is not None and any(
-                not local_eq(dep, seen, answer.get(dep) if dep in evidence else cls.read.get(dep))
+                not context_eq(dep, seen, answer.get(dep) if dep in evidence else cls.read.get(dep))
                 for dep, seen in intent.context
             ):
                 new.review[unit] = ReviewEntry(a, tuple(
@@ -474,7 +490,7 @@ def settle_attempt_read_only(row: Row, cloud: dict, now: float | None = None) ->
         if intent is None:
             continue                              # no user edit at stake: classification decides
         if local_eq(unit, intent.value, cloud.get(unit)) and all(
-            local_eq(dep, seen, cloud.get(dep)) for dep, seen in intent.context
+            context_eq(dep, seen, cloud.get(dep)) for dep, seen in intent.context
         ):
             new.base[unit] = cloud.get(unit)
             del new.intents[unit]

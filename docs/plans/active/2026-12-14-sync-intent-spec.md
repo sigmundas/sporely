@@ -52,7 +52,7 @@ A per-row edit counter cannot carry this. A per-unit intent can.
 - **Intent.** A **user writer** creates it in the same SQLite transaction as
   the edit. It holds the unit, the complete new value, an intent id, and a
   **context**: the dependency values the editor showed, as local
-  projections. There is at most one live intent per unit; a newer edit
+  projections (a point's coordinates only, §4.2). There is at most one live intent per unit; a newer edit
   supersedes it.
   - **The writer receives what the editor showed**, for the unit and its
     dependencies (an editor may stay open across a pull). **If the unit's
@@ -209,9 +209,10 @@ A unit also leaves review by itself when both sides converge (§3.1).
 
 ### 4.2 Point and geography
 
-- A geography intent's context is the point the editor showed. The dialog
-  already remembers which coordinates produced a country lookup
-  (`ui/observation_details_dialog.py:4155`).
+- A geography intent's context is the **coordinates** of the point the editor
+  showed, compared with the merge tolerance; a provenance change is not a
+  move. The dialog already remembers which coordinates produced a country
+  lookup (`ui/observation_details_dialog.py:4155`).
 - **A sent point is one of two operations** (D0 §5.1, §5.2):
   - **`annotate_point`** when its coordinates equal the cloud's within the
     merge tolerance: it carries the pair at the cloud's exact coordinates,

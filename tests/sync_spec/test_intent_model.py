@@ -458,6 +458,17 @@ def test_a_country_edit_on_a_phone_point_is_not_a_dependency_move():
     assert cloud["geography"] == "NO" and cloud["point"] == PHONE_POINT and not row.pending
 
 
+def test_a_provenance_change_never_makes_a_country_conflict():
+    """A country is decided for coordinates, not for the provenance pair."""
+    row, cloud = _synced(point=POINT_P, geography=None)
+    row = user_edit(row, "geography", "NO")
+    cloud = {**cloud, "point": (60.10, 10.20, None, None, "manual", "estimated")}   # the web's pair edit
+
+    row, cloud = _quiet(row, cloud)
+
+    assert cloud["geography"] == "NO" and not row.pending
+
+
 def test_the_acknowledgement_takes_an_omitted_dependency_from_the_read():
     """Rev 5.1 missing transition: a pre-D3 answer covers only the sent
     units; a missing dependency is not a move."""
