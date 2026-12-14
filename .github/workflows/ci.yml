@@ -18,11 +18,12 @@ concurrency:
 
 jobs:
   python-tests:
-    name: Python tests ${{ matrix.target }}
+    name: Loop ${{ matrix.mode }} ${{ strategy.job-index }}
     strategy:
       fail-fast: false
       matrix:
-        target: ["tests/test_files_source.py", "tests/test_files_strip.py", "tests/test_files_source.py::test_unsaved_work_stays_with_its_observation"]
+        mode: [log, log, wait_loaders, wait_loaders]
+        target: ["tests/test_files_source.py"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -54,12 +55,15 @@ jobs:
       - name: Loop suspect tests under gdb
         env:
           PYTHONFAULTHANDLER: "1"
+          DIAG_MODE: ${{ matrix.mode }}
+          PYTHONPATH: .
         run: |
           set +e
-          for i in $(seq 1 25); do
+          for i in $(seq 1 40); do
+            rm -f /tmp/dl.log
             echo "=== iteration $i"
-            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
+            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p diag_plugin -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
             rc=$?
-            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -400 out.txt; exit 1; fi
+            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -120 out.txt; echo "--- deleteLater log"; tail -80 /tmp/dl.log; exit 1; fi
             tail -2 out.txt
           done
