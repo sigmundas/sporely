@@ -64,6 +64,14 @@ dirty-state bugs, not to fix single symptoms.
   [`2026-12-14-d0-save-observation-contract.md`](2026-12-14-d0-save-observation-contract.md),
   and it is fixed before B2 and C1.
 
+**Third round (2026-12-14):** milestone A is merged (#113, #115). The owner
+accepted the five D0 simplifications:
+- (a) no acknowledgement retention before D3;
+- (b) one outstanding save per observation;
+- (c) minimal receipts;
+- (d) no automatic narrowing retry;
+- (e) no deletion columns in D1.
+
 ## 1. Invariants
 
 | # | Invariant | Meaning in this code |
@@ -445,17 +453,10 @@ different questions:
   (`20261126120000:718`), so it also fires in replica mode. Explicitly disabling
   it requires a repair step that bumps the affected rows. That is a migration
   review rule.
-- **The location bundle needs a defined final state.** The invalidation
-  trigger nulls the pair even when the same statement supplies one. That is why
-  `set_observation_location` runs two UPDATEs (`20261012105630:118`, `:128`).
-  The save RPC must produce the final bundle in one statement and bump the
-  version once. One option: the RPC sets a transaction-local setting that lets
-  the invalidation trigger keep a valid pair supplied in the same statement.
-  The specification covers both cases:
-  - an attributed move: the pair is kept, and altitude and accuracy are NULL;
-  - a desktop move of unknown origin: the pair is NULL.
-
-  Each case is tested.
+- **The location bundle.** The invalidation trigger nulls the pair whenever a
+  coordinate changes, so the save keeps a supplied pair by doing two UPDATEs in
+  one call, as `set_observation_location` does today. There is no privileged
+  setting. The operations and their effects are specified in D0 §5.
 - **The taxon rate guard.** Naming a taxon column in `SET` arms a statement
   guard. Its row guard can return NULL, which suppresses the whole UPDATE
   (`20260830193144:229`). So the RPC builds its UPDATE from the changed columns
@@ -515,7 +516,7 @@ from it, the contract wins; the summary below is orientation only.
     `save_observation` call with the identity only.
   - `species_guess` is derived on creation as well as on update.
 
-**Deletion is its own owner-gated design, not a D1 item** (D0 §8: claim,
+**Deletion is its own owner-gated design, not a D1 item** (D0 §9: claim,
 then media cleanup, then finish). Both clients remove
 storage before the parent DELETE; the desktop also deletes image rows first
 (`:9543`, web `find_detail.js:4824`). A version check at today's DELETE would
@@ -587,9 +588,10 @@ envelope: the original status, the acknowledged image, and the current row.
 An expired or uncertain-age attempt is resolved read-only and never re-sent.
 
 **Acknowledgement when the local check fails.** It is applied by
-reconciliation unit (a scalar field, the whole location bundle, the whole
-identity bundle), never field by field within a bundle (D0 §7). Before D3,
-B2 settles only what it has evidence for (D0 §7.4).
+reconciliation unit (a scalar field, the location bundle, the geography, the
+identity, the AI selection, the assessment), never field by field within a
+unit (D0 §7). This lands in D3; B2 does no acknowledgement retention (owner
+decision a).
 
 **Pull.** A candidate is a row whose `row_version` differs from the baseline's,
 plus the existing child-change cursor. This replaces the `updated_at >
@@ -746,10 +748,12 @@ B4's fake-cloud hooks come first, so B2 is written against its races.
   - Each runs inside `commit_sync_result`, together with the baseline row and
     the status.
   - A sync-owned apply whose condition fails is skipped and the row is
-    reclassified next time. An authoritative acknowledgement is never
-    discarded because of a later local edit: it is applied unit by unit,
-    following D0 §7.3. Before D3, only what B2 has evidence for is settled
-    (D0 §7.4).
+    reclassified next time.
+  - B2 applies no acknowledgement retention (owner decision a). It settles a
+    row only when the row's generation did not move during the push; a row
+    edited during a push stays pending. Until D3 that can show a spurious
+    conflict, but it never loses data. D3 adds unit-by-unit acknowledgement
+    (D0 §7.3).
 - **Link installation.**
   - Guarded by the link generation, the local `sync_key` and an expected
     unlinked state. A POST that finishes after a reset or unlink cannot put a
