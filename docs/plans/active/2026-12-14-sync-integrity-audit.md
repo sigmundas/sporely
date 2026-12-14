@@ -674,12 +674,12 @@ Each work package is one reviewable PR. Codex `challenge` runs on every
 package marked **(challenge)**. Each sync-behaviour change updates
 `docs/supabase-sync-contract.md` in both repositories in the same work item.
 
-### A. Immediate fixes (in review)
+### A. Immediate fixes (merged 2026-12-14)
 
 | Package | Change | PR |
 |---|---|---|
-| A1 (challenge) | D5: drop the marker clear; delete the dead helper | #113 (`ae74cf1`) |
-| A2 (challenge) | D4, D10 (the change check sees altitude, accuracy and the recorded pair) and D9 (the retry keeps pending work dirty) | #115 |
+| A1 (challenge) | D5: drop the marker clear; delete the dead helper | #113, merged as `792aeb5` |
+| A2 (challenge) | D4, D10 (the change check sees altitude, accuracy and the recorded pair) and D9 (the retry keeps pending work dirty) | #115, merged as `cedaeb4` |
 
 ### B. Local integrity and lost-edit protection
 
