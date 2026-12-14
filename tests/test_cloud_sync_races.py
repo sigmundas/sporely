@@ -63,7 +63,7 @@ from tests.test_sync_key_child_identity import (
 
 Unavailable = cloud_sync.CloudTemporarilyUnavailableError
 OBS_WRITE = ("PATCH", "observations")  # D3 retargets this to the save RPC
-OTHER_USER_ID = "2f6a0c1e-7d3b-4c5a-9e8f-1a2b3c4d5e6f"
+NEW_SIGN_IN = "2f6a0c1e-7d3b-4c5a-9e8f-1a2b3c4d5e6f"  # the account signed in after a reset
 
 
 @pytest.fixture(autouse=True)
@@ -357,7 +357,7 @@ def _post_with(hook) -> tuple[InterleavingCloud, int]:
 
 def _sign_in_as_other_account(cloud):
     """The binding check ``sync_all`` runs first, then the new account's client."""
-    client = cloud.client(OTHER_USER_ID)
+    client = cloud.client(NEW_SIGN_IN)
     try:
         cloud_sync.ensure_database_linked_to_cloud_user(client)
     except cloud_sync.AccountMismatchError:
@@ -366,7 +366,7 @@ def _sign_in_as_other_account(cloud):
 
 
 def _other_account_holds(cloud, obs_id: int) -> None:
-    other_rows = [row for row in cloud.tables["observations"] if row["user_id"] == OTHER_USER_ID]
+    other_rows = [row for row in cloud.tables["observations"] if row["user_id"] == NEW_SIGN_IN]
     assert [row["notes"] for row in other_rows] == ["first note"], "the new account has the observation"
     row = _row("observations", obs_id)
     assert row["cloud_id"] == str(other_rows[0]["id"]), "linked to the new account's row"
