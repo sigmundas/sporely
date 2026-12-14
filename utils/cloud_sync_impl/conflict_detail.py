@@ -523,6 +523,21 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             'field': TAXON_IDENTITY_SYNC_FIELD, 'action': 'pull_cloud', **identity_values,
         })
     elif identity_change == 'conflict':
+        # A local name edit is part of the identification in conflict: pushed
+        # on its own it would make both names agree and leave no evidence
+        # that the desktop changed the identification, so the identity would
+        # follow the cloud without a choice. It waits for the same review.
+        for entry in [
+            entry for entry in automatic_field_decisions
+            if entry['field'] in {'genus', 'species'} and entry['action'] == 'push_local'
+        ]:
+            automatic_field_decisions.remove(entry)
+            field_rows.append({
+                'field': entry['field'],
+                'label': _CONFLICT_FIELD_LABELS.get(entry['field'], entry['field'].title()),
+                'baseline': entry['baseline'], 'local': entry['local'], 'remote': entry['remote'],
+                'local_changed': True, 'remote_changed': False,
+            })
         field_rows.append({
             'field': TAXON_IDENTITY_SYNC_FIELD,
             'label': _CONFLICT_FIELD_LABELS[TAXON_IDENTITY_SYNC_FIELD],

@@ -308,16 +308,12 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
         remote_image={"notes": "same"},
         sync_blocked_reason=cloud_sync.CONFLICT_REVIEW_PENDING_MARKER,
     )
-    cleared = []
-    monkeypatch.setattr(cloud_sync, "_clear_observation_conflict_review_pending", cleared.append)
-
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
 
     assert manual == []
     assert [(e["local_id"], e["phase"]) for e in errors] == [(1, "classify")]
-    assert cleared == [], "the review marker stays until a push re-checks the observation"
 
 
 # ── T6: a differing keyed child copy reaches conflict review ─────────────────

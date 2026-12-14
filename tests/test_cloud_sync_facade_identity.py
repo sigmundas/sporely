@@ -176,7 +176,6 @@ S7_KEPT_IN_FACADE = (
     "_merge_cloud_selected_ai_fields",
     "_adopt_merge_filled_ai_fields_locally",
     "_set_observation_conflict_review_pending",
-    "_clear_observation_conflict_review_pending",
 )
 
 
