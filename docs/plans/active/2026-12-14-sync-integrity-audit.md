@@ -823,17 +823,43 @@ The RPC outcomes and the three registry sets are fixed in D0, before C1.
 | D5 | **Enforcement (owner-gated):** revoke table `UPDATE`, grant the cover columns, verify effective privileges, revoke the old RPC signatures, update the old-client block list; deletion item 18 | legacy bypass | production permission change | after D4, and after queued captures and installed app builds are upgraded |
 | D6 | The same pattern for `observation_images`, then `spore_measurements`; then the child-level deletions | — | Supabase migrations | same order as D1 to D5 |
 
-**Order and compatibility.** The order is A, then B (B4 first), then C, then
-D. D0's decisions come before B2 and C1. B1, B2 and C1 are compatible with D
-by construction:
-- the B1 scalar diff becomes `p_changes`;
-- B2's `commit_sync_result` and its guards are where D3 commits a returned
-  row and its attempt;
-- C1's sets feed D1's trigger and allow-list.
+**Order (owner decision, 2026-12-14: D before B2's push changes).** The intent
+specification (#119) showed that every pre-D3 push mechanism needs an interim
+guarantee. Those are a conditional PATCH, a settlement deadline, and a rule for
+compound saves that land partly. The owner chose to build the server side first
+instead of any interim:
 
-Nothing built in B or C is undone by D except #115's predicate additions,
-which are small and fix real loss now. The D1 and D2 races stay open until D3.
-B1 removes most of the web echo before then.
+1. **Done or in review:**
+   - A (merged);
+   - B1 (sporely-web #94);
+   - B4 (#116, and sporely-web #95, the isolated database-test runner);
+   - the intent specification (#119).
+2. **D0's server items for D1 (D0 §14.2), then D1:** `row_version`, the version
+   trigger, `save_observation` with receipts, and their pgTAP tests, all on
+   the isolated stack only (sporely-web #95's `npm run test:db`). Codex
+   challenges the D1 migration and its tests.
+3. **B2, local parts only:** the per-unit intent store, one transactional
+   sync commit, the review state, and migration. These follow the intent
+   specification once its oracle passes. B2 does not change how the push
+   writes to the cloud.
+4. **C1:** the field registry.
+5. **D2 and D3:** the web, then the desktop, move to `save_observation`. D3
+   implements the pushing half of the intent rules on the server's receipts.
+6. **D4 and D5:** production rollout and enforcement, owner-gated as before.
+7. **C2, C3, D6:** as specified.
+
+This removes intent spec §9 decisions 1 and 2. Before D3, today's push stays
+as it is: no interim precondition and no settlement deadline. The races it
+leaves open (D1, D2, the lost answer and the revert) stay pinned by their
+strict xfails until D3. Decision 3 (comparing the base by value) remains open;
+the recommendation is to accept it.
+
+**Compatibility:**
+- the B1 scalar diff becomes `p_changes`;
+- the B2 intent store and `commit_sync_result` are where D3 records attempts
+  and applies receipts;
+- C1's sets feed D1's trigger and allow-list. D1 starts from the D0 §1 sets
+  and checks them against C1's export once C1 lands.
 
 ## 10. Verification and open decisions
 
