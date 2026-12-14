@@ -49,6 +49,21 @@ dirty-state bugs, not to fix single symptoms.
   concurrency protection. D is designed first (§7) so that nothing B or C
   builds has to be undone.
 
+**Second round (2026-12-14):** the architecture and milestones are approved.
+- Atomic identification moves to D, as part of `save_observation`, with no
+  interim desktop protocol.
+- Version-checked deletion gets its own design. Deletion intent is claimed
+  before any irreversible media operation.
+- The isolated local Supabase stack (Docker) is approved.
+- Local SQLite migrations, snapshot restructuring, repair scripts, and removal
+  of obsolete desktop compatibility code are approved, with no compatibility
+  code for the owner's existing installation.
+- Production migrations, deployments and privilege revocations stay
+  owner-gated.
+- The D0 server contract is
+  [`2026-12-14-d0-save-observation-contract.md`](2026-12-14-d0-save-observation-contract.md),
+  and it is fixed before B2 and C1.
+
 ## 1. Invariants
 
 | # | Invariant | Meaning in this code |
@@ -119,8 +134,20 @@ D9 and D10 came from the Codex challenge of the D4 fix.
   automatic plan, the image baseline becomes the web note, the row is stamped
   synced with no marker. A later push did not overwrite the web note in the
   fake cloud, so the data-loss consequence is not reproduced. Found by the
-  Codex challenge of D5. Removed structurally in C2 (no automatic execution
-  beside manual work).
+  Codex challenge of D5. **It behaves the same on `main`**, so it predates
+  #113. It is pinned by the strict xfail
+  `test_an_automatic_plan_never_baselines_an_undecided_image_conflict`, with a
+  passing bound test that a later push does not overwrite the web note.
+  Removed structurally in C2 (no automatic execution beside manual work).
+- **P1. Privacy narrowing waits behind an ordinary field-conflict review.**
+  `_push_narrower_visibility_while_blocked` runs only on the no-baseline
+  identity path (Case F). With a two-sided `notes` conflict under review, the
+  desktop's public→private change does not reach the cloud, so the
+  observation stays public until the user resolves the conflict. Reproduced:
+  the strict xfail in `test_cloud_sync_privacy_narrowing_under_review.py`.
+  Fixing it extends a privacy exception, which is a security-sensitive
+  change, so it waits for the owner (§10). The D0 contract §4 specifies the
+  target.
 
 ### Suspected (mechanism identified, not yet reproduced)
 
@@ -330,15 +357,11 @@ The web writes name and identity in one `set_observation_identification_v2`
 call (`taxonomy-v2.js:449`), from the detail form and the AI path alike; the
 desktop uses two calls (W2).
 
-**Recommendation: deliver atomic identification in Milestone D, as the
-identity part of the single save RPC (§7), not as a separate desktop change
-in C.** A C-stage switch to `set_observation_identification_v2(p_write_name=
-true)` would be a second interim protocol that D replaces, and it would still
-have no precondition and no authoritative result. This moves the item from
-the owner's Milestone C to D; the owner should confirm (§10). If D slips,
-the interim switch remains available as a fallback stage: no migration; the
-preserve fallback carries the name; a release refusal with no provider tuple
-goes to review.
+**Decision (owner, 2026-12-14): atomic identification is delivered in
+Milestone D, as the identity part of `save_observation` (§7, D0 §3.2).** No
+interim desktop protocol is built. A C-stage switch to
+`set_observation_identification_v2(p_write_name=true)` would have been a second
+protocol that D replaces, with no precondition and no authoritative result.
 
 The rules that stay, wherever the call is made: only a proven identity is
 sent (`TaxonIdentity.is_proven_sporely`); a release refusal (`22023`) refuses
@@ -414,9 +437,10 @@ different questions:
   - `trg_location_provenance_invalidate`, which nulls the pair when any bundle
     member changes.
 
-  The new trigger is named `zzzz_observations_row_version`. It sorts after the
-  last existing name, `zzz_sync_identity_guard_obs`, because `_` sorts before
-  `z`. A pgTAP test asserts it is the last BEFORE UPDATE row trigger.
+  The new trigger is named `zzx_observations_row_version`. It sorts after those
+  triggers, and before `zzy_media_key_retirement_guard` and
+  `zzz_sync_identity_guard_obs`, which existing pgTAP tests require to come last
+  (D0 §2). Neither of those two rewrites versioned content.
 - **Replica mode.** The trigger is `ENABLE ALWAYS`, as the media-key guard is
   (`20261126120000:718`), so it also fires in replica mode. Explicitly disabling
   it requires a repair step that bumps the affected rows. That is a migration
@@ -439,9 +463,10 @@ different questions:
   becomes a `{status: 'rate_limited'}` answer that keeps today's retry
   behaviour, never a silent success.
 
-**One save RPC.**
-`save_observation(p_observation_id, p_expected_row_version, p_changes jsonb,
-p_identity jsonb DEFAULT NULL, p_location jsonb DEFAULT NULL) RETURNS jsonb`.
+**One save RPC.** The normative signature, answers, errors and
+acknowledgement rules are in the D0 contract
+(`2026-12-14-d0-save-observation-contract.md`). Where this section differs
+from it, the contract wins; the summary below is orientation only.
 
 - **Authorization first.** The function is `SECURITY DEFINER`, with
   `search_path = ''`, granted to `authenticated` only.
@@ -490,7 +515,8 @@ p_identity jsonb DEFAULT NULL, p_location jsonb DEFAULT NULL) RETURNS jsonb`.
     `save_observation` call with the identity only.
   - `species_guess` is derived on creation as well as on update.
 
-**Deletion is its own owner-gated design, not a D1 item.** Both clients remove
+**Deletion is its own owner-gated design, not a D1 item** (D0 §8: claim,
+then media cleanup, then finish). Both clients remove
 storage before the parent DELETE; the desktop also deletes image rows first
 (`:9543`, web `find_detail.js:4824`). A version check at today's DELETE would
 come after irreversible media work. The tombstone also records only the owner
@@ -555,18 +581,15 @@ owner-gated) closes it.
    - `refused`: keep the local state and report.
    - `rate_limited`: retry later.
 
-**Lost response (I6).** The retry gets `conflict`. The desktop compares the
-returned row with its recorded attempt, field by field and bundle by bundle:
-the complete location bundle, and the identity tuple, not only the concept id
-(`identity.py:92`).
-- If the row is exactly the attempt at a later version, the attempt is
-  acknowledged.
-- Anything else is ambiguous and goes to review. For example: the save landed,
-  then the web restored the old value. Retrying against the old baseline would
-  read the desktop value as local-only and undo the web correction.
+**Lost response (I6).** Every save carries a client-generated mutation id
+with a server receipt (D0 §6). A retry with the same id gets a `replay`
+envelope: the original status, the acknowledged image, and the current row.
+An expired or uncertain-age attempt is resolved read-only and never re-sent.
 
-No server request id is needed. The persisted attempt does the work, as the web
-queue's persisted identity targets do (`sync-queue.js:1486`).
+**Acknowledgement when the local check fails.** It is applied by
+reconciliation unit (a scalar field, the whole location bundle, the whole
+identity bundle), never field by field within a bundle (D0 §7). Before D3,
+B2 settles only what it has evidence for (D0 §7.4).
 
 **Pull.** A candidate is a row whose `row_version` differs from the baseline's,
 plus the existing child-change cursor. This replaces the `updated_at >
@@ -598,7 +621,16 @@ first.
 ## 8. Deletion inventory
 
 What the target architecture removes, rather than only adds. Symbols are on
-#113's head; "Milestone" is where the deletion lands. Observation-level
+#113's head; "Milestone" is where the deletion lands.
+
+This is an implementation deliverable. `tests/test_sync_deletion_inventory.py`
+checks every whole-symbol deletion against the code:
+- a `pending` symbol must still exist;
+- the PR that lands its replacement marks it `removed`, and from then on any
+  reference fails CI.
+
+Partial deletions (the observation half of a function that keeps a child-row
+role until D6) are checked by hand against this table in that PR's review. Observation-level
 mechanisms go in D3. Their **child-level** counterparts (image and measurement
 baselines, `withhold_image_ids` in the ordinary pull, the partial-media retry,
 the optional-column groups of the shared readers) stay until D6.
@@ -713,8 +745,11 @@ B4's fake-cloud hooks come first, so B2 is written against its races.
     synced and the current link generation.
   - Each runs inside `commit_sync_result`, together with the baseline row and
     the status.
-  - If a condition fails, the whole transaction rolls back and the row is
-    reclassified next time.
+  - A sync-owned apply whose condition fails is skipped and the row is
+    reclassified next time. An authoritative acknowledgement is never
+    discarded because of a later local edit: it is applied unit by unit,
+    following D0 §7.3. Before D3, only what B2 has evidence for is settled
+    (D0 §7.4).
 - **Link installation.**
   - Guarded by the link generation, the local `sync_key` and an expected
     unlinked state. A POST that finishes after a reset or unlink cannot put a
@@ -842,10 +877,22 @@ database guarantees (amendment 8).
   It also corrected the web half of W1 and W2: the web already writes the name
   atomically.
 
-**Owner decisions still open.**
-1. Move atomic identification from C to D (§6).
-2. Deletion with a reviewed version: a separate owner-gated design
-   (security-sensitive), not part of D1.
-3. B4: run the local Supabase stack (Docker) on this machine.
-4. Production steps D4 and D5: separately, each with a backup and a
-   coordinated deployment plan.
+**Regression additions (second round).**
+- D8: strict xfail plus a bound test.
+- Privacy narrowing under review: a concurrent edit to another field during
+  the Case F narrowing; P1 as a strict xfail; the safety bound for a
+  concurrent visibility change.
+- The deletion inventory test.
+- On the Milestone A integration branch, D4's interleaving test passes and
+  keeps running as a regression test.
+
+**Owner decisions.**
+- Settled on 2026-12-14: identification in D, the deletion design, Docker,
+  and local migrations.
+- Still open:
+  1. Fix P1 now (extend the narrowing exception to every review state, ahead
+     of D), or leave it to D3.
+  2. The D0 contract (mutation ids, the acknowledgement rules), after its
+     Codex challenge.
+  3. Production steps D4 and D5: separately, each with a backup and a
+     coordinated deployment plan.
