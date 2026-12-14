@@ -1,407 +1,851 @@
-# Sync integrity audit: concurrency, baselines and field coverage (2026-12-14)
+# Sync integrity: audit, target architecture and plan (2026-12-14)
 
 Cross-repository audit of sporely-py desktop sync against the sporely-web
-database and web client. It builds on sporely-py #112 (merged), #113 (open,
-head `4448c22`) and sporely-web #93 (open, contract port of #113). The goal is
-to find the causes behind the recurring baseline and dirty-state bugs, not to
-fix single symptoms.
+database and web client, and the plan that follows from it. It builds on
+sporely-py #112 (merged), #113 (open) and sporely-web #93 (open, contract port
+of #113). The goal is to remove the causes of the recurring baseline and
+dirty-state bugs, not to fix single symptoms.
 
-- **Base:** this branch starts at #113's head (`4448c22`), so the reproductions
-  cover #113's code. Main was `083f5c6` at the time.
-- **Web:** read-only inspection of sporely-web `main`
-  (`supabase/migrations`, `src/screens/find_detail.js`, `src/taxonomy-v2.js`,
-  `src/location-provenance.js`).
+- **Base:** this branch started at #113's head (`4448c22`), so the
+  reproductions cover #113's code; it has since merged #113's D5 fix
+  (`ae74cf1`). Line numbers in §2–§4 refer to `utils/cloud_sync.py` at
+  `4448c22` unless a file is named.
+- **Web:** read-only inspection of sporely-web `main` (`supabase/migrations`,
+  `src/screens/find_detail.js`, `src/images.js`, `src/taxonomy-v2.js`,
+  `src/location-provenance.js`, `src/sync-queue.js`).
 - **Production:** no reads or writes. No migration, deploy or merge.
-- **Reproductions:** `tests/test_cloud_sync_interleavings.py`. These are
-  deterministic interleavings. The fake cloud runs a one-shot hook just before
-  or after the first matching request, so the tests use no sleep and no
-  threads. The real client, `push_all`, `pull_all`, `finalize_sync_candidates`,
-  `resolve_conflict_plan` and SQLite all run unchanged. A confirmed defect is
-  an `xfail(strict=True)` test whose assertion states the invariant. When the
-  fix lands, the test starts passing and strict xfail fails, so the fix's PR
-  must remove the marker.
+- **Reproductions:** `tests/test_cloud_sync_interleavings.py`, deterministic
+  interleavings: the fake cloud runs a one-shot hook just before or after the
+  first matching request, so the tests use no sleep and no threads. The real
+  client, `push_all`, `pull_all`, `finalize_sync_candidates`,
+  `resolve_conflict_plan` and SQLite run unchanged. A confirmed defect is an
+  `xfail(strict=True)` test whose assertion states the invariant; the fix's
+  PR removes the marker.
+
+## 0. Owner decisions (2026-12-14)
+
+- Fix D5 in #113 before it merges, with its regression test there. Done:
+  `ae74cf1`.
+- #114 stays the durable audit, regression suite and plan; it is retargeted
+  to `main` after #113 merges.
+- The local SQLite schema change for a local edit generation is approved.
+- `species_guess` is derived compatibility text, not an independently
+  editable identification field, subject to the legacy-data audit in §5.
+- The Supabase row-version architecture is approved for design and
+  development in an isolated environment. Production migration, deployment
+  and retirement of older clients stay separately owner-gated, with backups
+  and a coordinated deployment plan.
+- **Simplify rather than accumulate compatibility.** The owner is the only
+  desktop user. Backwards compatibility with older desktop versions and
+  historical local data is not a major concern; SQLite schema changes,
+  snapshot format changes and local repair scripts are acceptable. The desktop
+  keeps one sync protocol. Interim mechanisms that the target architecture
+  would replace (in particular an `updated_at` compare-and-set before
+  `row_version`) are dropped. Web functionality, permissions, taxonomy
+  identity guarantees, pending user edits and data integrity are preserved.
+- The work is organised in four milestones (§9): **A** immediate fixes,
+  **B** local integrity and lost-edit protection, including the early web
+  PATCH fix, **C** unified field reconciliation, **D** server-enforced
+  concurrency protection. D is designed first (§7) so that nothing B or C
+  builds has to be undone.
 
 ## 1. Invariants
 
 | # | Invariant | Meaning in this code |
 |---|---|---|
 | I1 | Never advance the baseline over a change that has not been applied, acknowledged or deliberately resolved. | Each snapshot field records a value that the local row holds, or that a resolution chose. A value the desktop has never classified is never baselined. |
-| I2 | Never overwrite a concurrent edit without re-evaluating the conflict. | Every cloud write is conditional on the state that was classified, or writes only fields whose cloud value equals what was classified. |
-| I3 | Never stamp an observation synced over unresolved work. | `sync_status='synced'` is written only when no local edit has happened since the state that was pushed or pulled was read, and nothing is left undecided. |
-| I4 | Every blocking conflict has a resolution mechanism. | Anything that sets `conflict_review_pending`, or blocks the push gate, can be shown and decided in the dialog or settled automatically. |
-| I5 | Logical field bundles stay coherent. | The location bundle (coordinates, the provenance pair, altitude, accuracy) and the identification bundle (genus, species, common name, identity tuple) are classified, written and baselined as units. |
-| I6 | Partial failures and retries preserve user intent. | After a crash or refusal partway through, the retry reclassifies to the same intent. A half-written bundle never reads as a one-sided change. |
+| I2 | Never overwrite a concurrent edit without re-evaluating the conflict. | Every cloud write is conditional on the state that was classified. A refused write keeps both edits and is reclassified. |
+| I3 | Never stamp an observation synced over unresolved work. | The desktop records "synced" only up to the local edits it actually read before the push or pull, and only when nothing is left undecided. |
+| I4 | Every blocking conflict has a resolution mechanism. | Anything that blocks the push gate can be shown and decided in the dialog or settled automatically. |
+| I5 | Logical field bundles stay coherent. | The location bundle (coordinates, provenance pair, altitude, accuracy) and the identification bundle (genus, species, common name, identity tuple) are classified, written and baselined as units. |
+| I6 | Partial failures, lost responses and retries preserve user intent. | After a crash, refusal or lost answer partway through, the retry reclassifies to the same intent. A half-written bundle never reads as a one-sided change. |
 
 ## 2. Findings
 
 ### Confirmed defects (reproduced)
 
-| ID | Defect | Invariant | Reproduction |
-|---|---|---|---|
-| D1 | **The observation PATCH has no precondition.** `push_observation` (`utils/cloud_sync.py:8171`) sends the whole `_OBS_PUSH_COLS` payload, minus unchanged coordinates. The sync classified against the observation list it read at the start (`push_all` → `remote_lookup`). A web save between that read and the PATCH is overwritten on the pushed fields the desktop did not change, because the desktop sends its baseline-equal value back. Exceptions: geography shaping may omit or clear `country_code` and `region_id` (`:2358`), and unchanged or RPC-written coordinates are removed from the PATCH (`:8226`). This is the root of the "push reverts a web edit" class. The same mechanism lets a stale desktop genus/species land beside a newer web identity (I5); the test reproduces it with `habitat`, not with the identification bundle. | I2, I5 | `test_a_web_edit_between_the_sync_read_and_the_patch_is_never_overwritten` |
-| D2 | **Post-write baselines come from a fresh, unconditional read.** `_store_post_push_snapshot` → `_store_remote_snapshot(remote=None)` calls `client.get_observation` after the writes (`push_all` `utils/cloud_sync.py:11329`). A web edit between the PATCH and that read is baselined as already seen. The pull then skips it, and the next desktop push sends the stale local value over it, because local ≠ baseline reads as a local change. The same applies to the identity-review read (GET `:11315`, store `:11317`), keep-local (`:5078`), merge (`:5249`), the conflict plan's final read (GET `:6421`, store `:6446`) and the media materializer's live-GET fallback (`:13300`). Keep-cloud (`:5141`) stores the row it applied and is not affected. #113 withholds *undecided* fields there, but a fresh web edit to a *decided* field is still baselined. With ordinary Sync now it is worse: the web edit is older than the `synced_at` the push stamps afterwards, so the incremental pull prunes the row (`remote_updated > local_synced`, `:12037`) and never compares it until a full pull. This is a timing variant of follow-up 3 in `2026-09-25-sync-integrity-follow-ups.md`. | I1, I2 | `test_a_web_edit_between_the_patch_and_the_snapshot_still_reaches_the_desktop`, `…_reaches_the_desktop_on_a_fast_pull`, `test_a_web_edit_baked_into_the_baseline_is_not_pushed_over_later`, `test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_later` |
-| D3 | **Stamping synced is unconditional, and local edits have no generation.** `push_all` reads the dirty rows once (`:10452`) and, right after the PATCH, writes `sync_status='synced'` with a plain `UPDATE … WHERE id=?` (`:10823`). A desktop save made after the read (the user keeps editing while Sync runs) is marked dirty by `mark_observation_sync_dirty`, then cleared by the stamp. The edit is never pushed until something else re-dirties the row. Local `updated_at` cannot detect this reliably: ordinary edits and child edits do bump it (`_touch_observation`, `database/models.py:829`), but `_sqlite_now_text` has one-second resolution, and sync-owned writes bump it too. The same write order exists in the pull (`:12380`, `:12544`, `:12584`), keep-cloud (`:5139`), merge (`:5218`) and the plan (`:6465`). The pull has a second form: it applies cloud-only fields with an unconditional local write (`:12439`), which can overwrite a UI save made after the pull classified the row. A later remote change is still protected: the pull's three-way check finds the unpushed edit (the companion test passes). | I3, I6 | `test_a_desktop_edit_made_while_the_push_runs_is_still_pushed` (companion: `…_is_not_overwritten_by_a_later_pull` passes) |
-| D4 | **The pull's change check ignores altitude and accuracy.** `_remote_snapshot_has_meaningful_changes` (`:3756`) loops over `_SNAPSHOT_OBS_FIELDS` and identity. `cloud_only_bundle_changed` is called only from `_apply_location_bundle_rules` (`push_payloads.py:270`). The caller ORs in the provenance pair (`:12251`), but not altitude or accuracy. When the cloud changes only altitude or accuracy while the desktop has moved the coordinates (a bundle conflict), the pull reads "no remote change" and still stores the fresh snapshot (`:12643`). The bundle conflict disappears. On the unattributed PATCH path, the desktop coordinates are later pushed beside the phone's altitude for another point; the attributed `set_observation_location` path clears altitude and accuracy instead, still without review. The gap opens when the provenance pair does not itself differ (for example a legacy NULL/NULL pair on both sides); a differing pair already sends the pull down the classifying branch. The underlying cause: a second, hand-maintained field list instead of the classifier. | I1, I5 | `test_a_cloud_altitude_change_beside_a_desktop_move_stays_a_bundle_conflict` |
-| D5 | **#113: `finalize_sync_candidates` clears the review marker after an automatic plan** (`:4809`, `elif has_automatic`). `resolve_conflict_plan` sets the marker when an unsettled two-sided field remains (`:6460`). When that field is outside the dialog list, `get_conflict_detail` shows no manual conflict, and the branch clears the marker without reporting anything. The row is left dirty and unflagged, and the error appears only after the next push gate re-blocks it. The fix is to drop the branch: `resolve_conflict_plan` leaves the marker set exactly when a two-sided field or undecided image remains (one-sided leftovers stay dirty without it, by design), because its synced and dirty writers clear it via `clear_sync_error_state`. A companion test confirms the damage is bounded: the next push re-blocks and overwrites nothing. | I3, I4 | `test_an_automatic_plan_beside_an_unreviewable_conflict_keeps_it_flagged` |
-| D6 | **Blocking conflicts on fields the dialog cannot show.** The push gate and pull classify all 48 snapshot fields plus the bundle and identity (`_analyze_observation_field_changes`). `get_conflict_detail` builds dialog rows only from `_CONFLICT_COMPARE_FIELDS` (17 fields plus identity, `conflict_detail.py:82`). A two-sided edit to any of the 31 standalone fields outside that list (§4), for example `habitat_host_genus`, a habitat note, `ai_selected_*` or `red_list_*`, blocks the push with no way to resolve it. (A Boolean such as `uncertain` can only diverge on both sides from a legacy NULL baseline.) The four extra location keys are folded into the coordinate rows and are not counted. The row loops on "flagged for conflict review, but no reviewable difference was found". Two classifiers, two field sets. | I4 | `test_every_blocking_field_conflict_can_be_resolved_in_the_dialog` |
+| ID | Defect | Invariant | Status | Reproduction |
+|---|---|---|---|---|
+| D1 | **The observation PATCH has no precondition.** `push_observation` (`:8171`) sends the whole `_OBS_PUSH_COLS` payload, minus unchanged coordinates. The sync classified against the observation list it read at the start. A web save between that read and the PATCH is overwritten on the pushed fields the desktop did not change, because the desktop sends its baseline-equal value back. Exceptions: geography shaping may omit or clear `country_code` and `region_id` (`:2358`), and unchanged or RPC-written coordinates are removed from the PATCH (`:8226`). The same mechanism lets a stale desktop genus/species land beside a newer web identity (I5). | I2, I5 | Open → D | `test_a_web_edit_between_the_sync_read_and_the_patch_is_never_overwritten`, `…_converges` |
+| D2 | **Post-write baselines come from a fresh, unconditional read.** `_store_post_push_snapshot` → `_store_remote_snapshot(remote=None)` calls `client.get_observation` after the writes (`:11329`). A web edit between the PATCH and that read is baselined as already seen; the pull skips it and the next desktop push sends the stale local value over it. Same for the identity-review read (GET `:11315`, store `:11317`), keep-local (`:5078`), merge (`:5249`), the conflict plan's final read (GET `:6421`, store `:6446`) and the media materializer's live-GET fallback (`:13300`). Keep-cloud (`:5141`) stores the row it applied. With ordinary Sync now it is worse: the web edit is older than the `synced_at` the push stamps afterwards, so the incremental pull prunes the row (`:12037`) until a full pull. | I1, I2 | Open → D | four safety tests and two `…_converges` tests |
+| D3 | **Stamping synced is unconditional, and local edits have no generation.** `push_all` reads the dirty rows once (`:10452`) and after the PATCH writes `sync_status='synced'` with a plain `UPDATE … WHERE id=?` (`:10823`). A desktop save made while Sync runs is marked dirty, then cleared by the stamp, and is not pushed until something else re-dirties the row. Local `updated_at` cannot detect this: it has one-second resolution and sync-owned writes bump it too. The same write order exists in the pull (`:12380`, `:12544`, `:12584`), keep-cloud (`:5139`), merge (`:5218`) and the plan (`:6465`). The pull also applies cloud-only fields with an unconditional local write (`:12439`), through `ObservationDB.update_observation`, the same writer the UI uses (it marks the row dirty, `database/models.py:2431`): sync-owned writes and user edits cannot be told apart today. | I3, I6 | Open → B | `test_a_desktop_edit_made_while_the_push_runs_is_still_pushed`, `…_converges` |
+| D4 | **The pull's change check ignored altitude and accuracy.** `_remote_snapshot_has_meaningful_changes` (`:3756`) looped over `_SNAPSHOT_OBS_FIELDS` and identity only. A cloud-only altitude or accuracy change beside a desktop coordinate move read as "no remote change" and the fresh snapshot was stored: the bundle conflict disappeared. | I1, I5 | **Fixed in #115** (`a0f82a1`) | `test_a_cloud_altitude_change_beside_a_desktop_move_stays_a_bundle_conflict` here; parametrised regression tests in #115 |
+| D5 | **#113: `finalize_sync_candidates` cleared the review marker after an automatic plan** (`:4809`). `resolve_conflict_plan` sets the marker when an unsettled two-sided field remains (`:6460`); for a field outside the dialog list the branch cleared it without reporting anything. | I3, I4 | **Fixed in #113** (`ae74cf1`; the clear helper is deleted) | moved to `test_cloud_conflict_plan_undecided_fields.py` in #113 |
+| D6 | **Blocking conflicts on fields the dialog cannot show.** The push gate and pull classify all 48 snapshot fields plus the bundle and identity (`_analyze_observation_field_changes`); `get_conflict_detail` builds dialog rows only from `_CONFLICT_COMPARE_FIELDS` (17 fields plus identity, `conflict_detail.py:82`). A two-sided edit to any of the 31 standalone fields outside that list (§4), for example `habitat_host_genus`, blocks the push with no way to resolve it in the dialog. | I4 | Open → C | `test_every_blocking_field_conflict_can_be_resolved_in_the_dialog` |
+| D9 | **The pull's missing-media retry stamped pending work synced.** The retry branch decided dirty/synced from the media alone, so a field conflict the merge had just found, or a pending desktop edit with no cloud change, was stamped synced when the missing file came back. The Observations-tab refresh downloads missing media and reaches it. | I3 | **Fixed in #115** (`61ccc23`) | `tests/test_cloud_pull_media_retry_keeps_conflict.py` in #115 |
+| D10 | **The pull compared the cloud provenance pair only with the local pair.** A desktop move attributed `manual`, beside a web re-attribution of the old point to `manual`, left the pairs equal; the pull stored the cloud pair as seen and the location conflict disappeared. | I1, I5 | **Fixed in #115** (`e8230e6`) | `test_a_pull_keeps_a_cloud_pair_change_beside_a_desktop_move_in_conflict` in #115 |
 
-### Confirmed by inspection (not reproduced in a test here)
+D9 and D10 came from the Codex challenge of the D4 fix.
 
-- **W1. The web save is a whole-form, unconditional PATCH.** `_save`
-  (`sporely-web src/screens/find_detail.js:4612`) sends `location`, `habitat`,
+### Confirmed by inspection or partial reproduction
+
+- **W1. The web saves are whole-form, unconditional PATCHes.** `_save`
+  (`find_detail.js:4612`, update `:4752`) sends `location`, `habitat`,
   `notes`, `uncertain`, `visibility`, `is_draft`, `location_precision`, and
-  `ai_selected_*` and `red_list_*` copied from `currentObs`. `currentObs` is
-  the row as loaded when the page opened. The update is `.eq('id').eq('user_id')`
-  (`:4751`) with no `updated_at` or version filter. A desktop push that lands
-  while the page is open is reverted by the next web save. The desktop then
-  sees the reversion as a cloud-only change and adopts it, so the desktop
-  edit is lost on both sides. This is D1 on the web side. The fix must be
-  server-assisted (§7).
+  `ai_selected_*` and `red_list_*` copied from `currentObs`, the row as loaded
+  when the page opened. `_persistDetailAiSelection` (`:1575`, retries
+  `:1586`, `:1599`) PATCHes `ai_selected_*` and `red_list_*` after an AI
+  comparison. Both filter only on `id` and `user_id`. A desktop push that
+  lands while the page is open is reverted by the next web save; the desktop
+  then adopts the reversion as a cloud-only change, so the desktop edit is
+  lost on both sides. The name is not part of this echo: a picked taxon goes
+  through `set_observation_identification_v2`, and the name columns are then
+  removed from the PATCH (`:1545`, `:4726`). Only a typed free-text name
+  without an identity is written by the PATCH (`:4672`).
 - **W2. Identity writes are not atomic on the desktop.** An ordinary push
-  writes the name in the PATCH (genus, species, common_name, species_guess),
-  then the identity in a second call: `set_observation_selected_taxon_v2`, or
-  `set_observation_identification_v2(p_write_name=false)`
+  writes the name in the PATCH, then the identity in a second call
   (`identity_push.py:74`, `:193`). A crash, refusal or concurrent web
-  identification between the two leaves a mixed bundle (I5, I6). #113 lists
-  the retry symptom ("a failed keep-local identity choice after a successful
-  name PATCH can reclassify the identity as cloud-only"). Only the
-  stale-identity clear already writes both together (`p_write_name=true`,
-  `cloud_sync.py:8341`).
-- **W3. The identity RPCs take no precondition.** Neither
+  identification between the two leaves a mixed bundle. The web already
+  writes name and identity atomically.
+- **W3. The identity and location RPCs take no precondition.**
   `set_observation_identification_v2`
-  (`20260922140000_atomic_observation_identification.sql:43`) nor
-  `set_observation_location` (`20261012105630`) accepts an expected version.
-  The code already says so (`cloud_sync.py:8298`). Making D1's fix conditional
-  covers the PATCH only.
+  (`20260922140000_atomic_observation_identification.sql:43`),
+  `set_observation_selected_taxon_v2` (`20260922130000:42`) and
+  `set_observation_location` (`20261012105630:67`) accept no expected
+  version, and do not return the written observation.
+- **D7. The pull's dirty stamp erases a review marker.**
+  `_set_observation_sync_state(dirty=True)` clears every error column
+  (`clear_sync_error_state=True`), including `conflict_review_pending`. With
+  the D5 test's values, push marks the row, the pull applies the cloud-only
+  habitat, finds the host-genus conflict and stamps the row dirty without the
+  marker; the finalizer then sees nothing to report. The kept baseline still
+  blocks an overwrite. Found by the Codex challenge of D5. Status: by
+  inspection. Fixed structurally in B2 (review is a state of its own, not an
+  error column a dirty write clears).
+- **D8. An automatic plan advances the baseline of an already-baselined,
+  undecided image.** #113 withholds only undecided images without a
+  baseline row. Reproduced (scratch probe, not committed): local and web
+  image notes both changed, plus a cloud-only habitat edit; finalize runs the
+  automatic plan, the image baseline becomes the web note, the row is stamped
+  synced with no marker. A later push did not overwrite the web note in the
+  fake cloud, so the data-loss consequence is not reproduced. Found by the
+  Codex challenge of D5. Removed structurally in C2 (no automatic execution
+  beside manual work).
 
 ### Suspected (mechanism identified, not yet reproduced)
 
-- **S1. Pull and keep-cloud have the same D3 race.** These paths read
-  `local_obs` before applying remote fields and media, then stamp synced. A
-  UI save in between is cleared the same way. The test for D3 covers the push
-  path only.
+- **S1. Pull and keep-cloud have the D3 race.** They read `local_obs` before
+  applying remote fields and media, then stamp synced; a UI save in between
+  is cleared.
 - **S2. Child-row triggers move the parent's `updated_at`.**
-  `trg_observation_images_touch_observation_updated_at` (web migration
-  `20260719120000`) bumps `observations.updated_at` when an image changes.
-  Any compare-and-set that uses `updated_at` as its token gets false conflicts
-  after image writes. That is safe, but noisy (Stage 5 design input).
+  `touch_observation_updated_at_from_image` and `…_from_measurement`
+  (`20260719120000`) bump `observations.updated_at` on child writes. Any
+  compare-and-set on `updated_at` would get false conflicts. (One reason to
+  skip the `updated_at` interim, §7.)
 - **S3. `''` against `NULL` text.** The generic path keeps `''`
-  (`values.py:269`). Only `date` and `region_id` map `''` to `NULL`. A blank
-  saved by one client against `NULL` from another may read as a change.
-  Inherited from #113's known limits; not probed here.
+  (`values.py:269`); a blank from one client against `NULL` from another may
+  read as a change.
+- **S4. Download from Cloud discards a pending local media change.** In the
+  pull's merge branch `effective_media_changed` is `False` when
+  `sync_images=False`, and the media signature is refreshed, so a local image
+  metadata edit can be stamped synced and acknowledged without being pushed
+  (Codex challenge of D4). Removed structurally by B2.
+- **S5. Fast convergence admits blocked rows.** The cheap-convergence branch
+  tests `local_status != 'dirty'` (`:12026`), so a `blocked` row with pending
+  work can be stamped synced (Codex challenge of D4). Removed by B2.
+- **S6. A same-key adoption can commit the link before a baseline.** If the
+  finalizer's first plan-state fetch fails after `cloud_id` is committed, the
+  next push sees a linked, dirty row without a snapshot and skips the
+  three-way preflight (Codex challenge of D5). Removed by B2's single
+  transactional commit (link and baseline together).
 
-### Intentional asymmetries (keep, document in the matrix)
+### Intentional asymmetries (keep, encode in the field registry, §9 C1)
 
-- `region_id` is preserve-only: it is snapshotted, pulled and classified, but
-  never sent (removed from every PATCH and create, `cloud_sync.py:2360`,
-  `:8281`).
-- `visibility` (cloud) maps to `sharing_scope` (local), with a fallback
-  derived from `location_public` (`_remote_observation_update_kwargs`).
+- `region_id` is preserve-only as a value: snapshotted, pulled and
+  classified, never sent as a value (`:2360`, `:8281`). It is cleared to NULL
+  beside a coordinate move (geography shaping, `:2358`); in D that clearing
+  belongs to the location operation.
+- `visibility` (cloud) maps to `sharing_scope` (local), with a fallback from
+  `location_public`.
 - `gps_altitude` and `gps_accuracy` exist only in the cloud. They are
-  baselined (`baseline.py:141`) and count as bundle changes, but are never a
-  local change. A desktop-attributed location sends both as NULL
-  (`set_observation_location`, `cloud_sync.py:8313`), as the web's manual
-  picker does.
+  baselined and count as bundle changes, but are never a local change. A
+  desktop-attributed location sends both as NULL, as the web's manual picker
+  does.
 - `location_source` and `location_status` are never a local change by
-  themselves. They are adopted from the cloud and written only beside
+  themselves; they are adopted from the cloud and written only beside
   coordinates the desktop changed.
-- A two-sided `is_draft` resolves to Draft automatically
-  (`conflict_detail.py`).
-- `ai_selected_*` and `red_list_*` are merge-protected: a local NULL is filled
-  from the cloud before a push (`_merge_cloud_selected_ai_fields`), except
-  after a re-identification.
-- `taxon_identity` is a virtual field. The rules for identities the cloud
-  release refused come from #112.
+- A two-sided `is_draft` resolves to Draft automatically.
+- `taxon_identity` is a virtual field with the release-refusal rules of #112.
 
-### Architectural causes (what the defects have in common)
+### Architectural causes
 
 1. **No version token on observations.** Every reader and writer uses
    last-writer-wins: the desktop PATCH (D1), the desktop baseline read (D2),
-   and the web save (W1). The reference library solved the same problem with
-   `row_version` compare-and-set (§7).
+   and the web saves (W1).
 2. **The baseline comes from a later read, not from what was written.** D2,
-   and the D4 store path.
-3. **Local dirtiness is a flag, not a generation.** D3 and S1.
+   D8. The existing RPCs return no written row, so there is no authoritative
+   acknowledgement to baseline from.
+3. **Local dirtiness is a flag, not a generation, and sync-owned writes look
+   like user edits.** D3, D7, D9, S1, S4, S5.
 4. **Several hand-kept field lists.** `_SNAPSHOT_OBS_FIELDS`,
    `_CONFLICT_COMPARE_FIELDS`, `_OBS_PUSH_COLS`, the pull-apply kwargs, the
-   pull change check and the conflict-plan bundle keys drift apart (D4, D6).
-   `_analyze_observation_field_changes` is the one classifier the others
-   should derive from.
+   pull change check and the conflict-plan bundle keys drift apart (D4, D6,
+   D10).
+5. **Partial execution is normal.** One observation's sync is several
+   requests (location RPC, PATCH, identity RPC, final read) and several local
+   commits (fields, baseline in `settings`, status), each with its own
+   connection. Every interleaving needs its own retry rule.
 
 ## 3. Writer audits
 
 ### Baseline writers
 
-All of these writers go through `_store_cloud_observation_snapshot`
-(`baseline.py:273`), except the adoption commit, which writes the settings row
-in the same transaction as the link (`cloud_sync.py:2496`).
+All go through `_store_cloud_observation_snapshot` (`baseline.py:273`), a
+key/value row in the `settings` table of the same SQLite file, written on its
+own connection and commit; the adoption commit writes it in the same
+transaction as the link (`:2496`).
 
 | Writer (caller) | Source of `remote` | Verdict |
 |---|---|---|
-| `push_all` post-push, `_store_post_push_snapshot` (`cloud_sync.py:11329`) | Fresh GET after writes | **Violates I1 (D2)** |
+| `push_all` post-push, `_store_post_push_snapshot` (`:11329`) | Fresh GET after writes | **Violates I1 (D2)** |
 | `push_all` identity review (`:11317`) | Fresh GET without identity | **Violates I1 (D2)** for non-identity fields |
 | `push_all` linked without a write, `adopted_base` (`:11335`) | The row judged at adoption | OK |
-| `_commit_linked_observation` (`:2496`) | The fetched row, in the same transaction as the link | OK |
+| `_commit_linked_observation` (`:2496`) | The fetched row, same transaction as the link | OK |
 | `resolve_conflict_keep_local` (`:5078`) | Fresh GET | **Violates I1 (D2)** |
 | keep-local and merge linked without a write (`:5080`, `:5251`) | The judged row | OK |
 | keep-cloud (`:5141`) | The row it applied | OK |
 | merge (`:5249`) | Fresh GET | **Violates I1 (D2)** |
-| `resolve_conflict_plan` final read (`:6446`) | Fresh GET, undecided fields withheld (#113) | **Violates I1 (D2)** for decided fields |
-| `pull_all` per row (`:12643`) | The list row that was classified | OK for classified fields. **Violates I1 (D4)** for altitude and accuracy |
-| `pull_all` fast converge (`:12072`) | The list row; child baselines carried over | OK (its field check repeats D4's list: same fix) |
+| `resolve_conflict_plan` final read (`:6446`) | Fresh GET, undecided fields withheld (#113) | **Violates I1 (D2)** for decided fields; D8 for baselined images |
+| `pull_all` per row (`:12643`) | The list row that was classified | OK (D4, D10 fixed in #115) |
+| `pull_all` fast converge (`:12072`) | The list row; child baselines carried over | OK for clean rows; S5 |
 | create local from remote (`:12839`) | The list row | OK |
 | media materializer, snapshot source (`:13569`) | The stored section, kept verbatim (#113) | OK |
 | media materializer, live-GET fallback (`:13300` → `:13569`) | Fresh GET, fields not applied locally | **Violates I1 (D2)** |
 | unlink one row (`:3406`) | Clears | OK |
-| account reset (`database/models.py:744`) | Deletes every snapshot setting by prefix | OK |
+| account reset (`database/models.py:744`) | Deletes snapshot settings by prefix | OK |
 
 ### Sync-status writers
-
-The stamp-synced writers are `_stamp_observation_synced`, direct
-`update_observation_sync_state(sync_status='synced')`, and
-`_clear_observation_dirty_if_no_real_changes`.
 
 | Writer | Guard | Verdict |
 |---|---|---|
 | `push_all` after the PATCH (`:10823`) | none | **Violates I3 (D3)** |
-| keep-local, keep-cloud and merge (`:4984`, `:5139`, `:5218`) | none | **Violates I3 (D3 class)** |
-| `resolve_conflict_plan` (`:6465`) | none (#113 made the decision correct, the write is still unconditional) | **Violates I3 (D3 class)** |
-| `pull_all` (`:12068`, `:12380`, `:12544`, `:12584`, `:12637`) | `local_obs` read before the apply | **Violates I3 (S1)** |
-| create local from remote (`:12835`) | new row, no concurrent editor | OK |
-| `_clear_observation_dirty_if_no_real_changes` (`:2657`) | re-reads the local row inside | narrow window, same fix |
+| keep-local, keep-cloud and merge (`:4984`, `:5139`, `:5218`) | none | **Violates I3** |
+| `resolve_conflict_plan` (`:6465`) | none | **Violates I3** |
+| `pull_all` (`:12068`, `:12380`, `:12544`, `:12584`, `:12637`) | `local_obs` read before the apply | **Violates I3 (S1)**; retry stamp fixed in #115 (D9) |
+| `pull_all` dirty stamp | clears the review marker | **D7** |
+| create local from remote (`:12835`), import dialog link (`ui/observations_tab.py:12515`), pull-created link (`:12785`) | new rows | OK |
+| `_clear_observation_dirty_if_no_real_changes` (`:2657`) | re-reads the local row inside | narrow window |
 | `_commit_linked_observation` (`:2496`) | in the link transaction | same fix |
-| import dialog link (`ui/observations_tab.py:12515`) | new local row | OK |
-| `finalize_sync_candidates` marker clear (`:4810`) | — | **Violates I3 and I4 (D5)** |
-| initial pull-created link, `dirty` (`:12785`) | new row | OK |
-| unlink to NULL (`:3384`); account reset to `dirty` (`database/models.py:723`) | — | OK; Stage 4 must keep an in-flight stamp from restoring an unlinked `cloud_id` |
-| privacy `blocked` (`:3821`); image-plan retryable `dirty` (`:3874`) | — | OK (add work) |
-| raw calibration rescale re-dirty (`database/models.py:6333`) | bypasses `mark_observation_sync_dirty` | Stage 4 must count it as a local edit |
-| identity-audit tool, optional `dirty` (`database/audit_observation_identity.py:1622`) | — | OK (adds work) |
-| bundle and portable imports initialise forked rows to `local` (`utils/db_share.py:1113`, `utils/archive/portable_import.py:2799`) | new rows | OK |
-
-Dirty and review writers (`mark_observation_sync_dirty`,
-`_set_observation_conflict_review_pending`,
-`_set_observation_sync_state(dirty=True)`) are safe in direction for the
-local edit, but not neutral: the dirty helper also clears the review and error
-columns (`database/models.py:689`), so a later dirty write can erase a review
-marker. Stage 4 must treat that transition explicitly.
+| unlink to NULL (`:3384`); account reset to `dirty` (`database/models.py:723`) | — | B2 must keep an in-flight commit from restoring an unlinked `cloud_id` |
+| privacy `blocked` (`:3821`); image-plan retryable `dirty` (`:3874`) | — | add work |
+| raw calibration rescale (`database/models.py:6333`) | raw `UPDATE … sync_status='dirty'`, bypasses `mark_observation_sync_dirty` | B2 must count it as a local edit |
+| identity-audit tool, optional `dirty` (`database/audit_observation_identity.py:1622`) | — | adds work |
+| bundle and portable imports (`utils/db_share.py:1113`, `utils/archive/portable_import.py:2799`) | new rows, `local` | OK |
+| `mark_observation_sync_dirty` (`database/models.py:677`) | clears the review and error columns too | B2: review is its own state |
 
 ## 4. Field-coverage matrix (observation level)
 
-Generated from the live constants on this branch (`_SNAPSHOT_OBS_FIELDS`,
-`_OBS_PUSH_COLS`, `_remote_observation_update_kwargs` plus
-`_remote_observation_extra_values`, the location bundle constants, and
-`_CONFLICT_COMPARE_FIELDS`). The web column comes from `find_detail.js` `_save`
-and the identity and location RPCs.
+Generated from the live constants (`_SNAPSHOT_OBS_FIELDS`, `_OBS_PUSH_COLS`,
+`_remote_observation_update_kwargs` plus `_remote_observation_extra_values`,
+the location bundle constants, `_CONFLICT_COMPARE_FIELDS`). The web column
+comes from `find_detail.js` (`_save`, `_persistDetailAiSelection`) and the
+identity and location RPCs.
 
-Columns:
-
-- **Snap:** in the baseline snapshot.
-- **Push:** sent by the desktop.
-- **Pull:** applied to the local row.
-- **Check:** in the pull's change check, `_remote_snapshot_has_meaningful_changes`.
-- **3-way:** in `_analyze_observation_field_changes`, which feeds the push gate and the pull.
-- **Dialog:** a dialog row.
-- **Web:** edited by the web.
+Columns: **Snap** in the baseline; **Push** sent by the desktop; **Pull**
+applied locally; **Check** in the pull's change check; **3-way** in
+`_analyze_observation_field_changes`; **Dialog** a dialog row; **Web** written
+by the web.
 
 | Field | Snap | Push | Pull | Check | 3-way | Dialog | Web | Notes |
 |---|---|---|---|---|---|---|---|---|
 | `date` | Y | Y | Y | Y | Y | Y | · | |
-| `genus`, `species`, `common_name` | Y | Y | Y | Y | Y | Y | RPC | Identification bundle; the desktop writes them by PATCH (W2) |
-| `species_guess` | Y | Y | Y | Y | Y | Y | · | Derived (§5); the web never writes it |
+| `genus`, `species`, `common_name` | Y | Y | Y | Y | Y | Y | PATCH and RPC | Identification bundle; W1, W2 |
+| `species_guess` | Y | Y | Y | Y | Y | Y | · | Derived (§5) |
 | `taxon_identity` (virtual) | extra key | RPC | Y | Y | Y | Y | RPC | Identity tuple |
 | `uncertain` | Y | Y | Y | Y | Y | **·** | Y | **D6** |
 | `unspontaneous`, `determination_method`, `interesting_comment` | Y | Y | Y | Y | Y | **·** | · | **D6** |
 | `location` | Y | Y | Y | Y | Y | Y | Y | |
 | `gps_latitude`, `gps_longitude` | Y | Y | Y | Y | Y | Y | RPC | Location bundle |
-| `location_source`, `location_status` | extra key | with coordinates | Y | caller OR | Y (bundle) | · | RPC | Never a local change on their own |
-| `gps_altitude`, `gps_accuracy` | extra key | NULL with coordinates | · | **· (D4)** | Y (bundle) | · | RPC | Cloud-only bundle members |
+| `location_source`, `location_status` | extra key | with coordinates | Y | Y (#115) | Y (bundle) | · | RPC | Never a local change on their own |
+| `gps_altitude`, `gps_accuracy` | extra key | NULL with coordinates | · | Y (#115) | Y (bundle) | · | RPC | Cloud-only bundle members |
 | `location_public`, `location_precision` | Y | Y | Y | Y | Y | Y | `location_precision` | |
 | `is_draft` | Y | Y | Y | Y | Y | auto | Y | Two-sided resolves to Draft |
 | `visibility` (local `sharing_scope`) | Y | Y (renamed) | Y | Y | Y | Y | Y | |
-| `ai_selected_*` (5 fields) | Y | Y | Y | Y | Y | **·** | Y (echo of `currentObs`) | Merge-protected; **D6**, W1 |
+| `ai_selected_*` (5 fields) | Y | Y | Y | Y | Y | **·** | Y (echo) | Merge-protected; **D6**, W1 |
 | `red_list_category`, `red_list_categories_json` | Y | Y | Y | Y | Y | **·** | Y (echo) | Merge-protected; **D6**, W1 |
 | `habitat` | Y | Y | Y | Y | Y | Y | Y | |
 | `habitat_nin2_path`, `habitat_substrate_path`, `habitat_host_*` (3), `*_note` (3) | Y | Y | Y | Y | Y | **·** | · | **D6** |
 | `notes`, `open_comment` | Y | Y | Y | Y | Y | Y | `notes` | |
 | `publish_target` | Y | Y | Y | Y | Y | Y | · | |
 | `artsdata_id`, `artportalen_id`, `inaturalist_id`, `mushroomobserver_id` | Y | Y | Y | Y | Y | **·** | · | **D6** |
-| `spore_statistics` | Y | Y | Y | Y | Y | Y | · | |
+| `spore_statistics` | Y | Y | Y | Y | Y | Y | · | Derived from measurements |
 | `auto_threshold`, `source_type`, `citation`, `data_provider`, `author` | Y | Y | Y | Y | Y | **·** | · | **D6** |
 | `spore_data_visibility`, `country_code` | Y | Y | Y | Y | Y | **·** | · | **D6** |
-| `region_id` | Y | **·** preserve-only | Y | Y | Y | · | · | Intentional |
+| `region_id` | Y | NULL beside a move, never a value | Y | Y | Y | · | · | Intentional |
 | `captured_at`, `observation_identifications` | · | · | · | · | · | · | · | Intentionally unsupported (`push_payloads.py:55`) |
 
-Derived sets on this branch:
+Derived sets: classifier minus dialog, 35 keys (31 standalone fields plus 4
+location bundle keys folded into the coordinate rows); dialog minus
+classifier, none; push minus snapshot, none; snapshot minus push,
+`region_id`, plus `visibility` sent as `sharing_scope`; pull minus snapshot,
+the provenance pair.
 
-- classifier minus dialog: 35 keys (31 standalone fields, plus 4 location bundle keys folded into the coordinate rows);
-- dialog minus classifier: none;
-- push minus snapshot: none;
-- snapshot minus push: `region_id`, plus `visibility`, which is sent under the local name `sharing_scope`;
-- pull minus snapshot: the provenance pair.
-
-Stage 7 turns this table into a contract test.
+C1 replaces these lists with one registry; this table becomes its generated
+documentation and the behaviour test of §8.
 
 ## 5. `species_guess` semantics
 
 **Finding: the desktop derives `species_guess`; it is not an independent user
 value.**
 
-- **Desktop UI:** `get_data` sets the guess to `"genus species"`, or to `None`
-  (`ui/observation_details_dialog.py:4234`, `:4333`). There is no input field
-  for it.
-- **Desktop writers:** `create_observation` and `update_observation` re-derive
-  it from genus and species unless it is passed explicitly
+- **Desktop UI:** `get_data` sets the guess to `"genus species"` or `None`
+  (`ui/observation_details_dialog.py:4234`, `:4333`); there is no input
+  field for it.
+- **Desktop writers:** `create_observation` and `update_observation`
+  re-derive it from genus and species unless it is passed explicitly
   (`database/models.py:1996`, `:2411`).
 - **Pull and initial import:** `resolve_observation_taxon_fields`
-  (`utils/taxon_text.py:95`).
-  - With genus and species, the guess is `"genus species"`.
-  - With genus only, the guess is `None`.
-  - With neither, a parseable guess is *promoted* into genus and species.
-  - So a pulled row never keeps an independent guess beside a name.
-- **Web:** never reads or writes `species_guess`: the name `species_guess`
-  does not occur in `src/`. `set_observation_identification_v2` does not
-  write it either. After a web rename, the cloud guess is the previous
-  derived name: stale, not user intent.
+  (`utils/taxon_text.py:95`): with genus and species the guess is
+  `"genus species"`; with genus only, `None`; with neither, a parseable guess
+  is promoted into genus and species. A pulled row never keeps an independent
+  guess beside a name.
+- **Web:** `set_observation_identification_v2` does not write it, and the
+  earlier check found no `species_guess` in `src/` (to be re-confirmed in C3).
 - **Comparison:** `_observation_compare_payload` and
   `_baseline_observation_compare_payload` already treat a guess equal to the
   derived name as "no guess". #113 added `species_guess_explicit` to keep that
-  meaning across snapshots, for a state that no producer creates.
+  meaning across snapshots, for a state no current producer creates.
 
-**Recommendation (Stage 8):**
+**Decision (owner):** derived compatibility text. A stored guess is meaningful
+only as a legacy fallback when genus and species are both empty.
 
-- Define the guess as the derived text, meaningful only as a legacy fallback
-  when genus and species are both empty.
-- Take `species_guess` out of the three-way classification and the dialog
-  when either side has a genus.
-- Push the derived value only, for older readers.
-- Retire `species_guess_explicit` once snapshots no longer carry it.
-- Do not add another marker.
+**Before simplifying (C3, amendment 4):**
 
-This changes the contract in both repos. The owner should confirm it, because
-it decides that a free-text guess beside a name is not user data.
+1. Audit historical producers and consumers: importers (bundle, portable,
+   CSV/legacy), iNaturalist upload, the Artsobservasjoner fallback, gallery
+   export, and taxonomy reconciliation evidence.
+2. Inventory non-derived stored values with read-only data: the owner's local
+   database (a read-only script the owner runs) and, if needed, a read-only
+   production query (allowed under AGENTS.md "Production access").
+3. Preserve guess-only legacy observations (no genus, no species, a guess).
+4. No bulk normalisation or deletion of historical data.
 
-## 6. Atomic identification (item 7)
+Then: take `species_guess` out of three-way classification and the dialog,
+derive it on write (desktop, and server-side in D's save RPC so no client sends
+it independently), and delete `species_guess_explicit` and its snapshot key.
 
-The web writes the name and identity in one `set_observation_identification_v2`
-call (`taxonomy-v2.js:449`). The desktop can use the same RPC without a
-migration:
+## 6. Atomic identification
 
-- **What changes:** when genus, species, common_name or `taxon_identity` is
-  local-only (ordinary push), or chosen local (plan executor), call
-  `set_observation_identification_v2(p_write_name=true, …)` with the local name
-  and identity tuple. Remove genus, species and common_name from that push's
-  PATCH. `species_guess` stays derived in the PATCH (§5).
-- **What stays:** the proof rule (`TaxonIdentity.is_proven_sporely`, only a
-  proven identity is sent). Explicit clear stays as it is.
-- **Release refusal (`22023`):** the RPC refuses the whole call, name
-  included.
-  - With a provider tuple, the fallback is the preserve call, now with
-    `p_identity_state='external_unresolved'`, the tuple, `p_write_name=true` and
-    the name. This keeps #112's refusal record, keyed on the resulting cloud key.
-  - With no tuple (a picker pick missing from the cloud release), the RPC
-    cannot write a name while keeping the identity. That needs either
-    `p_write_identity` in a v3 RPC (migration), or treating the row as a
-    review. The second is safe now and is the Stage 6a choice.
-- **Precondition:** an expected-version argument needs a new overload
-  (migration, Stage 9). Until then the RPC is unconditional (W3). Stage 5's
-  conditional PATCH and the read-back check narrow, but do not close, the
-  window.
+The web writes name and identity in one `set_observation_identification_v2`
+call (`taxonomy-v2.js:449`), from the detail form and the AI path alike; the
+desktop uses two calls (W2).
 
-## 7. Optimistic concurrency: reuse the reference-library design
+**Recommendation: deliver atomic identification in Milestone D, as the
+identity part of the single save RPC (§7), not as a separate desktop change
+in C.** A C-stage switch to `set_observation_identification_v2(p_write_name=
+true)` would be a second interim protocol that D replaces, and it would still
+have no precondition and no authoritative result. This moves the item from
+the owner's Milestone C to D; the owner should confirm (§10). If D slips,
+the interim switch remains available as a fallback stage: no migration; the
+preserve fallback carries the name; a release refusal with no provider tuple
+goes to review.
 
-**What the reference library does** (sporely-web
-`20260828143513_add_normalized_reference_library.sql`):
+The rules that stay, wherever the call is made: only a proven identity is
+sent (`TaxonIdentity.is_proven_sporely`); a release refusal (`22023`) refuses
+the whole call, name included, and keeps #112's refusal record; explicit
+clear stays explicit.
 
-- A `row_version bigint NOT NULL DEFAULT 1` column.
-- Writes go only through RPCs. Direct UPDATE is revoked for `authenticated`
-  (`:211-218`).
-- The RPC bumps `row_version` with
-  `UPDATE … WHERE … AND row_version = p_expected_row_version` (`:483`).
-- It answers a jsonb status (`updated`, `no_change` or `conflict`, with the
-  current row), not an SQLSTATE (`private.reference_result`, `:463`).
-- Older clients are handled through capability arguments and restrictive
-  views (`20261002120000`).
-- The desktop contract persists the returned row as the baseline. A conflict
-  persists review state and keeps local intent (`supabase-sync-contract.md:605`).
+## 7. Target architecture (Milestone D design)
 
-**What carries over to observations:**
+### 7.1 Principles
 
-| Aspect | Reference library | Observations: proposal |
+1. **One authoritative write per observation per sync.** All of one
+   observation's field, identity and location changes go to the server in one
+   call, in one transaction, with one version check. Partial execution of an
+   observation's fields disappears.
+2. **The baseline is only ever a row that was classified, or a row a write
+   returned, after its cloud-only values were applied locally.** No read after
+   a write is baselined. A returned row also holds cloud-only changes and
+   server-canonical values. The desktop applies them and stores the baseline
+   in the same guarded local transaction that acknowledges the write. This
+   holds for `no_change` too.
+3. **The server owns the version.** A content-scoped `row_version`, bumped by
+   a trigger that every writer passes through, internal ones included.
+4. **The desktop owns a local edit generation.** "Synced" means "the server
+   acknowledged the local state up to generation N, and every kind of pending
+   work up to it was settled". It never means "the flag is clear".
+5. **One field registry** defines what each field is; every list derives from
+   it, on both sides of the wire.
+6. **No automatic writes beside manual work.** While an observation has a
+   manual conflict, nothing for it is written in either direction until the
+   user decides; the decision then goes out as one write covering every
+   difference.
+   - **Exception:** a strictly narrower visibility still goes through, as
+     today's `_push_narrower_visibility_while_blocked` (`:1060`) does. In D it
+     is a versioned save of `visibility` alone, so making an observation more
+     private is never held back by a review.
+   - The review state survives restart. It reopens even when both versions are
+     unchanged, it includes every automatic decision, and it clears as soon as
+     a classification finds no disagreement. So a row cannot stay stuck.
+   - One-sided web edits do not reach the desktop while the review is open.
+     That delay is the accepted cost.
+
+### 7.2 Server (sporely-web migrations)
+
+**Three column sets (C1 exports them).** Version scope and write permission are
+different questions:
+
+- **Versioned columns.** Every physical column whose change must invalidate a
+  desktop baseline. This includes the cloud-only bundle members (`gps_altitude`,
+  `gps_accuracy`, the provenance pair) and `region_id`, though the desktop never
+  writes them as values.
+- **Scalar inputs.** The columns `p_changes` may set.
+- **Bundle inputs.** What only the identity and location operations may set:
+  genus, species and common name with the identity tuple; and the coordinates,
+  altitude, accuracy and pair, plus the `region_id` clearing that a move
+  implies.
+
+**Version column and trigger.**
+
+- `observations.row_version bigint NOT NULL DEFAULT 1`.
+- One `BEFORE INSERT OR UPDATE … FOR EACH ROW` trigger. On INSERT it sets
+  `NEW.row_version := 1`. On UPDATE it sets
+  `NEW.row_version := OLD.row_version + 1` when any versioned column of the
+  final `NEW` `IS DISTINCT FROM` its old value, else `OLD.row_version`. A value
+  a client sends is always overwritten.
+- `updated_at`, `media_version`, `image_key`, `thumb_key` and the other
+  server-owned columns are not versioned. So the child-touch triggers (S2) and
+  media bumps never move the version, and neither does the ban cascade, which
+  changes only `media_version` (`20260804120000:609`).
+- **Ordering.** Postgres fires BEFORE ROW triggers of the same event in name
+  order. Three existing triggers rewrite `NEW`:
+  - `trg_observations_updated_at`;
+  - `trg_observation_media_version_bump_own`;
+  - `trg_location_provenance_invalidate`, which nulls the pair when any bundle
+    member changes.
+
+  The new trigger is named `zzzz_observations_row_version`. It sorts after the
+  last existing name, `zzz_sync_identity_guard_obs`, because `_` sorts before
+  `z`. A pgTAP test asserts it is the last BEFORE UPDATE row trigger.
+- **Replica mode.** The trigger is `ENABLE ALWAYS`, as the media-key guard is
+  (`20261126120000:718`), so it also fires in replica mode. Explicitly disabling
+  it requires a repair step that bumps the affected rows. That is a migration
+  review rule.
+- **The location bundle needs a defined final state.** The invalidation
+  trigger nulls the pair even when the same statement supplies one. That is why
+  `set_observation_location` runs two UPDATEs (`20261012105630:118`, `:128`).
+  The save RPC must produce the final bundle in one statement and bump the
+  version once. One option: the RPC sets a transaction-local setting that lets
+  the invalidation trigger keep a valid pair supplied in the same statement.
+  The specification covers both cases:
+  - an attributed move: the pair is kept, and altitude and accuracy are NULL;
+  - a desktop move of unknown origin: the pair is NULL.
+
+  Each case is tested.
+- **The taxon rate guard.** Naming a taxon column in `SET` arms a statement
+  guard. Its row guard can return NULL, which suppresses the whole UPDATE
+  (`20260830193144:229`). So the RPC builds its UPDATE from the changed columns
+  only; a notes-only save never names a taxon column. Zero `RETURNING` rows
+  becomes a `{status: 'rate_limited'}` answer that keeps today's retry
+  behaviour, never a silent success.
+
+**One save RPC.**
+`save_observation(p_observation_id, p_expected_row_version, p_changes jsonb,
+p_identity jsonb DEFAULT NULL, p_location jsonb DEFAULT NULL) RETURNS jsonb`.
+
+- **Authorization first.** The function is `SECURITY DEFINER`, with
+  `search_path = ''`, granted to `authenticated` only.
+  - It locks the row `FOR UPDATE` by both `id` and a non-null
+    `user_id = auth.uid()` before it returns anything, a conflict answer
+    included. So it never reveals another user's row.
+  - A NULL expected version is rejected.
+  - `p_changes` may hold scalar inputs only. Identity, name, location,
+    ownership and server-owned columns in it are rejected, not dropped.
+- **Version check.** A different `row_version` returns
+  `{status: 'conflict', row}` and writes nothing.
+- **Identity** reuses the internals of `set_observation_identification_v2`:
+  - **Releases.** The selected-taxon guard trusts the definer role. The RPC
+    checks active-release membership itself; proof stays a client rule
+    (`TaxonIdentity.is_proven_sporely`).
+  - **Two different `22023` errors.** "Absent from the release" becomes
+    `{status: 'refused', reason: 'release'}`. "Invalid unresolved identity
+    carrying a concept" becomes an input error, so it is never settled as a
+    known refusal.
+  - **Inputs that must stay distinct:** an explicit clear, an omitted
+    identity, a provider-history-only selection, and the complete external
+    tuple with its raw value.
+  - **After a genuine refusal,** nothing is written. The client keeps the tuple
+    and #112's refusal record. It re-sends the save without the identity, so
+    unrelated fields still sync while the identity waits for review.
+- **Location** applies the pair CHECKs and the single-statement bundle above.
+- **No change.** Equal values return `{status: 'no_change', row}` without an
+  UPDATE, which keeps the no-op-write rule.
+- **Success** returns `{status: 'updated', row}`. The row is the `RETURNING *`
+  result after all triggers: the **authoritative acknowledgement** of
+  amendment 2.
+- **Existing guards** still run, because the UPDATE passes the same triggers:
+  - `aaa_sync_client_write_block` and `trg_000_sync_brake`;
+  - the non-public quota (it locks, counts and raises, `20260626110000:115`);
+  - the banned-writer guard, which checks `auth.uid()` even under a definer
+    (`20261125233000:42`);
+  - the media and identity guards.
+
+  pgTAP tests cover each distinct outcome.
+- The status vocabulary is the reference library's
+  (`private.reference_result`, `20260828143513`).
+- **Creation** stays a direct INSERT; its representation is the
+  acknowledgement, and `sync_key` adoption makes it idempotent.
+  - The selected-taxon guard rejects a proven identity on INSERT, so both
+    clients keep a post-create identity step. In D it becomes a versioned
+    `save_observation` call with the identity only.
+  - `species_guess` is derived on creation as well as on update.
+
+**Deletion is its own owner-gated design, not a D1 item.** Both clients remove
+storage before the parent DELETE; the desktop also deletes image rows first
+(`:9543`, web `find_detail.js:4824`). A version check at today's DELETE would
+come after irreversible media work. The tombstone also records only the owner
+and the cloud id (`observation_delete.py:45`). A deletion design must:
+- record the intent;
+- claim the reviewed version before any media is removed;
+- close direct DELETE;
+- retry cleanup.
+
+**How unconditional legacy writes are closed (amendment 6).** Until
+enforcement, protection is one-sided. Every legacy write bumps `row_version`,
+so the desktop and an updated web never overwrite it. A legacy writer can still
+overwrite them, though. B1 shrinks that window first; enforcement (D5,
+owner-gated) closes it.
+
+- `authenticated` holds a **table-level** `UPDATE`
+  (`20260803120000_lock_down_observation_sync_tables.sql:169`). Revoking single
+  columns leaves that privilege in force. So D5 revokes table `UPDATE`, grants
+  `UPDATE (image_key, thumb_key)`, and verifies the effective privileges under
+  the application role.
+- The 11 direct update sites in the web `src/`:
+
+| Flow | Sites | D disposition |
 |---|---|---|
-| Version source | RPC bumps | A **BEFORE UPDATE trigger**: observations have many writers (web PATCH, desktop PATCH, identity, location and repair RPCs, guard triggers). The version is bumped only when a *synced content* column changes (`IS DISTINCT FROM` over the §4 set), so a `media_version` or child-touch `updated_at` bump (S2) is not a conflict. |
-| Direct UPDATE | Revoked | **Kept**: web `_save`, older desktops and the web location fallback all PATCH directly. Clients make their writes conditional with a filter: `PATCH …?id=eq.X&row_version=eq.N` with `Prefer: return=representation`. Zero rows means a conflict: re-read and reclassify. |
-| RPCs | `p_expected_row_version` | New overloads of `set_observation_identification_v2` and `set_observation_location` with `p_expected_row_version`. They return the reference-library status vocabulary or raise `40001` (pick one; the repair functions already use `40001`). The old signatures stay for older clients. |
-| Baseline | The returned row | The row each write returned (a representation, or the RPC status row). This replaces the fresh GET (D2). A later read with a higher `row_version` than the chain's last write is a concurrent edit and is never baselined. |
-| Older clients | Capability-gated | Unconditional writes keep working (compatible, but unprotected). After rollout, old desktop versions are retired through the existing `trg_000_sync_client_write_block` version list (`20261014120000`). |
-| RLS | Owner-only RPCs | Unchanged: `phase7_observations_update_own` still applies to conditional PATCHes. The trigger runs under the caller's rights and needs no `SECURITY DEFINER`. |
+| Detail form save and AI-history save, with their column-missing retries | `find_detail.js:1575`, `:1586`, `:1599`, `:4752`, `:4766` | Move to `save_observation` (D2) |
+| Missing-location-RPC fallback | `location-provenance.js:258` | Delete (D2): the RPC exists in production |
+| Cover fill, replacement and single-column retries | `images.js:1678`, `:1690`, `:1703`, `:1721` | Keep the cover-column grant. Only the fill branch is NULL-conditioned. |
+| Cover replacement or clearing after an image delete | `find_detail.js:2432` | Keep the cover-column grant |
 
-The design extends to `observation_images` and `spore_measurements` in the same
-way, as later stages. Image metadata PATCHes already avoid no-op writes because
-`updated_at` drives the child-change cursor. A content-scoped `row_version`
-leaves that cursor unchanged.
+- **The offline queue** calls the identity RPCs (`sync-queue.js:824`, `:878`).
+  Revocation waits until a queued capture completes after the upgrade,
+  including a lost response.
+- **Installed app builds.** Capacitor packages `dist`
+  (`capacitor.config.json:4`), so deploying the website does not upgrade
+  installed apps. Revocation waits until installed clients are upgraded too.
+- **Older desktop versions:** the revoke, plus the `aaa_sync_client_write_block`
+  version list.
+- **The old RPC signatures** (`set_observation_identification_v2`,
+  `set_observation_selected_taxon_v2`, `set_observation_location`) are revoked
+  from `authenticated` at enforcement. Their logic stays as internal helpers of
+  the save RPC.
+- **Internal definer triggers** (`touch_observation_updated_at_from_*`, the ban
+  cascade) write only non-versioned columns.
+- **Data-only migrations** keep the triggers enabled, so the version moves and
+  clients reclassify.
 
-**Without a migration, `updated_at` is already a usable compare-and-set
-token.** `set_updated_at` runs unconditionally on every UPDATE (web baseline
-`:802`, `trg_observations_updated_at` `:1745`). A filter on
-`updated_at=eq.<value read>` therefore detects a concurrent write in practice.
-It is not a strict guarantee: `now()` is the transaction start time, so two
-transactions with the same timestamp would pass the filter. Its costs are
-false conflicts from child touches (S2), and a self-conflict when the desktop's
-own location RPC runs before the PATCH; a re-read and reclassify absorbs
-both. This lets the desktop close D1 now. `row_version` later
-removes the noise and covers the RPCs.
+### 7.3 Desktop
 
-## 8. Staged plan
+**Push, per observation.**
 
-Each stage is one reviewable PR. Codex `challenge` runs on stages marked
-(sync identity / data loss).
+1. Read the remote row, including `row_version`.
+2. Classify local, baseline and remote with the one classifier.
+3. If there is a manual conflict, write nothing (except the visibility
+   exception) and go to review.
+4. Otherwise record a **pending attempt** in the local sync table: the expected
+   version and the complete canonical payload, bundles included. Then send one
+   `save_observation` call.
+   - `updated` or `no_change`: in one guarded local transaction, apply the
+     returned row's cloud-only and canonical values, store it as the baseline,
+     acknowledge the generation, and clear the attempt.
+   - `conflict`: reclassify once against the returned row, otherwise review.
+   - `refused`: keep the local state and report.
+   - `rate_limited`: retry later.
 
-**Migration:** whether the stage needs a database migration (SQLite or
-Supabase). **Coordination:** whether other parts must ship in a fixed order.
+**Lost response (I6).** The retry gets `conflict`. The desktop compares the
+returned row with its recorded attempt, field by field and bundle by bundle:
+the complete location bundle, and the identity tuple, not only the concept id
+(`identity.py:92`).
+- If the row is exactly the attempt at a later version, the attempt is
+  acknowledged.
+- Anything else is ambiguous and goes to review. For example: the save landed,
+  then the web restored the old value. Retrying against the old baseline would
+  read the desktop value as local-only and undo the web correction.
 
-| Stage | Change | Fixes | Migration | Coordination |
+No server request id is needed. The persisted attempt does the work, as the web
+queue's persisted identity targets do (`sync-queue.js:1486`).
+
+**Pull.** A candidate is a row whose `row_version` differs from the baseline's,
+plus the existing child-change cursor. This replaces the `updated_at >
+synced_at` prune and the observation-level change predicates.
+- Children keep their own baselines, `withhold_image_ids`, the partial-media
+  retry and the periodic safety scan until D6. The measurement cursor reads
+  `measured_at`, and a hard-deleted child leaves no cursor entry
+  (`20260824120000:35`).
+- Download from Cloud makes zero save or delete calls, `no_change` ones
+  included.
+
+**Conflict resolution.** One executor. Media operations run first and keep
+their retries across a parent conflict. Then one `save_observation` call
+carries every field decision, the automatic ones included. Keep-local,
+keep-cloud and merge become presets of it.
+
+### 7.4 Why not an `updated_at` compare-and-set first
+
+The earlier plan proposed it as Stage 5. It is dropped:
+- It would be a second desktop protocol to keep and later remove.
+- Child touches give it false conflicts (S2), and so does the desktop's own
+  location RPC.
+- It is not strict, because `now()` can collide.
+- It cannot cover the RPCs or give an authoritative acknowledgement.
+
+The owner being the only desktop user removes the reason to ship an interim
+first.
+
+## 8. Deletion inventory
+
+What the target architecture removes, rather than only adds. Symbols are on
+#113's head; "Milestone" is where the deletion lands. Observation-level
+mechanisms go in D3. Their **child-level** counterparts (image and measurement
+baselines, `withhold_image_ids` in the ordinary pull, the partial-media retry,
+the optional-column groups of the shared readers) stay until D6.
+
+| # | Mechanism | Symbols / sites | Replaced by | Milestone |
 |---|---|---|---|---|
-| 0 | This audit and the reproductions (`xfail` strict) | — | none | none |
-| 1 | Drop the `elif has_automatic` marker clear in `finalize_sync_candidates`; report the unsettled row | D5 | none | Best as a commit on #113 (its own defect) before merge; web #93 contract text unchanged |
-| 2 | The pull change check derives from the classifier: `_remote_snapshot_has_meaningful_changes` (and the fast-converge check at `:12055`) call `cloud_only_bundle_changed` beside the provenance check. (Running `_analyze_observation_field_changes(baseline, remote, baseline)` instead does not work: with no local coordinate change, altitude-only drift produces no field.) | D4 | none | none |
-| 3 (challenge) | Baseline from the write chain: the PATCH uses `Prefer: return=representation`. Post-push, keep-local, keep-cloud and plan snapshots take each written field from that representation. A field this sync wrote takes the written value even when the final read differs (withholding would restore the pre-sync value and turn the write into a local change). Only fields this sync did not write, and whose final read differs from what it classified, are withheld through #113's `withhold_observation_fields`. The location RPC runs before the PATCH (`:8226`), so the location bundle needs the RPC's own read-back, not the PATCH representation. The fast pull must not prune a row whose acknowledged cloud state is older than `synced_at`: record the acknowledged cloud `updated_at` with the baseline and prune on that. The materializer's live-GET fallback stores no observation fields it did not apply. | D2 (all call sites, including fast pull) | none | Contract text in both repos (port as for #93) |
-| 4 (challenge) | Local edit generation: a SQLite `sync_edit_seq` counter, bumped in the one dirty writer `mark_observation_sync_dirty` (and in `update_observation_sync_state(sync_status='dirty')`). Every stamp-synced writer becomes `… WHERE id=? AND sync_edit_seq=?` with the value read before the push or pull; no match leaves the row dirty. Requirements: sync-owned local writes (the pull's field apply) must not bump the counter, and must themselves be conditional on it, or a UI save is overwritten before the stamp sees it; the raw calibration rescale counts as a local edit; a successful first POST commits `cloud_id` and its baseline unconditionally and only the clean status is conditional, or the retry adopts its own row as a content conflict; an in-flight stamp must never restore a `cloud_id` the user unlinked meanwhile. | D3, S1 | **SQLite schema: needs the owner's approval** (AGENTS.md) | none |
-| 5 (challenge) | Conditional, minimal observation PATCH: send only the fields the three-way check classified as local-only or chosen local, filtered `updated_at=eq.<classified value>`. Zero rows means re-read, reclassify and retry once, then route to review. Never resend unchanged columns, but keep dependent writes: a moved location still clears `region_id`. Take the token after the desktop's own location RPC only together with a reclassification, or the RPC's self-bump hides a web edit. A retry of an explicit conflict choice keeps the reviewed values, not a fresh classification. | D1 (desktop side) | none | none; compatible with web and older desktops |
-| 6a (challenge) | Atomic identification: name and identity in one `set_observation_identification_v2(p_write_name=true)` call; the preserve fallback carries the name; a refusal with no tuple goes to review | W2, #113 retry limit | none | none |
-| 7 | One classifier: `get_conflict_detail` builds rows and automatic decisions from `_analyze_observation_field_changes` over the full field set, with a label table and generic rendering. Keep the field-specific policies when exposing more choices: Draft auto-resolution, derived spore statistics, the grouped location, and preserve-only `region_id` (the plan's raw field PATCH, `:5698`, must not send it). Add the §4 matrix as a contract test that fails when a list drifts. | D6, cause 4 | none | Dialog layout: screenshots for the owner |
-| 8 | `species_guess` as derived text (§5) | #113 guess limits | none (old snapshot markers read compatibly) | **Owner decision on semantics**; contract text in both repos |
-| 9a (challenge) | Supabase: content-scoped `observations.row_version`, its trigger, and RPC overloads with `p_expected_row_version`; additive only | W3, S2 | **Supabase migration** | Deploy first; old clients unaffected |
-| 9b | Web: `_save` sends only changed fields with `.eq('row_version', N)`; a conflict re-reads and shows the conflict; identity and location calls use the new overloads | W1 | none | After 9a |
-| 9c | Desktop: switch the compare-and-set token from `updated_at` to `row_version`; RPC calls pass the expected version; baselines from returned rows | W3, S2 | none | After 9a; release |
-| 9d | Retire desktop versions without compare-and-set through `trg_000_sync_client_write_block` | — | Supabase data or config | After 9c has shipped; production write needs approval |
-| 10 | Extend 9a–9c to `observation_images`, then `spore_measurements` | — | Supabase migration | Same order as 9 |
+| 1 | Dirty/synced as a stored flag with unconditional stamps | stored `dirty`/`synced` values; the unconditional forms of `_stamp_observation_synced`, `_set_observation_sync_state`; the pull's `remaining_local_changes` and retry stamp decisions | the edit generation, with child-pending, review and blocked as separately selectable states; one transactional `commit_sync_result` | B2 |
+| 2 | "No real changes" heuristics | `_clear_observation_dirty_if_no_real_changes`; the cheap-convergence stamp | an unchanged row classifies to nothing to send and is acknowledged up to the generation read | B2 |
+| 3 | Review marker as an error column any dirty write clears | `conflict_review_pending` in `sync_blocked_reason`; the clearing in `mark_observation_sync_dirty` and `clear_sync_error_state` | a review state of its own (§7.1.6) | B2 |
+| 4 | Observation baselines in `settings`, on separate connections | `_store_cloud_observation_snapshot`, `_load_…`, `_clear_…` over `settings`; the prefix deletes in `reset_cloud_sync_state` | an `observation_sync_baseline` table written only inside `commit_sync_result` | B2 |
+| 5 | Legacy lost-link recovery | `legacy_recovery_pending` columns, `_clear_legacy_recovery_marker`, the one-time recovery path | one local repair script the owner runs once | B3 |
+| 6 | Pre-migration fallbacks (observation groups) | the observation groups of `_read_with_optional_columns`, `_observation_identity_columns_unsupported`, `_observation_location_provenance_unsupported`, `_sync_key_column_unsupported`, `_MISSING_*_COLUMN_PATTERN`, the insert retry without the pair; web: column-missing retries (`find_detail.js:4766`, `:1586`, `:1599`) and the location fallback | the production schema is required. The shared reader stays for child groups. | B3 (desktop), D2 (web) |
+| 7 | Hand-kept field lists | `_SNAPSHOT_OBS_FIELDS`, `_CONFLICT_COMPARE_FIELDS`, `_OBS_PUSH_COLS`, the pull-apply kwarg lists, the conflict-plan bundle keys | the field registry and its three exported sets | C1 |
+| 8 | Separate conflict executors | `resolve_conflict_keep_local`, `resolve_conflict_keep_cloud`, `resolve_conflict_merge` and their fresh GETs | presets of the one D3 executor | D3 |
+| 9 | Automatic execution beside manual work, and observation-field withholding | the `has_automatic` run beside `has_manual` in `finalize_sync_candidates`; `withhold_observation_fields`, `_unsettled_observation_fields_after_plan`, the Step 10 `_linked_no_baseline_image_conflicts` set | rule 7.1.6 | C2 (rule), D3 (code) |
+| 10 | Independent `species_guess` | `species_guess_explicit` (`EXPLICIT_GUESS_SNAPSHOT_KEY`), the guess rows in the classifier and dialog | derived on create and update | C3 |
+| 11 | Merge protection for AI and red-list fields | `_merge_cloud_selected_ai_fields`, `_adopt_merge_filled_ai_fields_locally` | minimal payloads, plus applying the returned row's cloud-only values in the acknowledging transaction (§7.1.2) | D3 |
+| 12 | Fresh-GET observation baselines | the observation part of `_store_post_push_snapshot` (it also adopts cloud-only image edits: that part stays until D6), the `remote=None` GET mode of `_store_remote_snapshot` for observations, the plan's final read, the materializer's live-GET fallback | the returned row of the save, or the classified list row | D3 |
+| 13 | Observation change predicates and timestamp prune | the observation part of `_remote_snapshot_has_meaningful_changes` (including #115's additions), the fast-converge field loop, the `updated_at > synced_at` prune | a `row_version` comparison | D3 |
+| 14 | Two-call identity push | the name PATCH plus the second identity call in `identity_push.py`; its retry reclassification; the identity-clear verification GET (`identity_push.py:367`) | the identity part of `save_observation`; `RETURNING` proves the update | D3 |
+| 15 | Location RPC before the PATCH | the `set_observation_location` call in the push, the retry acceptance of "aware push effects", the missing-RPC fallback to a coordinate PATCH | the location part of `save_observation` | D3 |
+| 16 | Partial-plan bookkeeping for observation fields | the observation-field part of `PartialConflictPlanError` | an atomic save; media keeps it | D3 |
+| 17 | Web whole-form echo | `_save` (`find_detail.js:4752`), `_persistDetailAiSelection` (`:1575`) | the B1 minimal diff, then `save_observation` | B1, D2 |
+| 18 | Unconditional content writes for `authenticated` | the table-level `UPDATE` grant; the old RPC signatures | the save RPC, plus a cover-column grant | D5 (owner-gated) |
 
-**Order rationale:**
+**Kept:**
+- `sync_key` identity and adoption;
+- tombstones;
+- the child-change cursor and the child baselines (until D6);
+- the three-way classifier core (`_analyze_observation_field_changes`);
+- the bundle rules;
+- the taxonomy identity proof and release-refusal rules;
+- the visibility-narrowing exception;
+- RLS;
+- `aaa_sync_client_write_block`;
+- `trg_000_sync_brake`.
 
-- Stages 1–2 are small and isolated.
-- Stage 3 removes the most frequent baseline corruption without a server
-  change.
-- Stages 4 and 5 close the two remaining local and cloud lost-update windows.
-- Stage 6a depends on 5's minimal payload.
-- Stage 7 makes I4 structural.
-- Stage 9 moves the guarantee to the server, where the web needs it too.
+## 9. Milestones
 
-## 9. Verification status
+Each work package is one reviewable PR. Codex `challenge` runs on every
+package marked **(challenge)**. Each sync-behaviour change updates
+`docs/supabase-sync-contract.md` in both repositories in the same work item.
 
-`tests/test_cloud_sync_interleavings.py` holds 9 strict xfails (D1, D2 ×4, D3,
-D4, D5, D6) and 2 passing bound tests (D3's pull safety net, and D5 never
-overwriting). Each xfail was run with `--runxfail` and fails at its invariant
-assertion; the earlier precondition assertions pass. The fake cloud has no
-`set_observation_location` or identity RPC semantics, so W2 and W3 have no
-test yet. Stage 6a adds them with the identity fake from
-`test_cloud_identity_cloud_release_refusal`.
+### A. Immediate fixes (in review)
 
-Codex (`gpt-6.2-sol`) reviewed this document and the tests from the source; its
-sandbox could not run pytest. It confirmed D1–D6 and Stage 1. Its corrections
-are folded in above: narrower D1 and D4 wording, the D2 and D3 call-site
-corrections, the fast-pull variant of D2 (a new strict xfail), the D6 counts, the
-missing baseline and status writers, the unsound Stage 2 alternative, and
-requirements for Stages 3, 4, 5 and 7. A strict xfail also passes on a setup
-exception, so each was re-run with `--runxfail` to check that it fails at its
-invariant assertion.
+| Package | Change | PR |
+|---|---|---|
+| A1 (challenge) | D5: drop the marker clear; delete the dead helper | #113 (`ae74cf1`) |
+| A2 (challenge) | D4, D10 (the change check sees altitude, accuracy and the recorded pair) and D9 (the retry keeps pending work dirty) | #115 |
+
+### B. Local integrity and lost-edit protection
+
+B4's fake-cloud hooks come first, so B2 is written against its races.
+
+| Package | Change | Fixes | Migration | Coordination |
+|---|---|---|---|---|
+| B4 | **Test infrastructure.** See below. | I6 coverage | none in production | Docker locally (heavy step; confirm when starting) |
+| B1 | **Web minimal PATCH.** See below. | W1 (most of the window) | none | sporely-web PR; contract text in both repos |
+| B2 (challenge) | **Edit generation and one transactional sync commit.** See below. | D3, D7, S1, S4, S5, S6 | **SQLite schema (approved)**, explicit backfill, local repair script | desktop only |
+| B3 | **Delete compatibility code:** deletion items 5 and 6 (desktop), after the owner runs the repair script | — | none | desktop only |
+
+**B4: test infrastructure.**
+- Extend the interleaving fake with:
+  - lost responses (apply, then raise), including a lost response followed by
+    a web revert;
+  - partial execution and retry;
+  - a reset or unlink during a POST;
+  - media skipped before the sync started;
+  - rate suppression;
+  - mixed local-only and cloud-only edits;
+  - concurrent local saves during a pull.
+- Each race gets a safety and a convergence test (§10).
+- Set up an isolated Supabase stack (the `supabase` CLI's local stack;
+  sporely-web has `supabase/config.toml` and `supabase/tests`) for D1.
+
+**B1: web minimal PATCH.**
+- `_save` and `_persistDetailAiSelection` send only the scalar fields whose
+  value differs from the version the user actually edited.
+- They never echo `ai_selected_*` or `red_list_*` unless the AI flow changed
+  them.
+- Identification and location stay complete operations through their RPCs: a
+  sparse diff cannot express a bundle.
+- The scalar diff becomes D's `p_changes`.
+- Tests in sporely-web.
+
+**B2: edit generation and one transactional sync commit.**
+- New columns `observations.edit_seq INTEGER NOT NULL DEFAULT 0` and
+  `synced_edit_seq INTEGER`. The backfill is explicit: an existing dirty row
+  gets `edit_seq = 1, synced_edit_seq = 0`, because `edit_seq > NULL` never
+  selects a row.
+- **What bumps `edit_seq`.** Locally initiated content changes, in the same
+  transaction as the change:
+  - edits through the model writers;
+  - child image and measurement adds, edits and deletes, including the raw SQL
+    paths: the measurement category (`ui/main_window.py:12643`), dimensions
+    (`:13900`) and calibration clearing (`database/models.py:6081`);
+  - the raw calibration rescale (`:6333`);
+  - imports that change existing rows;
+  - the identity-audit tool.
+- **Pending child work** is a separate flag, not an edit. The pending-image
+  scan (`pending_images.py:463`) re-flags existing work and must not create a
+  user edit.
+- **Separately selectable states:** quota-blocked, review and child-pending.
+  The UI selectors (`ui/main_window.py:5599`) are updated to match.
+- **Acknowledgement advances only for work actually settled.** If a Download
+  from Cloud skipped child media, that media stays pending even though
+  `edit_seq` did not change (S4).
+- **Sync-owned writes never bump `edit_seq`.** These are the pull's field
+  apply, media materialization, link repair and baseline writes. They stop
+  going through `ObservationDB.update_observation`'s dirty path.
+  - Each is conditional on the `edit_seq` it classified, the `cloud_id` it
+    synced and the current link generation.
+  - Each runs inside `commit_sync_result`, together with the baseline row and
+    the status.
+  - If a condition fails, the whole transaction rolls back and the row is
+    reclassified next time.
+- **Link installation.**
+  - Guarded by the link generation, the local `sync_key` and an expected
+    unlinked state. A POST that finishes after a reset or unlink cannot put a
+    link back.
+  - A concurrent content edit may still let the link install. The newer
+    generation then stays pending.
+  - The reviewed same-key adoption path commits link and baseline together, as
+    ordinary adoption already does (S6, `:4830`).
+  - The import dialog's synced stamp and its separate image-link transaction
+    (`ui/observations_tab.py:12515`) move into one commit.
+- **Unlinking and account reset** bump the link generation, and clear the
+  link, `synced_edit_seq` and the baseline row in one transaction.
+- Deletes items 1 to 4.
+
+### C. Unified field reconciliation
+
+The RPC outcomes and the three registry sets are fixed in D0, before C1.
+
+| Package | Change | Fixes | Migration | Coordination |
+|---|---|---|---|---|
+| C1 | **Field registry.** See below. | cause 4 | none | the registry export is a contract artifact in both repos |
+| C2 (challenge) | **One classifier and the review model.** See below. | D6, D8, I4 | none | dialog layout screenshots for the owner |
+| C3 | **`species_guess`:** the §5 audit (read-only), then derived semantics (deletion item 10) | #113 guess limits | none, beyond a local repair script if the audit finds values to preserve | contract text in both repos |
+
+**C1: field registry.**
+- One module, `utils/cloud_sync_impl/reconciliation/fields.py`. For each field
+  it defines:
+  - cloud column and local column;
+  - **ownership**: synced, preserve-only, derived, cloud-only bundle member,
+    server-owned or local-only;
+  - normalisation;
+  - comparison;
+  - application;
+  - presentation;
+  - bundle membership;
+  - executor writability.
+- It exports the versioned, scalar-input and bundle-input sets.
+- Every list in deletion item 7 derives from it.
+- **The coverage test checks behaviour, not list equality.** For every field it
+  builds a two-sided edit and runs the real classifier, the dialog and the plan
+  executor. Then it asserts:
+  - a synced field resolves either way and converges;
+  - a preserve-only field is never sent as a value;
+  - a derived field follows its source;
+  - a bundle member moves with its bundle;
+  - no preserve-only or derived field is writable through the executor.
+
+**C2: one classifier and the review model.**
+- `get_conflict_detail` builds rows and automatic decisions from the classifier
+  over the registry, so every blocking field is decidable.
+- The review state follows §7.1.6. No automatic plan runs beside manual work,
+  except the visibility narrowing.
+- Field-specific policies stay: Draft auto-resolution, derived spore
+  statistics, the grouped location, and preserve-only `region_id`.
+- The executor replacement waits for D3, so C2 does not consolidate callers
+  onto an executor D3 rewrites.
+
+### D. Server-enforced concurrency protection
+
+| Package | Change | Fixes | Migration | Coordination |
+|---|---|---|---|---|
+| D0 | This design (§7), with the RPC outcome vocabulary and the three column sets fixed, before B2 and C1 | — | — | — |
+| D1 (challenge) | Supabase, in the **isolated stack only**: `row_version`, the `ENABLE ALWAYS` version trigger, `save_observation`. pgTAP tests for trigger ordering, the column sets, the location final state, the rate guard, conflict, no-op, refusal (both `22023` cases), owner checks, quota and ban outcomes. | W3, S2, the server half of D1 and D2 | **Supabase migration** (not deployed) | additive |
+| D2 (challenge) | Web: `_save`, the AI path, identification and location use `save_observation`; conflict UX re-reads and shows the other edit; deletion items 6 (web) and 17 | W1 | none | after D1, against the isolated stack |
+| D3 (challenge) | Desktop: one save per observation with a persisted attempt; baselines from returned rows applied in the acknowledging transaction; `row_version` candidate selection; one executor; deletion items 8, 9 (code) and 11 to 16 | D1, D2, W2 | baseline table gains `row_version` and the attempt record (local) | after D1 |
+| D4 | **Production rollout (owner-gated):** backup, migration, web deploy, desktop release, in that order, each verified | — | production migration | separate approval per operation |
+| D5 | **Enforcement (owner-gated):** revoke table `UPDATE`, grant the cover columns, verify effective privileges, revoke the old RPC signatures, update the old-client block list; deletion item 18 | legacy bypass | production permission change | after D4, and after queued captures and installed app builds are upgraded |
+| D6 | The same pattern for `observation_images`, then `spore_measurements`; then the child-level deletions | — | Supabase migrations | same order as D1 to D5 |
+
+**Order and compatibility.** The order is A, then B (B4 first), then C, then
+D. D0's decisions come before B2 and C1. B1, B2 and C1 are compatible with D
+by construction:
+- the B1 scalar diff becomes `p_changes`;
+- B2's `commit_sync_result` and its guards are where D3 commits a returned
+  row and its attempt;
+- C1's sets feed D1's trigger and allow-list.
+
+Nothing built in B or C is undone by D except #115's predicate additions,
+which are small and fix real loss now. The D1 and D2 races stay open until D3.
+B1 removes most of the web echo before then.
+
+## 10. Verification and open decisions
+
+**Regression suite.** `tests/test_cloud_sync_interleavings.py` holds 12
+strict xfails and 2 passing bound tests (D5 moved to #113):
+- safety tests for D1, D2 (three), D3, the plan read (E), D4 and D6;
+- convergence tests for D1, D2, D3 and E.
+
+A safety test accepts a refusal that keeps both edits (amendment 7). A
+convergence test runs ordinary syncs until they are quiet and requires both
+sides to hold both edits, with the row synced. Each xfail was run with
+`--runxfail` and fails at its invariant assertion, not in setup.
+
+The fake cloud has no identity, location or save RPC semantics. B4 adds the
+races listed there, and D1 adds database tests on a real isolated
+Supabase/PostgreSQL stack. Fake-cloud tests alone are not evidence of the
+database guarantees (amendment 8).
+
+**Reviews so far.**
+- Codex (`gpt-6.2-sol`) reviewed the first version of this audit and the tests
+  and confirmed D1 to D6. Its corrections are folded in.
+- Codex challenge (`gpt-6.2-astra`) of A1: keep the deletion, no stuck-review
+  loop. Its findings about older code became D7, D8 and S6.
+- Codex challenge of A2: no echo loop or steady-state churn. Its findings
+  became D9 and D10 (fixed in #115), S4 and S5.
+- Codex plan review (`gpt-6.2-astra`) of this revision. Its findings were
+  checked against both repositories and folded in:
+  - apply the returned row's cloud-only values in the acknowledging
+    transaction;
+  - keep the visibility-narrowing exception;
+  - the location-invalidation and taxon rate-guard interactions;
+  - separate versioned, scalar and bundle sets, including the `region_id`
+    clearing;
+  - the definer RPC's authorization contract and the two `22023` cases;
+  - a persisted attempt for lost responses;
+  - guarded link installation;
+  - the missing raw child writers and the dirty backfill;
+  - the table-level grant, the 11 web update sites, the queue and installed
+    app builds;
+  - the parent/child boundary in the deletion list;
+  - deletion as its own design;
+  - B4 before B2;
+  - the executor replacement moved to D3.
+
+  It also corrected the web half of W1 and W2: the web already writes the name
+  atomically.
+
+**Owner decisions still open.**
+1. Move atomic identification from C to D (§6).
+2. Deletion with a reviewed version: a separate owner-gated design
+   (security-sensitive), not part of D1.
+3. B4: run the local Supabase stack (Docker) on this machine.
+4. Production steps D4 and D5: separately, each with a backup and a
+   coordinated deployment plan.
