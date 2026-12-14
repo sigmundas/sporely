@@ -16,12 +16,25 @@ fails on today's code is ``xfail(strict=True)`` with the plan finding in its
 reason; the fix's PR removes the marker. Each xfail was run with
 ``--runxfail`` and fails at its invariant assertion, not in setup.
 
+The faults target today's requests: the observation write is the PATCH
+(``OBS_WRITE``) and the baseline read is a single-row GET. B2 (PATCH with
+``return=representation``) and D3 (``save_observation``) change those
+requests, so their PRs retarget the faults here before removing markers; a
+strict xfail whose setup fails after such a change would otherwise stay
+silently xfailed. "Pending" is ``_pending``: today ``sync_status='dirty'``,
+extended by B2 to its separate child-pending state.
+
 The fake has no identity, location or save RPC semantics: the location and
-name units travel in the observation PATCH here. Fake-cloud tests are not
-evidence of database guarantees (plan amendment 8); those are D1's pgTAP
-tests on the isolated Supabase stack.
+name units travel in the observation PATCH here, and the server's taxon rate
+guard (a suppressed UPDATE, D0 §3.1) is not modelled; rate suppression here
+is the HTTP 429 path. Fake-cloud tests are not evidence of database
+guarantees (plan amendment 8); those are D1's pgTAP tests on the isolated
+Supabase stack.
 """
 from __future__ import annotations
+
+import time
+import types
 
 import pytest
 
@@ -49,6 +62,7 @@ from tests.test_sync_key_child_identity import (
 )
 
 Unavailable = cloud_sync.CloudTemporarilyUnavailableError
+OBS_WRITE = ("PATCH", "observations")  # D3 retargets this to the save RPC
 OTHER_USER_ID = "2f6a0c1e-7d3b-4c5a-9e8f-1a2b3c4d5e6f"
 
 
@@ -56,7 +70,10 @@ OTHER_USER_ID = "2f6a0c1e-7d3b-4c5a-9e8f-1a2b3c4d5e6f"
 def retry_sleeps(monkeypatch) -> list[float]:
     """The client's Retry-After waits, recorded instead of slept."""
     slept: list[float] = []
-    monkeypatch.setattr(cloud_sync.time, "sleep", slept.append)
+    # Only cloud_sync's own ``time`` is replaced; the process keeps time.sleep.
+    shim = types.SimpleNamespace(**{name: getattr(time, name) for name in dir(time) if not name.startswith("__")})
+    shim.sleep = slept.append
+    monkeypatch.setattr(cloud_sync, "time", shim)
     return slept
 
 
@@ -68,6 +85,11 @@ def _has_conflict(cloud, obs_id: int, obs_cloud_id: str) -> bool:
     return bool(cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)["has_manual_conflicts"])
 
 
+def _pending(obs_id: int) -> bool:
+    """The observation still has work to send (B2 adds child-pending)."""
+    return _row("observations", obs_id)["sync_status"] == "dirty"
+
+
 def _cloud_image_notes(cloud) -> list:
     return [row.get("notes") for row in cloud.rows("observation_images")]
 
@@ -76,8 +98,20 @@ def _sync_now_until_quiet(client, *, rounds: int = 3) -> None:
     """Profile & Cloud "Sync now" (media included), then one full pull."""
     for _ in range(rounds):
         _push(client, images=True)
-        _pull(client, full=False)
-    _pull(client, full=True)
+        _pull_media(client, full=False)
+    _pull_media(client, full=True)
+
+
+def _pull_media(client, *, full: bool) -> dict:
+    """The pull as Sync now runs it: media changes count (no downloads here)."""
+    return cloud_sync.pull_all(
+        client,
+        remote_obs=client.list_remote_observations(),
+        sync_calibrations=False,
+        materialize_remote_images=False,
+        sync_images=True,
+        full_pull=full,
+    )
 
 
 def _linked_with_image(tmp_path) -> tuple[InterleavingCloud, int, int, str]:
@@ -93,10 +127,10 @@ def _linked_with_image(tmp_path) -> tuple[InterleavingCloud, int, int, str]:
 
 def _lost_patch(cloud, client) -> None:
     """The desktop PATCH lands every time; every answer is lost."""
-    cloud.lose_response("PATCH", "observations", times=EVERY_ATTEMPT)
+    cloud.lose_response(*OBS_WRITE, times=EVERY_ATTEMPT)
     with pytest.raises(Unavailable):
         _push(client, images=False)
-    assert cloud.fired == ["lost PATCH observations"] * EVERY_ATTEMPT
+    assert cloud.fired == [f"lost {' '.join(OBS_WRITE)}"] * EVERY_ATTEMPT
 
 
 def test_a_lost_patch_answer_keeps_the_edit_pending_and_unacknowledged(two_desktops):
@@ -109,7 +143,7 @@ def test_a_lost_patch_answer_keeps_the_edit_pending_and_unacknowledged(two_deskt
     assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note", "precondition: the PATCH landed"
     row = _row("observations", obs_id)
     assert row["notes"] == "desktop note"
-    assert row["sync_status"] == "dirty", "a write with no answer is not acknowledged"
+    assert _pending(obs_id), "a write with no answer is not acknowledged"
     assert _baseline(obs_cloud_id).get("notes") == "first note", "no baseline without evidence (I1)"
 
 
@@ -158,7 +192,9 @@ def test_a_web_revert_after_a_lost_patch_answer_converges(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="first note")
 
 
-def test_a_web_edit_after_a_lost_patch_answer_is_a_conflict_not_an_overwrite(two_desktops):
+def test_a_web_edit_after_a_lost_patch_answer_is_never_overwritten(two_desktops):
+    """Today the desktop reports a conflict and keeps its note; with an
+    acknowledgement (D0 §7.3) it applies the later web note instead."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
@@ -168,8 +204,8 @@ def test_a_web_edit_after_a_lost_patch_answer_is_a_conflict_not_an_overwrite(two
     result = _push(client, images=False)
 
     assert _cloud(cloud, obs_cloud_id)["notes"] == "web note"
-    assert _conflicts(result) == [obs_id]
-    assert _row("observations", obs_id)["notes"] == "desktop note"
+    local_notes = _row("observations", obs_id)["notes"]
+    assert (local_notes == "desktop note" and _conflicts(result) == [obs_id]) or local_notes == "web note"
 
 
 @pytest.mark.xfail(strict=True, reason="audit I6, D0 §7.2: without the acknowledgement a later web "
@@ -188,6 +224,42 @@ def test_a_web_edit_after_a_lost_patch_answer_converges(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="web note")
 
 
+def _web_edit_between_transport_attempts():
+    """The first PATCH lands and its answer is lost; the web saves another
+    field before the client's own transport retry resends the PATCH."""
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
+    client = cloud.client()
+    _desktop_edit(obs_id, notes="desktop note")
+    cloud.lose_response(*OBS_WRITE, times=1)
+    cloud.at("after", *OBS_WRITE, lambda: cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), habitat="web habitat",
+    ))
+    _push(client, images=False)
+    assert cloud.fired == [f"after {' '.join(OBS_WRITE)}", f"lost {' '.join(OBS_WRITE)}"]
+    return cloud, client, obs_id, obs_cloud_id
+
+
+@pytest.mark.xfail(strict=True, reason="audit D1, I6: the transport retry resends the whole PATCH "
+                                       "with no precondition")
+def test_a_web_edit_between_transport_retries_is_never_overwritten(two_desktops):
+    cloud, _client, obs_id, obs_cloud_id = _web_edit_between_transport_attempts()
+
+    assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat", (
+        "the retried PATCH sent the stale habitat over the web edit"
+    )
+    assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "desktop note")
+
+
+@pytest.mark.xfail(strict=True, reason="audit D1, I6: the transport retry resends the whole PATCH "
+                                       "with no precondition")
+def test_a_web_edit_between_transport_retries_converges(two_desktops):
+    cloud, client, obs_id, obs_cloud_id = _web_edit_between_transport_attempts()
+
+    _sync_until_quiet(client)
+
+    _converged(cloud, obs_id, obs_cloud_id, notes="desktop note", habitat="web habitat")
+
+
 # ── 2. Partial execution and retry ────────────────────────────────────────────
 
 def _fail_image_patch(cloud, fault: str) -> None:
@@ -204,8 +276,10 @@ def _observation_patch_then_failed_image_patch(tmp_path, fault: str):
     _desktop_edit(obs_id, notes="desktop note")
     ImageDB.update_image(image_id, notes="desktop image note")
     _fail_image_patch(cloud, fault)
-    with pytest.raises(Unavailable):
-        _push(client)  # Sync now
+    try:
+        _push(client)  # Sync now; today the outage aborts the sync
+    except Unavailable:
+        pass
     assert cloud.fired == [f"{fault} PATCH observation_images"] * EVERY_ATTEMPT
     assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note", "precondition: the first write landed"
     return cloud, client, obs_id, image_id, obs_cloud_id
@@ -220,7 +294,7 @@ def test_a_failed_image_write_after_the_observation_patch_keeps_the_image_edit(t
     assert _row("images", image_id)["notes"] == "desktop image note"
     assert (
         _cloud_image_notes(cloud) == ["desktop image note"]
-        or _row("observations", obs_id)["sync_status"] == "dirty"
+        or _pending(obs_id)
     ), "the image edit is neither in the cloud nor pending"
 
 
@@ -238,6 +312,9 @@ def test_a_failed_image_write_after_the_observation_patch_converges(two_desktops
 
 
 def _patch_then_failed_read_back():
+    """Today's push reads the row back for its baseline. B2's
+    ``return=representation`` removes that read; its PR moves this fault to
+    the PATCH answer (D0 §7.4)."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
@@ -278,6 +355,16 @@ def _post_with(hook) -> tuple[InterleavingCloud, int]:
     return cloud, obs_id
 
 
+def _sign_in_as_other_account(cloud):
+    """The binding check ``sync_all`` runs first, then the new account's client."""
+    client = cloud.client(OTHER_USER_ID)
+    try:
+        cloud_sync.ensure_database_linked_to_cloud_user(client)
+    except cloud_sync.AccountMismatchError:
+        pytest.fail("after the reset the database still looks bound to the old account")
+    return client
+
+
 def _other_account_holds(cloud, obs_id: int) -> None:
     other_rows = [row for row in cloud.tables["observations"] if row["user_id"] == OTHER_USER_ID]
     assert [row["notes"] for row in other_rows] == ["first note"], "the new account has the observation"
@@ -294,7 +381,7 @@ def test_an_account_reset_after_the_post_moves_the_observation_to_the_new_accoun
     assert _push(cloud.client(), images=False)["errors"] == []
     reset_cloud_sync_state()
 
-    _sync_until_quiet(cloud.client(OTHER_USER_ID))
+    _sync_until_quiet(_sign_in_as_other_account(cloud))
 
     _other_account_holds(cloud, obs_id)
 
@@ -314,7 +401,7 @@ def test_an_account_reset_during_the_post_never_puts_the_old_link_back(two_deskt
 def test_an_account_reset_during_the_post_converges(two_desktops):
     cloud, obs_id = _post_with(reset_cloud_sync_state)
 
-    _sync_until_quiet(cloud.client(OTHER_USER_ID))
+    _sync_until_quiet(_sign_in_as_other_account(cloud))
 
     _other_account_holds(cloud, obs_id)
 
@@ -342,7 +429,9 @@ def test_an_unlink_during_the_post_never_puts_the_link_back(two_desktops):
 def test_an_unlink_during_the_post_converges_like_an_unlink_after_it(two_desktops):
     """Unlinking keeps the row's ``sync_key``, so in the serialized order the
     next full pull pairs the cloud row with it again (checked 2026-12-14).
-    The race must end the same way, with one cloud row."""
+    The race must end the same way, with one cloud row. Today this passes
+    trivially, because the POST answer already re-linked the row; it
+    becomes a real check once B2 guards link installation."""
     cloud, obs_id = _post_with_unlink()
 
     _sync_until_quiet(cloud.client())
@@ -369,9 +458,7 @@ def test_an_image_edit_skipped_by_a_refresh_push_stays_pending(two_desktops, tmp
 
     assert _cloud_image_notes(cloud) == [None], "precondition: the refresh does not send images"
     assert _row("images", image_id)["notes"] == "desktop image note"
-    assert _row("observations", obs_id)["sync_status"] == "dirty", (
-        "the skipped image edit was stamped synced"
-    )
+    assert _pending(obs_id), "the skipped image edit was stamped synced"
 
 
 @pytest.mark.xfail(strict=True, reason="audit S4, B2: acknowledgement advances over skipped media; "
@@ -393,7 +480,7 @@ def test_an_image_edit_beside_no_cloud_change_survives_a_media_skipping_pull(two
     ImageDB.update_image(image_id, notes="desktop image note")
 
     _pull(cloud.client(), full=False)
-    assert _row("observations", obs_id)["sync_status"] == "dirty"
+    assert _pending(obs_id)
     _push(cloud.client(), images=True)
 
     assert _cloud_image_notes(cloud) == ["desktop image note"]
@@ -411,7 +498,7 @@ def test_an_image_edit_beside_a_cloud_change_survives_a_media_skipping_pull(two_
     row = _row("observations", obs_id)
     assert row["habitat"] == "web habitat", "precondition: the pull merged the cloud change"
     assert _row("images", image_id)["notes"] == "desktop image note"
-    assert row["sync_status"] == "dirty", "the skipped image edit was stamped synced"
+    assert _pending(obs_id), "the skipped image edit was stamped synced"
 
 
 @pytest.mark.xfail(strict=True, reason="audit S4: the pull's merge branch ignores local media "
@@ -431,7 +518,7 @@ def test_an_image_edit_beside_a_cloud_change_after_a_media_skipping_pull_converg
 # ── 5. Rate suppression (HTTP 429 with Retry-After) ──────────────────────────
 
 def _rate_limited_patch(cloud, client, retry_sleeps) -> None:
-    cloud.rate_limit("PATCH", "observations", retry_after="7", times=EVERY_ATTEMPT)
+    cloud.rate_limit(*OBS_WRITE, retry_after="7", times=EVERY_ATTEMPT)
     with pytest.raises(Unavailable):
         _push(client, images=False)
     assert cloud.fired == ["429 PATCH observations"] * EVERY_ATTEMPT
@@ -446,9 +533,8 @@ def test_a_rate_limited_patch_keeps_the_edit_pending(two_desktops, retry_sleeps)
     _rate_limited_patch(cloud, client, retry_sleeps)
 
     assert _cloud(cloud, obs_cloud_id)["notes"] == "first note", "a refused write is not applied"
-    row = _row("observations", obs_id)
-    assert row["notes"] == "desktop note"
-    assert row["sync_status"] == "dirty"
+    assert _row("observations", obs_id)["notes"] == "desktop note"
+    assert _pending(obs_id)
     assert _baseline(obs_cloud_id).get("notes") == "first note"
 
 
@@ -468,7 +554,7 @@ def test_a_single_429_is_absorbed_within_the_sync(two_desktops, retry_sleeps, re
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.rate_limit("PATCH", "observations", retry_after=retry_after, times=1)
+    cloud.rate_limit(*OBS_WRITE, retry_after=retry_after, times=1)
 
     assert _push(client, images=False)["errors"] == []
 
@@ -532,10 +618,12 @@ def _pull_with_desktop_save(**values):
 @pytest.mark.xfail(strict=True, reason="audit S1 (D3 in the pull): the pull stamps synced over a "
                                        "local save made after its read")
 def test_a_desktop_save_during_the_pull_is_still_pushed(two_desktops):
+    """B2 may apply the cloud habitat now or skip the apply and take it on
+    the next sync; either way the desktop save stays pending."""
     cloud, _client, obs_id, obs_cloud_id = _pull_with_desktop_save(notes="desktop note")
 
-    row = _row("observations", obs_id)
-    assert row["habitat"] == "web habitat", "precondition: the pull applied the cloud change"
+    assert _row("observations", obs_id)["habitat"] in {"web habitat", "first habitat"}
+    assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat"
     assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "desktop note"), (
         "the save was stamped synced without being pushed"
     )
@@ -571,9 +659,11 @@ def test_a_desktop_save_to_the_field_the_pull_applies_ends_as_a_conflict(two_des
     cloud, client, obs_id, obs_cloud_id = _pull_with_desktop_save(habitat="desktop habitat")
 
     _sync_until_quiet(client)
+    result = _push(client, images=False)
 
     assert _row("observations", obs_id)["habitat"] == "desktop habitat"
     assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat"
+    assert _conflicts(result) == [obs_id], "the sync reports the conflict for review"
     assert _has_conflict(cloud, obs_id, obs_cloud_id)
 
 
@@ -581,12 +671,20 @@ def test_a_desktop_save_to_the_field_the_pull_applies_ends_as_a_conflict(two_des
 # At generation s the desktop sends B; the server accepts it; the user
 # meanwhile edits the same unit to C. Result: cloud B, baseline B, local C,
 # the row still pending, and no conflict reported. Then the next sync sends C.
+# B2 adds ``synced_edit_seq == s < edit_seq``; that column does not exist yet,
+# so these tests check its observable half (the row stays pending).
 
 _UNITS = {
     "notes": ({"notes": "notes B"}, {"notes": "notes C"}),
     "location": (
         {"gps_latitude": 60.30, "gps_longitude": 10.40},
         {"gps_latitude": 60.50, "gps_longitude": 10.60},
+    ),
+    # Only the latitude moves again: the unit is still B+C as a whole, never
+    # the acknowledged longitude beside a field-by-field latitude (§7.1).
+    "latitude only": (
+        {"gps_latitude": 60.30, "gps_longitude": 10.40},
+        {"gps_latitude": 60.50, "gps_longitude": 10.40},
     ),
     # The name half of the identity bundle; the fake has no identity RPC.
     "name": ({"genus": "Amanita", "species": "muscaria"}, {"genus": "Russula", "species": "emetica"}),
@@ -598,9 +696,9 @@ def _acknowledged_then_edited(unit: str):
     cloud, obs_id, obs_cloud_id = _linked(notes="notes A", gps_latitude=60.10, gps_longitude=10.20)
     client = cloud.client()
     _desktop_edit(obs_id, **sent)
-    cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, **later))
+    cloud.at("after", *OBS_WRITE, lambda: _desktop_edit(obs_id, **later))
     result = _push(client, images=False)
-    assert cloud.fired == ["after PATCH observations"]
+    assert cloud.fired == [f"after {' '.join(OBS_WRITE)}"]
     return cloud, client, obs_id, obs_cloud_id, result, sent, later
 
 
@@ -617,7 +715,7 @@ def test_an_edit_after_an_accepted_push_stays_pending_without_a_conflict(two_des
         assert row[field] == later[field], f"local {field}"
     assert _conflicts(result) == []
     assert not _has_conflict(cloud, obs_id, obs_cloud_id), "the agreed value is not a conflict"
-    assert row["sync_status"] == "dirty", "the later edit was acknowledged without being sent"
+    assert _pending(obs_id), "the later edit was acknowledged without being sent"
 
 
 @pytest.mark.parametrize("unit", list(_UNITS))
