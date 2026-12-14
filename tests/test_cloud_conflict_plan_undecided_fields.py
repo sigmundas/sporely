@@ -97,6 +97,48 @@ def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desk
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
 
 
+def test_automatic_work_beside_an_unreviewable_conflict_keeps_it_flagged(two_desktops):
+    """``habitat_host_genus`` blocks the push when both sides change it, but the
+    dialog cannot show it. Finalize must not clear the marker the plan set for
+    it (audit D5, PR #114): the row stays flagged and the gate reports it."""
+    cloud, obs_id, obs_cloud_id = _linked_observation(
+        habitat="first habitat", habitat_host_genus="Betula",
+    )
+    _set("observations", obs_id, habitat_host_genus="Alnus", sync_status="dirty")
+    cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
+    )
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
+    assert manual == [], "habitat_host_genus is not a dialog field"
+    assert _baseline_observation(obs_cloud_id)["habitat_host_genus"] == "Betula"
+    row = _row("observations", obs_id)
+    assert row["sync_status"] == "dirty"
+    assert row["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert [e["local_id"] for e in errors] == [obs_id], "the unresolved conflict is reported"
+
+
+def test_automatic_work_that_settles_everything_clears_the_review_flag(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked_observation(habitat="first habitat")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
+    cloud_sync._set_observation_conflict_review_pending(obs_id)
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+    assert manual == [] and errors == []
+    row = _row("observations", obs_id)
+    assert row["habitat"] == "web habitat"
+    assert row["sync_status"] == "synced"
+    assert row["sync_blocked_reason"] is None
+
+
 def test_choosing_the_field_afterwards_settles_it(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
