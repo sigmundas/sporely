@@ -53,3 +53,43 @@ def pytest_runtest_teardown(item):
     result = yield
     LOG.write(f"=== teardown done {item.nodeid}\n")
     return result
+
+
+# --- GC on non-main threads -------------------------------------------------
+import collections as _collections
+import gc as _gc
+
+_GC_EVENTS = []
+_DEFERRED = []
+
+
+def _gc_callback(phase, info):
+    if threading.current_thread() is threading.main_thread():
+        return
+    if phase == "start":
+        if MODE == "defer_offmain_gc":
+            _gc.set_debug(_gc.DEBUG_SAVEALL)
+        return
+    qt = _collections.Counter()
+    if MODE == "defer_offmain_gc":
+        import shiboken6
+        for obj in _gc.garbage:
+            if isinstance(obj, shiboken6.Shiboken.Object):
+                qt[type(obj).__name__] += 1
+        _DEFERRED.append(list(_gc.garbage))
+        _gc.garbage.clear()
+        _gc.set_debug(0)
+    LOG.write(
+        f"offmain-gc thread={threading.current_thread().name} gen={info['generation']} "
+        f"collected={info['collected']} qt={dict(qt)}\n"
+    )
+
+
+if MODE in ("log_offmain_gc", "defer_offmain_gc"):
+    _gc.callbacks.append(_gc_callback)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logfinish(nodeid, location):
+    # Free deferred garbage on the main thread.
+    _DEFERRED.clear()
