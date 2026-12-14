@@ -18,12 +18,12 @@ concurrency:
 
 jobs:
   python-tests:
-    name: Loop ${{ matrix.mode }} ${{ strategy.job-index }}
+    name: mcheck ${{ matrix.replica }}
     strategy:
       fail-fast: false
       matrix:
-        mode: [log, wait_loaders]
-        replica: [1, 2]
+        mode: [log]
+        replica: [1, 2, 3]
         target: ["tests/test_files_source.py"]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -58,12 +58,15 @@ jobs:
           PYTHONFAULTHANDLER: "1"
           DIAG_MODE: ${{ matrix.mode }}
           PYTHONPATH: .
+          MALLOC_CHECK_: "3"
+          MALLOC_PERTURB_: "165"
         run: |
+          MDBG=$(ls /usr/lib/x86_64-linux-gnu/libc_malloc_debug.so* | head -1); echo "malloc debug: $MDBG"
           set +e
           for i in $(seq 1 40); do
             rm -f /tmp/dl.log
             echo "=== iteration $i"
-            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p diag_plugin -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
+            gdb -q -batch -return-child-result -ex "set pagination off" -ex "set environment LD_PRELOAD=$MDBG" -ex "handle SIGPIPE nostop" -ex run -ex "thread 1" -ex "bt 80" --args python -m pytest -v -p diag_plugin -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
             rc=$?
             if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -120 out.txt; echo "--- deleteLater log"; tail -80 /tmp/dl.log; exit 1; fi
             tail -2 out.txt
