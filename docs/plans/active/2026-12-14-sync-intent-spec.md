@@ -52,12 +52,18 @@ A per-row edit counter cannot carry this. A per-unit intent can.
 - **Intent.** A **user writer** creates it in the same SQLite transaction as
   the edit. It holds the unit, the complete new value, an intent id, and a
   **context**: the dependency values the editor showed, as local
-  projections (a point's coordinates only, §4.2). There is at most one live intent per unit; a newer edit
-  supersedes it.
-  - **The writer receives what the editor showed**, for the unit and its
-    dependencies (an editor may stay open across a pull). **If the unit's
-    shown value is no longer the row's local value, the edit goes to
-    review**: the user decided against a value that has since changed.
+  projections (a point's coordinates only, §4.2). A point intent also
+  records whether the user changed the coordinates (§4.2). There is at most
+  one live intent per unit; a newer edit supersedes it.
+  - **The writer receives what the editor showed**: the unit, its
+    dependencies and each companion's prior value (an editor may stay open
+    across a pull).
+  - **It takes from the edit only the parts the user changed** relative to
+    what was shown, and keeps the row's current value of the others: the day
+    and the time of a date; the coordinates and the pair of a point.
+  - **A unit written from a shown value the row no longer holds goes to
+    review**: the user decided against a value that has since changed. This
+    applies to every unit the writer writes, companions included.
   - **An edit to a dependency** may carry **companions**: the assessment
     chosen for the new taxon, the country chosen for the new point. A
     companion's context is the new dependency value.
@@ -73,13 +79,18 @@ A per-row edit counter cannot carry this. A per-unit intent can.
   acknowledgement; nothing after `classify` re-reads intents to decide what
   was sent.
 - **Base revision:** a per-row counter. Every acknowledgement, settlement and
-  review resolution increments it; user edits do not.
+  review resolution increments it; user edits do not. It replaces the per-row
+  edit generation of the audit plan's B2 notes: edits during a push are
+  handled per unit by intent ids (§3.4), not by keeping the whole row
+  pending.
 - **Attempt:** the pre-send record of one save (§3.3). There is at most one
   per observation (decision b).
 - **Review:** the units awaiting the user's choice. Each holds what the
   dialog shows: the cloud value (or "not read yet") and the dependency values
   the save would leave.
-- **Held:** a unit whose cloud value an acknowledgement saw but did not take.
+- **Held:** a unit that a full read must still reconcile: its cloud value
+  was seen and not taken, an answer did not cover it, a settlement left it to
+  classification, or its base is unknown.
 - **Pending:** a row with a live intent, an attempt, a review or a held unit,
   or a pending child. A pending row is read on the next sync. "Blocked" is a
   separate state.
@@ -94,8 +105,9 @@ A per-row edit counter cannot carry this. A per-unit intent can.
 attempt's acknowledgement or settlement (§3.3).
 
 Dependencies are classified before their dependents. The **installed value**
-of a dependency is the value the save will leave on the row: its intent value
-if the dependency is decided `send`, otherwise `R`.
+of a dependency is the value the save will leave on the row: what its planned
+operation installs if it is decided `send` (for `annotate_point`, the cloud's
+coordinates with the new pair), otherwise `R`.
 
 1. **Preserve-only:** `unchanged` if `R = B`, else `apply_remote`.
 2. **No intent.**
@@ -112,7 +124,8 @@ if the dependency is decided `send`, otherwise `R`.
    5. Otherwise: `conflict`.
 4. **Review.** A classification with any `conflict` is **under review**. Under
    review nothing is sent except a narrowing (§4.4), and nothing is
-   acknowledged except that narrowing (§3.4).
+   acknowledged except that narrowing and converged (`shared_same`) units
+   (§3.4).
 
 ### 3.2 What a save carries
 
@@ -125,27 +138,37 @@ if the dependency is decided `send`, otherwise `R`.
   replacement without the assessment (§4.4) and clears an omitted country on a
   move (§5.1). By §3.1, a dependent's intent can only travel with the value
   it was decided for.
-- Never `region_id`, and never an unchanged column.
+- Nothing else: never `region_id` (the server refuses a preserve-only unit),
+  and never an unchanged column unless it is a replacement's dependent.
+- **The save's precondition is the classification's read.** The server
+  refuses the save if the row changed since (D0 §3.1 step 8, the row
+  version), so a web write between the read and the save can never be
+  overwritten; a refusal leaves the attempt unresolved (§3.3). Before D3, B2
+  must give its writes the same precondition (see §9).
 
 ### 3.3 Attempts, and outcomes that are unknown
 
 - **Before dispatch,** in its own commit, the attempt records the
   classification's base revision, and each sent unit with its intent id (none
   for a default) and sent value. **The same commit records the
-  classification's conflicts in review.**
+  classification's conflicts in review.** The record is refused if the base
+  revision moved or a sent unit's live intent is no longer the classified
+  one (or, for a default, an intent now exists): the row is classified again,
+  so a superseded value is never dispatched.
 - **A crash, a lost answer or a refusal** leaves it unresolved.
-- **Before D3, an unresolved attempt is settled read-only, and only once its
-  request can no longer commit.** That is the client's dispatch window after
-  the record (retries included), plus the server's statement timeout, plus a
-  margin. Until then the row waits. This bound is a stated pre-D3 assumption
-  about the server and the proxy in front of it; D3's receipts remove it.
+- **Before D3, an unresolved attempt is settled read-only, by a read that
+  started after its request could no longer commit.** That is the client's
+  dispatch window after the record (retries included), plus the server's
+  statement timeout, plus a margin. Until then the row waits. This bound is a
+  stated pre-D3 assumption about the server and the proxy in front of it
+  (§9); D3's receipts remove it.
 - **Settlement,** for each attempt unit with a live intent:
   - if the cloud value equals the intent, and the cloud's dependencies equal
-    its context, the unit converges: it takes the cloud value and the intent
-    is consumed;
+    its context, the unit converges: it takes the cloud value, the intent is
+    consumed, and it leaves review;
   - otherwise it goes to review.
 
-  A unit with no live intent is left to classification. A matching cloud
+  A unit with no live intent is held and left to classification. A matching cloud
   value never proves who wrote it, so settlement never infers agreement from
   "cloud equals what we sent" (revision 5's inference is withdrawn).
 - **In D3,** the server receipt makes the outcome exact (D0 §6), and the
@@ -155,44 +178,48 @@ if the dependency is decided `send`, otherwise `R`.
 
 Each classification has at most one acknowledgement.
 
+- **The answer** is the server's row after the save; a classification that
+  sent nothing is acknowledged with its own read. Because of the save's
+  precondition (§3.2), the answer's unsent units equal the read.
 - **It is ignored** if the row's base revision is no longer the
-  classification's, if it names an attempt that is not the current one, or,
-  for a classification that sent nothing, if an attempt is outstanding.
+  classification's, if it names an attempt that is not the current one, if
+  it does not cover every sent unit (the attempt then stays for settlement),
+  or, for a classification that sent nothing, if an attempt is outstanding.
 - **`evidence`** is the set of units the answer covers: before D3, only the
   sent units; in D3, the whole returned row. **Units outside `evidence` are
-  never touched.** Where a check needs a dependency outside `evidence`, it
-  uses the classification's read.
+  never touched**, and are held.
 - The classification's conflicts enter review (if `begin_send` has not
   already recorded them).
-- **A unit that got an intent after the classification** keeps its intent
-  and its local value.
+- **A unit whose intent is not the classified one** (an edit made after the
+  classification) keeps its intent, local value and review.
 
 For each unit in `evidence`, with `A` its acknowledged value:
 
-| Unit | Base | Local and intent |
+| Unit | Base | Local, intent and review |
 |---|---|---|
-| sent | `A`, unless the sent intent's dependencies (from `A`, or the read) differ from its context: then review, and nothing else changes | if the sent intent (or, for a default, no intent) is still live: consume it, and set local to `apply(L, A)` |
-| under review, not sent | unchanged | unchanged |
-| `A ≠` the classified read | unchanged | unchanged: no evidence the classified value still stands |
-| `shared_same` | `A`; leaves review | consume the classified intent and `apply(L, A)`, only if the intent is still live and `A` equals it; with no intent, `apply(L, A)` |
-| `unchanged`, `apply_remote` | `A`, if no intent exists | `apply(L, A)`, if no intent exists |
+| sent | `A` | if the sent intent (or, for a default, no intent) is still live: consume it, and `apply(L, A)` |
+| `shared_same`, classified intent still live (or none, and none now), `A` equal to it, and no dependency with a live intent | `A` | consume the intent, `apply(L, A)`, and leave review |
+| `shared_same`, with a newer intent | `A` | unchanged |
+| `shared_same`, otherwise | unchanged | unchanged: the answer does not prove the intent, or it is a companion waiting for its parent |
+| `unchanged`, `apply_remote`, not under review, no intent | `A` | `apply(L, A)` |
+| anything else | unchanged | unchanged |
 
 Afterwards, a unit in `evidence` with no intent, not under review, and a base
-that differs from `A` is **held**; any other unit in `evidence` is no longer
+that differs from `A` is held; any other unit in `evidence` is no longer
 held.
 
 ### 3.5 Resolving a review
 
-The dialog shows the local value and the review entry (§2). The resolution
-carries the local and cloud values the dialog showed, and **is rejected if the
-row no longer holds them,** or if no classification has read the cloud value
-yet.
+The dialog shows the local value and the review entry (§2): the cloud value
+and the dependency values. The resolution carries what the dialog showed, and
+**is rejected if the row no longer holds exactly that,** if no classification
+has read the cloud value yet, or while an attempt is outstanding.
 
-- **Remote:** drop the intent; base and local take the shown cloud value.
-- **Local:** a fresh intent for the local value, whose context is the
-  dependency values the dialog showed; the base takes the shown cloud value,
-  so the next sync sends the local value, or conflicts again if the cloud has
-  moved since.
+The chosen value (the local one, or the shown cloud value) becomes local and
+a fresh intent whose context is the shown dependency values; the base takes
+the shown cloud value. The next sync then sends a local choice, consumes a
+cloud choice, carries either with a pending replacement as a companion, or
+conflicts again if the cloud has moved since.
 
 A unit also leaves review by itself when both sides converge (§3.1).
 
@@ -213,13 +240,16 @@ A unit also leaves review by itself when both sides converge (§3.1).
   showed, compared with the merge tolerance; a provenance change is not a
   move. The dialog already remembers which coordinates produced a country
   lookup (`ui/observation_details_dialog.py:4155`).
-- **A sent point is one of two operations** (D0 §5.1, §5.2):
-  - **`annotate_point`** when its coordinates equal the cloud's within the
-    merge tolerance: it carries the pair at the cloud's exact coordinates,
-    and the server keeps the coordinates, altitude, accuracy and geography.
-    The server refuses it if the point has moved.
-  - **`set_point`** otherwise: a move or a clear, with the desktop's NULL
-    altitude and accuracy. It is a replacement (§3.2).
+- **A sent point is one of two operations** (D0 §5.1, §5.2), chosen by
+  whether the user changed the coordinates (§2), never by comparing values
+  across the tolerance:
+  - **`annotate_point`** when the intent kept the coordinates: it carries the
+    pair at the cloud's exact coordinates, and the server keeps the
+    coordinates, altitude, accuracy and geography. The server refuses it if
+    the point has moved.
+  - **`set_point`** when the user moved or cleared the point (a later pair
+    edit keeps an unsent move): the desktop's NULL altitude and accuracy. It
+    is a replacement (§3.2).
 - Because contexts compare local projections, editing the country of a
   phone-recorded point (one with altitude and accuracy) is not a dependency
   move.
@@ -259,10 +289,11 @@ evidence of nothing.
 `migrate()` in the model is the executable rule. Migration never invents an
 edit and never discards one:
 
-- **A linked row whose base is missing or unusable** gets the base `UNKNOWN`.
-  Its first classification sends every unit whose local and remote
-  projections differ to review (§3.1). Nothing is sent and nothing is applied
-  until the user decides.
+- **A unit whose base is missing or unusable,** including a key absent from a
+  partial snapshot (absent is not NULL), gets the base `UNKNOWN` and is held,
+  so the row is read first. That classification sends every such unit whose
+  local and remote projections differ to review (§3.1). Nothing is sent and
+  nothing is applied until the user decides.
 - **A linked row with a usable base:** each unit whose local projection
   differs from the base goes to review once (a legacy dirty row, or a row
   stamped synced over an in-flight edit, the B4 scenario). A difference that
@@ -279,6 +310,9 @@ The owner is the only desktop user, so a one-time review of legacy
 differences is accepted (owner decision, 2026-12-14: no compatibility code).
 
 ## 7. What the model does not cover
+
+(The open pre-D3 assumptions are listed in §9.)
+
 
 These stay in D0 and are checked by their own tests:
 - the server's answers, receipts and replay (D0 §3, §6);
@@ -340,3 +374,57 @@ C1 tests these local parts separately:
   Child units and identity projections stay C1 obligations with their own
   tests (§7), including retaining the local proven concept after
   `preserved_unresolved`.
+- **Revision 5.2, challenge round 1** (Codex `gpt-6.2-astra`, 2026-12-14):
+  the oracle was held, with 19 findings. Each was reproduced on the round's
+  commit (`ed72143`) before it was fixed. Each is answered below, by a rule
+  and a named test.
+
+  | # | Finding | Rule now | Test |
+  |---|---|---|---|
+  | 1 | An older `shared_same` acknowledgement cleared a newer stale-editor review, and the next sync widened private to friends | a unit whose intent is not the classified one keeps its review (§3.4) | `test_an_older_acknowledgement_never_clears_a_newer_review` |
+  | 2 | A web write between the read and the save was overwritten (audience, taxon, point) | the save's precondition is the read (§3.2); B2's pre-D3 means are open (§9) | `test_a_web_write_between_the_read_and_the_save_refuses_the_save` |
+  | 3 | A superseded widening was dispatched | the pre-send record is refused when a sent intent changed (§3.3) | `test_an_edit_between_classification_and_the_pre_send_record_is_never_sent_or_consumed` |
+  | 4 | Evidence for one sent unit retired the attempt | an answer must cover every sent unit (§3.4) | `test_an_answer_that_misses_a_sent_unit_keeps_the_attempt` |
+  | 5 | A dialog that showed another taxon resolved the assessment | the resolution carries the whole shown entry (§3.5) | `test_a_dialog_that_showed_another_taxon_cannot_resolve_the_assessment` |
+  | 6 | Choosing the cloud's assessment was replaced by the default clear | every resolution is an intent bound to the shown dependencies (§3.5) | `test_choosing_the_cloud_assessment_keeps_it_beside_the_new_taxon` |
+  | 7 | A converged unit kept offering an obsolete cloud value while another unit conflicted | converged units are acknowledged under review (§3.1, §3.4) | `test_a_converged_unit_leaves_review_while_another_still_conflicts` |
+  | 8 | A companion bypassed the stale-editor guard | the guard covers every unit written (§2) | `test_a_companion_written_from_a_stale_value_goes_to_review` |
+  | 9 | Tolerance drift turned a pair edit into a destructive `set_point`; an unproven `shared_same` advanced the base | the operation follows the user's edit (§4.2); an answer that does not equal the intent leaves the base (§3.4) | `test_a_pair_edit_is_an_annotation_even_when_the_coordinates_drifted_inside_the_tolerance`, `test_a_converged_intent_is_consumed_only_by_an_answer_equal_to_it` |
+  | 10 | A country was checked against the intent's coordinates, but annotate keeps the cloud's | the installed value follows the planned operation (§3.1) | `test_a_country_is_checked_against_the_coordinates_the_annotation_keeps` |
+  | 11 | A sent-only answer and a settlement left divergent rows clean | held units (§2, §3.3, §3.4) | `test_a_sent_only_answer_holds_what_it_cannot_see`, `test_a_settlement_holds_a_default_it_cannot_decide` |
+  | 12 | A stale editor's day edit overwrote a newer time | the writer takes only the edited parts (§2) | `test_a_day_edit_from_a_stale_editor_keeps_the_newer_time` |
+  | 13 | A read taken before the deadline could settle | the settling read must start after it (§3.3) | `test_an_attempt_is_not_settled_while_its_request_could_still_commit` |
+  | 14 | A sent-only answer during an edit followed D3 rather than the audit plan's generation rule; a resolution made an outstanding answer stale | the first is intended (§2, base revision); resolutions wait for the attempt (§3.5) | `test_an_older_acknowledgement_never_consumes_a_newer_intent`, `test_a_review_cannot_be_resolved_while_an_attempt_is_outstanding` |
+  | 15 | A missing or partial base started clean; an absent key read as NULL | §6 | `test_a_row_without_a_base_is_read_before_it_counts_as_clean` |
+  | 16 | The enumeration accepted a broken base | it checks base, intents, attempt, review, held and a later edit, with attempts under review; acknowledgement mutants | `test_the_outcome_check_rejects_a_wrong_acknowledgement` |
+  | 17 | Nothing checked that `region` is never written | the server refuses it (§3.2) | `test_the_server_refuses_a_preserve_only_unit_and_no_payload_carries_one` |
+  | 18 | The e2e "durable review" could pass before a review exists | today's code has no review store; the test names what B2 must add when it removes the marker | the e2e docstring |
+  | 19 | §3.2 both required and forbade an unchanged companion | §3.2 reworded | — |
+
+  Found while round 1 ran: a provenance change made a pending country
+  conflict. A point dependency's context is now its coordinates
+  (`test_a_provenance_change_never_makes_a_country_conflict`).
+
+## 9. Open decisions for the owner
+
+The model encodes the target behaviour. These pre-D3 points are not the
+model's to decide:
+
+1. **The save's precondition before D3 (§3.2).** D3's `save_observation`
+   checks the row version. Today's push is a plain PATCH, and some saves are
+   several requests (a name PATCH then the identity RPC; the location RPC
+   then a PATCH). B2 can:
+   - (a) filter each write on the version it read (for example a PATCH
+     conditioned on the read `updated_at`), with multi-request saves
+     re-chained or collapsed; or
+   - (b) hold the affected saves until D1/D3; or
+   - (c) accept the read-to-write window for some units.
+
+   Option (c) means a web change made between the read and the write can be
+   overwritten, including an audience narrowing.
+2. **The settlement deadline (§3.3).** Read-only settlement is safe only if
+   a dispatched request can no longer commit after the client's dispatch
+   window plus the server's statement timeout plus a margin. That needs a
+   bounded client retry window and a known statement timeout for the API
+   role, and it assumes that no proxy queues a request beyond that. D3's
+   receipts remove the assumption.

@@ -44,6 +44,14 @@ def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_deskto
 
     Neither side is overwritten while the user decides, and the review
     survives every later sync, a full pull included.
+
+    Today's code has neither the settlement deadline nor a review store, so
+    ``sync_status`` stands in for the review here. When B2 removes this
+    marker, it must also advance its clock past the deadline (spec §3.3),
+    assert that the attempt retired and that the stored review holds both
+    values, and then resolve the review and check convergence, as the model
+    test ``test_a_same_field_revert_after_a_lost_answer_goes_to_review_then_resolves``
+    does.
     """
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
 
