@@ -322,8 +322,8 @@ def _linked_with_location() -> tuple[InterleavingCloud, int, str]:
     return cloud, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="audit D4: pull change check ignores altitude/accuracy")
 def test_a_cloud_altitude_change_beside_a_desktop_move_stays_a_bundle_conflict(two_desktops):
+    """D4, fixed in #115: the pull's change check sees altitude and accuracy."""
     cloud, obs_id, obs_cloud_id = _linked_with_location()
     client = cloud.client()
     _desktop_edit(obs_id, gps_latitude=60.50, gps_longitude=10.60)
