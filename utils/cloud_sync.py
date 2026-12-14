@@ -12260,6 +12260,11 @@ def pull_all(
                     and not _local_identity_is_claim(local_obs)
                     and _identification_contradicts_remote(local_obs, dict(remote or {}))
                 )
+                # Whether the observation still has work of its own after this
+                # pull (a pending local edit, a conflict), apart from missing
+                # cloud media: the missing-media retry below must never stamp
+                # it synced.
+                observation_work_left = local_dirty
                 if pull_contradicts_bound_identity:
                     errors.append(_format_review_needed_error(
                         local_id, cloud_id,
@@ -12489,12 +12494,18 @@ def pull_all(
                     identity_clear_verification_pending = (
                         local_obs.get('sync_blocked_reason') == CONFLICT_REVIEW_PENDING_MARKER
                     )
-                    remaining_local_changes = _remaining_local_changes_after_remote_merge(
-                        field_changes,
-                        local_media_changed=effective_media_changed,
-                    ) or bool(measurement_result.get('conflict')) or bool(
+                    observation_work_left = bool(
+                        _remaining_local_changes_after_remote_merge(
+                            field_changes,
+                            local_media_changed=effective_media_changed,
+                        )
+                        or measurement_result.get('conflict')
+                        or identity_clear_verification_pending
+                        or no_baseline_conflict_ids
+                    )
+                    remaining_local_changes = observation_work_left or bool(
                         materialize_remote_images and remote_media_pending
-                    ) or identity_clear_verification_pending or bool(no_baseline_conflict_ids)
+                    )
                     should_store_snapshot = (
                         should_store_snapshot
                         and not bool(conflict_fields)
@@ -12591,7 +12602,8 @@ def pull_all(
                             or measurement_result.get('failed')
                         )
                         if (
-                            measurement_result.get('conflict') or retry_remote_media_pending
+                            observation_work_left
+                            or measurement_result.get('conflict') or retry_remote_media_pending
                             or no_baseline_conflict_ids
                         ):
                             _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
