@@ -276,8 +276,10 @@ All of this runs in one transaction.
 ### 3.4 Client retry rules
 
 - **`rate_limited`:** retry the same request with the same id after
-  `Retry-After`. The client persists the next-eligible time, because waits can
-  be longer than the desktop's 60-second sleep cap (`cloud_sync.py:1870`).
+  `Retry-After`, unless an earlier delivery of that id is ambiguous; then the
+  settle rule below comes first, and its result is authoritative. The client
+  persists the next-eligible time, because waits can be longer than the
+  desktop's 60-second sleep cap (`cloud_sync.py:1870`).
 - **A transport failure, `40P01` or `40001`:** retry the same request with the
   same id, up to 3 times. After that the attempt has an unknown outcome
   (§3.6).
@@ -294,9 +296,18 @@ All of this runs in one transaction.
   while an **earlier** delivery of the same id is still ambiguous: that
   delivery could still run once the cause is gone, for example after the
   owner frees a privacy slot. The scheduler first settles the id (§3.6),
-  then acts on the answer. `conflict` needs no settle (versions only grow,
-  so the earlier delivery would conflict too), nor do `invalid_input`,
-  `invalid_identity` and `mutation_id_reused`.
+  and the settle result is authoritative: a receipt is consumed as the
+  attempt's outcome; `abandoned` (in either form, §3.6) ends the attempt,
+  which is never resent. If the edit is still due, it is classified again
+  and sent as a new attempt with a fresh id. `conflict` needs no settle
+  (versions only grow, so the earlier delivery would conflict too), nor do
+  `invalid_input` and `invalid_identity`.
+- **`mutation_id_reused`** means the client reused an id, which is a client
+  defect: every attempt gets a fresh random UUID. The attempt is not treated
+  as not-applied, because the receipt that caused the answer can later
+  cascade away with its own observation. It goes to recovery as an unknown
+  outcome and is decided unit by unit (§3.6 rule 3, second branch), never
+  cleared as "nothing happened".
 - **Who retries.** The attempt scheduler of D3 owns every retry and every
   `Retry-After` wait for `save_observation`. The shared HTTP helper sends a
   `save_observation` request exactly once and never retries it or sleeps on
@@ -406,8 +417,11 @@ same answers. Then:
 1. **Unknown outcome** (the delivery retries of §3.4 are exhausted, or a
    retry was answered by a writer refusal). The scheduler calls settle,
    retrying settle itself on transport failures and `40P01`/`40001`:
-   - **`receipt`:** handled exactly as a replay of that original (§7.3);
-     `abandoned` as in the next point.
+   - **`receipt`:** handled exactly as a replay of that original (§7.3).
+     A `receipt` whose `original.status` is `abandoned` (the answer to a
+     repeated settle, for example after a lost settle response) is handled
+     exactly as `abandoned` below. Clients always branch on the original's
+     status, never on `receipt` alone.
    - **`abandoned`:** the attempt never applied and never will. It is
      discarded, and the row is classified again from its base.
    - **`not_owner` for an observation this client owns:** the row is gone.
@@ -704,9 +718,14 @@ image is stored (the image cleanups).
 - **Lifetime.** The minimal receipt (status, outcome, release, version)
   lives as long as its observation: owner decision (c), "minimal receipts
   deleted with the observation". That is what makes replay and settle
-  answers independent of age (§3.6). Only the image expires. The row count
-  is bounded by the hourly limit; a receipt without an image is about 200
-  bytes.
+  answers independent of age (§3.6). Only the image expires. The receipt
+  count is not bounded: it grows by at most 600 per owner per hour, all of
+  which could sit on one observation (5.3 million a year at the full
+  rate). A receipt without an image is about 200 bytes, so the full rate is
+  about 1 GB a year, and deleting such an observation cascades over every
+  receipt. Normal use is a few receipts per edit. Whether to cap receipts
+  per observation is an owner decision; compacting them is not safe,
+  because settle would then report an applied save as never applied.
 - **Erasure.** Receipts go with the observation and with the profile (both
   cascades, §3.5).
 - **Privileges.** RLS enabled with no policies, and no grants to any API
@@ -732,10 +751,11 @@ image is stored (the image cleanups).
   images an owner can be served span at most two image windows: at most
   16 MiB.
 - **Image expiry.** An image older than 30 days is never served (replay and
-  settle omit it). Physically, every receipt insert clears at most 100 of the
-  caller's own expired images and at most 100 of any owner's
-  (`FOR UPDATE SKIP LOCKED`, so cleanups never wait on each other), which
-  keeps each call's work bounded. Physical removal is therefore best-effort
+  settle omit it). Physically, every receipt insert looks at most at 100 of
+  the caller's own oldest expired images and at most 100 of anyone's, chosen
+  from the partial index **before** any row is locked, and clears those it
+  can lock (`SKIP LOCKED`; a locked candidate is skipped, not replaced). So
+  each call's scan and writes are bounded. Physical removal is therefore best-effort
   between full purges. A private `purge_observation_save_receipt_images()`
   clears every expired image, for an operator or a scheduled job. D1
   schedules nothing; whether D4 schedules it is an owner decision.
@@ -989,7 +1009,8 @@ Its obligations:
        as settled, at whatever version it has: there is no later phase that
        could overwrite anything. Otherwise: review.
      - **A two-phase create:** every column of the phase-1 payload except
-       the identity and assessment units must equal the row's, else review.
+       the identity unit, the assessment unit and `species_guess` must equal
+       the row's, else review.
        For the identity unit, the assessment unit and `species_guess`, taken
        **together**:
        - **`row_version = 1` and all three as phase 1 left them** (empty):
@@ -1000,11 +1021,13 @@ Its obligations:
          `species_guess` derived from the phase-2 name, §1.4): phase 2 may
          have applied. Before recording any outcome-dependent identity pair
          (§4.3), the client settles the persisted phase-2 mutation id
-         (§3.6). A `receipt` gives the outcome and the deciding release,
-         and the row is adopted as settled. `abandoned` means phase 2 never
-         ran and someone else wrote these values: the row is adopted with
-         the current row as its base and classified normally, with no
-         deciding release invented.
+         (§3.6) and branches on the original's status. `updated` or
+         `no_change` gives the outcome and the deciding release; the client
+         rechecks that the row settle returned still holds the phase-2
+         values, and adopts it as settled. `abandoned` (either form) means
+         phase 2 never ran and someone else wrote these values: the row is
+         adopted with the current row as its base and classified normally,
+         with no deciding release invented.
        - **Anything else,** including the empty units at a version above 1
          (a web edit that changed them and changed them back) and any
          mixture of phase-1 and phase-2 values: review.
@@ -1290,3 +1313,18 @@ closed, and found:
 | 9. Settle is a writer | medium | Fixed: never in a pull-only run (§3.6). |
 | 10. Unbounded purge work | medium | Fixed: at most 200 images cleared per call, best-effort physical removal, strict 30-day serving (§6). |
 | 11. Settle skipped input validation | low | Fixed: non-null check after step 1 (§3.6). |
+
+### 15.3 Third challenge of revision 4.1 (2026-12-14)
+
+The third round confirmed round-2 findings 1 to 3, 5, 6, 8, 9 and 11 closed,
+and 4, 7 and 10 partly closed. Its findings:
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| 1. A visibility change can miss a concurrent first reference use | high | **Pre-existing, not D1.** A direct visibility PATCH takes the same `NO KEY UPDATE` and races the reference-use insert in the same way today (`20261001113007:355`, `:652`). The save behaves like a direct PATCH here. A follow-up in sporely-web, outside D1. |
+| 2. A save 429 had two incompatible retry rules | high | Fixed: with an ambiguous earlier delivery, settle first; its result is authoritative; a fresh id afterwards (§3.4). |
+| 3. A lost settle answer changed the adoption decision | high | Fixed: branch on `original.status`; both forms of `abandoned` are the same; recheck the row (§3.6, §10). |
+| 4. The first comparison rejected a successful phase 2 | medium | Fixed: `species_guess` is exempt with the two units (§10). |
+| 5. A cross-observation `mutation_id_reused` can stop holding | medium | Fixed: that answer never clears an attempt; it is decided unit by unit (§3.4). |
+| 6. Image cleanup scanned past locked rows | medium | Fixed: candidates are capped before locking (§6). |
+| 7. The receipt count is not bounded | low | Fixed in the text: a growth rate and size estimates; a cap per observation is an owner decision (§6). |
