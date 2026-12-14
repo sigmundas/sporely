@@ -1,4 +1,4 @@
-"""The per-unit intent rules, end to end on today's sync (D0 revision 5.1).
+"""The per-unit intent rules, end to end on today's sync (D0 revision 5.2).
 
 Spec: ``docs/plans/active/2026-12-14-sync-intent-spec.md``; the reference
 model is ``tests/sync_spec/intent_model.py``. These tests drive the real
@@ -40,13 +40,24 @@ def _revert_after_a_lost_answer():
 @pytest.mark.xfail(strict=True, reason="intent spec §3.3: no attempt record; the revert reads "
                                        "as no local change and the pull applies the lost write")
 def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_desktops):
-    """Before D3 the outcome is unknown: the revert is kept and reviewed (B2)."""
+    """Before D3 the outcome is unknown: the revert is kept and reviewed (B2).
+
+    Neither side is overwritten while the user decides, and the review
+    survives every later sync, a full pull included.
+    """
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
 
     _push(client, images=False)
     _pull(client, full=False)
 
     assert _row("observations", obs_id)["notes"] == "first note", "the pull applied the lost write"
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note", "the revert was sent without a choice"
+
+    _sync_until_quiet(client)
+
+    assert _row("observations", obs_id)["notes"] == "first note"
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note"
+    assert _row("observations", obs_id)["sync_status"] == "dirty", "the review is durable"
 
 
 @pytest.mark.xfail(strict=True, reason="intent spec §3.3: converges without a user choice only "
