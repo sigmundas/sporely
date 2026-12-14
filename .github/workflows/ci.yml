@@ -18,15 +18,14 @@ concurrency:
 
 jobs:
   python-tests:
-    name: Loop ${{ matrix.mode }} ${{ strategy.job-index }}
+    name: Valgrind ${{ matrix.replica }}
     strategy:
       fail-fast: false
       matrix:
-        mode: [log, wait_loaders]
+        mode: [log]
         replica: [1, 2]
-        target: ["tests/test_files_source.py"]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     env:
       QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -44,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            gdb libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-dejavu-core
+            valgrind gdb libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-dejavu-core
 
       - name: Install dependencies
         # The same hash-locked set the release builds use (requirements.lock),
@@ -53,18 +52,27 @@ jobs:
           python -m pip install --require-hashes -r requirements.lock
           python -m pip install --require-hashes -r requirements-test.lock
 
-      - name: Loop suspect tests under gdb
+      - name: Files tests under valgrind
         env:
-          PYTHONFAULTHANDLER: "1"
-          DIAG_MODE: ${{ matrix.mode }}
+          PYTHONMALLOC: malloc
           PYTHONPATH: .
         run: |
           set +e
-          for i in $(seq 1 40); do
-            rm -f /tmp/dl.log
-            echo "=== iteration $i"
-            gdb -q -batch -return-child-result -ex "set pagination off" -ex "handle SIGPIPE nostop" -ex run -ex "thread apply all bt 40" --args python -m pytest -v -p diag_plugin -p no:cacheprovider "${{ matrix.target }}" > out.txt 2>&1
-            rc=$?
-            if [ $rc -ne 0 ]; then echo "FAILED rc=$rc on iteration $i"; tail -120 out.txt; echo "--- deleteLater log"; tail -80 /tmp/dl.log; exit 1; fi
-            tail -2 out.txt
-          done
+          valgrind --tool=memcheck --error-limit=no --num-callers=40 --track-origins=no \
+            --log-file=vg.txt \
+            python -m pytest -v -p no:cacheprovider tests/test_files_source.py \
+            -k "bilder_switches or new_images_are_unsaved or discard_drops or unsaved_work_stays or live_and_files_keep" > out.txt 2>&1
+          rc=$?
+          echo "rc=$rc"; tail -30 out.txt
+          echo "--- invalid accesses"
+          grep -n "Invalid \(read\|write\|free\)\|Mismatched free\|ERROR SUMMARY" vg.txt | head -40
+          python3 - <<'PY'
+          import re
+          txt=open("vg.txt").read()
+          blocks=re.split(r"\n==\d+== \n", txt)
+          shown=0
+          for b in blocks:
+              if re.search(r"Invalid (read|write|free)|Mismatched free|double free", b):
+                  print(b[:6000]); print("-----"); shown+=1
+                  if shown>=8: break
+          PY
