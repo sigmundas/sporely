@@ -529,6 +529,20 @@ C1 tests these local parts separately:
 
 ## 9. Open decisions for the owner
 
+**Owner decision, 2026-12-14: D1 and D3 come before B2 changes the push**
+(parent plan §9, "Order"):
+- **Decision 1** is resolved as option (b). Before D3, the push is not changed
+  and no interim precondition is built. The affected saves move to
+  `save_observation` in D3.
+- **Decision 2** is resolved by D3's receipts. No client settlement deadline
+  is built.
+- **Decision 3** stays open, with a recommendation to accept comparing the
+  base by value (the ordinary three-way behaviour).
+
+B2 implements only the local half of this specification: intents, review,
+the one-transaction commit, and migration. The pushing half (§3.2–§3.4 on the
+wire) lands in D3 against the receipts.
+
 The model encodes the target behaviour. These pre-D3 points are not the
 model's to decide:
 
