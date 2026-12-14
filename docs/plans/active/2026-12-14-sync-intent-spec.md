@@ -266,3 +266,73 @@ C1 tests these local parts separately:
 - **Revision 5.1:** the enumeration checks the exact decision and outcome of
   every scalar state, and both resolutions of every review. A mutation test
   proves it rejects a model that sends every intent to review.
+- **Revision 5.1 challenge:** the oracle is still held. B2.0 design work may
+  proceed. B2 and C1 must not use 5.1 as a conformance oracle yet. Codex
+  reproduced each finding below with the model's own functions, and
+  revision 5.2 answers them.
+
+  **Data loss, privacy, or incorrect cloud writes:**
+  1. **A pull acknowledgement has no guard.** One that names no attempt skips
+     the base-revision check. A delayed one can lower the base under a live
+     intent and republish a private observation. Every acknowledgement must
+     carry its classification's base revision.
+  2. **`begin_send` reads the current intents.** It takes intent ids and the
+     base revision from the current row, so an edit made between `payload`
+     and `begin_send` is recorded against the older payload and then
+     consumed. One frozen classification (intent ids, base revision, payload)
+     must flow from `classify` through `begin_send` to `acknowledge`.
+  3. **A pre-D3 write can land after recovery.** An unanswered PATCH can still
+     commit after the read-only settlement. Read-only settlement may run only
+     after the dispatched request can no longer commit: the dispatch time
+     plus the server's statement timeout, plus a margin. That limit is a
+     stated pre-D3 guarantee; D3's receipts remove it.
+  4. **"Travels together" checks the wrong taxon.** It must compare the
+     dependent's context with the dependency value **the save will leave on
+     the row**: the sent value if the dependency is sent, otherwise the
+     remote value.
+     - An identity replacement always carries an assessment: the user's
+       companion, or an explicit clear by default (as the web clears on a
+       free-text reidentification).
+     - A live assessment intent decided for the old taxon goes to review.
+  5. **A review can consume a companion before its parent moves.**
+     - A companion is consumed only together with its sent parent.
+     - Under review, only a sent narrowing is acknowledged, and nothing else
+       is.
+     - The conflicts of a classification are recorded in review in the same
+       commit as the attempt, before dispatch, so a lost narrowing answer
+       cannot lose them.
+  6. **The point unit erases phone measurements.** A provenance-only point
+     edit must be an `annotate_point` (same coordinates, exact comparison),
+     which keeps the cloud's altitude and accuracy. The simulated server must
+     clear the region on a country change, and compare horizontal moves
+     exactly.
+  7. **A stale editor or dialog can authorise an unseen change.**
+     - An intent also records the unit value the user saw. A remote value
+       different from that is a conflict, even without dependencies (an
+       editor open across a pull).
+     - A review resolution carries the local and remote values the dialog
+       showed. It is rejected if the row no longer matches them.
+
+  **Missing transitions and evidence:**
+  - Migration needs an executable `migrate()` in the oracle, with tests.
+  - A preserve-only unit never enters review.
+  - An unknown base compares local projections.
+  - Held `apply_remote` work keeps the row pending.
+  - The acknowledgement's dependency check falls back to the classified read,
+    not to `None`, when the answer omits the dependency.
+  - `shared_same` consumes an intent only if the answer also merge-equals the
+    intent value (the comparator is not transitive).
+
+  **Child units and identity:** these stay C1 obligations with their own
+  tests (§7), including retaining the local proven concept after
+  `preserved_unresolved`.
+
+  **The tests themselves:**
+  - `_row_for` must honour `local` without an intent.
+  - Synthetic attempts need their own intent ids.
+  - The mutation test must drive the outcome checks too.
+  - New cases are needed: out-of-order classifications; review plus
+    narrowing plus a lost answer; dependency edits on both sides of the
+    pre-send record.
+  - The B2 revert e2e test must also check the cloud value and a durable
+    review.
