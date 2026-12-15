@@ -134,7 +134,10 @@ save_observation(
 ) RETURNS jsonb
 ```
 
-- `SECURITY DEFINER`, `search_path = ''`, owned by `postgres`.
+- `SECURITY DEFINER`, `search_path = ''`, owned by `postgres`. An empty
+  search path still searches the caller's temporary schema first for type
+  names, so every type name in the bodies D1 runs as the definer is
+  schema-qualified (`pg_catalog.jsonb`, …).
 - **ACL.** `REVOKE ALL … FROM PUBLIC, anon, authenticated, service_role`, then
   `GRANT EXECUTE … TO authenticated`. pgTAP checks the effective ACL. An
   anonymous call is refused by the ACL, before the function runs.
@@ -219,8 +222,12 @@ All of this runs in one transaction.
 11. **Write, in a fixed order:**
     1. **The first UPDATE** names exactly the changed columns: scalars,
        identity (taxon columns included), the derived `species_guess` and the
-       location values, the pair included. Before it runs, the RPC resets
-       `response.status` to the empty string.
+       location values, the pair included. Before it runs, the RPC clears the
+       taxon guard's own verdict setting (`sporely.reference_rate_limited`)
+       and reads it afterwards. On entry the RPC also sets a
+       `response.status` or `response.headers` left by an earlier statement
+       of the transaction to `200` and `[]`, so an admitted save never
+       inherits a 429.
        - **Zero rows with `response.status = '429'`:** the taxon rate guard
          suppressed it. The only write the call has made is the shared
          limiter's own bucket count, which a direct UPDATE makes too. No
@@ -367,6 +374,20 @@ All of this runs in one transaction.
     gets `sporely_upgrade_required`.
   - **The RPC's own UPDATE** still passes through every trigger. The
     predicates add a check before any write; they do not replace one.
+- **The definer context.** The UPDATE runs as `postgres`, which some
+  existing triggers treat as a trusted writer or which bypasses RLS inside
+  invoker triggers. D1 closes the two cases where that changes the answer:
+  - **The sync-identity guard's rule 2** (a row with both `sync_key` and
+    `desktop_id`) exempts trusted roles. The RPC mirrors the caller-facing
+    rule after the version check and refuses with the guard's
+    `P0001` / `sporely_sync_identity_refused`, recording nothing.
+  - **The media-version cascades** (`_media_bump_child_images_on_obs`,
+    `_media_bump_mosaics_on_obs`) are invoker triggers. An authenticated
+    PATCH reaches only the owner's children through RLS; inside the definer a
+    visibility change would reach a foreign-owned legacy child, whose
+    ownership guard then refuses the save and names the other owner. D1
+    scopes both cascades to the observation's owner, which is what every
+    authenticated writer already got.
 - **The account-deleting predicate** reads the marker without a lock, as the
   fence trigger does. Revision 4 had it take the fence's advisory key
   `hashtextextended(user_id::text, 7301)` in shared mode; revision 4.1 drops
@@ -761,7 +782,10 @@ image is stored (the image cleanups).
   schedules nothing; whether D4 schedules it is an owner decision.
 - **Fingerprint.** SHA-256 over a canonical encoding of the operation name,
   `p_observation_id`, `p_expected_row_version` and the typed inputs, with
-  nested key presence kept.
+  nested key presence kept. Canonical means every JSON number without
+  trailing zeros, and `date` and `timestamptz` inputs by value, so `1` and
+  `1.0` or two spellings of one instant are the same request, while an
+  omitted key and an explicit null still differ.
 
 **Replay envelope.**
 `{status: 'replay', original: {status, reason, identity_outcome, release_id,
