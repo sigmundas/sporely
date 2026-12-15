@@ -889,14 +889,20 @@ revision 4.1); the rules below are its client-visible summary.
   `reason ∈ {taxon_rate, save_budget}`. `conflict` and `rate_limited` write
   nothing and record nothing.
 - **Budget.** 600 receipts per owner per hour (`updated`, `no_change`,
-  `refused`). The budget is per owner, not per observation: a bulk sync that
+  `refused`, and the `abandoned` marker `settle_save_attempt` records, which
+  can itself be answered with a 429). The budget is per owner, not per observation: a bulk sync that
   meets `save_budget` pauses every save for that owner until
   `retry_after_seconds` has passed, keeps the remaining edits pending (not
   failed, not in conflict), persists the next-eligible time, and resumes.
   It never retries in a tight loop and never treats a 429 as a conflict.
-- **Unknown outcome.** After a lost answer the client resends the identical
-  request (same id) or calls `settle_save_attempt`, which returns the
-  receipt or records `abandoned` so that a late delivery writes nothing.
+- **Unknown outcome.** After a lost answer the client may resend the
+  identical request (same id, same payload) at most 3 times, while the
+  attempt is younger than its deadline and is still the user's current
+  intent for every field it carries. Otherwise (retries used up, unknown
+  age, or the user changed one of those fields since) it never resends the
+  payload: it calls `settle_save_attempt`, which returns the receipt or
+  records `abandoned` so that a late delivery writes nothing, and sends any
+  edit still due as a new attempt with a fresh id (D0 §3.4, §3.6).
 - **Receipts.** The minimal receipt lives as long as its observation and is
   removed with it or with the account. The acknowledged row image is served
   for 30 days, then cleared by the hourly purge. Backups keep a cleared image

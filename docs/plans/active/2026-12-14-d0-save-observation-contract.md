@@ -282,7 +282,8 @@ All of this runs in one transaction.
 - `rate_limited` carries `retry_after_seconds`, the same value as the
   `Retry-After` header, and `reason ∈ {taxon_rate, save_budget}`.
 - The budget is charged exactly when a receipt is recorded: `updated`,
-  `no_change` and `refused`.
+  `no_change` and `refused` here, and the `abandoned` marker of
+  `settle_save_attempt` (§3.6).
 
 ### 3.3 Errors
 
