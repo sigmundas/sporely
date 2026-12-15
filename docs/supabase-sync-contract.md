@@ -923,6 +923,71 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
   changed the identification, and the identity would follow the cloud
   without a choice.
 
+### Web observation writes (find detail)
+
+The web find-detail page writes an existing observation through three paths.
+Since sync-integrity package B1 (2026-12-14) the scalar PATCH no longer echoes
+a column the user did not change on that page:
+
+- **Identification** (genus, species, common name with the taxon identity) is
+  one atomic operation through `set_observation_identification_v2`. Save sends
+  it when the user picked a taxon or typed a different name; the name columns
+  are then removed from the PATCH. An AI comparison run sends it whenever its
+  selected candidate is accepted, including a run that re-selects the stored
+  candidate (see the open points).
+- **Location** (coordinates with provenance) is one operation through
+  `set_observation_location`, from the map picker.
+- **Scalar columns** go in one owner-filtered PATCH, built by
+  `diffObservationScalars` (`src/observation-scalar-diff.js`) against the
+  observation as loaded or last saved on the page. Only the columns that differ
+  are sent; a save with no changed column sends no PATCH. The Save button's
+  columns (`location`, `habitat`, `notes`, `uncertain`, `visibility`,
+  `is_draft`, `location_precision`) are compared in the form's own
+  representation, so a control whose value is unchanged is not written on its
+  own account (a group may still carry it, below), even where it cannot show
+  the stored value (a NULL `uncertain`, a cloud `draft` visibility, a NULL
+  precision, a stored `hidden` or `region` precision, line
+  breaks a single-line input drops). Blank text, NULL and whitespace-only text
+  compare equal, and CRLF reads as LF. A place name the page fills into an
+  empty location field from the coordinates is a change and is saved. A column
+  the page did not load is written as before, since there is no value to
+  compare it with. The owner read loads the Red List pair for this comparison
+  and drops only that pair on a backend without it.
+- **Groups.** `ai_selected_*` (five columns), `red_list_category` /
+  `red_list_categories_json`, and `visibility` / `is_draft` /
+  `location_precision` are each written whole when any member changed, and not
+  at all otherwise. The privacy triple goes together because the publish
+  notice judges the three together: a lone `is_draft: false` could otherwise
+  publish under a visibility the notice never evaluated. A save that changes
+  no privacy control writes none of the three and shows no notice; one that
+  does judges the notice against the server's current triple, read just
+  before the write (the loaded values if that read fails). A fresh
+  `ai_selected_at` alone is not a change; clearing it is.
+- `ai_selected_*` and the Red List pair are never copied from the loaded row.
+  They are proposed only by the AI-selection flow (a new AI comparison, or Save
+  after picking a taxon) or cleared by a typed name. They follow the name: when
+  the save writes a different name, the values it proposes for them are sent
+  even where they equal the loaded ones, so an assessment stored since the
+  page loaded is not left beside the new name.
+- The column-missing retries for older deployments drop only the columns the
+  error names, from the smaller patch, and repeat while each error names
+  another droppable column, in any order.
+
+These PATCHes remain unconditional: a column the user did change still
+overwrites a concurrent desktop edit of that same column, and a privacy change
+still writes the whole triple as the page shows it, after a notice judged
+against the server's current values. The planned version-checked
+`save_observation` RPC closes that; the scalar diff is its `p_changes`.
+
+Open points, for the D0 decisions on taxon-dependent fields:
+- A rejected AI candidate (an unusable name) still writes that candidate's Red
+  List columns, so one taxon's assessment can sit beside another taxon's name.
+- Save after picking a taxon from the search writes the Red List of the cached
+  AI selection, which may be a different taxon (with a name change it is sent
+  even when it equals the stored pair).
+- An AI comparison run that re-selects the stored candidate re-applies its
+  identification, so it can restore a name the desktop has since corrected.
+
 ## Desired image sync
 
 ### Existing cloud-backed image
