@@ -413,8 +413,11 @@ All of this runs in one transaction.
     earlier would survive the revoke (and a trigger's `WHEN` predicate runs
     too), the migration locks the table and refuses to install the RPC
     unless the complete trigger definitions on the tables the save writes
-    match the reviewed set (a fingerprint pgTAP asserts as well, so any later
-    trigger change on those tables is reviewed under the definer). Twelve other public tables
+    match the reviewed set, including each trigger's firing mode and its
+    function's owner. D1's expected value never changes, so fresh installs
+    keep working; a later migration that changes a trigger on those tables
+    asserts its own value and updates the pgTAP expectation, which prompts a
+    review of that trigger under the definer. Twelve other public tables
     still grant `TRIGGER` to those roles; that, like `TEMP`, is a
     project-wide owner decision.
   - **The owner's own children** under a cascade. When the save changes
@@ -1384,6 +1387,15 @@ closed, and found:
 | 9. Settle is a writer | medium | Fixed: never in a pull-only run (§3.6). |
 | 10. Unbounded purge work | medium | Fixed: at most 200 images cleared per call, best-effort physical removal, strict 30-day serving (§6). |
 | 11. Settle skipped input validation | low | Fixed: non-null check after step 1 (§3.6). |
+
+### 15.4 The D1 migration challenges (sporely-web)
+
+Seven Codex rounds on the migration and its tests found 16, 9, 6, 7, 5, 5 and
+6 issues. Every high-severity finding was fixed; the seventh round found none.
+Their dispositions are listed in the sporely-web D1 pull request. The rules
+they added to this contract are in §3 (qualified types, round-trip floats),
+§3.1 step 2 (absolute temporal forms), §3.5 (the definer context) and §6
+(canonical fingerprint, exact durations).
 
 ### 15.3 Third challenge of revision 4.1 (2026-12-14)
 
