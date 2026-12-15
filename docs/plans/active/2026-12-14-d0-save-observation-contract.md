@@ -137,7 +137,16 @@ save_observation(
 - `SECURITY DEFINER`, `search_path = ''`, owned by `postgres`. An empty
   search path still searches the caller's temporary schema first for type
   names, so every type name in the bodies D1 runs as the definer is
-  schema-qualified (`pg_catalog.jsonb`, …).
+  schema-qualified (`pg_catalog.jsonb`, …), and D1 does not call helpers
+  that cast to unqualified types (it has its own 429 helper). Existing
+  triggers the UPDATE fires and Supabase's `auth.uid()` still use unqualified
+  `jsonb`, `uuid` and `text` and run as the definer; that needs a direct SQL
+  session with the `TEMP` privilege, which end users do not get through the
+  API, and is an owner decision for the whole project (§3.5).
+- **Floats** are rendered round-trip (`SET extra_float_digits = 1` on the
+  function), so the `row` and receipt image carry the exact stored values
+  whatever the session's setting, and a client can bind `annotate_point` to
+  the point it was given.
 - **ACL.** `REVOKE ALL … FROM PUBLIC, anon, authenticated, service_role`, then
   `GRANT EXECUTE … TO authenticated`. pgTAP checks the effective ACL. An
   anonymous call is refused by the ACL, before the function runs.
@@ -158,7 +167,10 @@ All of this runs in one transaction.
    - non-null `p_expected_row_version` and `p_mutation_id`;
    - `p_changes` is a JSON object, with keys within the scalar inputs, values
      of their column types, and complete groups (the AI selection and the
-     assessment);
+     assessment). Temporal values use absolute wire forms only: a `date` is
+     `YYYY-MM-DD`, a `timestamptz` is ISO 8601 with an explicit offset or
+     `Z`. Relative words (`today`, `now`) are refused, so a retransmission
+     always means the same value;
    - `p_identity` and `p_location` match their typed shapes (§4, §5);
    - unknown nested keys and invalid action combinations are rejected;
    - nested key presence is kept.
@@ -388,6 +400,15 @@ All of this runs in one transaction.
     ownership guard then refuses the save and names the other owner. D1
     scopes both cascades to the observation's owner, which is what every
     authenticated writer already got.
+  - **The owner's own children** under a cascade. When the save changes
+    `visibility` or `is_draft`, an authenticated PATCH's cascade is refused
+    by the image sync-identity guard (a child image with both keys) and by
+    the image policy's `WITH CHECK` (a child whose `storage_path` is neither
+    the owner's prefix nor a NULL microscope path). The RPC refuses the same
+    cases, in that order, before writing. The principle: the RPC never
+    accepts what an authenticated PATCH of the same columns refuses. The
+    legacy blank-path images this refuses also block an authenticated
+    visibility change today, which is an existing problem for the owner.
 - **The account-deleting predicate** reads the marker without a lock, as the
   fence trigger does. Revision 4 had it take the fence's advisory key
   `hashtextextended(user_id::text, 7301)` in shared mode; revision 4.1 drops
