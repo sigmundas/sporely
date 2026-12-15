@@ -9,8 +9,13 @@ contract that B2 (local edit generation and sync commit), C1 (field registry)
 and D1 (the RPC in an isolated stack) build on. Production migration,
 deployment and privilege changes stay owner-gated.
 
-When D1 lands, the client-visible parts move into
-`docs/supabase-sync-contract.md`, in both repositories in the same work item.
+The client-visible parts are summarised in `docs/supabase-sync-contract.md`
+("Version-checked observation saves"), identical in both repositories, which
+keeps the implemented server capability apart from what released clients use
+(owner decision 10, 2026-12-15). This document stays the normative text.
+
+**D1 approved in principle (owner, 2026-12-15),** with the decisions recorded
+in `2026-12-14-sync-integrity-audit.md` §0 (fourth round).
 
 **Gates (owner, 2026-12-14: the gate is split):**
 - **B2** builds on §0, §7.0 and §11, after a focused Codex check of that part.
@@ -328,6 +333,14 @@ All of this runs in one transaction.
   cascade away with its own observation. It goes to recovery as an unknown
   outcome and is decided unit by unit (§3.6 rule 3, second branch), never
   cleared as "nothing happened".
+- **The budget is per owner** (owner decision 5, 2026-12-15). A
+  `save_budget` 429 stops every save of that owner, not only the
+  observation that got it: the scheduler persists one owner-wide
+  next-eligible time, sends nothing for that owner before it, keeps every
+  other pending edit pending (not failed, not a conflict), reports the
+  pause, and resumes on its own. A bulk desktop sync of more than 600 edits
+  must converge this way without a tight retry loop. A `taxon_rate` 429 is
+  per observation and waits only that observation.
 - **Who retries.** The attempt scheduler of D3 owns every retry and every
   `Retry-After` wait for `save_observation`. The shared HTTP helper sends a
   `save_observation` request exactly once and never retries it or sleeps on
@@ -821,10 +834,15 @@ image is stored (the image cleanups).
   the caller's own oldest expired images and at most 100 of anyone's, chosen
   from the partial index **before** any row is locked, and clears those it
   can lock (`SKIP LOCKED`; a locked candidate is skipped, not replaced). So
-  each call's scan and writes are bounded. Physical removal is therefore best-effort
-  between full purges. A private `purge_observation_save_receipt_images()`
-  clears every expired image, for an operator or a scheduled job. D1
-  schedules nothing; whether D4 schedules it is an owner decision.
+  each call's scan and writes are bounded. Between those, the private
+  `purge_observation_save_receipt_images(p_batch_size, p_max_batches)`
+  clears expired images in bounded batches (at most 500 x 20 per call,
+  oldest first, `SKIP LOCKED`). pg_cron runs it hourly
+  (sporely-web `20261214130000`; owner decision 6, 2026-12-15: the schedule
+  is required for production), and `admin_sync_health` warns when the job is
+  missing, its last run failed, or an image is kept past 30 days plus three
+  hours. Backups keep a cleared image until the backup expires (sporely-web
+  `docs/plans/active/2026-12-15-d1-follow-ups.md` §3).
 - **Fingerprint.** SHA-256 over a canonical encoding of the operation name,
   `p_observation_id`, `p_expected_row_version` and the typed inputs, with
   nested key presence kept. Canonical means every JSON number without

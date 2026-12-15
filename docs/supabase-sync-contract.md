@@ -853,6 +853,55 @@ The Observations and Measure gallery checkbox represents the desired Sporely Clo
 
 Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DELETED`. A retained `cloud_id` with a synced tombstone is `DELETED`, not `UPLOADED`.
 
+## Version-checked observation saves (`save_observation`, sync-integrity D1)
+
+**Status (2026-12-15).** Keep the two columns apart: what the server can do
+is not what released clients do.
+
+| | Server capability | Used by released clients |
+|---|---|---|
+| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it |
+| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none |
+| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none |
+| `public.get_active_taxonomy_release()` | implemented, not deployed | none |
+| Hourly receipt-image purge and its admin warnings (`20261214130000`) | implemented, not deployed | not client-visible |
+| Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged | **yes**: every released desktop and web build |
+
+Released clients keep the direct-write contract until they move: the web in
+D2, the desktop in D3. Direct writes stay allowed until D5 (owner-gated
+enforcement). A client may call the RPC only against a server that has it.
+The normative text is sporely-py
+`docs/plans/active/2026-12-14-d0-save-observation-contract.md` (D0,
+revision 4.1); the rules below are its client-visible summary.
+
+- **`row_version`** is server-owned. It is 1 on insert and moves on every
+  content change by any writer, including the direct writes above. A client
+  never sends it as a value; it sends the version it edited as
+  `p_expected_row_version`.
+- **One outstanding save per observation.** Every attempt has a fresh random
+  `p_mutation_id`. A resend of the same attempt reuses the id with an
+  identical payload; a different payload under a used id is refused
+  (`22023`, `mutation_id_reused`).
+- **Answers** (`status`): `updated`, `no_change` and `conflict` carry the
+  complete current row; `refused` is an identity refusal with no fallback;
+  `replay` repeats the receipt of an id already decided; `rate_limited` is
+  HTTP 429 with `Retry-After`, `retry_after_seconds` and
+  `reason ∈ {taxon_rate, save_budget}`. `conflict` and `rate_limited` write
+  nothing and record nothing.
+- **Budget.** 600 receipts per owner per hour (`updated`, `no_change`,
+  `refused`). The budget is per owner, not per observation: a bulk sync that
+  meets `save_budget` pauses every save for that owner until
+  `retry_after_seconds` has passed, keeps the remaining edits pending (not
+  failed, not in conflict), persists the next-eligible time, and resumes.
+  It never retries in a tight loop and never treats a 429 as a conflict.
+- **Unknown outcome.** After a lost answer the client resends the identical
+  request (same id) or calls `settle_save_attempt`, which returns the
+  receipt or records `abandoned` so that a late delivery writes nothing.
+- **Receipts.** The minimal receipt lives as long as its observation and is
+  removed with it or with the account. The acknowledged row image is served
+  for 30 days, then cleared by the hourly purge. Backups keep a cleared image
+  for as long as the backup itself is kept.
+
 ## Desired observation sync
 
 ### First upload
