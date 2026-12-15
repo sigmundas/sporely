@@ -398,9 +398,18 @@ All of this runs in one transaction.
     `_media_bump_mosaics_on_obs`) are invoker triggers. An authenticated
     PATCH reaches only the owner's children through RLS; inside the definer a
     visibility change would reach a foreign-owned legacy child, whose
-    ownership guard then refuses the save and names the other owner. D1
-    scopes both cascades to the observation's owner, which is what every
-    authenticated writer already got.
+    ownership guard then refuses the save and names the other owner. Inside
+    a save (a transaction-local marker the RPC sets around its first UPDATE)
+    D1 scopes both cascades to the observation's owner, which is what every
+    authenticated writer already got. Outside a save they are unchanged, so a
+    trusted ownership transfer still bumps the previous owner's children.
+  - **Caller-defined triggers.** A trigger runs as the current user, which
+    inside the definer is `postgres`. D1 revokes `TRIGGER` on
+    `spore_measurement_mosaics` from `anon` and `authenticated` (the only
+    table the save writes that granted it); pgTAP asserts no API role can
+    attach a trigger to the tables a save writes. Twelve other public tables
+    still grant `TRIGGER` to those roles; that, like `TEMP`, is a
+    project-wide owner decision.
   - **The owner's own children** under a cascade. When the save changes
     `visibility` or `is_draft`, an authenticated PATCH's cascade is refused
     by the image sync-identity guard (a child image with both keys) and by
