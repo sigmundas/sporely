@@ -140,7 +140,8 @@ save_observation(
   schema-qualified (`pg_catalog.jsonb`, …), and D1 does not call helpers
   that cast to unqualified types (it has its own 429 helper). Existing
   triggers the UPDATE fires and Supabase's `auth.uid()` still use unqualified
-  `jsonb`, `uuid` and `text` and run as the definer; that needs a direct SQL
+  `jsonb`, `uuid` and `text` and run as the definer (among them the taxon
+  rate trigger's call to the old 429 helper); that needs a direct SQL
   session with the `TEMP` privilege, which end users do not get through the
   API, and is an owner decision for the whole project (§3.5).
 - **Floats** are rendered round-trip (`SET extra_float_digits = 1` on the
@@ -405,8 +406,12 @@ All of this runs in one transaction.
     by the image sync-identity guard (a child image with both keys) and by
     the image policy's `WITH CHECK` (a child whose `storage_path` is neither
     the owner's prefix nor a NULL microscope path). The RPC refuses the same
-    cases, in that order, before writing. The principle: the RPC never
-    accepts what an authenticated PATCH of the same columns refuses. The
+    cases, in that order, on the image rows the cascade actually changes:
+    inside a save the cascade checks the rows its own UPDATE returned, so the
+    parent's triggers (the quota first) keep their precedence and a child
+    committed meanwhile is still checked. An error rolls the save back. The
+    principle: the RPC never accepts what an authenticated PATCH of the same
+    columns refuses. The
     legacy blank-path images this refuses also block an authenticated
     visibility change today, which is an existing problem for the owner.
 - **The account-deleting predicate** reads the marker without a lock, as the
@@ -804,9 +809,14 @@ image is stored (the image cleanups).
 - **Fingerprint.** SHA-256 over a canonical encoding of the operation name,
   `p_observation_id`, `p_expected_row_version` and the typed inputs, with
   nested key presence kept. Canonical means every JSON number without
-  trailing zeros, and `date` and `timestamptz` inputs by value, so `1` and
-  `1.0` or two spellings of one instant are the same request, while an
-  omitted key and an explicit null still differ.
+  trailing zeros, a `date` as its validated `YYYY-MM-DD` string, and a
+  `timestamptz` by its epoch, so `1` and `1.0` or two spellings of one
+  instant are the same request, while an omitted key and an explicit null
+  still differ. Nothing in the fingerprint depends on the session's
+  DateStyle or time zone.
+- **Durations** are exact: "30 days" is 720 hours and "1 hour" is 3,600
+  seconds, so serving, cleanup and the budget windows do not shift with the
+  session's time zone.
 
 **Replay envelope.**
 `{status: 'replay', original: {status, reason, identity_outcome, release_id,
