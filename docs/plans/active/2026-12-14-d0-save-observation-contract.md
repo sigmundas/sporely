@@ -399,8 +399,9 @@ All of this runs in one transaction.
     PATCH reaches only the owner's children through RLS; inside the definer a
     visibility change would reach a foreign-owned legacy child, whose
     ownership guard then refuses the save and names the other owner. Inside
-    a save (a transaction-local marker naming the owner, set by the RPC
-    around its first UPDATE; an ownership change never takes this branch)
+    a save (a transaction-local marker naming the owner, the observation and
+    the transaction, set by the RPC around its first UPDATE; an ownership
+    change never takes this branch)
     D1 scopes both cascades to the observation's owner, which is what every
     authenticated writer already got. Outside a save they are unchanged, so a
     trusted ownership transfer still bumps the previous owner's children.
@@ -409,9 +410,11 @@ All of this runs in one transaction.
     `spore_measurement_mosaics` from `anon` and `authenticated` (the only
     table the save writes that granted it); pgTAP asserts no API role can
     attach a trigger to the tables a save writes. Because a trigger attached
-    earlier would survive the revoke, the migration locks the table and
-    refuses to install the RPC if any trigger on a table the save writes runs
-    a function not owned by `postgres` or `supabase_admin`. Twelve other public tables
+    earlier would survive the revoke (and a trigger's `WHEN` predicate runs
+    too), the migration locks the table and refuses to install the RPC
+    unless the complete trigger definitions on the tables the save writes
+    match the reviewed set (a fingerprint pgTAP asserts as well, so any later
+    trigger change on those tables is reviewed under the definer). Twelve other public tables
     still grant `TRIGGER` to those roles; that, like `TEMP`, is a
     project-wide owner decision.
   - **The owner's own children** under a cascade. When the save changes
