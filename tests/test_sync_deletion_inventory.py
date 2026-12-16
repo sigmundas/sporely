@@ -50,9 +50,9 @@ INVENTORY: tuple[Entry, ...] = (
     Entry(6, "_MISSING_IDENTITY_COLUMN_PATTERN", "B3", "pending"),
     Entry(6, "_MISSING_LOCATION_PROVENANCE_COLUMN_PATTERN", "B3", "pending"),
     # C1: field registry
-    Entry(7, "_CONFLICT_COMPARE_FIELDS", "C1", "pending"),
-    Entry(7, "_OBS_PUSH_COLS", "C1", "pending"),
-    Entry(7, "_SNAPSHOT_OBS_FIELDS", "C1", "pending"),
+    Entry(7, "_CONFLICT_COMPARE_FIELDS", "C1", "removed"),
+    Entry(7, "_OBS_PUSH_COLS", "C1", "removed"),
+    Entry(7, "_SNAPSHOT_OBS_FIELDS", "C1", "removed"),
     # C3: species_guess as derived text
     Entry(10, "EXPLICIT_GUESS_SNAPSHOT_KEY", "C3", "pending"),
     # D3: one save per observation

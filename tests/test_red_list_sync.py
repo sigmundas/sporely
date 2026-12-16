@@ -30,7 +30,7 @@ from utils.cloud_sync import (
     _normalize_observation_field_value,
     _observation_field_values_match,
     _remote_observation_extra_values,
-    _SNAPSHOT_OBS_FIELDS,
+    SNAPSHOT_OBSERVATION_FIELDS,
 )
 
 
@@ -329,9 +329,9 @@ def test_push_keeps_desktop_red_list_when_local_populated():
 
 
 def test_snapshot_obs_fields_include_red_list_columns():
-    """Pull SELECT and diff both walk _SNAPSHOT_OBS_FIELDS."""
-    assert "red_list_category" in _SNAPSHOT_OBS_FIELDS
-    assert "red_list_categories_json" in _SNAPSHOT_OBS_FIELDS
+    """Pull SELECT and diff both walk SNAPSHOT_OBSERVATION_FIELDS."""
+    assert "red_list_category" in SNAPSHOT_OBSERVATION_FIELDS
+    assert "red_list_categories_json" in SNAPSHOT_OBSERVATION_FIELDS
 
 
 def test_red_list_columns_are_pushable_with_null_safe_merge():
@@ -342,8 +342,8 @@ def test_red_list_columns_are_pushable_with_null_safe_merge():
     above. Keeping the fields pull-only was a source of the obs 368 dirty loop:
     a local `LC` never left the desktop, so pull kept flagging it as
     local_only_field on every sync."""
-    assert "red_list_category" in cloud_sync._OBS_PUSH_COLS
-    assert "red_list_categories_json" in cloud_sync._OBS_PUSH_COLS
+    assert "red_list_category" in cloud_sync.PUSH_PAYLOAD_COLUMNS
+    assert "red_list_categories_json" in cloud_sync.PUSH_PAYLOAD_COLUMNS
 
 
 # ---------------------------------------------------------------------------

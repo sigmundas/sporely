@@ -42,7 +42,10 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _OBSERVATION_FLOAT_FIELDS,
     _OBSERVATION_INT_FIELDS,
     _sharing_scope_to_cloud_visibility,
-    _SNAPSHOT_OBS_FIELDS,
+)
+from utils.cloud_sync_impl.reconciliation.fields import (
+    CLASSIFIED_OBSERVATION_FIELDS,
+    PUSH_PAYLOAD_COLUMNS,
 )
 
 
@@ -56,37 +59,13 @@ from utils.cloud_sync_impl.reconciliation.values import (
 #   `captured_at`, `gps_altitude`, `gps_accuracy`, and the stored
 #   `observation_identifications` table.
 # - Avoid user-facing conflicts for harmless reduced cloud media copies.
-# Observation columns we push to cloud (excludes local-only fields)
-_OBS_PUSH_COLS = [
-    'date', 'genus', 'species', 'common_name', 'species_guess',
-    'uncertain', 'unspontaneous', 'determination_method',
-    'location', 'gps_latitude', 'gps_longitude',
-    'location_public',
-    'is_draft', 'location_precision',
-    'ai_selected_service', 'ai_selected_taxon_id',
-    'ai_selected_scientific_name', 'ai_selected_probability',
-    'ai_selected_at',
-    # Red-list is pushable so a desktop-derived value (fallback from an AI
-    # prediction, or an explicit user pick) can round-trip to the cloud. Local
-    # NULL is protected from wiping cloud values by `_merge_cloud_selected_ai_fields`
-    # which fills in the remote value before push.
-    'red_list_category', 'red_list_categories_json',
-    'habitat', 'habitat_nin2_path', 'habitat_substrate_path',
-    'habitat_host_genus', 'habitat_host_species', 'habitat_host_common_name',
-    'habitat_nin2_note', 'habitat_substrate_note', 'habitat_grows_on_note',
-    'notes', 'open_comment', 'interesting_comment',
-    'publish_target', 'artsdata_id', 'artportalen_id',
-    'inaturalist_id', 'mushroomobserver_id',
-    'spore_statistics', 'auto_threshold',
-    'source_type', 'citation', 'data_provider', 'author',
-    'spore_data_visibility',
-    # Geography: `country_code` is normalized to NULL or ^[A-Z]{2}$ before
-    # sending. `region_id` is preserve-only from cloud — the desktop never
-    # invents it, and outgoing PATCH payloads intentionally omit this key so
-    # the cloud value survives. See `push_observation` for the patch shaping.
-    'country_code',
-    'region_id',
-]
+# The observation columns the push serializes come from the field registry
+# (``reconciliation.fields.PUSH_PAYLOAD_COLUMNS``). Red List is pushable so a
+# desktop-derived value can round-trip; local NULL is protected from wiping
+# the cloud by `_merge_cloud_selected_ai_fields`. `country_code` is normalized
+# to NULL or ^[A-Z]{2}$; `region_id` is preserve-only: serialized for
+# comparison; a write never carries its value, only the NULL a coordinate
+# move implies (`_shape_geography_patch_payload`, and the POST drops it).
 
 
 def _normalize_observation_field_value(field: str, value):
@@ -129,7 +108,7 @@ def _normalize_observation_field_value(field: str, value):
 
 def _observation_push_payload(record: dict | None, *, local: bool) -> dict:
     row = dict(record or {})
-    payload = {col: row.get(col) for col in _OBS_PUSH_COLS}
+    payload = {col: row.get(col) for col in PUSH_PAYLOAD_COLUMNS}
     payload['date'] = _normalize_observation_field_value('date', payload.get('date'))
     scope_source = row.get('sharing_scope') if local else (row.get('visibility') or row.get('sharing_scope'))
     payload['visibility'] = _sharing_scope_to_cloud_visibility(scope_source, fallback='private')
@@ -165,9 +144,7 @@ def _observation_compare_payload(record: dict | None, *, local: bool) -> dict:
         'id',
         row.get('cloud_id') if local else row.get('id'),
     )
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in payload:
             payload[field] = _normalize_observation_field_value(field, row.get(field))
     genus = str(payload.get('genus') or '').strip()
@@ -199,9 +176,7 @@ def _baseline_observation_compare_payload(record: dict | None) -> dict:
     row = dict(record or {})
     payload = _observation_push_payload(row, local=False)
     payload['id'] = _normalize_observation_field_value('id', row.get('id'))
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in payload:
             payload[field] = _normalize_observation_field_value(field, row.get(field))
     genus = str(payload.get('genus') or '').strip()
@@ -301,9 +276,7 @@ def _analyze_observation_field_changes(local_obs: dict | None, remote_obs: dict 
     conflict_fields: list[str] = []
     shared_same_fields: list[str] = []
 
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         baseline_value = baseline_payload.get(field)
         local_value = local_payload.get(field)
         remote_value = remote_payload.get(field)

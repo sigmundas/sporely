@@ -71,6 +71,10 @@ from utils.cloud_sync_impl.reconciliation.measurements import (
     _measurement_push_diff_fields,
     _remote_measurement_snapshot_payload,
 )
+from utils.cloud_sync_impl.reconciliation.fields import (
+    CONFLICT_DIALOG_FIELDS,
+    CONFLICT_FIELD_LABELS,
+)
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
     _normalize_sync_key_value,
@@ -79,47 +83,8 @@ from utils.cloud_sync_impl.reconciliation.values import (
 from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
 
 
-_CONFLICT_COMPARE_FIELDS = [
-    'date',
-    'genus',
-    'species',
-    'common_name',
-    'species_guess',
-    'location',
-    'gps_latitude',
-    'gps_longitude',
-    'habitat',
-    'notes',
-    'open_comment',
-    'publish_target',
-    'visibility',
-    'location_public',
-    'is_draft',
-    'location_precision',
-    'spore_statistics',
-]
-
-
-_CONFLICT_FIELD_LABELS = {
-    'date': 'Date',
-    'genus': 'Genus',
-    'species': 'Species',
-    'common_name': 'Common name',
-    'species_guess': 'Species guess',
-    'location': 'Location',
-    'gps_latitude': 'Latitude',
-    'gps_longitude': 'Longitude',
-    'habitat': 'Habitat',
-    'notes': 'Notes',
-    'open_comment': 'Public comment',
-    'publish_target': 'Publishing target',
-    'visibility': 'Visibility',
-    'location_public': 'Public GPS',
-    'is_draft': 'Draft state',
-    'location_precision': 'Location precision',
-    'spore_statistics': 'Spore statistics',
-    'taxon_identity': 'Taxon identity',
-}
+# The per-field rows (``CONFLICT_DIALOG_FIELDS``) and their labels
+# (``CONFLICT_FIELD_LABELS``) come from the field registry.
 
 
 def _image_label(image_row: dict | None) -> str:
@@ -381,7 +346,7 @@ def _apply_location_bundle_to_conflict_rows(
         if conflict:
             field_rows.append({
                 'field': field,
-                'label': _CONFLICT_FIELD_LABELS.get(field, field),
+                'label': CONFLICT_FIELD_LABELS.get(field, field),
                 **values,
                 'local_changed': not _observation_field_values_match(field, values['local'], values['baseline']),
                 'remote_changed': True,
@@ -433,7 +398,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     remote_payload = _observation_compare_payload(remote_obs, local=False)
     field_rows: list[dict] = []
     automatic_field_decisions: list[dict] = []
-    for field in _CONFLICT_COMPARE_FIELDS:
+    for field in CONFLICT_DIALOG_FIELDS:
         l_val = local_payload.get(field)
         r_val = remote_payload.get(field)
         b_val = baseline_obs.get(field)
@@ -482,7 +447,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         # (e) genuine two-sided divergence — user must choose.
         field_rows.append({
             'field': field,
-            'label': _CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+            'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
             'baseline': b_val, 'local': l_val, 'remote': r_val,
             'local_changed': local_changed, 'remote_changed': remote_changed,
         })
@@ -534,13 +499,13 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             automatic_field_decisions.remove(entry)
             field_rows.append({
                 'field': entry['field'],
-                'label': _CONFLICT_FIELD_LABELS.get(entry['field'], entry['field'].title()),
+                'label': CONFLICT_FIELD_LABELS.get(entry['field'], entry['field'].title()),
                 'baseline': entry['baseline'], 'local': entry['local'], 'remote': entry['remote'],
                 'local_changed': True, 'remote_changed': False,
             })
         field_rows.append({
             'field': TAXON_IDENTITY_SYNC_FIELD,
-            'label': _CONFLICT_FIELD_LABELS[TAXON_IDENTITY_SYNC_FIELD],
+            'label': CONFLICT_FIELD_LABELS[TAXON_IDENTITY_SYNC_FIELD],
             **identity_values,
             'local_changed': _local_identity_is_claim(local_obs),
             'remote_changed': _remote_identity_changed_since(remote_obs, baseline_obs),

@@ -857,6 +857,66 @@ The RPC outcomes and the three registry sets are fixed in D0, before C1.
   - a bundle member moves with its bundle;
   - no preserve-only or derived field is writable through the executor.
 
+**C1 status (2026-12-16): implemented, PR open, not merged.**
+- `utils/cloud_sync_impl/reconciliation/fields.py` holds one entry per cloud
+  column (the 73 of D1), plus the virtual `taxon_identity`, and
+  `LOCAL_ONLY_COLUMNS` for every local column without a cloud field. Each
+  entry carries the C1 attributes above; `ownership`/`push`/`apply`/
+  `executor_writable` describe today's desktop, `disposition`/`unit` the D0
+  target.
+- Deletion item 7 landed: the snapshot list, the push column list and the
+  dialog field list are gone (inventory entries `removed`); the pull's two
+  kwarg builders iterate the registry (identical output on 20,000 random
+  rows), and the conflict plan's bundle keys are the registry's point
+  bundle; the location-bundle tuples of `location_provenance` derive from
+  it too. Every derived list equals the list it replaced, in order.
+- One behaviour change: `resolve_conflict_plan` refuses a `field` item the
+  registry does not mark executor-writable, before any write
+  (`_validate_plan_field_items`, ahead of the sync-key adoption link). Before,
+  an item for `region_id`, a
+  provenance member, a cloud-only or server column would have been PATCHed
+  as a value. No released producer creates one.
+- Exports checked against D0 §1 and the D1 migration (sporely-web PR #96,
+  `private.observation_column_dispositions()`): **no disagreement**, all 73
+  rows equal. Production (read-only `information_schema`, 2026-12-16) has
+  the same columns minus `row_version`. The export is printed in the shared
+  contract ("Observation field registry") and a test keeps it equal.
+- Coverage test `tests/test_observation_field_registry.py` (behavioural,
+  real classifier, dialog and executor on the fake cloud). It passes for
+  every synced field (classifier, executor either way, convergence), the
+  preserve-only `region_id`, the executor refusal of 26 non-decision fields
+  (before any write), the pulled-name guess derivation, spore statistics
+  recomputed from the measurements, and the location bundle (one choice
+  brings coordinates, pair, altitude and accuracy; a split choice is refused
+  with nothing written). Strict xfails pin the remaining gaps, each checked
+  with `--runxfail` to fail at its invariant:
+  - 30 synced fields with no dialog row (D6, C2);
+  - `species_guess` and `spore_statistics` still decidable as fields
+    (C3, C2);
+  - a plan's name choice does not re-derive the guess: the cloud choice
+    keeps the old local guess (the pull's `allow_nulls` skips
+    `update_observation`'s derivation, `database/models.py:2412`), and the
+    local choice leaves the web's stale guess in the cloud (C3);
+  - the name, AI selection and assessment can be split between the sides
+    by a plan (D3; D0 §14.1 item 1).
+- Codex review (`gpt-6.2-sol`) of the branch: no legitimate plan from the
+  dialog, the automatic planner or a retry is refused. Fixed: the refusal
+  ran after the sync-key adoption link, so a refused plan could still link
+  an unlinked row (now validated first, with a regression test); the
+  registry called the owner, `sync_key` and cover-key columns never written
+  by the desktop (now `push='record'`); the point members had a second
+  source in `location_provenance` (now derived). Several tests could pass
+  vacuously (a failed push counted as quiet, the D0 check rebuilt its
+  expectations from the export, the bundle checks skipped absent keys);
+  they now assert the push succeeded, compare against D0 written out by
+  hand, and require every bundle key.
+- Not in C1: D0 §14.1's per-unit edit intent (items 1, 2, 5, 6) and the
+  geography-with-point classification (D0 §5.3) stay with B2's intent store
+  and D3.
+- sporely-web needs the same contract section (identical copy) and, when
+  D1 is next touched, a pgTAP check of `observation_column_dispositions()`
+  against the contract's JSON block.
+
 **C2: one classifier and the review model.**
 - `get_conflict_detail` builds rows and automatic decisions from the classifier
   over the registry, so every blocking field is decidable.

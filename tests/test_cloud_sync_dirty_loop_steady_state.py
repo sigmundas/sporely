@@ -39,7 +39,7 @@ from utils.cloud_sync import (
     _observation_push_payload,
     _refresh_local_cloud_media_signature,
     _remaining_local_changes_after_remote_merge,
-    _OBS_PUSH_COLS,
+    PUSH_PAYLOAD_COLUMNS,
 )
 
 
@@ -52,8 +52,8 @@ def test_red_list_category_is_pushable_from_desktop():
     """The dirty loop for obs 368 was caused by red_list_category='LC' being
     dropped from the push payload — cloud stayed None, so pull re-flagged the
     field as a local-only diff every sync."""
-    assert "red_list_category" in _OBS_PUSH_COLS
-    assert "red_list_categories_json" in _OBS_PUSH_COLS
+    assert "red_list_category" in PUSH_PAYLOAD_COLUMNS
+    assert "red_list_categories_json" in PUSH_PAYLOAD_COLUMNS
 
 
 def test_push_payload_serializes_red_list_categories_json_as_object():

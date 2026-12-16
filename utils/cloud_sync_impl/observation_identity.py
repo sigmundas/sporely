@@ -41,8 +41,8 @@ from utils.cloud_sync_impl.push_payloads import (
     _observation_compare_payload,
     _observation_push_payload,
 )
+from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
 from utils.cloud_sync_impl.reconciliation.values import (
-    _SNAPSHOT_OBS_FIELDS,
     _normalize_observation_int_value,
     _observation_field_values_match,
 )
@@ -172,7 +172,7 @@ def observation_create_content_matches(
     create_fields = set(_observation_push_payload(obs, local=True)) - _CREATE_COMPARE_EXCLUDED_FIELDS
     local_payload = _observation_compare_payload(obs, local=True)
     remote_payload = _observation_compare_payload(remote, local=False)
-    for field in _SNAPSHOT_OBS_FIELDS:
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in create_fields:
             continue
         if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
