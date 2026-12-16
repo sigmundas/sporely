@@ -1020,7 +1020,9 @@ describes the released web app.
   other row is a sync conflict. When the lookup finds nothing, the item is
   **create uncertain**: it waits, blocked, until the user chooses Upload
   again (the same `sync_key`) or deletes it. A `23505` on
-  `observations_user_sync_key_uidx` takes the same lookup.
+  `observations_user_sync_key_uidx` takes the same lookup. An item queued
+  before sync keys whose keyless INSERT could not be linked is create
+  uncertain too: that INSERT may have landed under no key.
 - **Phase 2** runs automatically only against version 1. A `conflict` or an
   `abandoned` settle is done when the row already holds phase 2's values,
   is sent again as a new attempt with a fresh id while the row is still at
