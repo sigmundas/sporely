@@ -379,6 +379,7 @@ from utils.cloud_sync_impl.reconciliation.fields import (  # noqa: F401  (facade
     PUSH_NONE,
     PUSH_PAYLOAD_COLUMNS,
     PUSH_PRESERVE,
+    PUSH_RECORD,
     PUSH_RPC,
     PUSH_VALUE,
     registry_export,
@@ -5508,6 +5509,8 @@ def resolve_conflict_plan(
     selected_plan = dict(plan or {})
     if selected_plan.get('allow_media_deletion'):
         raise CloudSyncError('Conflict plans cannot authorize media deletion')
+    # Before any local or cloud write, the adoption link included.
+    _validate_plan_field_items(selected_plan.get('items') or [])
 
     _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
     local_obs = ObservationDB.get_observation(int(local_id))
@@ -5524,7 +5527,6 @@ def resolve_conflict_plan(
     # APIs and are unaffected.
     _validate_plan_baseline_shape(baseline)
     baseline = dict(baseline)
-    _validate_plan_field_items(items)
 
     # ── B2: partial-retry — carry forward completed operations ─────────────
     completed_prior_ops: list[dict] = []

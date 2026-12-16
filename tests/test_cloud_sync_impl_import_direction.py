@@ -74,7 +74,8 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.conflict_plan": 7,
     "utils.cloud_sync_impl.conflict_detail": 8,
     # Ingestion/location provenance: pure vocabulary and bundle helpers.
-    "utils.cloud_sync_impl.reconciliation.location_provenance": 0,
+    # Its bundle members derive from the field registry (C1), one layer below.
+    "utils.cloud_sync_impl.reconciliation.location_provenance": 1,
     # Sync-integrity C1: the observation field registry, a pure leaf every
     # owner that lists observation fields builds on.
     "utils.cloud_sync_impl.reconciliation.fields": 0,

@@ -75,6 +75,10 @@ PUSH_PRESERVE = 'preserve'
 #: Written only through an RPC: the identity (``set_observation_identification``)
 #: or the location (``set_observation_location``).
 PUSH_RPC = 'rpc'
+#: Written by the desktop's own record paths, outside field sync: the owner
+#: on every write, ``sync_key`` on create, the cover keys after a lead-image
+#: upload. Never compared or decided as a field.
+PUSH_RECORD = 'record'
 #: Never written by the desktop.
 PUSH_NONE = 'none'
 
@@ -174,10 +178,11 @@ def _scalar(name: str, *, value: str = 'text', compare: str = 'exact', apply: st
     )
 
 
-def _server(name: str, *, local_column: str | None = None, note: str = '') -> ObservationField:
+def _server(name: str, *, local_column: str | None = None, push: str = PUSH_NONE,
+            note: str = '') -> ObservationField:
     return ObservationField(
         name=name, cloud_column=name, local_column=local_column,
-        ownership=SERVER_OWNED, disposition=DISPOSITION_SERVER, unit=None, note=note,
+        ownership=SERVER_OWNED, disposition=DISPOSITION_SERVER, unit=None, push=push, note=note,
     )
 
 
@@ -363,13 +368,14 @@ OBSERVATION_FIELDS: tuple[ObservationField, ...] = (
     _identity_column('taxon_identity_external_id'),
     _identity_column('taxon_identity_raw_external_id'),
     # ── Server-owned, not versioned ─────────────────────────────────────
-    _server('user_id'),
+    _server('user_id', push=PUSH_RECORD, note='the owner, sent on every write'),
     _server('created_at'),
     _server('updated_at'),
     _server('media_version'),
-    _server('image_key'),
-    _server('thumb_key'),
-    _server('sync_key', note='record identity; the local sync_key is the same key'),
+    _server('image_key', push=PUSH_RECORD, note='cover key, set after a lead-image upload'),
+    _server('thumb_key', push=PUSH_RECORD, note='cover key, set after a lead-image upload'),
+    _server('sync_key', push=PUSH_RECORD,
+            note='record identity, sent on create; the local sync_key is the same key'),
     _server('desktop_id', note='legacy integer identity; never sent by sync'),
     _server('resolved_sporely_taxon_id'),
     _server('row_version', note='D1 (sporely-web 20261214120000), not deployed'),
