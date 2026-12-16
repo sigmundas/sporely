@@ -37,10 +37,14 @@ class Entry:
 
 INVENTORY: tuple[Entry, ...] = (
     # B2: edit generation and one transactional sync commit
-    Entry(2, "_clear_observation_dirty_if_no_real_changes", "B2", "pending"),
-    Entry(3, "CONFLICT_REVIEW_PENDING_MARKER", "B2", "pending"),
-    Entry(3, "_set_observation_conflict_review_pending", "B2", "pending"),
-    Entry(4, "_cloud_observation_snapshot_key", "B2", "pending"),
+    Entry(2, "_clear_observation_dirty_if_no_real_changes", "B2", "removed"),
+    Entry(3, "CONFLICT_REVIEW_PENDING_MARKER", "B2", "removed"),
+    Entry(3, "_set_observation_conflict_review_pending", "B2", "removed"),
+    Entry(4, "_cloud_observation_snapshot_key", "B2", "removed"),
+    Entry(1, "_stamp_observation_synced", "B2", "removed"),
+    Entry(1, "_set_observation_sync_state", "B2", "removed"),
+    Entry(3, "mark_observation_sync_dirty", "B2", "removed"),
+    Entry(4, "_SETTING_CLOUD_OBS_SNAPSHOT_PREFIX", "B2", "removed"),
     # B3: compatibility code
     Entry(5, "_clear_legacy_recovery_marker", "B3", "pending"),
     Entry(5, "legacy_recovery_pending", "B3", "pending"),

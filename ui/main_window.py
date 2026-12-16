@@ -216,6 +216,7 @@ from PIL import Image, ExifTags
 from database.models import ObservationDB, ImageDB, MeasurementDB, SettingsDB, ReferenceDB, CalibrationDB
 from database.models import ScaleChange, SpeciesDataAvailability
 from database.models import KEEP_FIELD
+from database.observation_sync_state import record_child_edits_for_measurements
 from database.reference_library import (
     MeasurementSet,
     MeasurementSetPreferenceRepository,
@@ -5591,22 +5592,18 @@ class MainWindow(GeometryMixin, QMainWindow):
     def _cloud_sync_pending_count(self) -> int:
         return len(self._cloud_sync_pending_observation_ids())
 
-    def _cloud_sync_pending_observation_ids(self) -> list[int]:
+    def _cloud_sync_observation_ids(self, state: str) -> list[int]:
+        """Observation ids in one separately selectable sync state, through the
+        shared selector the sync uses (sync-integrity B2): ``pending``,
+        ``review``, ``child_pending`` or ``blocked``."""
         conn = None
         try:
+            from database.observation_sync_state import select_observation_ids
+
             conn = get_connection()
-            rows = conn.execute(
-                "SELECT id FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty' ORDER BY date DESC, id DESC"
-            ).fetchall()
-            ids: list[int] = []
-            for row in rows or []:
-                try:
-                    obs_id = int(row[0] if row is not None else 0)
-                except (TypeError, ValueError, IndexError):
-                    continue
-                if obs_id > 0:
-                    ids.append(obs_id)
-            return ids
+            ids = select_observation_ids(conn.cursor(), state)
+            conn.commit()  # a first use may have created the state
+            return [obs_id for obs_id in ids if obs_id > 0]
         except Exception:
             return []
         finally:
@@ -5616,30 +5613,19 @@ class MainWindow(GeometryMixin, QMainWindow):
             except Exception:
                 pass
 
+    def _cloud_sync_pending_observation_ids(self) -> list[int]:
+        return self._cloud_sync_observation_ids("pending")
+
     def _cloud_sync_blocked_observation_ids(self) -> list[int]:
-        conn = None
-        try:
-            conn = get_connection()
-            rows = conn.execute(
-                "SELECT id FROM observations WHERE sync_status = 'blocked' ORDER BY date DESC, id DESC"
-            ).fetchall()
-            ids: list[int] = []
-            for row in rows or []:
-                try:
-                    obs_id = int(row[0] if row is not None else 0)
-                except (TypeError, ValueError, IndexError):
-                    continue
-                if obs_id > 0:
-                    ids.append(obs_id)
-            return ids
-        except Exception:
-            return []
-        finally:
-            try:
-                if conn is not None:
-                    conn.close()
-            except Exception:
-                pass
+        return self._cloud_sync_observation_ids("blocked")
+
+    def _cloud_sync_review_observation_ids(self) -> list[int]:
+        """Observations waiting for the owner's conflict choice."""
+        return self._cloud_sync_observation_ids("review")
+
+    def _cloud_sync_child_pending_observation_ids(self) -> list[int]:
+        """Observations whose media waits for a sync that sends media."""
+        return self._cloud_sync_observation_ids("child_pending")
 
     @staticmethod
     def _format_cloud_sync_observation_ids(observation_ids: list[int] | tuple[int, ...], max_items: int = 8) -> str:
@@ -12643,6 +12629,7 @@ class MainWindow(GeometryMixin, QMainWindow):
             'UPDATE spore_measurements SET measurement_type = ? WHERE id = ?',
             (new_type, measurement_id)
         )
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
         self.measurements_cache[row]["measurement_type"] = new_type
@@ -13927,7 +13914,7 @@ class MainWindow(GeometryMixin, QMainWindow):
                 new_points[3].x(), new_points[3].y(),
                 measurement_id,
             ))
-
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
 
@@ -17990,6 +17977,7 @@ class MainWindow(GeometryMixin, QMainWindow):
             'UPDATE spore_measurements SET gallery_rotation = ? WHERE id = ?',
             (new_rotation, measurement_id)
         )
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
         self.schedule_gallery_refresh()

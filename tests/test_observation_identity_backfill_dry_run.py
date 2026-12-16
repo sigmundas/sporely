@@ -24,6 +24,7 @@ from database.audit_observation_identity import (
     render_review_summary,
 )
 from utils.taxon_identity import TaxonIdentity
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 @pytest.fixture
@@ -343,8 +344,7 @@ def test_the_summary_reports_cloud_context_and_every_section(tmp_path, artifact)
     ]
     db = _db(tmp_path, rows)
     conn = sqlite3.connect(db)
-    conn.execute("INSERT INTO settings VALUES (?, ?)", (
-        "sporely_cloud_snapshot_obs_917", json.dumps({"observation": {"taxon_identity": ""}})))
+    seed_baseline(conn, "917", json.dumps({"observation": {"taxon_identity": ""}}))
     conn.commit()
     conn.close()
     report = audit(read_desktop_rows(db), artifact, origin="desktop")

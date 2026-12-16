@@ -679,18 +679,13 @@ def test_clear_observation_dirty_keeps_local_measurement_changes(monkeypatch, tm
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "sig")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
 
-    assert cloud_sync._clear_observation_dirty_if_no_real_changes(1, "cloud-obs-5") is False
-
-    conn = sqlite3.connect(db_path)
-    try:
-        sync_status = conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0]
-    finally:
-        conn.close()
-
-    assert sync_status == "dirty"
+    # B2 removed the "no real changes" stamp (deletion item 2); the change
+    # check it used still sees the measurement difference.
+    local_obs = cloud_sync.ObservationDB.get_observation(1)
+    assert cloud_sync._local_has_real_changes_since_snapshot(local_obs, "cloud-obs-5") is True
 
 
-def test_clear_observation_dirty_allows_matching_measurements_to_clear_dirty(monkeypatch, tmp_path):
+def test_matching_measurements_are_no_local_change(monkeypatch, tmp_path):
     db_path = _init_measurement_sync_db(tmp_path)
 
     conn = sqlite3.connect(db_path)
@@ -774,15 +769,10 @@ def test_clear_observation_dirty_allows_matching_measurements_to_clear_dirty(mon
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "sig")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
 
-    assert cloud_sync._clear_observation_dirty_if_no_real_changes(1, "cloud-obs-6") is True
-
-    conn = sqlite3.connect(db_path)
-    try:
-        sync_status = conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0]
-    finally:
-        conn.close()
-
-    assert sync_status == "synced"
+    # B2 removed the "no real changes" stamp (deletion item 2); the change
+    # check it used reads matching measurements as no change.
+    local_obs = cloud_sync.ObservationDB.get_observation(1)
+    assert cloud_sync._local_has_real_changes_since_snapshot(local_obs, "cloud-obs-6") is False
 
 
 def test_measurement_push_diff_fields_normalize_semantic_equivalents():

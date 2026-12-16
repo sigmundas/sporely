@@ -23,6 +23,9 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.capabilities": 0,
     "utils.cloud_sync_impl.errors": 1,
     "utils.cloud_sync_impl.sync_state": 1,
+    # Sync-integrity B2: the guarded sync commit is a leaf over the database
+    # state store.
+    "utils.cloud_sync_impl.sync_commit": 1,
     "utils.cloud_sync_impl.remote_reads": 1,
     "utils.cloud_sync_impl.progress": 2,
     "utils.cloud_sync_impl.pull_only": 2,

@@ -146,6 +146,23 @@ class ObservationAdoptionConflictError(CloudSyncError):
         self.remote = dict(remote or {})
 
 
+class LinkInstallRefusedError(CloudSyncError):
+    """A link a POST or an adoption produced was not installed (B2).
+
+    The local row was unlinked or reset since the push read it (its link
+    generation moved), is linked elsewhere, or lost its ``sync_key``. Nothing
+    was written locally; the push skips the rest of that observation.
+    """
+
+    def __init__(self, local_id: int, cloud_id: str, reason: str):
+        super().__init__(
+            f'observation {int(local_id)}: link to cloud {cloud_id} not installed ({reason})'
+        )
+        self.local_id = int(local_id)
+        self.cloud_id = str(cloud_id or '')
+        self.reason = str(reason or '')
+
+
 class ChildAdoptionConflictError(CloudSyncError):
     """An image or measurement create hit a keyed cloud row it cannot link.
 

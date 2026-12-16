@@ -23,6 +23,7 @@ import json
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 from utils.cloud_sync_impl.conflict_plan import _unsettled_observation_fields_after_plan
 from utils.taxon_identity import TaxonIdentity
 from tests.test_cloud_identity_cloud_release_refusal import (
@@ -72,7 +73,7 @@ def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desk
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -87,7 +88,7 @@ def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desk
     assert baseline["habitat"] == "web habitat", "the decided field moved on"
     row = _row("observations", obs_id)
     assert row["sync_status"] == "dirty"
-    assert row["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(row)
 
     result = _push(cloud.client())
 
@@ -108,7 +109,7 @@ def test_automatic_work_beside_an_unreviewable_conflict_keeps_it_flagged(two_des
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -119,14 +120,14 @@ def test_automatic_work_beside_an_unreviewable_conflict_keeps_it_flagged(two_des
     assert _baseline_observation(obs_cloud_id)["habitat_host_genus"] == "Betula"
     row = _row("observations", obs_id)
     assert row["sync_status"] == "dirty"
-    assert row["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(row)
     assert [e["local_id"] for e in errors] == [obs_id], "the unresolved conflict is reported"
 
 
 def test_automatic_work_that_settles_everything_clears_the_review_flag(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(habitat="first habitat")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -143,7 +144,7 @@ def test_choosing_the_field_afterwards_settles_it(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     [candidate], _ = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
     )
@@ -181,7 +182,7 @@ def test_automatic_work_beside_a_manual_identity_conflict_keeps_it_in_review(
         taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
         habitat="web habitat",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -263,7 +264,7 @@ def test_a_local_name_edit_behind_an_identity_conflict_waits_for_the_choice(
         taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
         habitat="web habitat",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -285,7 +286,7 @@ def test_an_undecided_guess_keeps_its_meaning_beside_a_pulled_name(two_desktops)
     )
     _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     client = cloud.client()
     before = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     assert [row["field"] for row in before["field_rows"]] == ["species_guess"]
@@ -318,7 +319,7 @@ def test_a_field_item_without_a_choice_decides_nothing(two_desktops):
     })
 
     assert _baseline_observation(obs_cloud_id)["notes"] == "first note"
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
     assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
 
 
@@ -358,7 +359,7 @@ def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):
     )
     _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     assert _baseline_observation(obs_cloud_id)["species"] == "rosea", "the converged name moved on"
     # The web corrects the name back later; the desktop never touched it.
@@ -382,7 +383,7 @@ def test_a_kept_explicit_guess_equal_to_the_new_name_stays_a_guess(two_desktops)
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     manual, _ = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
     )
@@ -412,7 +413,7 @@ def test_materializing_media_from_the_snapshot_keeps_its_observation_section(two
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     kept = _baseline_observation(obs_cloud_id)
     assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
@@ -482,7 +483,7 @@ def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktop
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     # A cache without measurements, and a live read that finds no row.
     stored = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))

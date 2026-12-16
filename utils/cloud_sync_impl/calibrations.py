@@ -15,7 +15,6 @@ from database.schema import get_connection
 
 from utils.cloud_sync_impl.baseline import (
     _parse_cloud_observation_snapshot,
-    _SETTING_CLOUD_OBS_SNAPSHOT_PREFIX,
 )
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.errors import (
@@ -131,8 +130,7 @@ def _reconcile_local_image_calibration_links() -> int:
         cursor = conn.cursor()
         try:
             snapshot_rows = cursor.execute(
-                'SELECT key, value FROM settings WHERE key LIKE ?',
-                (f'{_SETTING_CLOUD_OBS_SNAPSHOT_PREFIX}%',),
+                'SELECT cloud_id AS key, snapshot AS value FROM observation_sync_baselines',
             ).fetchall()
         except sqlite3.OperationalError:
             return 0

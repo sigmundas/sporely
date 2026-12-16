@@ -168,14 +168,11 @@ S7_KEPT_IN_FACADE = (
     "_restore_local_presentation",
     "_assign_downloaded_image_order",
     "_format_recomputed_spore_statistics",
-    "_stamp_observation_synced",
-    "_set_observation_sync_state",
-    "_clear_observation_dirty_if_no_real_changes",
     "_set_observation_privacy_blocked",
     "_apply_remote_observation_fields",
     "_merge_cloud_selected_ai_fields",
     "_adopt_merge_filled_ai_fields_locally",
-    "_set_observation_conflict_review_pending",
+    "_record_observation_review",
 )
 
 
@@ -192,7 +189,6 @@ S7_FORBIDDEN_IN_READ_ONLY_OWNERS = frozenset(S7_KEPT_IN_FACADE) | {
     "_clear_cloud_observation_snapshot",
     "mark_observation_dirty",
     "mark_observation_media_dirty",
-    "mark_observation_sync_dirty",
     "update_observation_sync_state",
     "get_connection",
 }

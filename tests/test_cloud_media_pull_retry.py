@@ -5,6 +5,7 @@ from pathlib import Path
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 def _create_retry_db(db_path: Path) -> None:
@@ -213,15 +214,7 @@ def _copying_add_image_factory(db_path: Path, images_root: Path):
 
 
 def _store_snapshot(db_path: Path, cloud_id: str, payload: dict) -> None:
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-            (f"sporely_cloud_snapshot_obs_{cloud_id}", json.dumps(payload)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    seed_baseline(db_path, cloud_id, json.dumps(payload))
 
 
 def _insert_local_image_row(
@@ -441,8 +434,8 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
         conn = sqlite3.connect(db_path)
         try:
             first_snapshot = conn.execute(
-                "SELECT value FROM settings WHERE key = ?",
-                ("sporely_cloud_snapshot_obs_cloud-obs-1",),
+                "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+                ("cloud-obs-1",),
             ).fetchone()
             first_images = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         finally:
@@ -474,8 +467,8 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
                 "SELECT cloud_id, filepath FROM images ORDER BY id"
             ).fetchall()
             second_snapshot = conn.execute(
-                "SELECT value FROM settings WHERE key = ?",
-                ("sporely_cloud_snapshot_obs_cloud-obs-1",),
+                "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+                ("cloud-obs-1",),
             ).fetchone()
         finally:
             conn.close()
@@ -646,8 +639,8 @@ def test_pull_all_defers_remote_media_without_acknowledging_child_snapshot(
         image_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         measurement_count = conn.execute("SELECT COUNT(*) FROM spore_measurements").fetchone()[0]
         snapshot_row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?",
-            ("sporely_cloud_snapshot_obs_cloud-obs-1",),
+            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+            ("cloud-obs-1",),
         ).fetchone()
     finally:
         conn.close()
@@ -882,8 +875,8 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
         image_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         measurement_count = conn.execute("SELECT COUNT(*) FROM spore_measurements").fetchone()[0]
         snapshot_row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?",
-            ("sporely_cloud_snapshot_obs_cloud-obs-1",),
+            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+            ("cloud-obs-1",),
         ).fetchone()
     finally:
         conn.close()
@@ -1101,8 +1094,8 @@ def test_materialize_cloud_media_for_observation_uses_snapshot_and_is_idempotent
             "SELECT cloud_id, image_id FROM spore_measurements ORDER BY id"
         ).fetchall()
         snapshot_row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?",
-            ("sporely_cloud_snapshot_obs_cloud-obs-1",),
+            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+            ("cloud-obs-1",),
         ).fetchone()
     finally:
         conn.close()

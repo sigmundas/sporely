@@ -56,7 +56,6 @@ from database.models import (
     SettingsDB,
     MeasurementDB,
     CalibrationDB,
-    mark_observation_sync_dirty,
     update_observation_sync_state,
     _upsert_image_tombstone,
     get_image_tombstones_by_deleted_cloud_id,
@@ -111,6 +110,7 @@ from utils.spore_summary_sync import (
 
 from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     AccountMismatchError,
+    LinkInstallRefusedError,
     CloudImageBytesNotDesiredError,
     CloudReauthRequiredError,
     CloudSessionAccountMismatchError,
@@ -227,6 +227,22 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
     CloudSyncTransportMixin,
     _CLOUD_SYNC_MAX_ROWS_PER_PAGE,
 )
+from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
+    UNSET,
+    CommitResult,
+    SyncGuard,
+    _Unset,
+    _guard_values,
+    _read_state_row,
+    commit_sync_result,
+    guard_from_row,
+    install_link,
+    read_guard,
+)
+from database import observation_sync_state
+from database.observation_sync_state import (  # noqa: F401  (facade re-export)
+    select_observation_ids,
+)
 from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     CLOUD_IMAGE_STORAGE_EXCLUDED_SETTING_PREFIX,
     _CLOUD_IMAGE_STORAGE_INTENT_LEDGER_PREFIX,
@@ -252,6 +268,8 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _store_cloud_image_file_signature,
     _store_local_cloud_media_signature,
     _store_pending_image_promotion_key,
+    _with_observation_cursor,
+    mark_observation_child_pending,
     mark_observation_dirty,
     mark_observation_media_dirty,
     remember_explicit_image_restore_source,
@@ -488,12 +506,11 @@ from utils.cloud_sync_impl.local_files import (  # noqa: F401  (facade re-export
 from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _record_sync_key,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
-    _SETTING_CLOUD_OBS_SNAPSHOT_PREFIX,
     _clear_cloud_observation_snapshot,
     _cloud_observation_snapshot,
-    _cloud_observation_snapshot_key,
     _load_cloud_observation_snapshot,
     _local_observation_id_by_cloud_id,
+    _normalized_snapshot_text,
     _normalize_accepted_asymmetry_entry,
     _normalize_accepted_asymmetry_for_snapshot,
     _parse_cloud_observation_snapshot,
@@ -2469,9 +2486,11 @@ def _remaining_local_changes_after_remote_merge(
 def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -> None:
     """Commit a link made without a cloud write, crash-safely.
 
-    One local transaction stores the ``cloud_id``, the fetched ``remote`` row
-    the link was judged on as the sync baseline, the status, and the cleared
-    legacy marker. A crash before it leaves the row unlinked (L0), and the
+    One guarded local transaction (``install_link``, B2) stores the
+    ``cloud_id`` and the fetched ``remote`` row the link was judged on as the
+    sync baseline, and settles the row; it is refused, and nothing is linked,
+    when the row was unlinked or reset since the push read it. The legacy
+    marker is cleared after it. A crash before it leaves the row unlinked (L0), and the
     retry repeats the same read-only decision; a crash after it leaves a
     linked row whose baseline and pending work survive the restart. The
     status is ``dirty`` while the create's identity step is unfinished
@@ -2490,32 +2509,27 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -
     if parsed:
         snapshot = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     pending_identity = interrupted_identity_step(obs, remote)
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            'INSERT INTO settings (key, value) VALUES (?, ?) '
-            'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-            (_cloud_observation_snapshot_key(cloud_value), snapshot),
-        )
-        update_observation_sync_state(
-            cursor,
-            local_id,
-            cloud_id=cloud_value,
-            sync_status='dirty' if pending_identity else 'synced',
-            synced_at=datetime.now(timezone.utc).isoformat(),
-            clear_sync_error_state=True,
-        )
-        if LEGACY_RECOVERY_MARKER_COLUMN in {
-            str(row[1]) for row in cursor.execute('PRAGMA table_info(observations)')
-        }:
-            cursor.execute(
+    result = install_link(
+        local_id,
+        cloud_value,
+        link_generation=_safe_int(obs.get('sync_link_generation')),
+        sync_key=local_sync_key(obs) or None,
+        edit_seq=_safe_int(obs.get('sync_edit_seq')),
+        baseline=snapshot,
+        settle=not pending_identity,
+    )
+    if not result.committed:
+        raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
+    if LEGACY_RECOVERY_MARKER_COLUMN in _observation_columns():
+        conn = get_connection()
+        try:
+            conn.execute(
                 f'UPDATE observations SET {LEGACY_RECOVERY_MARKER_COLUMN} = 0 WHERE id = ?',
                 (local_id,),
             )
-        conn.commit()
-    finally:
-        conn.close()
+            conn.commit()
+        finally:
+            conn.close()
     remember_adopted_base(client, cloud_value, remote)
 
 
@@ -2551,7 +2565,7 @@ def _route_child_adoption_conflict_to_review(
         int(local_id), str(obs_cloud_id or ''),
         ['push_blocked', f'cloud copy with the same sync key differs: {exc}'],
     ))
-    _set_observation_conflict_review_pending(int(local_id))
+    _record_observation_review(int(local_id))
     print(f"[cloud_sync] conflict push blocked: obs={int(local_id)} "
           f"categories=['child_sync_key_adoption'] action=review_required", flush=True)
 
@@ -2584,66 +2598,39 @@ def _linked_no_baseline_image_conflicts(
     return conflicts
 
 
-# Marker persisted on `observations.sync_blocked_reason` when push_all's
-# preflight detects an unresolved three-way conflict. The observation stays
-# dirty; a subsequent sync re-evaluates and clears the marker automatically
-# once the divergence is gone (either the user resolved it or an incoming pull
-# reconciled the state).
-CONFLICT_REVIEW_PENDING_MARKER = 'conflict_review_pending'
+def _record_observation_review(local_id: int, units=(), reasons=None) -> None:
+    """Open the review of an observation's units (B2: a state of its own).
 
-
-def _set_observation_conflict_review_pending(local_id: int) -> None:
-    """Mark an observation blocked on user review while keeping it dirty."""
+    The push gate, the pull and the plan record what they found. Recording a
+    review only adds pending state, so it needs no guard. An ordinary edit
+    never clears it (audit D7): it ends with a resolution, or when a later
+    classification finds the sides converged and its guarded commit says so.
+    ``units`` empty means the whole row.
+    """
     conn = get_connection()
     try:
-        cursor = conn.cursor()
-        update_observation_sync_state(
-            cursor,
-            int(local_id),
-            sync_status='dirty',
-            sync_blocked_reason=CONFLICT_REVIEW_PENDING_MARKER,
-            sync_blocked_at=datetime.now(timezone.utc).isoformat(),
-        )
+        observation_sync_state.record_review(conn.cursor(), int(local_id), units, reasons=reasons)
         conn.commit()
     finally:
         conn.close()
 
 
-def _observation_conflict_review_pending(local_id: int) -> bool:
-    """True when the observation carries the conflict-review marker."""
-    record = ObservationDB.get_observation(int(local_id)) or {}
-    return record.get('sync_blocked_reason') == CONFLICT_REVIEW_PENDING_MARKER
-
-
-def _table_columns_for_conflict_marker(cursor) -> set[str]:
-    try:
-        cursor.execute("PRAGMA table_info(observations)")
-        return {str(row[1] or '') for row in cursor.fetchall()}
-    except sqlite3.OperationalError:
-        return set()
-
-
-def _clear_observation_dirty_if_no_real_changes(
-    local_id: int, cloud_id: str, *, remote_obs: dict | None = None,
-) -> bool:
-    local_obs = ObservationDB.get_observation(int(local_id))
-    if not local_obs:
-        return False
-    if _local_has_real_changes_since_snapshot(local_obs, cloud_id, remote_obs=remote_obs):
-        return False
+def _observation_under_review(local_id: int) -> bool:
     conn = get_connection()
     try:
-        cursor = conn.cursor()
-        update_observation_sync_state(
-            cursor,
-            int(local_id),
-            sync_status='synced',
-            clear_sync_error_state=True,
-        )
+        units = observation_sync_state.review_units(conn.cursor(), int(local_id))
         conn.commit()
+        return bool(units)
     finally:
         conn.close()
-    return True
+
+
+def _observation_columns() -> set[str]:
+    conn = get_connection()
+    try:
+        return {str(row[1]) for row in conn.execute('PRAGMA table_info(observations)')}
+    finally:
+        conn.close()
 
 
 def _cloud_media_signature() -> str:
@@ -3357,19 +3344,15 @@ def unlink_local_observation_from_cloud(local_id: int) -> dict:
     cloud_id = str(local_obs.get('cloud_id') or '').strip()
     image_rows = list(ImageDB.get_images_for_observation(int(local_id)) or [])
 
+    # One transaction (B2): a new link generation, and no link, intents,
+    # reviews or baseline of the old binding, for the row and its children.
+    # A sync still running for the old link can no longer install or settle
+    # anything on it.
     conn = get_connection()
     try:
-        conn.execute(
-            """
-            UPDATE observations
-            SET cloud_id = NULL,
-                sync_status = NULL,
-                synced_at = NULL
-            WHERE id = ?
-            """,
-            (int(local_id),),
-        )
-        conn.execute(
+        cursor = conn.cursor()
+        observation_sync_state.forget_cloud_binding(cursor, int(local_id), status=None)
+        cursor.execute(
             """
             UPDATE images
             SET cloud_id = NULL,
@@ -3378,12 +3361,18 @@ def unlink_local_observation_from_cloud(local_id: int) -> dict:
             """,
             (int(local_id),),
         )
+        cursor.execute(
+            """
+            UPDATE spore_measurements
+            SET cloud_id = NULL
+            WHERE image_id IN (SELECT id FROM images WHERE observation_id = ?)
+            """,
+            (int(local_id),),
+        )
         conn.commit()
     finally:
         conn.close()
 
-    if cloud_id:
-        _clear_cloud_observation_snapshot(cloud_id)
     _clear_local_cloud_media_signature(int(local_id))
     for image_row in image_rows:
         image_id = _safe_int(image_row.get('id'))
@@ -3780,37 +3769,6 @@ def _remote_snapshot_has_meaningful_changes(
     )
 
 
-def _stamp_observation_synced(local_id: int, cloud_id: str) -> None:
-    _set_observation_sync_state(int(local_id), str(cloud_id or '').strip(), dirty=False)
-
-
-def _set_observation_sync_state(
-    local_id: int,
-    cloud_id: str,
-    *,
-    dirty: bool,
-    synced_at: str | None | object = _UNSET,
-) -> None:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        if synced_at is _UNSET:
-            synced_at_value: str | None = datetime.now(timezone.utc).isoformat()
-        else:
-            synced_at_value = synced_at if synced_at is None else str(synced_at)
-        update_observation_sync_state(
-            cursor,
-            int(local_id),
-            cloud_id=str(cloud_id or '').strip() or None,
-            sync_status='dirty' if dirty else 'synced',
-            synced_at=synced_at_value,
-            clear_sync_error_state=True,
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def _set_observation_sync_blocked(local_id: int, raw_error: str, blocked_reason: str, *, error_code: str | None = None) -> str:
     code, _ = _collect_sync_error_details(raw_error)
     conn = get_connection()
@@ -4089,11 +4047,13 @@ def _adopt_merge_filled_ai_fields_locally(local_id, local_obs: dict | None, merg
         return
     conn = get_connection()
     try:
-        assignments = ', '.join(f'{column} = ?' for column in updates)
-        conn.execute(
-            f'UPDATE observations SET {assignments} WHERE id = ?',
-            (*updates.values(), obs_id),
-        )
+        # Sync-owned (B2): fill a column only while it is still empty, so a
+        # user edit made since the read is never overwritten.
+        for column, value in updates.items():
+            conn.execute(
+                f"UPDATE observations SET {column} = ? WHERE id = ? AND ({column} IS NULL OR {column} = '')",
+                (value, obs_id),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -4543,17 +4503,51 @@ _MISSING_SET_OBSERVATION_LOCATION_PATTERN = re.compile(
 )
 
 
+class _ObservationEditedDuringSync(CloudSyncError):
+    """A guarded sync commit was refused: the user edited the observation
+    after the sync read it (B2). Nothing was written; the row stays pending."""
+
+    def __init__(self, local_id: int):
+        super().__init__(f'observation {int(local_id)} was edited during the sync; left pending')
+        self.local_id = int(local_id)
+
+
+def _with_unguarded_cursor(write):
+    """Run a sync-owned write in its own transaction (tests only: sync paths
+    pass the cursor of ``commit_sync_result``)."""
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        result = write(conn.cursor())
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _apply_remote_observation_fields(
     local_id: int,
     remote: dict,
     *,
+    cursor=None,
     fields: set[str] | None = None,
     identity_fail_closed: bool = False,
 ) -> str:
     """Apply cloud observation fields locally; returns the identity outcome.
 
+    A sync-owned write (B2): sync paths run it inside ``commit_sync_result``'s
+    guarded transaction, on its ``cursor``; it records no intent. Without a
+    cursor (tests) it commits on its own.
+
     ``identity_fail_closed`` — see `_apply_remote_identity_to_local`.
     """
+    if cursor is None:
+        return _with_unguarded_cursor(lambda own: _apply_remote_observation_fields(
+            local_id, remote, cursor=own, fields=fields, identity_fail_closed=identity_fail_closed,
+        ))
     identity_outcome = IDENTITY_APPLY_UNCHANGED
     requested_fields = {
         str(field or '').strip()
@@ -4581,7 +4575,7 @@ def _apply_remote_observation_fields(
         if key == 'allow_nulls' or key in normalized_fields
     }
     if len(partial_kwargs) > 1:
-        ObservationDB.update_observation(int(local_id), **partial_kwargs)
+        ObservationDB.apply_sync_owned_observation_values(cursor, int(local_id), **partial_kwargs)
 
     # Identity travels as one virtual field: a full apply ("cloud wins") or an
     # explicit request for it. Three-way reconciliation decides when to ask.
@@ -4589,6 +4583,7 @@ def _apply_remote_observation_fields(
         identity_outcome = _apply_remote_identity_to_local(
             int(local_id), remote,
             local_before=local_before,
+            cursor=cursor,
             fail_closed_on_local_claim=identity_fail_closed,
             # An explicit request for the identity field comes from a
             # three-way decision (or the owner's choice) that the cloud's
@@ -4605,18 +4600,13 @@ def _apply_remote_observation_fields(
     if not extra_updates:
         return identity_outcome
 
-    conn = get_connection()
-    try:
-        assignments = [f'{column} = ?' for column in extra_updates]
-        values = list(extra_updates.values())
-        values.append(int(local_id))
-        conn.execute(
-            f"UPDATE observations SET {', '.join(assignments)} WHERE id = ?",
-            tuple(values),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    assignments = [f'{column} = ?' for column in extra_updates]
+    values = list(extra_updates.values())
+    values.append(int(local_id))
+    cursor.execute(
+        f"UPDATE observations SET {', '.join(assignments)} WHERE id = ?",
+        tuple(values),
+    )
     return identity_outcome
 
 
@@ -4799,7 +4789,7 @@ def finalize_sync_candidates(
             continue
         if final_detail.get('has_manual_conflicts'):
             manual_candidates.append({**candidate, 'detail': final_detail})
-        elif _observation_conflict_review_pending(local_id):
+        elif _observation_under_review(local_id):
             # Still marked but review finds nothing to decide: never dropped
             # silently. It stays dirty and marked for review (the next push
             # re-checks it) and is reported. An automatic plan leaves the
@@ -4846,12 +4836,39 @@ def _link_sync_key_adoption_conflict(
     )
     if not rows:
         return
-    conn = get_connection()
-    try:
-        update_observation_sync_state(conn.cursor(), int(local_id), cloud_id=cloud_value)
-        conn.commit()
-    finally:
-        conn.close()
+    # Held until the resolution's own commit settles it (B2).
+    install_link(
+        int(local_id), cloud_value,
+        link_generation=_safe_int(local_obs.get('sync_link_generation')),
+        sync_key=sync_key,
+        edit_seq=_safe_int(local_obs.get('sync_edit_seq')),
+    )
+
+
+def _resolution_commit(
+    local_id: int, guard: SyncGuard | None, cloud_id: str, *, settle_children: bool, settle: bool = True,
+):
+    """The commit of an explicit resolution (B2): it ends the review and
+    settles the row, guarded by the local row the resolution started from.
+    ``settle=False`` for a link made without a write, which its own link
+    commit already settled or held (an unfinished identity step)."""
+    def commit(snapshot):
+        current = guard or read_guard(int(local_id))
+        if current is None:
+            return CommitResult(False, "missing")
+        linked = SyncGuard(current.observation_id, current.edit_seq, str(cloud_id), current.link_generation)
+        result = commit_sync_result(
+            linked, baseline=snapshot, settle=settle, settle_children=settle_children and settle,
+            review=frozenset(),
+        )
+        if not result.committed:
+            print(
+                f'[cloud_sync] resolution of obs {int(local_id)} not settled ({result.reason}); '
+                f'left pending',
+                flush=True,
+            )
+        return result
+    return commit
 
 
 def _link_reviewed_child_key_pairs(
@@ -4905,14 +4922,27 @@ def _as_explicit_resolution(fn):
     return wrapper
 
 
-def _store_post_push_snapshot(client: "SporelyCloudClient", cloud_id: str, local_id: int, **kwargs) -> bool:
+def _store_snapshot_then_commit(commit, *args, **kwargs):
+    """Store a baseline through ``commit(snapshot)`` (B2), or, when no
+    snapshot was stored (the cloud row was not found), still commit the
+    row's state through ``commit(UNSET)``, with no baseline."""
+    result = _store_remote_snapshot(*args, commit=commit, **kwargs)
+    if result is None:
+        result = commit(UNSET)
+    return result
+
+
+def _store_post_push_snapshot(
+    client: "SporelyCloudClient", cloud_id: str, local_id: int, *, commit, **kwargs,
+) -> bool:
     """Store the post-push baseline after copying cloud-only image edits into
-    the local rows (so the baseline never moves past a stale local row).
+    the local rows (so the baseline never moves past a stale local row), in
+    ``commit`` with the row's state.
 
     Returns True when cloud edits were copied into a local row."""
     adopted: list[bool] = []
-    _store_remote_snapshot(
-        client, cloud_id, **kwargs,
+    _store_snapshot_then_commit(
+        commit, client, cloud_id, **kwargs,
         before_store_images=lambda rows: adopted.append(bool(
             _adopt_remote_image_edits_before_baseline(client, cloud_id, int(local_id), rows)
         )),
@@ -4970,21 +5000,18 @@ def resolve_conflict_keep_local(
     # and never replace that judged row with a later read (below).
     adopted_base = take_adopted_base(client, cloud_id)
     linked_without_write = adopted_base is not None
-    if not linked_without_write:
-        conn = get_connection()
-        try:
-            cursor = conn.cursor()
-            update_observation_sync_state(
-                cursor,
-                int(local_id),
-                cloud_id=cloud_id,
-                sync_status='synced',
-                synced_at=datetime.now(timezone.utc).isoformat(),
-                clear_sync_error_state=True,
-            )
-            conn.commit()
-        finally:
-            conn.close()
+    # B2: what was pushed is the local row read above; the final commit is
+    # guarded by it. A new row's link is installed now, guarded.
+    resolution_guard = guard_from_row(local_obs)
+    if not linked_without_write and not str(local_obs.get('cloud_id') or '').strip():
+        link = install_link(
+            int(local_id), str(cloud_id),
+            link_generation=resolution_guard.link_generation,
+            sync_key=local_sync_key(local_obs) or None,
+            edit_seq=resolution_guard.edit_seq,
+        )
+        if not link.committed:
+            raise LinkInstallRefusedError(int(local_id), str(cloud_id), link.reason)
 
     should_push_images = prepare_images_cb is not None
     stored_local_media_signature = _load_local_cloud_media_signature(int(local_id))
@@ -5067,10 +5094,14 @@ def resolve_conflict_keep_local(
         )
 
     # The judged observation row stays the baseline; children are re-read.
+    commit = _resolution_commit(
+        int(local_id), resolution_guard, str(cloud_id), settle_children=prepare_images_cb is not None,
+        settle=adopted_base is None,
+    )
     if adopted_base is None:
-        _store_post_push_snapshot(client, cloud_id, int(local_id))
+        _store_post_push_snapshot(client, cloud_id, int(local_id), commit=commit)
     else:
-        _store_remote_snapshot(client, cloud_id, remote=adopted_base)
+        _store_snapshot_then_commit(commit, client, cloud_id, remote=adopted_base)
     _refresh_local_cloud_media_signature(int(local_id))
     return {'local_id': int(local_id), 'cloud_id': cloud_id}
 
@@ -5104,7 +5135,11 @@ def resolve_conflict_keep_cloud(
         and not str(row.get('deleted_at') or '').strip()
     ]
 
-    _apply_remote_observation_fields(int(local_id), remote_obs)
+    resolution_guard = guard_from_row(local_obs)
+    if not commit_sync_result(resolution_guard, apply=lambda cursor: _apply_remote_observation_fields(
+        int(local_id), remote_obs, cursor=cursor,
+    )):
+        raise _ObservationEditedDuringSync(int(local_id))
     # The owner chose the cloud: unlinked children link to their own keyed
     # cloud rows first, so the cloud values are applied to them.
     _link_reviewed_child_key_pairs(
@@ -5129,9 +5164,18 @@ def resolve_conflict_keep_cloud(
         raise CloudSyncError(
             f'Could not apply all Sporely Cloud measurements for observation {local_id}'
         )
-    _stamp_observation_synced(int(local_id), resolved_cloud_id)
+    if resolution_guard.cloud_id is None:
+        link = install_link(
+            int(local_id), resolved_cloud_id,
+            link_generation=resolution_guard.link_generation,
+            sync_key=local_sync_key(local_obs) or None,
+            edit_seq=resolution_guard.edit_seq,
+        )
+        if not link.committed:
+            raise LinkInstallRefusedError(int(local_id), resolved_cloud_id, link.reason)
     _refresh_local_cloud_media_signature(int(local_id))
-    _store_remote_snapshot(
+    _store_snapshot_then_commit(
+        _resolution_commit(int(local_id), resolution_guard, resolved_cloud_id, settle_children=True),
         client,
         resolved_cloud_id,
         remote_obs,
@@ -5204,21 +5248,18 @@ def resolve_conflict_merge(
     # committed with its judged baseline and status; never restamp or re-read.
     adopted_base = take_adopted_base(client, cloud_id)
     linked_without_write = adopted_base is not None
-    if not linked_without_write:
-        conn = get_connection()
-        try:
-            cursor = conn.cursor()
-            update_observation_sync_state(
-                cursor,
-                int(local_id),
-                cloud_id=cloud_id,
-                sync_status='synced',
-                synced_at=datetime.now(timezone.utc).isoformat(),
-                clear_sync_error_state=True,
-            )
-            conn.commit()
-        finally:
-            conn.close()
+    # B2: what was pushed is the local row read above; the final commit is
+    # guarded by it. A new row's link is installed now, guarded.
+    resolution_guard = guard_from_row(local_obs)
+    if not linked_without_write and not str(local_obs.get('cloud_id') or '').strip():
+        link = install_link(
+            int(local_id), str(cloud_id),
+            link_generation=resolution_guard.link_generation,
+            sync_key=local_sync_key(local_obs) or None,
+            edit_seq=resolution_guard.edit_seq,
+        )
+        if not link.committed:
+            raise LinkInstallRefusedError(int(local_id), str(cloud_id), link.reason)
 
     # Push images if needed
     should_push_images = prepare_images_cb is not None
@@ -5238,10 +5279,14 @@ def resolve_conflict_merge(
             raise CloudSyncError(f'Could not fully upload images for observation {local_id}')
 
     # The judged observation row stays the baseline; children are re-read.
+    commit = _resolution_commit(
+        int(local_id), resolution_guard, str(cloud_id), settle_children=prepare_images_cb is not None,
+        settle=adopted_base is None,
+    )
     if adopted_base is None:
-        _store_post_push_snapshot(client, cloud_id, int(local_id))
+        _store_post_push_snapshot(client, cloud_id, int(local_id), commit=commit)
     else:
-        _store_remote_snapshot(client, cloud_id, remote=adopted_base)
+        _store_snapshot_then_commit(commit, client, cloud_id, remote=adopted_base)
     _refresh_local_cloud_media_signature(int(local_id))
     return {'local_id': int(local_id), 'cloud_id': cloud_id, 'warnings': warnings}
 
@@ -5309,6 +5354,7 @@ def _restore_local_presentation(
                 int(local_id),
                 gallery_rotation=expected_rotation,
                 sort_order=expected_order,
+                sync_owned=True,
             )
         except Exception as exc:
             error_message = f'update_image failed: {exc}'
@@ -5384,7 +5430,7 @@ def _assign_downloaded_image_order(
         row_local_id = _safe_int(row.get('id'))
         error_message: str | None = None
         try:
-            ImageDB.update_image(int(row_local_id), sort_order=expected_order)
+            ImageDB.update_image(int(row_local_id), sort_order=expected_order, sync_owned=True)
         except Exception as exc:
             error_message = f'update_image failed: {exc}'
         try:
@@ -5466,6 +5512,11 @@ def resolve_conflict_plan(
     resolved_cloud_id = str(cloud_id or local_obs.get('cloud_id') or '').strip()
     if not resolved_cloud_id:
         raise CloudSyncError(f'Observation {local_id} is not linked to Sporely Cloud')
+    # B2: the plan's local commits are guarded by the row it was decided on.
+    plan_guard = SyncGuard(
+        int(local_id), _safe_int(local_obs.get('sync_edit_seq')), resolved_cloud_id,
+        _safe_int(local_obs.get('sync_link_generation')),
+    )
 
     items = [dict(item or {}) for item in (selected_plan.get('items') or [])]
     baseline = selected_plan.get('baseline')
@@ -5646,7 +5697,10 @@ def resolve_conflict_plan(
     }
     if cloud_field_names:
         try:
-            _apply_remote_observation_fields(int(local_id), remote_obs, fields=cloud_field_names)
+            if not commit_sync_result(plan_guard, apply=lambda cursor: _apply_remote_observation_fields(
+                int(local_id), remote_obs, fields=cloud_field_names, cursor=cursor,
+            )):
+                raise _ObservationEditedDuringSync(int(local_id))
         except Exception as exc:
             raise _partial_error(
                 f'Could not apply cloud fields to local: {exc}',
@@ -6252,7 +6306,7 @@ def resolve_conflict_plan(
                              'status': 'completed'})
         else:
             try:
-                ObservationDB.update_spore_statistics(int(local_id), recomputed)
+                ObservationDB.update_spore_statistics(int(local_id), recomputed, sync_owned=True)
                 client._patch(
                     f'observations?id=eq.{resolved_cloud_id}',
                     {'spore_statistics': recomputed},
@@ -6435,6 +6489,10 @@ def resolve_conflict_plan(
             failing={'op': 'store_snapshot'}, cause=exc,
         )
     withheld_fields = unsettled_fields['conflict'] | unsettled_fields['remote_only']
+    # B2: one guarded commit: the baseline, and the review the plan leaves
+    # (undecided work), one-sided work held for ordinary sync, or settled.
+    plan_review_open = bool(undecided_image_cloud_ids or unsettled_fields['conflict'])
+    plan_one_sided = bool(unsettled_fields['remote_only'] or unsettled_fields['local_only'])
     try:
         _store_post_push_snapshot(
             client, resolved_cloud_id, int(local_id),
@@ -6442,6 +6500,16 @@ def resolve_conflict_plan(
             accepted_asymmetry=merged_asymmetry,
             withhold_image_ids=undecided_image_cloud_ids,
             withhold_observation_fields=withheld_fields,
+            commit=lambda snapshot: commit_sync_result(
+                plan_guard,
+                baseline=snapshot,
+                settle=not plan_review_open and not plan_one_sided,
+                hold=plan_one_sided and not plan_review_open,
+                review=(
+                    set(unsettled_fields['conflict']) | ({'images'} if undecided_image_cloud_ids else set())
+                    if plan_review_open else frozenset()
+                ),
+            ),
         )
     except Exception as exc:
         raise _partial_error(
@@ -6449,13 +6517,6 @@ def resolve_conflict_plan(
             failing={'op': 'store_snapshot'}, cause=exc,
         )
     _refresh_local_cloud_media_signature(int(local_id))
-    if undecided_image_cloud_ids or unsettled_fields['conflict']:
-        _set_observation_conflict_review_pending(int(local_id))
-    elif unsettled_fields['remote_only'] or unsettled_fields['local_only']:
-        # One-sided work the plan left: ordinary sync finishes it.
-        _set_observation_sync_state(int(local_id), resolved_cloud_id, dirty=True, synced_at=None)
-    else:
-        _stamp_observation_synced(int(local_id), resolved_cloud_id)
 
     return {
         'local_id': int(local_id),
@@ -10490,6 +10551,13 @@ def _push_all_once(
         )
         try:
             raise_if_upload_refused(client)
+            # B2: what this push read. Every local commit it derives from that
+            # read (adoptions, the link, the baseline, the settled state) is
+            # conditional on it; a user edit made meanwhile stays pending.
+            guard = guard_from_row(obs)
+            # Set by any part of this observation's work that failed: the
+            # final commit then keeps the row held instead of settling it.
+            work_failed: list[str] = []
             cloud_id = str(obs.get('cloud_id') or '').strip()
             had_existing_cloud = bool(cloud_id)
             stored_snapshot = _load_cloud_observation_snapshot(cloud_id) if cloud_id else ''
@@ -10535,19 +10603,6 @@ def _push_all_once(
                     [str(row.get('id') or '').strip() for row in remote_images if str(row.get('id') or '').strip()],
                 )
                 remote_snapshot = _cloud_observation_snapshot(remote, remote_images, remote_measurements)
-                if remote_snapshot != stored_snapshot and _clear_observation_dirty_if_no_real_changes(
-                    int(obs['id']), cloud_id, remote_obs=remote,
-                ):
-                    _advance_progress(progress_state, 1)
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            f"Skipped stale local change for observation {i + 1}/{max(1, total)}",
-                        ),
-                        progress_state,
-                    )
-                    continue
                 if remote_snapshot != stored_snapshot:
                     snapshot_data = _parse_cloud_observation_snapshot(stored_snapshot)
                     baseline_obs = _baseline_observation_compare_payload(snapshot_data.get('observation') or {})
@@ -10558,9 +10613,10 @@ def _push_all_once(
                     # as baseline, and a stale local identity would then read as
                     # a local change and be re-asserted by the next push.
                     if TAXON_IDENTITY_SYNC_FIELD in (field_changes.get('remote_only_fields') or []):
-                        _apply_remote_observation_fields(
-                            int(obs['id']), remote, fields={TAXON_IDENTITY_SYNC_FIELD},
-                        )
+                        if not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
+                            int(obs['id']), remote, fields={TAXON_IDENTITY_SYNC_FIELD}, cursor=cursor,
+                        )):
+                            raise _ObservationEditedDuringSync(int(obs['id']))
                         adopted = ObservationDB.get_observation(int(obs['id'])) or {}
                         for column in ('sporely_taxon_id', 'scientific_name_snapshot',
                                        'taxon_rank_snapshot', *_TAXON_IDENTITY_COLUMNS):
@@ -10611,7 +10667,7 @@ def _push_all_once(
                             )
                         )
                         if obs_local_id > 0:
-                            _set_observation_conflict_review_pending(obs_local_id)
+                            _record_observation_review(obs_local_id)
                         print(
                             f"[cloud_sync] conflict push blocked: obs={obs_local_id} "
                             f"categories={list(conflict_report.categories)} "
@@ -10646,9 +10702,10 @@ def _push_all_once(
                         for field in (field_changes.get('remote_only_fields') or [])
                     } - {TAXON_IDENTITY_SYNC_FIELD}
                     if ordinary_remote_only_fields:
-                        _apply_remote_observation_fields(
-                            int(obs['id']), remote, fields=ordinary_remote_only_fields,
-                        )
+                        if not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
+                            int(obs['id']), remote, fields=ordinary_remote_only_fields, cursor=cursor,
+                        )):
+                            raise _ObservationEditedDuringSync(int(obs['id']))
                         adopted = ObservationDB.get_observation(int(obs['id'])) or {}
                         for field in ordinary_remote_only_fields:
                             if field in adopted:
@@ -10674,7 +10731,7 @@ def _push_all_once(
             # the WHOLE observation push before any cloud mutation, through
             # the same conflict-review mechanism the known-baseline preflight
             # uses (`_format_review_needed_error`,
-            # `_set_observation_conflict_review_pending`), rather than the
+            # `_record_observation_review`), rather than the
             # narrower "withhold identity only" handling below — that one
             # covers a local row that already CLAIMS an identity (proven or a
             # preserved external tuple) which disagrees with the cloud's, and
@@ -10705,7 +10762,7 @@ def _push_all_once(
                         ['push_blocked', _format_observation_metadata_field_label(TAXON_IDENTITY_SYNC_FIELD)],
                     ))
                     if obs_local_id_for_block > 0:
-                        _set_observation_conflict_review_pending(obs_local_id_for_block)
+                        _record_observation_review(obs_local_id_for_block)
                     # Privacy exception (Stage C review round 2, item 2): a
                     # strictly MORE restrictive visibility change (narrowing,
                     # e.g. public -> private) may still reach the cloud while
@@ -10776,9 +10833,10 @@ def _push_all_once(
                     # down to blank/partial, which is the known production
                     # shape (a bound concept with no local genus/species)
                     # going the wrong direction.
-                    _apply_remote_observation_fields(
-                        int(obs['id']), remote, identity_fail_closed=True,
-                    )
+                    if not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
+                        int(obs['id']), remote, identity_fail_closed=True, cursor=cursor,
+                    )):
+                        raise _ObservationEditedDuringSync(int(obs['id']))
                     adopted_obs = ObservationDB.get_observation(int(obs['id'])) or {}
                     push_payload.update(adopted_obs)
 
@@ -10806,34 +10864,25 @@ def _push_all_once(
             adopted_base = take_adopted_base(client, cloud_id)
             _adopt_merge_filled_ai_fields_locally(obs.get('id'), push_payload, merged_payload)
 
-            # Update local record with cloud_id and sync_status. A link made
-            # without a cloud write is already committed, with its baseline
-            # and status, by _commit_linked_observation: never restamp it.
-            previous_status = str(obs.get('sync_status') or '').strip().lower()
-            if adopted_base is None:
-                conn2 = get_connection()
-                cursor2 = conn2.cursor()
-                update_observation_sync_state(
-                    cursor2,
-                    int(obs['id']),
-                    cloud_id=cloud_id,
-                    sync_status='synced',
-                    synced_at=datetime.now(timezone.utc).isoformat(),
-                    clear_sync_error_state=True,
+            # B2: no synced stamp here. A new row's link is installed now,
+            # guarded (an unlink or reset during the POST refuses it); the
+            # row stays held until the final commit below settles it, after
+            # the media and the baseline. A link made without a cloud write
+            # was installed, with its baseline, by _commit_linked_observation.
+            if not had_existing_cloud and adopted_base is None:
+                link = install_link(
+                    int(obs['id']), cloud_id,
+                    link_generation=guard.link_generation,
+                    sync_key=local_sync_key(obs) or None,
+                    edit_seq=guard.edit_seq,
                 )
-                conn2.commit()
-                conn2.close()
+                if not link.committed:
+                    raise LinkInstallRefusedError(int(obs['id']), cloud_id, link.reason)
+            guard = SyncGuard(guard.observation_id, guard.edit_seq, str(cloud_id), guard.link_generation)
             if identity_review_pending:
                 # The other fields went out; the identity disagreement did
                 # not, and must stay visible until the owner resolves it.
-                _set_observation_sync_state(int(obs['id']), cloud_id, dirty=True, synced_at=None)
-                _set_observation_conflict_review_pending(int(obs['id']))
-            if previous_status == 'dirty':
-                print(
-                    f"[cloud_sync] sync_status transition obs {obs['id']}: dirty→synced "
-                    f"caller=push_all",
-                    flush=True,
-                )
+                _record_observation_review(int(obs['id']), {'identity'})
 
             _advance_progress(progress_state, 1)
             _emit_progress(
@@ -10892,6 +10941,7 @@ def _push_all_once(
                         )
                         print(f'[cloud_sync] {failure_msg}')
                         errors.append(failure_msg)
+                        work_failed.append('measurements')
                         mark_observation_dirty(local_obs_id)
                     else:
                         print(
@@ -11165,6 +11215,7 @@ def _push_all_once(
                         _refresh_local_cloud_media_signature(local_obs_id)
                         media_signature_acknowledged = True
                     else:
+                        work_failed.append('images')
                         mark_observation_dirty(local_obs_id)
                         if original_upload_warnings:
                             errors.append(
@@ -11263,13 +11314,17 @@ def _push_all_once(
                         _refresh_local_cloud_media_signature(local_obs_id)
                         media_signature_acknowledged = True
                     else:
+                        work_failed.append('image_metadata')
                         mark_observation_dirty(local_obs_id)
 
             # Metadata-only stored-signature refresh: runs AFTER the PATCH
             # branch above (which needs to detect drift). Prevents the
             # dirty-loop from obs 368 by acknowledging any drift the fast
             # sync couldn't reconcile (e.g. sample_type canonicalization).
-            if not sync_images and local_obs_id > 0:
+            # A media-skipping push acknowledges the media signature only
+            # when no child edit is waiting (S4, B2): a waiting edit must
+            # still read as a change to the next sync that sends media.
+            if not sync_images and local_obs_id > 0 and not _safe_int(obs.get('sync_child_pending')):
                 try:
                     _refresh_local_cloud_media_signature(local_obs_id)
                     media_signature_acknowledged = True
@@ -11293,6 +11348,7 @@ def _push_all_once(
             # compatibility skip; unexpected errors surface via `errors`
             # so the user sees them in the sync result.
             if local_obs_id > 0 and cloud_id:
+                errors_before_summary = len(errors)
                 _push_summary_for_current_observation(
                     client,
                     obs=obs,
@@ -11300,6 +11356,39 @@ def _push_all_once(
                     cloud_id=cloud_id,
                     errors=errors,
                 )
+                if len(errors) > errors_before_summary:
+                    work_failed.append('spore_summary')
+
+            # B2: one guarded commit settles what this push read: the
+            # baseline, the retired intents and hold, the media work if this
+            # push sent it, and the review. A user edit made during the push
+            # refuses it and stays pending (audit D3); failed work keeps the
+            # row held. (The baseline still comes from a read after the
+            # writes until D3: audit D2.)
+            previous_status = str(obs.get('sync_status') or '').strip().lower()
+
+            def _final_commit(snapshot, *, review=UNSET, settle=True):
+                result = commit_sync_result(
+                    guard,
+                    baseline=snapshot,
+                    settle=settle and not work_failed,
+                    settle_children=bool(sync_images and not work_failed),
+                    hold=bool(work_failed),
+                    review=review,
+                )
+                if previous_status == 'dirty' and result.committed and result.status == 'synced':
+                    print(
+                        f"[cloud_sync] sync_status transition obs {obs['id']}: dirty→synced "
+                        f"caller=push_all",
+                        flush=True,
+                    )
+                elif not result.committed:
+                    print(
+                        f"[cloud_sync] obs {obs['id']}: push result not settled "
+                        f"({result.reason}); left pending",
+                        flush=True,
+                    )
+                return result
 
             if identity_review_pending:
                 # Baseline without identity: it stays "unknown", so the next
@@ -11307,8 +11396,8 @@ def _push_all_once(
                 # conflict instead of a local change for the RPC to push.
                 refreshed_remote = client.get_observation(cloud_id)
                 if refreshed_remote:
-                    _store_remote_snapshot(
-                        client, cloud_id,
+                    _store_snapshot_then_commit(
+                        _final_commit, client, cloud_id,
                         remote=_remote_row_without_identity(refreshed_remote),
                     )
             else:
@@ -11319,18 +11408,33 @@ def _push_all_once(
                 if adopted_base is None:
                     # Local rows first, so a failure cannot leave the
                     # baseline at a cloud edit the local row lacks.
-                    adopted_remote_edits = _store_post_push_snapshot(client, cloud_id, int(obs['id']))
+                    adopted_remote_edits = _store_post_push_snapshot(
+                        client, cloud_id, int(obs['id']),
+                        commit=lambda snapshot: _final_commit(snapshot, review=frozenset()),
+                    )
                     if adopted_remote_edits and media_signature_acknowledged:
                         # Adopted cloud image edits are acknowledged too, so
                         # the next pull does not read them as local changes.
                         _refresh_local_cloud_media_signature(local_obs_id)
                 else:
-                    _store_remote_snapshot(client, cloud_id, remote=adopted_base)
+                    # The link commit settled the row (or held it for an
+                    # unfinished identity step): store the judged base again
+                    # and settle only the media this push sent.
+                    _store_snapshot_then_commit(
+                        lambda snapshot: _final_commit(snapshot, settle=False),
+                        client, cloud_id, remote=adopted_base,
+                    )
 
             # A refusal inside a step that reports instead of raising (media,
             # measurements) still stops the upload phase, with this row dirty.
             raise_if_upload_refused(client)
             pushed += 1
+        except (LinkInstallRefusedError, _ObservationEditedDuringSync) as e:
+            # Nothing local was written for this observation: an unlink or
+            # reset during the request, or a user edit during the sync. The
+            # next sync reads it again.
+            print(f"[cloud_sync] push skipped: {e}", flush=True)
+            _advance_progress(progress_state, 1)
         except ObservationAdoptionConflictError as e:
             # Sync conflict, never a PATCH: the row stays unlinked (L0) and
             # dirty until the owner resolves it against the named cloud copy.
@@ -11339,7 +11443,7 @@ def _push_all_once(
                 obs_local_id_for_review, e.cloud_id,
                 ['push_blocked', 'cloud copy with the same sync key differs'],
             ))
-            _set_observation_conflict_review_pending(obs_local_id_for_review)
+            _record_observation_review(obs_local_id_for_review)
             print(
                 f"[cloud_sync] conflict push blocked: obs={obs_local_id_for_review} "
                 f"categories=['sync_key_adoption'] action=review_required",
@@ -11364,7 +11468,7 @@ def _push_all_once(
                 errors.append(_format_review_needed_error(
                     int(obs['id']), str(obs.get('cloud_id') or ''), ['push_blocked', str(e)],
                 ))
-                _set_observation_conflict_review_pending(int(obs['id']))
+                _record_observation_review(int(obs['id']))
                 print(f"[cloud_sync] conflict push blocked: obs={obs['id']} categories=['images_no_baseline'] "
                       f"action=review_required", flush=True)
                 _advance_progress(progress_state, 1)
@@ -11441,7 +11545,7 @@ def _push_all_once(
                 # existing signal pull_all's own convergence check honours
                 # (see its `elif remote_changed:` branch) to leave this
                 # observation blocked until a later push actually succeeds.
-                _set_observation_conflict_review_pending(int(obs['id']))
+                _record_observation_review(int(obs['id']))
                 _emit_progress(
                     progress_cb,
                     _format_cloud_sync_observation_status(
@@ -12054,15 +12158,21 @@ def pull_all(
                         provenance_pair(local_obs) == provenance_pair(remote)
                     )
                 local_status = str((local_obs or {}).get('sync_status') or '').strip().lower()
-                if observation_fields_match and local_status != 'dirty':
-                    # Converge without deep fetch: stamp synced + refresh
-                    # snapshot (preserving previous images/measurements).
+                if observation_fields_match and local_status == 'synced':
+                    # Converge without deep fetch, only for a clean row (S5:
+                    # never a blocked or pending one, which take the full
+                    # path): one guarded commit refreshes the baseline
+                    # (keeping the previous images and measurements) and the
+                    # synced time; a user edit since the read refuses it.
                     if cloud_id and local_id and local_id > 0:
-                        _stamp_observation_synced(local_id, cloud_id)
                         try:
                             snapshot_images = [dict(row or {}) for row in (snapshot_data.get('images') or [])]
                             snapshot_measurements = [dict(row or {}) for row in (snapshot_data.get('measurements') or [])]
-                            _store_remote_snapshot(
+                            fast_guard = guard_from_row(local_obs)
+                            _store_snapshot_then_commit(
+                                lambda snapshot: commit_sync_result(
+                                    fast_guard, baseline=snapshot, settle=True,
+                                ),
                                 client,
                                 cloud_id,
                                 remote=remote,
@@ -12219,11 +12329,16 @@ def pull_all(
                 # No client writes an identity onto an existing cloud row.
                 # The local cloud_id is the link.
                 local_dirty = str(local_obs.get('sync_status') or '').strip().lower() == 'dirty'
-                if local_dirty and cloud_id and _clear_observation_dirty_if_no_real_changes(
-                    local_id, cloud_id, remote_obs=remote,
-                ):
-                    local_obs = ObservationDB.get_observation(local_id) or local_obs
-                    local_dirty = False
+                # B2: every local commit below is guarded by this read.
+                pull_guard = guard_from_row(local_obs)
+                # The one guarded commit at the end of this row: settle it
+                # (True), hold it (False) or leave its state (None), and the
+                # review it leaves.
+                pull_settle: bool | None = None
+                pull_review = UNSET
+                # Cloud media still missing locally: pull work, retried by the
+                # next pull (its synced time is cleared), never push work.
+                pull_media_retry = False
                 remote_images_raw = [dict(row or {}) for row in remote_images_by_obs.get(cloud_id, [])] if cloud_id else []
                 _record_remote_image_tombstones(
                     remote_images_raw,
@@ -12301,11 +12416,8 @@ def pull_all(
                         local_id, cloud_id,
                         ['pull_blocked', _format_observation_metadata_field_label(TAXON_IDENTITY_SYNC_FIELD)],
                     ))
-                    # `_set_observation_conflict_review_pending` already marks
-                    # the row dirty; a separate `_set_observation_sync_state`
-                    # call here would clear the marker right back out via its
-                    # `clear_sync_error_state=True`.
-                    _set_observation_conflict_review_pending(local_id)
+                    # The review is its own state (B2): nothing below clears it.
+                    _record_observation_review(local_id)
                     should_store_snapshot = False
                 elif remote_changed and not stored_snapshot:
                     _emit_progress(
@@ -12319,9 +12431,12 @@ def pull_all(
                     # No baseline: nothing says which side changed, so a local
                     # identity claim that differs from the cloud is a review,
                     # never an overwrite (identity-in-change-detection rule 2).
-                    identity_outcome = _apply_remote_observation_fields(
-                        local_id, remote, identity_fail_closed=True,
-                    )
+                    applied = commit_sync_result(pull_guard, apply=lambda cursor: _apply_remote_observation_fields(
+                        local_id, remote, identity_fail_closed=True, cursor=cursor,
+                    ))
+                    if not applied:
+                        raise _ObservationEditedDuringSync(local_id)
+                    identity_outcome = applied.applied
                     identity_conflict = identity_outcome == IDENTITY_APPLY_CONFLICT
                     identity_upgrade_pending = identity_outcome == IDENTITY_APPLY_UPGRADE_PENDING
                     # identity_upgrade_pending: the local proof is kept and the
@@ -12369,13 +12484,11 @@ def pull_all(
                         or measurement_result.get('failed')
                     )
                     materialization_failed = bool(materialize_remote_images and remote_media_pending)
-                    if (
-                        measurement_result.get('conflict') or materialization_failed or identity_conflict
+                    pull_settle = not (
+                        measurement_result.get('conflict') or identity_conflict
                         or identity_upgrade_pending or no_baseline_conflict_ids
-                    ):
-                        _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
-                    else:
-                        _stamp_observation_synced(local_id, cloud_id)
+                    )
+                    pull_media_retry = materialization_failed
                     if not remote_media_pending:
                         _refresh_local_cloud_media_signature(local_id)
                     store_full_snapshot = not remote_media_pending and not bool(measurement_result.get('conflict'))
@@ -12435,12 +12548,12 @@ def pull_all(
                         for field in (field_changes.get('conflict_fields') or [])
                     }
                     if remote_only_fields:
-                        _apply_remote_observation_fields(
-                            local_id,
-                            remote,
-                            fields=remote_only_fields,
-                        )
+                        if not commit_sync_result(pull_guard, apply=lambda cursor: _apply_remote_observation_fields(
+                            local_id, remote, fields=remote_only_fields, cursor=cursor,
+                        )):
+                            raise _ObservationEditedDuringSync(local_id)
                     if conflict_fields:
+                        pull_review = frozenset(conflict_fields)
                         errors.append(
                             _format_review_needed_error(
                                 local_id,
@@ -12522,9 +12635,7 @@ def pull_all(
                     # forces the final dirty/synced decision, the same
                     # narrow point Stage B's "both sides changed" conflict
                     # already uses to stay blocked without disabling merge.
-                    identity_clear_verification_pending = (
-                        local_obs.get('sync_blocked_reason') == CONFLICT_REVIEW_PENDING_MARKER
-                    )
+                    identity_clear_verification_pending = _observation_under_review(local_id)
                     observation_work_left = bool(
                         _remaining_local_changes_after_remote_merge(
                             field_changes,
@@ -12542,10 +12653,11 @@ def pull_all(
                         and not bool(conflict_fields)
                         and not identity_clear_verification_pending
                     )
-                    if remaining_local_changes:
-                        _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
-                    else:
-                        _stamp_observation_synced(local_id, cloud_id)
+                    pull_settle = not observation_work_left
+                    pull_media_retry = bool(materialize_remote_images and remote_media_pending)
+                    if not observation_work_left:
+                        # The classification found the sides converged.
+                        pull_review = frozenset()
                     if remaining_local_changes:
                         # Explain why the pull left this observation dirty so a
                         # repeat sync can be diagnosed without adding ad-hoc prints.
@@ -12573,19 +12685,23 @@ def pull_all(
                     # Metadata-only mode: even if bytes drifted, refresh the
                     # stored signature to acknowledge current DB state so the
                     # next sync doesn't re-flag the same drift.
-                    if (not local_media_changed or not sync_images) and not remote_media_pending:
+                    # B2 (S4): a local media change waits for a sync that sends
+                    # media (the row stays child-pending): its signature is
+                    # never acknowledged by a pull.
+                    if not local_media_changed and not remote_media_pending:
                         _refresh_local_cloud_media_signature(local_id)
                     store_full_snapshot = not remaining_local_changes and not bool(conflict_fields)
                     pulled += 1
-                elif not local_dirty:
+                elif str(local_obs.get('sync_status') or '').strip().lower() == 'synced':
                     # Neither branch fired: the observation survived prune
                     # (remote updated_at is newer than local synced_at, or the
                     # timestamps couldn't be parsed) but the reconcile loop
-                    # found remote fully matched local snapshot. Stamp synced
-                    # so the next fast pull skips this row instead of paying
-                    # the bulk image + measurement fetch cost forever.
+                    # found remote fully matched local snapshot. A clean row
+                    # (never a blocked or pending one) gets a guarded new
+                    # synced time so the next fast pull skips it instead of
+                    # paying the bulk image + measurement fetch cost forever.
                     if cloud_id:
-                        _stamp_observation_synced(local_id, cloud_id)
+                        pull_settle = True
                 # Metadata-only pulls intentionally skip the retry pass because
                 # that branch exists solely to re-materialize missing cloud media.
                 if stored_snapshot and materialize_remote_images:
@@ -12634,18 +12750,33 @@ def pull_all(
                         )
                         if (
                             observation_work_left
-                            or measurement_result.get('conflict') or retry_remote_media_pending
+                            or measurement_result.get('conflict')
                             or no_baseline_conflict_ids
                         ):
-                            _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
-                        else:
-                            _stamp_observation_synced(local_id, cloud_id)
+                            pull_settle = False
+                        elif pull_settle is not False:
+                            pull_settle = True
+                        pull_media_retry = pull_media_retry or retry_remote_media_pending
                         if not local_media_changed and not retry_remote_media_pending:
                             _refresh_local_cloud_media_signature(local_id)
                         if not remote_changed:
                             pulled += 1
+                # B2: one guarded commit: the baseline, the settled or held
+                # state and the review. A user edit made since this row was
+                # read refuses it and holds the row (audit S1).
+                def _pull_commit(snapshot=UNSET):
+                    return commit_sync_result(
+                        pull_guard,
+                        baseline=snapshot,
+                        settle=pull_settle is True,
+                        hold=pull_settle is False,
+                        review=pull_review,
+                        retry_remote_media=pull_media_retry,
+                    )
+
                 if cloud_id and should_store_snapshot:
-                    _store_remote_snapshot(
+                    _store_snapshot_then_commit(
+                        _pull_commit,
                         client,
                         cloud_id,
                         remote=snapshot_remote,
@@ -12655,6 +12786,14 @@ def pull_all(
                         include_measurements=store_full_snapshot,
                         withhold_image_ids=no_baseline_conflict_ids,
                     )
+                elif cloud_id and (
+                    pull_settle is not None or pull_media_retry or not isinstance(pull_review, type(UNSET))
+                ):
+                    _pull_commit()
+        except _ObservationEditedDuringSync as e:
+            # The guarded apply was refused and held the row: the user's
+            # edit stays pending and the row is read again next sync.
+            print(f"[cloud_sync] pull skipped: {e}", flush=True)
         except Exception as e:
             if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
                 raise
@@ -12783,20 +12922,19 @@ def _create_local_from_remote(
         kwargs.update(_local_identity_columns_for_remote_claim(identity_claim, remote))
     local_id = ObservationDB.create_observation(**kwargs)
 
-    # Bind the cloud row immediately, but keep the observation pending until
-    # the child image / measurement import outcome is known.
-    conn = get_connection()
-    cursor = conn.cursor()
-    update_observation_sync_state(
-        cursor,
-        int(local_id),
-        cloud_id=remote['id'],
-        sync_status='dirty',
-        synced_at=None,
-        clear_sync_error_state=True,
+    # Bind the cloud row immediately, but keep the observation held until
+    # the child image / measurement import outcome is known (B2: a guarded
+    # link install on the row just created).
+    created_guard = read_guard(int(local_id))
+    link = install_link(
+        int(local_id), str(remote['id']),
+        link_generation=created_guard.link_generation if created_guard else 0,
+        sync_key=None,
+        edit_seq=created_guard.edit_seq if created_guard else 0,
     )
-    conn.commit()
-    conn.close()
+    if not link.committed:
+        raise LinkInstallRefusedError(int(local_id), str(remote['id']), link.reason)
+    created_guard = read_guard(int(local_id))
 
     cloud_id = str(remote.get('id') or '').strip()
     image_result = {
@@ -12836,12 +12974,18 @@ def _create_local_from_remote(
             for warning in measurement_result['warnings']:
                 print(f'[cloud_sync] Observation {local_id}: {warning}')
         complete = bool(image_result.get('complete')) and bool(measurement_result.get('complete'))
-        if complete and not image_result.get('errors') and not measurement_result.get('errors') and not measurement_result.get('conflict'):
-            _stamp_observation_synced(local_id, cloud_id)
-        else:
-            _set_observation_sync_state(local_id, cloud_id, dirty=True, synced_at=None)
+        # Errors and conflicts keep the row held; media still missing is pull
+        # work, retried by the next pull (its synced time is cleared).
+        settled = bool(
+            not image_result.get('errors') and not measurement_result.get('errors')
+            and not measurement_result.get('conflict')
+        )
         try:
-            _store_remote_snapshot(
+            _store_snapshot_then_commit(
+                lambda snapshot: commit_sync_result(
+                    created_guard, baseline=snapshot, settle=settled, hold=not settled,
+                    retry_remote_media=not complete,
+                ),
                 client,
                 cloud_id,
                 remote=remote,
@@ -13266,6 +13410,14 @@ def materialize_cloud_media_for_observation(
         return _finish(summary)
     cloud_id = str(local_obs.get('cloud_id') or '').strip()
     summary['cloud_observation_id'] = cloud_id or None
+    # B2: the baseline refresh below is guarded by this read and by the
+    # baseline revision it started from.
+    materialize_guard = guard_from_row(local_obs)
+    conn = get_connection()
+    try:
+        materialize_baseline_revision = observation_sync_state.baseline_revision(conn.cursor(), local_id)
+    finally:
+        conn.close()
     if not cloud_id:
         summary['reason'] = 'no_cloud_snapshot'
         if profile_token is not None:
@@ -13571,7 +13723,11 @@ def materialize_cloud_media_for_observation(
         )
 
     try:
-        _store_remote_snapshot(
+        _store_snapshot_then_commit(
+            lambda snapshot: commit_sync_result(
+                materialize_guard, baseline=snapshot,
+                expected_baseline_revision=materialize_baseline_revision,
+            ),
             client,
             cloud_id,
             remote=remote,

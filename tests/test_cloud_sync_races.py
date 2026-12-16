@@ -17,11 +17,11 @@ reason; the fix's PR removes the marker. Each xfail was run with
 ``--runxfail`` and fails at its invariant assertion, not in setup.
 
 The faults target today's requests: the observation write is the PATCH
-(``OBS_WRITE``) and the baseline read is a single-row GET. B2 (PATCH with
-``return=representation``) and D3 (``save_observation``) change those
-requests, so their PRs retarget the faults here before removing markers; a
-strict xfail whose setup fails after such a change would otherwise stay
-silently xfailed. "Pending" is ``_pending``: today ``sync_status='dirty'``,
+(``OBS_WRITE``) and the baseline read is a single-row GET. B2 left those
+requests unchanged (owner decision: D before B2's push changes); D3
+(``save_observation``) changes them, so its PR retargets the faults here
+before removing markers; a strict xfail whose setup fails after such a
+change would otherwise stay silently xfailed. "Pending" is ``_pending``: today ``sync_status='dirty'``,
 extended by B2 to its separate child-pending state.
 
 The fake has no identity, location or save RPC semantics: the location and
@@ -86,7 +86,8 @@ def _has_conflict(cloud, obs_id: int, obs_cloud_id: str) -> bool:
 
 
 def _pending(obs_id: int) -> bool:
-    """The observation still has work to send (B2 adds child-pending)."""
+    """The observation still has work to send (B2: ``sync_status`` is derived
+    from its intents, hold, review and child-pending state)."""
     return _row("observations", obs_id)["sync_status"] == "dirty"
 
 
@@ -286,8 +287,6 @@ def _observation_patch_then_failed_image_patch(tmp_path, fault: str):
 
 
 @pytest.mark.parametrize("fault", ["503", "429"])
-@pytest.mark.xfail(strict=True, reason="audit D3, I6: the synced stamp lands before the image write; "
-                                       "a failed image PATCH leaves its edit stamped synced")
 def test_a_failed_image_write_after_the_observation_patch_keeps_the_image_edit(two_desktops, tmp_path, fault):
     cloud, _client, obs_id, image_id, _obs_cloud_id = _observation_patch_then_failed_image_patch(tmp_path, fault)
 
@@ -299,8 +298,6 @@ def test_a_failed_image_write_after_the_observation_patch_keeps_the_image_edit(t
 
 
 @pytest.mark.parametrize("fault", ["503", "429"])
-@pytest.mark.xfail(strict=True, reason="audit D3, I6: the synced stamp lands before the image write; "
-                                       "a failed image PATCH leaves its edit stamped synced")
 def test_a_failed_image_write_after_the_observation_patch_converges(two_desktops, tmp_path, fault):
     cloud, client, obs_id, image_id, obs_cloud_id = _observation_patch_then_failed_image_patch(tmp_path, fault)
 
@@ -386,8 +383,6 @@ def test_an_account_reset_after_the_post_moves_the_observation_to_the_new_accoun
     _other_account_holds(cloud, obs_id)
 
 
-@pytest.mark.xfail(strict=True, reason="audit B2 link installation: no link generation guards "
-                                       "the POST answer; it puts the old account's link back")
 def test_an_account_reset_during_the_post_never_puts_the_old_link_back(two_desktops):
     _unused, obs_id = _post_with(reset_cloud_sync_state)
 
@@ -396,8 +391,6 @@ def test_an_account_reset_during_the_post_never_puts_the_old_link_back(two_deskt
     assert row["sync_status"] == "dirty", "the reset left the row to be synced again"
 
 
-@pytest.mark.xfail(strict=True, reason="audit B2 link installation: no link generation guards "
-                                       "the POST answer; it puts the old account's link back")
 def test_an_account_reset_during_the_post_converges(two_desktops):
     cloud, obs_id = _post_with(reset_cloud_sync_state)
 
@@ -416,8 +409,6 @@ def _post_with_unlink() -> tuple[InterleavingCloud, int]:
     return cloud, obs_id
 
 
-@pytest.mark.xfail(strict=True, reason="audit B2 link installation: no link generation guards "
-                                       "the POST answer; it re-links an unlinked row")
 def test_an_unlink_during_the_post_never_puts_the_link_back(two_desktops):
     _unused, obs_id = _post_with_unlink()
 
@@ -448,8 +439,6 @@ def test_an_unlink_during_the_post_converges_like_an_unlink_after_it(two_desktop
 # Neither sends image edits, so an image edit made before they started must
 # stay pending for the next Sync now.
 
-@pytest.mark.xfail(strict=True, reason="audit S4, B2: acknowledgement advances over skipped media; "
-                                       "the refresh push stamps synced over an image edit")
 def test_an_image_edit_skipped_by_a_refresh_push_stays_pending(two_desktops, tmp_path):
     cloud, obs_id, image_id, _obs_cloud_id = _linked_with_image(tmp_path)
     ImageDB.update_image(image_id, notes="desktop image note")
@@ -461,8 +450,6 @@ def test_an_image_edit_skipped_by_a_refresh_push_stays_pending(two_desktops, tmp
     assert _pending(obs_id), "the skipped image edit was stamped synced"
 
 
-@pytest.mark.xfail(strict=True, reason="audit S4, B2: acknowledgement advances over skipped media; "
-                                       "the refresh push stamps synced over an image edit")
 def test_an_image_edit_skipped_by_a_refresh_push_converges(two_desktops, tmp_path):
     cloud, obs_id, image_id, obs_cloud_id = _linked_with_image(tmp_path)
     ImageDB.update_image(image_id, notes="desktop image note")
@@ -486,8 +473,6 @@ def test_an_image_edit_beside_no_cloud_change_survives_a_media_skipping_pull(two
     assert _cloud_image_notes(cloud) == ["desktop image note"]
 
 
-@pytest.mark.xfail(strict=True, reason="audit S4: the pull's merge branch ignores local media "
-                                       "changes when sync_images=False and stamps synced")
 def test_an_image_edit_beside_a_cloud_change_survives_a_media_skipping_pull(two_desktops, tmp_path):
     cloud, obs_id, image_id, obs_cloud_id = _linked_with_image(tmp_path)
     ImageDB.update_image(image_id, notes="desktop image note")
@@ -501,8 +486,6 @@ def test_an_image_edit_beside_a_cloud_change_survives_a_media_skipping_pull(two_
     assert _pending(obs_id), "the skipped image edit was stamped synced"
 
 
-@pytest.mark.xfail(strict=True, reason="audit S4: the pull's merge branch ignores local media "
-                                       "changes when sync_images=False and stamps synced")
 def test_an_image_edit_beside_a_cloud_change_after_a_media_skipping_pull_converges(two_desktops, tmp_path):
     cloud, obs_id, image_id, obs_cloud_id = _linked_with_image(tmp_path)
     ImageDB.update_image(image_id, notes="desktop image note")
@@ -615,8 +598,6 @@ def _pull_with_desktop_save(**values):
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="audit S1 (D3 in the pull): the pull stamps synced over a "
-                                       "local save made after its read")
 def test_a_desktop_save_during_the_pull_is_still_pushed(two_desktops):
     """B2 may apply the cloud habitat now or skip the apply and take it on
     the next sync; either way the desktop save stays pending."""
@@ -629,8 +610,6 @@ def test_a_desktop_save_during_the_pull_is_still_pushed(two_desktops):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="audit S1 (D3 in the pull): the pull stamps synced over a "
-                                       "local save made after its read")
 def test_a_desktop_save_during_the_pull_converges(two_desktops):
     cloud, client, obs_id, obs_cloud_id = _pull_with_desktop_save(notes="desktop note")
 
@@ -639,8 +618,6 @@ def test_a_desktop_save_during_the_pull_converges(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="desktop note", habitat="web habitat")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D3, S1: the pull's field apply is an unconditional "
-                                       "local write over a save made after its read")
 def test_a_desktop_save_to_the_field_the_pull_applies_is_never_overwritten(two_desktops):
     cloud, _client, obs_id, obs_cloud_id = _pull_with_desktop_save(habitat="desktop habitat")
 
@@ -650,8 +627,6 @@ def test_a_desktop_save_to_the_field_the_pull_applies_is_never_overwritten(two_d
     assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat"
 
 
-@pytest.mark.xfail(strict=True, reason="audit D3, S1: the pull's field apply is an unconditional "
-                                       "local write over a save made after its read")
 def test_a_desktop_save_to_the_field_the_pull_applies_ends_as_a_conflict(two_desktops):
     """Both users changed the habitat: the quiet end state is a reported
     conflict that keeps both values (I4), never a silent choice (D0 §7.3,
@@ -703,8 +678,25 @@ def _acknowledged_then_edited(unit: str):
 
 
 @pytest.mark.parametrize("unit", list(_UNITS))
-@pytest.mark.xfail(strict=True, reason="audit D3: the synced stamp has no edit generation, so the "
-                                       "later edit is acknowledged with the earlier one")
+def test_an_edit_after_an_accepted_push_is_never_acknowledged_with_the_earlier_one(two_desktops, unit):
+    """Bound (B2, audit D3): the later edit stays pending and is never lost.
+
+    The push's result is not committed because the row moved during it: the
+    baseline keeps A, so until D3 the later edit may read as two-sided (the
+    accepted pre-D3 spurious review), but it is neither acknowledged nor
+    overwritten."""
+    cloud, _client, obs_id, obs_cloud_id, _result, sent, later = _acknowledged_then_edited(unit)
+
+    remote, row = _cloud(cloud, obs_cloud_id), _row("observations", obs_id)
+    for field in sent:
+        assert remote[field] == sent[field], f"cloud {field}"
+        assert row[field] == later[field], f"local {field}"
+    assert _pending(obs_id), "the later edit was acknowledged without being sent"
+
+
+@pytest.mark.parametrize("unit", list(_UNITS))
+@pytest.mark.xfail(strict=True, reason="D0 §7.0, §7.3: before D3 a push whose row moved is not "
+                                       "acknowledged (owner decision a); D3 acknowledges by unit")
 def test_an_edit_after_an_accepted_push_stays_pending_without_a_conflict(two_desktops, unit):
     cloud, _client, obs_id, obs_cloud_id, result, sent, later = _acknowledged_then_edited(unit)
 
@@ -719,8 +711,8 @@ def test_an_edit_after_an_accepted_push_stays_pending_without_a_conflict(two_des
 
 
 @pytest.mark.parametrize("unit", list(_UNITS))
-@pytest.mark.xfail(strict=True, reason="audit D3: the synced stamp has no edit generation, so the "
-                                       "later edit is acknowledged with the earlier one")
+@pytest.mark.xfail(strict=True, reason="D0 §7.0, §7.3: before D3 a push whose row moved is not "
+                                       "acknowledged (owner decision a); D3 acknowledges by unit")
 def test_an_edit_after_an_accepted_push_converges(two_desktops, unit):
     cloud, client, obs_id, obs_cloud_id, _result, _sent, later = _acknowledged_then_edited(unit)
 

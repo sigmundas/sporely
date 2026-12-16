@@ -87,7 +87,6 @@ from database.models import (
     CLOUD_IMAGE_STATE_DELETED,
     CLOUD_IMAGE_STATE_NONE,
     CLOUD_IMAGE_STATE_UPLOADED,
-    update_observation_sync_state,
 )
 from database.vernacular_db import VernacularDB
 from database.taxon_lookup import (
@@ -126,6 +125,7 @@ from utils.mo_keys import credentials as mo_credentials
 from utils.thumbnail_generator import get_thumbnail_path, generate_all_sizes
 from utils.image_utils import cleanup_import_temp_file, load_oriented_pixmap
 from utils.exif_reader import get_image_metadata
+from utils.cloud_sync_impl.sync_commit import commit_sync_result, read_guard
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
     IMAGE_EXIF_LOCATION_PAIR,
     LOCATION_PROVENANCE_FIELDS,
@@ -12509,36 +12509,31 @@ class ObservationsTab(QWidget):
         if not cloud_id:
             return
         synced_at = datetime.now().isoformat()
-        conn = get_connection()
-        try:
-            cursor = conn.cursor()
-            update_observation_sync_state(
-                cursor,
-                int(local_observation_id),
-                cloud_id=cloud_id,
-                sync_status='synced',
-                synced_at=synced_at,
-                clear_sync_error_state=True,
-            )
-            conn.commit()
-        finally:
-            conn.close()
 
-        conn = get_connection()
-        try:
+        def _link_images(cursor) -> None:
             for result in image_results or []:
                 cloud_image_id = str(getattr(result, "cloud_image_id", None) or "").strip()
                 local_image_id = getattr(result, "image_id", None)
                 if not cloud_image_id or not local_image_id:
                     continue
-                conn.execute(
+                cursor.execute(
                     "UPDATE images SET cloud_id = ?, synced_at = ? "
                     "WHERE id = ? AND observation_id = ?",
                     (cloud_image_id, synced_at, int(local_image_id), int(local_observation_id)),
                 )
-            conn.commit()
-        finally:
-            conn.close()
+
+        # One guarded commit (sync-integrity B2): the observation link, its
+        # image links and the settled state together.
+        guard = read_guard(int(local_observation_id))
+        if guard is None:
+            return
+        commit_sync_result(
+            guard,
+            install_cloud_id=cloud_id,
+            apply=_link_images,
+            settle=True,
+            settle_children=True,
+        )
 
     def cloud_row_on_this_desktop(self, row_data: dict) -> bool:
         """A stale inbox row: this desktop holds the cloud row already (by cloud id or sync key)."""

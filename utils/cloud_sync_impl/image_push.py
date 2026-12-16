@@ -103,7 +103,7 @@ from utils.cloud_sync_impl.sample_source import (
 )
 from utils.cloud_sync_impl.status_messages import _format_cloud_sync_observation_status
 from utils.cloud_sync_impl.sync_state import (
-    mark_observation_media_dirty,
+    mark_observation_child_pending,
     _clear_pending_image_promotion_key,
     _load_cloud_image_file_signature,
     _load_local_cloud_media_signature,
@@ -1336,7 +1336,7 @@ def _push_images_for_observation(
                             )
                             # A transient error aborts the push after the
                             # observation was stamped synced: keep it dirty.
-                            mark_observation_media_dirty(_safe_int(obs.get('id')))
+                            mark_observation_child_pending(_safe_int(obs.get('id')))
                         elif reserved_image_row and img_cloud_id:
                             try:
                                 client._storage_remove([
@@ -1362,7 +1362,7 @@ def _push_images_for_observation(
                                 f'reserved key {promotion_reserved_key} on cloud image '
                                 f'{img_cloud_id}'
                             )
-                            mark_observation_media_dirty(_safe_int(obs.get('id')))
+                            mark_observation_child_pending(_safe_int(obs.get('id')))
                         elif promotion_reserved_key and img_cloud_id:
                             # Definite failure: restore the clean metadata
                             # anchor (conditional NULL rollback + partial
@@ -1460,7 +1460,7 @@ def _push_images_for_observation(
                         # Giving the linked row its bytes is an ordinary
                         # linked-row change for the next push, never a write
                         # during adoption.
-                        mark_observation_media_dirty(_safe_int(obs.get('id')))
+                        mark_observation_child_pending(_safe_int(obs.get('id')))
                     # The adoption step never writes the row: no original
                     # upload binding either.
                     continue

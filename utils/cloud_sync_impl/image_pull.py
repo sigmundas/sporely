@@ -364,7 +364,7 @@ def _apply_remote_image_metadata_only_to_local(
     }
     if calibration_id is not None:
         update_kwargs['calibration_id'] = calibration_id
-    ImageDB.update_image(image_id, **update_kwargs)
+    ImageDB.update_image(image_id, **update_kwargs, sync_owned=True)
     remote_captured_at = _cloud_image_captured_at_to_local(remote_image.get('captured_at'))
     if remote_captured_at is not None:
         _update_image_columns_without_touching_observation(
@@ -428,7 +428,7 @@ def _promote_temp_imported_image_if_needed(
         counter += 1
     shutil.copy2(current_path, target_path)
     try:
-        ImageDB.update_image(int(local_image_id), filepath=str(target_path))
+        ImageDB.update_image(int(local_image_id), filepath=str(target_path), sync_owned=True)
     except Exception:
         return None
     return target_path
@@ -707,7 +707,7 @@ def _sync_existing_remote_image_to_local(
         }
         if calibration_id is not None:
             update_kwargs['calibration_id'] = calibration_id
-        ImageDB.update_image(image_id, **update_kwargs)
+        ImageDB.update_image(image_id, **update_kwargs, sync_owned=True)
         remote_captured_at = _cloud_image_captured_at_to_local(remote_image.get('captured_at'))
         if remote_captured_at is not None:
             _update_image_columns_without_touching_observation(
@@ -930,7 +930,7 @@ def _apply_remote_images_to_local(
                 )
                 continue
             try:
-                ImageDB.delete_image(image_id)
+                ImageDB.delete_image(image_id, sync_owned=True)
             except Exception as exc:
                 warnings.append(f"obs {local_id}: could not remove local image {image_id}: {exc}")
 

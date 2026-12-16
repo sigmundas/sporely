@@ -7,6 +7,7 @@ import pytest
 from database import models
 from utils import cloud_sync
 from utils import original_sync_policy as policy
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 def _create_sync_db(tmp_path: Path) -> Path:
@@ -69,15 +70,7 @@ def _enable_original_sync(db_path: Path, enabled: bool = True) -> None:
 
 
 def _store_snapshot(db_path: Path, cloud_id: str, payload: dict) -> None:
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-            (f"sporely_cloud_snapshot_obs_{cloud_id}", json.dumps(payload)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    seed_baseline(db_path, cloud_id, json.dumps(payload))
 
 
 def _seed_observation(db_path: Path, *, observation_id: int, cloud_id: str) -> None:

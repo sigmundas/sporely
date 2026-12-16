@@ -33,6 +33,7 @@ import requests
 from database import schema
 from database.models import ObservationDB
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 from utils import sync_client_identity
 from utils import taxon_identity
 from utils.cloud_sync_impl import fault_injection
@@ -518,7 +519,7 @@ def test_copied_database_edited_elsewhere_raises_a_conflict_and_never_patches(tw
         assert cloud.rows_for() == expected, "the adopted row must not change"
         local = _local(local_id)
         assert local["cloud_id"] is None, "a differing copy is never linked automatically"
-        assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+        assert under_review(local)
 
     # The owner keeps the cloud copy: the row links to its own keyed cloud row.
     cloud_sync.resolve_conflict_keep_cloud(cloud.client(), local_id, cloud_id=str(cloud_row["id"]))

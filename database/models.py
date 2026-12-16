@@ -23,6 +23,15 @@ from .schema import (
     save_app_settings,
     APP_SETTINGS_LOCK,
 )
+from .observation_sync_state import (
+    forget_cloud_binding,
+    mark_child_pending,
+    record_child_edits_for_images,
+    record_child_edits_for_measurements,
+    record_local_child_edit,
+    record_local_edit,
+    record_local_unit_edit,
+)
 from utils.exif_reader import get_image_datetime
 from utils.calibration_assets import (
     build_reference_cache_asset_payload,
@@ -674,37 +683,6 @@ def update_observation_sync_state(
     )
 
 
-def mark_observation_sync_dirty(cursor, observation_id: int | None) -> None:
-    """Mark a cloud-linked observation dirty and clear any blocked sync state."""
-    try:
-        obs_id = int(observation_id or 0)
-    except (TypeError, ValueError):
-        return
-    if obs_id <= 0:
-        return
-
-    columns = _table_columns(cursor, "observations")
-    updates: list[str] = []
-
-    if "sync_status" in columns:
-        updates.append(
-            "sync_status = CASE WHEN cloud_id IS NOT NULL OR sync_status = 'blocked' THEN 'dirty' ELSE sync_status END"
-        )
-    for column_name in ("sync_error_code", "sync_error_message", "sync_blocked_reason", "sync_blocked_at"):
-        if column_name in columns:
-            updates.append(
-                f"{column_name} = CASE WHEN cloud_id IS NOT NULL OR sync_status = 'blocked' THEN NULL ELSE {column_name} END"
-            )
-
-    if not updates:
-        return
-
-    cursor.execute(
-        f"UPDATE observations SET {', '.join(updates)} WHERE id = ?",
-        (obs_id,),
-    )
-
-
 def reset_cloud_sync_state() -> dict[str, int]:
     """Remove all local cloud links so the DB can bind to a new account."""
     conn = get_connection()
@@ -721,14 +699,10 @@ def reset_cloud_sync_state() -> dict[str, int]:
         settings_count = 0
 
         if {"cloud_id", "sync_status"}.issubset(observations_cols):
-            set_parts = ["cloud_id = NULL", "sync_status = 'dirty'"]
-            if "synced_at" in observations_cols:
-                set_parts.append("synced_at = NULL")
-            for column_name in ("sync_error_code", "sync_error_message", "sync_blocked_reason", "sync_blocked_at"):
-                if column_name in observations_cols:
-                    set_parts.append(f"{column_name} = NULL")
-            cursor.execute(f"UPDATE observations SET {', '.join(set_parts)}")
-            observation_count = cursor.rowcount if cursor.rowcount is not None else 0
+            # One transaction: a new link generation for every row, no link,
+            # no intents, reviews or baselines of the old account (B2). A
+            # sync still running for the old account cannot put any back.
+            observation_count = forget_cloud_binding(cursor, status="dirty")
 
         if "cloud_id" in images_cols:
             set_parts = ["cloud_id = NULL"]
@@ -826,7 +800,11 @@ def _rescale_measurements_on_cursor(cursor, image_id: int, ratio: float) -> int:
     return cursor.rowcount or 0
 
 
-def _touch_observation(cursor, observation_id: int | None, *, mark_dirty: bool = True) -> None:
+def _touch_observation(
+    cursor, observation_id: int | None, *, mark_dirty: bool = True, unit: str | None = None,
+) -> None:
+    """Record a user edit on an observation (B2): of its children, or of the
+    observation column ``unit`` the caller just wrote."""
     try:
         obs_id = int(observation_id or 0)
     except (TypeError, ValueError):
@@ -844,7 +822,10 @@ def _touch_observation(cursor, observation_id: int | None, *, mark_dirty: bool =
                 """,
                 (_sqlite_now_text(), obs_id),
             )
-        mark_observation_sync_dirty(cursor, obs_id)
+        if unit:
+            record_local_unit_edit(cursor, obs_id, [unit])
+        else:
+            record_local_child_edit(cursor, obs_id)
     else:
         if has_updated_at:
             cursor.execute(
@@ -1150,7 +1131,7 @@ def reconcile_legacy_publish_exclusion_tombstones() -> dict[str, int]:
                     f"UPDATE images SET {', '.join(updates)} WHERE id = ?",
                     (int(row["image_id"]),),
                 )
-                mark_observation_sync_dirty(cursor, row["observation_id"])
+                mark_child_pending(cursor, row["observation_id"])
                 recovered_synced += 1
             else:
                 recovered_pending += 1
@@ -2086,7 +2067,7 @@ class ObservationDB:
         return obs_id
 
     @staticmethod
-    def update_observation(observation_id: int, genus: str | object = _UNSET, species: str | object = _UNSET,
+    def _write_observation_columns(cursor, observation_id: int, genus: str | object = _UNSET, species: str | object = _UNSET,
                            common_name: str | object = _UNSET, location: str | object = _UNSET, habitat: str | object = _UNSET,
                            notes: str | object = _UNSET, uncertain: bool | object = _UNSET,
                            open_comment: str | object = _UNSET, private_comment: str | object = _UNSET, interesting_comment: bool | object = _UNSET,
@@ -2133,303 +2114,327 @@ class ObservationDB:
                            taxon_identity_external_id: str | None | object = _UNSET,
                            taxon_identity_raw_external_id: str | None | object = _UNSET,
                            taxon_identity_provenance: str | None | object = _UNSET) -> Optional[str]:
-        """Update an observation. Returns new folder path if genus/species changed."""
+        """Write observation columns in the caller's transaction, nothing else.
+
+        The shared body of the user writer (``update_observation``) and the
+        sync-owned apply (``apply_sync_owned_observation_values``). It records
+        no edit: the caller decides whether the write is the user's.
+        """
+        # Get current observation
+        cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+
+        current = dict(row)
+        old_folder_path = current.get('folder_path')
+
+        # Check if genus/species changed
+        new_folder_path = None
+        genus_changed = genus is not _UNSET and genus != current.get('genus')
+        species_changed = species is not _UNSET and species != current.get('species')
+
+        if genus_changed or species_changed:
+            # Build new folder path
+            new_genus = current.get('genus') if genus is _UNSET else genus
+            new_species = current.get('species') if species is _UNSET else species
+
+            new_folder_path = str(
+                ObservationDB._ensure_unique_observation_folder_path(
+                    cursor,
+                    ObservationDB._build_observation_folder_path(
+                        new_genus,
+                        new_species,
+                        current['date'],
+                    ),
+                    exclude_observation_id=observation_id,
+                )
+            )
+
+        if new_folder_path and not _path_strictly_under_root(Path(new_folder_path), _images_dir()):
+            print(f"Warning: Not using observation folder outside the images folder: {new_folder_path}")
+            new_folder_path = None
+
+        # Rename folder if it exists (or infer it from image paths)
+        inferred_folder = None
+        if not old_folder_path or not Path(old_folder_path).exists():
+            inferred_folder = ObservationDB._infer_image_folder(cursor, observation_id)
+        folder_to_move = old_folder_path if old_folder_path and Path(old_folder_path).exists() else inferred_folder
+
+        if (
+            new_folder_path
+            and folder_to_move
+            and folder_to_move != new_folder_path
+            and (
+                not _observation_folder_move_is_managed(folder_to_move, new_folder_path)
+                or _folder_used_by_other_observation(cursor, observation_id, folder_to_move)
+            )
+        ):
+            # The stored or inferred folder is not one Sporely manages
+            # (for example a path from an imported bundle), or it also
+            # holds another observation's files: never move it.
+            print(f"Warning: Not moving observation folder: {folder_to_move}")
+            new_folder_path = old_folder_path
+        elif new_folder_path and folder_to_move and folder_to_move != new_folder_path:
+            try:
+                ObservationDB._move_observation_folder(cursor, observation_id, folder_to_move, new_folder_path)
+            except Exception as e:
+                print(f"Warning: Could not rename folder: {e}")
+                new_folder_path = old_folder_path or folder_to_move  # Keep old path on error
+
+        # Build update query
+        updates = []
+        values = []
+
+        if genus is not _UNSET and (allow_nulls or genus is not None):
+            updates.append('genus = ?')
+            values.append(genus)
+        if species is not _UNSET and (allow_nulls or species is not None):
+            updates.append('species = ?')
+            values.append(species)
+        if common_name is not _UNSET and (allow_nulls or common_name is not None):
+            updates.append('common_name = ?')
+            values.append(common_name)
+        if location is not _UNSET and (allow_nulls or location is not None):
+            updates.append('location = ?')
+            values.append(location)
+        if habitat is not _UNSET and (allow_nulls or habitat is not None):
+            updates.append('habitat = ?')
+            values.append(habitat)
+        if date is not _UNSET and (allow_nulls or date is not None):
+            date_value = date
+            updates.append('date = ?')
+            values.append(date_value)
+        if notes is not _UNSET and (allow_nulls or notes is not None):
+            updates.append('notes = ?')
+            values.append(notes)
+        if open_comment is not _UNSET and (allow_nulls or open_comment is not None):
+            updates.append('open_comment = ?')
+            values.append(open_comment)
+        if private_comment is not _UNSET and (allow_nulls or private_comment is not None):
+            updates.append('private_comment = ?')
+            values.append(private_comment)
+        if interesting_comment is not _UNSET and (allow_nulls or interesting_comment is not None):
+            updates.append('interesting_comment = ?')
+            values.append(1 if interesting_comment else 0)
+        if artsdata_id is not _UNSET and (allow_nulls or artsdata_id is not None):
+            updates.append('artsdata_id = ?')
+            values.append(artsdata_id)
+        if artportalen_id is not _UNSET and (allow_nulls or artportalen_id is not None):
+            updates.append('artportalen_id = ?')
+            values.append(artportalen_id)
+        if inaturalist_taxon_id is not _UNSET and (allow_nulls or inaturalist_taxon_id is not None):
+            updates.append('inaturalist_taxon_id = ?')
+            values.append(inaturalist_taxon_id)
+        if red_list_category is not _UNSET and (allow_nulls or red_list_category is not None):
+            updates.append('red_list_category = ?')
+            values.append(red_list_category)
+        if red_list_categories_json is not _UNSET and (allow_nulls or red_list_categories_json is not None):
+            updates.append('red_list_categories_json = ?')
+            values.append(red_list_categories_json)
+        if publish_target is not _UNSET and (allow_nulls or publish_target is not None):
+            updates.append('publish_target = ?')
+            values.append(normalize_publish_target(str(publish_target) if publish_target is not None else None))
+        if is_draft is not _UNSET and (allow_nulls or is_draft is not None):
+            updates.append('is_draft = ?')
+            values.append(1 if is_draft else 0)
+        if sharing_scope is not _UNSET and (allow_nulls or sharing_scope is not None):
+            normalized_scope = ObservationDB._normalize_sharing_scope(str(sharing_scope) if sharing_scope is not None else None)
+            updates.append('sharing_scope = ?')
+            values.append(normalized_scope)
+        if location_public is not _UNSET and (allow_nulls or location_public is not None):
+            updates.append('location_public = ?')
+            values.append(1 if location_public else 0)
+        if location_precision is not _UNSET and (allow_nulls or location_precision is not None):
+            updates.append('location_precision = ?')
+            values.append(ObservationDB._normalize_location_precision(str(location_precision) if location_precision is not None else None))
+        if spore_data_visibility is not _UNSET and (allow_nulls or spore_data_visibility is not None):
+            normalized_vis = str(spore_data_visibility or "public").strip().lower()
+            if normalized_vis not in {"private", "friends", "public"}:
+                normalized_vis = "public"
+            updates.append('spore_data_visibility = ?')
+            values.append(normalized_vis)
+        if uncertain is not _UNSET and (allow_nulls or uncertain is not None):
+            updates.append('uncertain = ?')
+            values.append(1 if uncertain else 0)
+        if unspontaneous is not _UNSET and (allow_nulls or unspontaneous is not None):
+            updates.append('unspontaneous = ?')
+            values.append(1 if unspontaneous else 0)
+        if determination_method is not _UNSET and (allow_nulls or determination_method is not None):
+            updates.append('determination_method = ?')
+            values.append(determination_method)
+        if gps_latitude is not _UNSET and (allow_nulls or gps_latitude is not None):
+            updates.append('gps_latitude = ?')
+            values.append(gps_latitude)
+        if gps_longitude is not _UNSET and (allow_nulls or gps_longitude is not None):
+            updates.append('gps_longitude = ?')
+            values.append(gps_longitude)
+        # Location provenance belongs to the coordinate bundle. An explicit
+        # pair (even NULL) is stored as given; a coordinate change without
+        # one invalidates the stored pair, mirroring the cloud trigger, so
+        # a stale attribution never describes new coordinates.
+        new_lat = gps_latitude if gps_latitude is not _UNSET and (allow_nulls or gps_latitude is not None) else current.get('gps_latitude')
+        new_lon = gps_longitude if gps_longitude is not _UNSET and (allow_nulls or gps_longitude is not None) else current.get('gps_longitude')
+        if location_source is not _UNSET or location_status is not _UNSET:
+            updates.append('location_source = ?')
+            values.append(provenance_text(
+                current.get('location_source') if location_source is _UNSET else location_source
+            ))
+            updates.append('location_status = ?')
+            values.append(provenance_text(
+                current.get('location_status') if location_status is _UNSET else location_status
+            ))
+        elif not coordinates_match(
+            current.get('gps_latitude'), current.get('gps_longitude'), new_lat, new_lon,
+        ):
+            updates.append('location_source = ?')
+            values.append(None)
+            updates.append('location_status = ?')
+            values.append(None)
+        if species_guess is not _UNSET and (allow_nulls or species_guess is not None):
+            updates.append('species_guess = ?')
+            values.append(species_guess)
+        if habitat_nin2_path is not _UNSET and (allow_nulls or habitat_nin2_path is not None):
+            updates.append('habitat_nin2_path = ?')
+            values.append(habitat_nin2_path)
+        if habitat_substrate_path is not _UNSET and (allow_nulls or habitat_substrate_path is not None):
+            updates.append('habitat_substrate_path = ?')
+            values.append(habitat_substrate_path)
+        if habitat_host_genus is not _UNSET and (allow_nulls or habitat_host_genus is not None):
+            updates.append('habitat_host_genus = ?')
+            values.append(habitat_host_genus)
+        if habitat_host_species is not _UNSET and (allow_nulls or habitat_host_species is not None):
+            updates.append('habitat_host_species = ?')
+            values.append(habitat_host_species)
+        if habitat_host_common_name is not _UNSET and (allow_nulls or habitat_host_common_name is not None):
+            updates.append('habitat_host_common_name = ?')
+            values.append(habitat_host_common_name)
+        if habitat_nin2_note is not _UNSET and (allow_nulls or habitat_nin2_note is not None):
+            updates.append('habitat_nin2_note = ?')
+            values.append(habitat_nin2_note)
+        if habitat_substrate_note is not _UNSET and (allow_nulls or habitat_substrate_note is not None):
+            updates.append('habitat_substrate_note = ?')
+            values.append(habitat_substrate_note)
+        if habitat_grows_on_note is not _UNSET and (allow_nulls or habitat_grows_on_note is not None):
+            updates.append('habitat_grows_on_note = ?')
+            values.append(habitat_grows_on_note)
+        if ai_state_json is not _UNSET and (allow_nulls or ai_state_json is not None):
+            updates.append('ai_state_json = ?')
+            values.append(ai_state_json)
+        if ai_selected_service is not _UNSET and (allow_nulls or ai_selected_service is not None):
+            updates.append('ai_selected_service = ?')
+            values.append(ai_selected_service)
+        if ai_selected_taxon_id is not _UNSET and (allow_nulls or ai_selected_taxon_id is not None):
+            updates.append('ai_selected_taxon_id = ?')
+            values.append(ai_selected_taxon_id)
+        if ai_selected_scientific_name is not _UNSET and (allow_nulls or ai_selected_scientific_name is not None):
+            updates.append('ai_selected_scientific_name = ?')
+            values.append(ai_selected_scientific_name)
+        if ai_selected_probability is not _UNSET and (allow_nulls or ai_selected_probability is not None):
+            updates.append('ai_selected_probability = ?')
+            values.append(ai_selected_probability)
+        if ai_selected_at is not _UNSET and (allow_nulls or ai_selected_at is not None):
+            updates.append('ai_selected_at = ?')
+            values.append(ai_selected_at)
+        if country_code is not _UNSET and (allow_nulls or country_code is not None):
+            updates.append('country_code = ?')
+            # Never fabricate a country: NULL/blank/malformed -> None.
+            values.append(normalize_country_code(country_code))
+        if region_id is not _UNSET and (allow_nulls or region_id is not None):
+            updates.append('region_id = ?')
+            # Desktop preserves whatever cloud provided; only accept string values here.
+            if region_id is None:
+                values.append(None)
+            elif isinstance(region_id, str):
+                text = region_id.strip()
+                values.append(text or None)
+            else:
+                values.append(str(region_id).strip() or None)
+
+        # Stage 3B.3 snapshots follow the same _UNSET / allow_nulls
+        # convention as the AI-selected fields above.
+        if scientific_name_snapshot is not _UNSET and (
+            allow_nulls or scientific_name_snapshot is not None
+        ):
+            updates.append('scientific_name_snapshot = ?')
+            values.append(
+                _sanitize_scientific_name_snapshot(scientific_name_snapshot)
+            )
+        if taxon_rank_snapshot is not _UNSET and (
+            allow_nulls or taxon_rank_snapshot is not None
+        ):
+            updates.append('taxon_rank_snapshot = ?')
+            values.append(_sanitize_taxon_rank_snapshot(taxon_rank_snapshot))
+
+        # Taxonomy-v2 closeout Stage 2: the identity is ONE value.
+        # `coherent_identity_columns` rewrites all seven columns together
+        # whenever any of them is touched, so a partial write cannot leave
+        # a replacement integer wearing the previous row's proof, and a
+        # provenance-only write cannot strand the previous integer.
+        _identity = coherent_identity_columns(
+            sporely_taxon_id=sporely_taxon_id,
+            taxon_identity_state=taxon_identity_state,
+            taxon_identity_proof=taxon_identity_proof,
+            taxon_identity_source_system=taxon_identity_source_system,
+            taxon_identity_namespace=taxon_identity_namespace,
+            taxon_identity_external_id=taxon_identity_external_id,
+            taxon_identity_raw_external_id=taxon_identity_raw_external_id,
+            taxon_identity_provenance=taxon_identity_provenance,
+        )
+        if _identity is not None:
+            for _column, _value in _identity.items():
+                updates.append(f'{_column} = ?')
+                values.append(_value)
+
+        if new_folder_path:
+            updates.append('folder_path = ?')
+            values.append(new_folder_path)
+
+        # Update species_guess based on new genus/species if not explicitly provided
+        if not allow_nulls and species_guess is _UNSET and (genus is not _UNSET or species is not _UNSET):
+            new_genus = current.get('genus') if genus is _UNSET else genus
+            new_species = current.get('species') if species is _UNSET else species
+            parts = []
+            if new_genus:
+                parts.append(new_genus)
+            if new_species:
+                parts.append(new_species)
+            updates.append('species_guess = ?')
+            values.append(' '.join(parts) if parts else 'Unknown')
+
+        if updates:
+            if _observations_has_updated_at(cursor):
+                updates.append('updated_at = ?')
+                values.append(_sqlite_now_text())
+            values.append(observation_id)
+            cursor.execute(f'''
+                UPDATE observations SET {', '.join(updates)} WHERE id = ?
+            ''', values)
+        return new_folder_path
+
+    @staticmethod
+    def update_observation(observation_id: int, *, shown: dict | None = None, **columns) -> Optional[str]:
+        """Update an observation as the user's edit. Returns the new folder path
+        if genus/species changed.
+
+        In the same transaction it records the edit (sync-integrity B2): one
+        intent per changed unit and a new revision (``record_local_edit``).
+        ``shown`` is what the editor showed, when the caller knows it. Takes
+        the keyword arguments of ``_write_observation_columns``.
+        """
         conn = get_connection()
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         try:
-            # Get current observation
             cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
             row = cursor.fetchone()
             if not row:
                 return None
-
-            current = dict(row)
-            old_folder_path = current.get('folder_path')
-
-            # Check if genus/species changed
-            new_folder_path = None
-            genus_changed = genus is not _UNSET and genus != current.get('genus')
-            species_changed = species is not _UNSET and species != current.get('species')
-
-            if genus_changed or species_changed:
-                # Build new folder path
-                new_genus = current.get('genus') if genus is _UNSET else genus
-                new_species = current.get('species') if species is _UNSET else species
-
-                new_folder_path = str(
-                    ObservationDB._ensure_unique_observation_folder_path(
-                        cursor,
-                        ObservationDB._build_observation_folder_path(
-                            new_genus,
-                            new_species,
-                            current['date'],
-                        ),
-                        exclude_observation_id=observation_id,
-                    )
-                )
-
-            if new_folder_path and not _path_strictly_under_root(Path(new_folder_path), _images_dir()):
-                print(f"Warning: Not using observation folder outside the images folder: {new_folder_path}")
-                new_folder_path = None
-
-            # Rename folder if it exists (or infer it from image paths)
-            inferred_folder = None
-            if not old_folder_path or not Path(old_folder_path).exists():
-                inferred_folder = ObservationDB._infer_image_folder(cursor, observation_id)
-            folder_to_move = old_folder_path if old_folder_path and Path(old_folder_path).exists() else inferred_folder
-
-            if (
-                new_folder_path
-                and folder_to_move
-                and folder_to_move != new_folder_path
-                and (
-                    not _observation_folder_move_is_managed(folder_to_move, new_folder_path)
-                    or _folder_used_by_other_observation(cursor, observation_id, folder_to_move)
-                )
-            ):
-                # The stored or inferred folder is not one Sporely manages
-                # (for example a path from an imported bundle), or it also
-                # holds another observation's files: never move it.
-                print(f"Warning: Not moving observation folder: {folder_to_move}")
-                new_folder_path = old_folder_path
-            elif new_folder_path and folder_to_move and folder_to_move != new_folder_path:
-                try:
-                    ObservationDB._move_observation_folder(cursor, observation_id, folder_to_move, new_folder_path)
-                except Exception as e:
-                    print(f"Warning: Could not rename folder: {e}")
-                    new_folder_path = old_folder_path or folder_to_move  # Keep old path on error
-
-            # Build update query
-            updates = []
-            values = []
-
-            if genus is not _UNSET and (allow_nulls or genus is not None):
-                updates.append('genus = ?')
-                values.append(genus)
-            if species is not _UNSET and (allow_nulls or species is not None):
-                updates.append('species = ?')
-                values.append(species)
-            if common_name is not _UNSET and (allow_nulls or common_name is not None):
-                updates.append('common_name = ?')
-                values.append(common_name)
-            if location is not _UNSET and (allow_nulls or location is not None):
-                updates.append('location = ?')
-                values.append(location)
-            if habitat is not _UNSET and (allow_nulls or habitat is not None):
-                updates.append('habitat = ?')
-                values.append(habitat)
-            if date is not _UNSET and (allow_nulls or date is not None):
-                date_value = date
-                updates.append('date = ?')
-                values.append(date_value)
-            if notes is not _UNSET and (allow_nulls or notes is not None):
-                updates.append('notes = ?')
-                values.append(notes)
-            if open_comment is not _UNSET and (allow_nulls or open_comment is not None):
-                updates.append('open_comment = ?')
-                values.append(open_comment)
-            if private_comment is not _UNSET and (allow_nulls or private_comment is not None):
-                updates.append('private_comment = ?')
-                values.append(private_comment)
-            if interesting_comment is not _UNSET and (allow_nulls or interesting_comment is not None):
-                updates.append('interesting_comment = ?')
-                values.append(1 if interesting_comment else 0)
-            if artsdata_id is not _UNSET and (allow_nulls or artsdata_id is not None):
-                updates.append('artsdata_id = ?')
-                values.append(artsdata_id)
-            if artportalen_id is not _UNSET and (allow_nulls or artportalen_id is not None):
-                updates.append('artportalen_id = ?')
-                values.append(artportalen_id)
-            if inaturalist_taxon_id is not _UNSET and (allow_nulls or inaturalist_taxon_id is not None):
-                updates.append('inaturalist_taxon_id = ?')
-                values.append(inaturalist_taxon_id)
-            if red_list_category is not _UNSET and (allow_nulls or red_list_category is not None):
-                updates.append('red_list_category = ?')
-                values.append(red_list_category)
-            if red_list_categories_json is not _UNSET and (allow_nulls or red_list_categories_json is not None):
-                updates.append('red_list_categories_json = ?')
-                values.append(red_list_categories_json)
-            if publish_target is not _UNSET and (allow_nulls or publish_target is not None):
-                updates.append('publish_target = ?')
-                values.append(normalize_publish_target(str(publish_target) if publish_target is not None else None))
-            if is_draft is not _UNSET and (allow_nulls or is_draft is not None):
-                updates.append('is_draft = ?')
-                values.append(1 if is_draft else 0)
-            if sharing_scope is not _UNSET and (allow_nulls or sharing_scope is not None):
-                normalized_scope = ObservationDB._normalize_sharing_scope(str(sharing_scope) if sharing_scope is not None else None)
-                updates.append('sharing_scope = ?')
-                values.append(normalized_scope)
-            if location_public is not _UNSET and (allow_nulls or location_public is not None):
-                updates.append('location_public = ?')
-                values.append(1 if location_public else 0)
-            if location_precision is not _UNSET and (allow_nulls or location_precision is not None):
-                updates.append('location_precision = ?')
-                values.append(ObservationDB._normalize_location_precision(str(location_precision) if location_precision is not None else None))
-            if spore_data_visibility is not _UNSET and (allow_nulls or spore_data_visibility is not None):
-                normalized_vis = str(spore_data_visibility or "public").strip().lower()
-                if normalized_vis not in {"private", "friends", "public"}:
-                    normalized_vis = "public"
-                updates.append('spore_data_visibility = ?')
-                values.append(normalized_vis)
-            if uncertain is not _UNSET and (allow_nulls or uncertain is not None):
-                updates.append('uncertain = ?')
-                values.append(1 if uncertain else 0)
-            if unspontaneous is not _UNSET and (allow_nulls or unspontaneous is not None):
-                updates.append('unspontaneous = ?')
-                values.append(1 if unspontaneous else 0)
-            if determination_method is not _UNSET and (allow_nulls or determination_method is not None):
-                updates.append('determination_method = ?')
-                values.append(determination_method)
-            if gps_latitude is not _UNSET and (allow_nulls or gps_latitude is not None):
-                updates.append('gps_latitude = ?')
-                values.append(gps_latitude)
-            if gps_longitude is not _UNSET and (allow_nulls or gps_longitude is not None):
-                updates.append('gps_longitude = ?')
-                values.append(gps_longitude)
-            # Location provenance belongs to the coordinate bundle. An explicit
-            # pair (even NULL) is stored as given; a coordinate change without
-            # one invalidates the stored pair, mirroring the cloud trigger, so
-            # a stale attribution never describes new coordinates.
-            new_lat = gps_latitude if gps_latitude is not _UNSET and (allow_nulls or gps_latitude is not None) else current.get('gps_latitude')
-            new_lon = gps_longitude if gps_longitude is not _UNSET and (allow_nulls or gps_longitude is not None) else current.get('gps_longitude')
-            if location_source is not _UNSET or location_status is not _UNSET:
-                updates.append('location_source = ?')
-                values.append(provenance_text(
-                    current.get('location_source') if location_source is _UNSET else location_source
-                ))
-                updates.append('location_status = ?')
-                values.append(provenance_text(
-                    current.get('location_status') if location_status is _UNSET else location_status
-                ))
-            elif not coordinates_match(
-                current.get('gps_latitude'), current.get('gps_longitude'), new_lat, new_lon,
-            ):
-                updates.append('location_source = ?')
-                values.append(None)
-                updates.append('location_status = ?')
-                values.append(None)
-            if species_guess is not _UNSET and (allow_nulls or species_guess is not None):
-                updates.append('species_guess = ?')
-                values.append(species_guess)
-            if habitat_nin2_path is not _UNSET and (allow_nulls or habitat_nin2_path is not None):
-                updates.append('habitat_nin2_path = ?')
-                values.append(habitat_nin2_path)
-            if habitat_substrate_path is not _UNSET and (allow_nulls or habitat_substrate_path is not None):
-                updates.append('habitat_substrate_path = ?')
-                values.append(habitat_substrate_path)
-            if habitat_host_genus is not _UNSET and (allow_nulls or habitat_host_genus is not None):
-                updates.append('habitat_host_genus = ?')
-                values.append(habitat_host_genus)
-            if habitat_host_species is not _UNSET and (allow_nulls or habitat_host_species is not None):
-                updates.append('habitat_host_species = ?')
-                values.append(habitat_host_species)
-            if habitat_host_common_name is not _UNSET and (allow_nulls or habitat_host_common_name is not None):
-                updates.append('habitat_host_common_name = ?')
-                values.append(habitat_host_common_name)
-            if habitat_nin2_note is not _UNSET and (allow_nulls or habitat_nin2_note is not None):
-                updates.append('habitat_nin2_note = ?')
-                values.append(habitat_nin2_note)
-            if habitat_substrate_note is not _UNSET and (allow_nulls or habitat_substrate_note is not None):
-                updates.append('habitat_substrate_note = ?')
-                values.append(habitat_substrate_note)
-            if habitat_grows_on_note is not _UNSET and (allow_nulls or habitat_grows_on_note is not None):
-                updates.append('habitat_grows_on_note = ?')
-                values.append(habitat_grows_on_note)
-            if ai_state_json is not _UNSET and (allow_nulls or ai_state_json is not None):
-                updates.append('ai_state_json = ?')
-                values.append(ai_state_json)
-            if ai_selected_service is not _UNSET and (allow_nulls or ai_selected_service is not None):
-                updates.append('ai_selected_service = ?')
-                values.append(ai_selected_service)
-            if ai_selected_taxon_id is not _UNSET and (allow_nulls or ai_selected_taxon_id is not None):
-                updates.append('ai_selected_taxon_id = ?')
-                values.append(ai_selected_taxon_id)
-            if ai_selected_scientific_name is not _UNSET and (allow_nulls or ai_selected_scientific_name is not None):
-                updates.append('ai_selected_scientific_name = ?')
-                values.append(ai_selected_scientific_name)
-            if ai_selected_probability is not _UNSET and (allow_nulls or ai_selected_probability is not None):
-                updates.append('ai_selected_probability = ?')
-                values.append(ai_selected_probability)
-            if ai_selected_at is not _UNSET and (allow_nulls or ai_selected_at is not None):
-                updates.append('ai_selected_at = ?')
-                values.append(ai_selected_at)
-            if country_code is not _UNSET and (allow_nulls or country_code is not None):
-                updates.append('country_code = ?')
-                # Never fabricate a country: NULL/blank/malformed -> None.
-                values.append(normalize_country_code(country_code))
-            if region_id is not _UNSET and (allow_nulls or region_id is not None):
-                updates.append('region_id = ?')
-                # Desktop preserves whatever cloud provided; only accept string values here.
-                if region_id is None:
-                    values.append(None)
-                elif isinstance(region_id, str):
-                    text = region_id.strip()
-                    values.append(text or None)
-                else:
-                    values.append(str(region_id).strip() or None)
-
-            # Stage 3B.3 snapshots follow the same _UNSET / allow_nulls
-            # convention as the AI-selected fields above.
-            if scientific_name_snapshot is not _UNSET and (
-                allow_nulls or scientific_name_snapshot is not None
-            ):
-                updates.append('scientific_name_snapshot = ?')
-                values.append(
-                    _sanitize_scientific_name_snapshot(scientific_name_snapshot)
-                )
-            if taxon_rank_snapshot is not _UNSET and (
-                allow_nulls or taxon_rank_snapshot is not None
-            ):
-                updates.append('taxon_rank_snapshot = ?')
-                values.append(_sanitize_taxon_rank_snapshot(taxon_rank_snapshot))
-
-            # Taxonomy-v2 closeout Stage 2: the identity is ONE value.
-            # `coherent_identity_columns` rewrites all seven columns together
-            # whenever any of them is touched, so a partial write cannot leave
-            # a replacement integer wearing the previous row's proof, and a
-            # provenance-only write cannot strand the previous integer.
-            _identity = coherent_identity_columns(
-                sporely_taxon_id=sporely_taxon_id,
-                taxon_identity_state=taxon_identity_state,
-                taxon_identity_proof=taxon_identity_proof,
-                taxon_identity_source_system=taxon_identity_source_system,
-                taxon_identity_namespace=taxon_identity_namespace,
-                taxon_identity_external_id=taxon_identity_external_id,
-                taxon_identity_raw_external_id=taxon_identity_raw_external_id,
-                taxon_identity_provenance=taxon_identity_provenance,
-            )
-            if _identity is not None:
-                for _column, _value in _identity.items():
-                    updates.append(f'{_column} = ?')
-                    values.append(_value)
-
-            if new_folder_path:
-                updates.append('folder_path = ?')
-                values.append(new_folder_path)
-
-            # Update species_guess based on new genus/species if not explicitly provided
-            if not allow_nulls and species_guess is _UNSET and (genus is not _UNSET or species is not _UNSET):
-                new_genus = current.get('genus') if genus is _UNSET else genus
-                new_species = current.get('species') if species is _UNSET else species
-                parts = []
-                if new_genus:
-                    parts.append(new_genus)
-                if new_species:
-                    parts.append(new_species)
-                updates.append('species_guess = ?')
-                values.append(' '.join(parts) if parts else 'Unknown')
-
-            if updates:
-                if _observations_has_updated_at(cursor):
-                    updates.append('updated_at = ?')
-                    values.append(_sqlite_now_text())
-                values.append(observation_id)
-                cursor.execute(f'''
-                    UPDATE observations SET {', '.join(updates)} WHERE id = ?
-                ''', values)
-                mark_observation_sync_dirty(cursor, observation_id)
-
+            before = dict(row)
+            new_folder_path = ObservationDB._write_observation_columns(cursor, observation_id, **columns)
+            cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
+            after = dict(cursor.fetchone() or {})
+            record_local_edit(cursor, int(observation_id), before, after, shown=shown)
             conn.commit()
             return new_folder_path
         except Exception:
@@ -2437,6 +2442,14 @@ class ObservationDB:
             raise
         finally:
             conn.close()
+
+    @staticmethod
+    def apply_sync_owned_observation_values(cursor, observation_id: int, **columns) -> Optional[str]:
+        """A sync-owned write of observation columns (the pull's apply, an
+        adoption): never an intent, never a new revision. Only
+        ``commit_sync_result`` calls it, inside its guarded transaction."""
+        cursor.row_factory = sqlite3.Row if cursor.row_factory is None else cursor.row_factory
+        return ObservationDB._write_observation_columns(cursor, observation_id, **columns)
 
     @staticmethod
     def clear_observation_identification(
@@ -2570,7 +2583,7 @@ class ObservationDB:
         return dict(row) if row else None
 
     @staticmethod
-    def update_spore_statistics(observation_id: int, spore_statistics: str = None):
+    def update_spore_statistics(observation_id: int, spore_statistics: str = None, *, sync_owned: bool = False):
         """Update stored spore statistics string for an observation."""
         conn = get_connection()
         conn.row_factory = sqlite3.Row
@@ -2595,7 +2608,7 @@ class ObservationDB:
                 SET spore_statistics = ?
                 WHERE id = ?
             ''', (spore_statistics, observation_id))
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=not sync_owned, unit='spore_statistics')
 
         conn.commit()
         conn.close()
@@ -2613,7 +2626,7 @@ class ObservationDB:
             ''',
             (observation_id,),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='artsdata_id')
         conn.commit()
         conn.close()
 
@@ -2630,7 +2643,7 @@ class ObservationDB:
             ''',
             (observation_id,),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='artportalen_id')
         conn.commit()
         conn.close()
 
@@ -2647,7 +2660,7 @@ class ObservationDB:
             ''',
             (artportalen_id, observation_id),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='artportalen_id')
         conn.commit()
         conn.close()
 
@@ -2664,7 +2677,7 @@ class ObservationDB:
             ''',
             (normalize_publish_target(publish_target), observation_id),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='publish_target')
         conn.commit()
         conn.close()
 
@@ -2681,7 +2694,7 @@ class ObservationDB:
             ''',
             (inaturalist_id, observation_id),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='inaturalist_id')
         conn.commit()
         conn.close()
 
@@ -2698,7 +2711,7 @@ class ObservationDB:
             ''',
             (mushroomobserver_id, observation_id),
         )
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='mushroomobserver_id')
         conn.commit()
         conn.close()
 
@@ -2714,7 +2727,7 @@ class ObservationDB:
             WHERE id = ?
         ''', (auto_threshold, observation_id))
 
-        _touch_observation(cursor, observation_id, mark_dirty=True)
+        _touch_observation(cursor, observation_id, mark_dirty=True, unit='auto_threshold')
         conn.commit()
         conn.close()
 
@@ -3741,8 +3754,13 @@ class ImageDB:
                      resample_scale_factor: float | None | object = _UNSET,
                      original_filepath: str | None | object = _UNSET,
                      lab_metadata: dict | str | None | object = _UNSET,
-                     scale_bar_selection: object = _UNSET):
-        """Update image metadata"""
+                     scale_bar_selection: object = _UNSET,
+                     sync_owned: bool = False):
+        """Update image metadata.
+
+        ``sync_owned``: a write the sync makes (media materialization, a
+        cloud image edit adopted, a plan's presentation step), never the
+        user's edit (B2): it records no edit on the observation."""
         conn = get_connection()
         cursor = conn.cursor()
         cursor.execute('SELECT observation_id FROM images WHERE id = ?', (image_id,))
@@ -3849,7 +3867,7 @@ class ImageDB:
                 UPDATE images SET {', '.join(updates)} WHERE id = ?
             ''', values)
             if observation_id:
-                _touch_observation(cursor, observation_id, mark_dirty=True)
+                _touch_observation(cursor, observation_id, mark_dirty=not sync_owned)
 
         conn.commit()
         conn.close()
@@ -3869,11 +3887,14 @@ class ImageDB:
         cursor.execute(
             '''
             UPDATE images
-            SET captured_at = COALESCE(captured_at, ?)
-            WHERE id = ?
+            SET captured_at = ?
+            WHERE id = ? AND captured_at IS NULL
             ''',
             (captured_at_text, int(image_id)),
         )
+        if cursor.rowcount:
+            # Filling the capture time is a local child edit to push (B2).
+            record_child_edits_for_images(cursor, [int(image_id)])
         conn.commit()
         conn.close()
 
@@ -3931,8 +3952,10 @@ class ImageDB:
         conn.close()
 
     @staticmethod
-    def delete_image(image_id: int):
-        """Delete an image, its measurements, thumbnails, and unshared local files."""
+    def delete_image(image_id: int, *, sync_owned: bool = False):
+        """Delete an image, its measurements, thumbnails, and unshared local files.
+
+        ``sync_owned``: the pull applying a cloud deletion; no user edit (B2)."""
         failed_paths: list[str] = []
         filepath = None
         original_filepath = None
@@ -4047,7 +4070,7 @@ class ImageDB:
                 (image_id,),
             )
             if observation_id:
-                _touch_observation(cursor, observation_id, mark_dirty=True)
+                _touch_observation(cursor, observation_id, mark_dirty=not sync_owned)
 
             conn.commit()
         except Exception:
@@ -4764,6 +4787,8 @@ class MeasurementDB:
                     "p3_x = ?, p3_y = ?, p4_x = ?, p4_y = ?, notes = ? WHERE id = ?",
                     (*coords, new_notes, measurement_id),
                 )
+            # The crop or resample is the user's child edit (B2).
+            record_child_edits_for_images(cursor, [image_id])
             conn.commit()
         except Exception:
             conn.rollback()
@@ -6073,6 +6098,12 @@ class CalibrationDB:
         cursor = conn.cursor()
         cursor.execute("SELECT id FROM calibrations WHERE objective_key = ?", (objective_key,))
         cal_ids = [row[0] for row in cursor.fetchall()]
+        placeholders = ",".join("?" for _ in cal_ids) or "NULL"
+        cursor.execute(
+            f"SELECT id FROM images WHERE objective_name = ? OR calibration_id IN ({placeholders})",
+            [objective_key, *cal_ids],
+        )
+        cleared_image_ids = [row[0] for row in cursor.fetchall()]
         if cal_ids:
             placeholders = ",".join("?" for _ in cal_ids)
             params = [objective_key, *cal_ids]
@@ -6097,6 +6128,8 @@ class CalibrationDB:
                 ''',
                 (objective_key,),
             )
+        # Clearing the calibration of these images is the user's child edit (B2).
+        record_child_edits_for_images(cursor, cleared_image_ids)
         conn.commit()
         conn.close()
 
@@ -6326,15 +6359,10 @@ class CalibrationDB:
 
                 total_updated += _rescale_measurements_on_cursor(cursor, image_id, scale_ratio)
 
-            if touched_observation_ids:
-                placeholders = ",".join("?" for _ in touched_observation_ids)
-                cursor.execute(
-                    (
-                        "UPDATE observations SET sync_status = 'dirty' "
-                        "WHERE id IN (" + placeholders + ") AND cloud_id IS NOT NULL"
-                    ),
-                    tuple(touched_observation_ids),
-                )
+            # The rescale is the user's edit of each touched observation's
+            # children (B2: it counts as a local edit, audit §3).
+            for touched_id in sorted(touched_observation_ids):
+                record_local_child_edit(cursor, touched_id)
 
             conn.commit()
         except Exception:

@@ -253,15 +253,19 @@ def test_explicit_checkbox_change_marks_dirty_without_invalidating_signature(mon
         "_clear_local_cloud_media_signature",
         lambda observation_id: calls.append(("signature", int(observation_id))),
     )
+    # B2: a checkbox change is the user's child edit (a new revision and
+    # child-pending), recorded in one transaction.
+    from utils.cloud_sync_impl import sync_state
+
     monkeypatch.setattr(
-        cloud_sync,
-        "mark_observation_dirty",
-        lambda observation_id: calls.append(("dirty", int(observation_id))),
+        sync_state,
+        "_with_observation_cursor",
+        lambda observation_id, write: calls.append((write.__name__, int(observation_id))),
     )
 
     cloud_sync.mark_observation_media_dirty(704)
 
-    assert calls == [("dirty", 704)]
+    assert calls == [("record_local_child_edit", 704)]
 
 
 def test_prepared_upload_omission_preserves_all_existing_remote_images(tmp_path, monkeypatch):

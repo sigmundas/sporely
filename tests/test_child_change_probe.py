@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -115,13 +116,10 @@ def _seed_synced_observation(
         "VALUES (?, '2026-07-15', ?, 'synced', ?)",
         (local_id, cloud_id, synced_at),
     )
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?, ?)",
-        (
-            cloud_sync._cloud_observation_snapshot_key(cloud_id),
-            '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
-            % cloud_id,
-        ),
+    seed_baseline(
+        conn, cloud_id,
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        % cloud_id,
     )
     conn.commit()
     conn.close()

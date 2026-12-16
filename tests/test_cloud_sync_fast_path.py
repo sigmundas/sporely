@@ -26,6 +26,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -310,13 +311,10 @@ def _seed_synced_observation(db_path, *, local_id=555, cloud_id="cloud-555", syn
         "VALUES (?, '2026-07-15', ?, 'synced', ?)",
         (local_id, cloud_id, synced_at),
     )
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?, ?)",
-        (
-            cloud_sync._cloud_observation_snapshot_key(cloud_id),
-            '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
-            % cloud_id,
-        ),
+    seed_baseline(
+        conn, cloud_id,
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        % cloud_id,
     )
     conn.commit()
     conn.close()
@@ -833,10 +831,7 @@ def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
         __import__("json").dumps(obs_part, sort_keys=True)
     )
     conn = sqlite3.connect(db_path)
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?, ?)",
-        (cloud_sync._cloud_observation_snapshot_key(cloud_id), snapshot),
-    )
+    seed_baseline(conn, cloud_id, snapshot)
     conn.commit()
     conn.close()
 

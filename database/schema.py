@@ -2140,6 +2140,11 @@ def init_database(
     # Runs after every cloud_id column exists so linked rows keep NULL keys.
     ensure_sync_key_columns(cursor)
     ensure_legacy_recovery_marker_columns(cursor)
+    # Sync-integrity B2: the local sync state, with its one-time migration
+    # of the settings snapshots and the legacy dirty rows.
+    from .observation_sync_state import ensure_observation_sync_state_schema
+
+    ensure_observation_sync_state_schema(cursor)
 
     conn.commit()
     conn.close()

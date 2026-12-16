@@ -14,6 +14,7 @@ from database.models import (
     MeasurementDB,
     SettingsDB,
 )
+from database import observation_sync_state
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.common import (
@@ -49,9 +50,6 @@ from utils.cloud_sync_impl.push_payloads import (
     _baseline_observation_compare_payload,
 )
 from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
-
-
-_SETTING_CLOUD_OBS_SNAPSHOT_PREFIX = "sporely_cloud_snapshot_obs_"
 
 
 def _parse_cloud_observation_snapshot(snapshot: str | None) -> dict:
@@ -97,10 +95,6 @@ def _parse_cloud_observation_snapshot(snapshot: str | None) -> dict:
             )
         }
     return data
-
-
-def _cloud_observation_snapshot_key(cloud_id: str) -> str:
-    return f"{_SETTING_CLOUD_OBS_SNAPSHOT_PREFIX}{str(cloud_id or '').strip()}"
 
 
 _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION = 2
@@ -260,31 +254,65 @@ def _normalize_accepted_asymmetry_entry(entry: dict) -> dict:
     }
 
 
-def _load_cloud_observation_snapshot(cloud_id: str) -> str:
-    raw = str(SettingsDB.get_setting(_cloud_observation_snapshot_key(cloud_id), '') or '').strip()
-    if not raw:
+def _normalized_snapshot_text(snapshot: str | None) -> str:
+    text = str(snapshot or '').strip()
+    if not text:
         return ''
-    parsed = _parse_cloud_observation_snapshot(raw)
+    parsed = _parse_cloud_observation_snapshot(text)
     if not parsed:
-        return raw
+        return text
     return json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
+def _load_cloud_observation_snapshot(cloud_id: str) -> str:
+    """The baseline of the observation linked to ``cloud_id`` (B2: the
+    ``observation_sync_baselines`` row stored for that link)."""
+    conn = get_connection()
+    try:
+        raw = observation_sync_state.load_baseline(conn.cursor(), cloud_id)
+        conn.commit()  # a first use may have created the state (self-healing)
+    finally:
+        conn.close()
+    return _normalized_snapshot_text(raw)
+
+
 def _store_cloud_observation_snapshot(cloud_id: str, snapshot: str) -> None:
-    if not str(cloud_id or '').strip():
+    """Seed a baseline without a sync result: tests and the repair script.
+
+    Sync paths never call this: their baselines are written only by
+    ``commit_sync_result``, guarded and together with the row's state
+    (``tests/test_cloud_sync_b2_state.py`` checks production code).
+    """
+    cloud_value = str(cloud_id or '').strip()
+    if not cloud_value:
         return
-    normalized = str(snapshot or '').strip()
-    if normalized:
-        parsed = _parse_cloud_observation_snapshot(normalized)
-        if parsed:
-            normalized = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
-    SettingsDB.set_setting(_cloud_observation_snapshot_key(cloud_id), normalized)
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        row = observation_sync_state.linked_observation(cursor, cloud_value)
+        observation_sync_state.write_baseline(
+            cursor,
+            int(row[0]) if row is not None else None,
+            cloud_value,
+            _normalized_snapshot_text(snapshot),
+            int(row[1] or 0) if row is not None else 0,
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _clear_cloud_observation_snapshot(cloud_id: str) -> None:
-    if not str(cloud_id or '').strip():
+    """Delete the baseline stored for ``cloud_id`` (tests and the repair script)."""
+    cloud_value = str(cloud_id or '').strip()
+    if not cloud_value:
         return
-    SettingsDB.set_setting(_cloud_observation_snapshot_key(cloud_id), '')
+    conn = get_connection()
+    try:
+        conn.execute('DELETE FROM observation_sync_baselines WHERE cloud_id = ?', (cloud_value,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _local_observation_id_by_cloud_id(cloud_id: str) -> int:
@@ -371,8 +399,14 @@ def _store_remote_snapshot(
     withhold_image_ids: set[str] | frozenset[str] = frozenset(),
     withhold_observation_fields: set[str] | frozenset[str] = frozenset(),
     keep_observation_section: bool = False,
-) -> None:
+    commit=None,
+):
     """Store the observation's baseline from the current cloud rows.
+
+    ``commit(snapshot)`` stores it (B2): sync paths pass a call of
+    ``commit_sync_result`` that writes the baseline together with the row's
+    state, guarded by what the sync read, and its result is returned. With
+    no ``commit`` (tests seeding a baseline) it is stored unguarded.
 
     ``withhold_image_ids`` names cloud images whose difference from the local
     row is still undecided (no baseline row, no explicit choice): they get no
@@ -391,10 +425,10 @@ def _store_remote_snapshot(
     """
     cloud_value = str(cloud_id or '').strip()
     if not cloud_value:
-        return
+        return None
     remote_obs = remote or client.get_observation(cloud_value)
     if not remote_obs:
-        return
+        return None
     profiler = _cloud_sync_current_profiler()
     if profiler is not None:
         try:
@@ -539,7 +573,10 @@ def _store_remote_snapshot(
             keep_images=not include_images,
             keep_measurements=not include_measurements,
         )
+    if commit is not None:
+        return commit(snapshot)
     _store_cloud_observation_snapshot(cloud_value, snapshot)
+    return None
 
 
 _GUESS_NAME_FIELDS = frozenset(('genus', 'species', 'species_guess'))

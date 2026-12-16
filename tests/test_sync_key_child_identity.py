@@ -270,6 +270,9 @@ def _row(table: str, local_id: int) -> dict:
 
 
 def _set(table: str, local_id: int, **values) -> None:
+    if table == "observations" and values.get("sync_status") == "dirty":
+        # A raw dirty mark stands for pending local work (B2: a held row).
+        values.setdefault("sync_held", 1)
     assignments = ", ".join(f"{column} = ?" for column in values)
     with sqlite3.connect(schema.get_database_path()) as connection:
         connection.execute(
@@ -1274,7 +1277,8 @@ def test_a_twice_crashed_anchor_promotion_resumes_on_the_next_ordinary_sync(
     reserved_key = anchor["storage_path"]
     assert reserved_key, "the promotion reserved its key before the crash"
     assert str(_row("images", image_id)["cloud_id"]) == str(anchor["id"]), "the anchor is linked"
-    assert _row("observations", obs_id)["sync_status"] == "synced", "stamped before the images"
+    # B2: nothing is settled before the images; the crash leaves it pending.
+    assert _row("observations", obs_id)["sync_status"] == "dirty", "a crash during the images keeps it pending"
     due, reason = cloud_sync._cloud_pending_image_repair_scan_due()
     assert not due, f"the periodic scan is not due ({reason}); it cannot be what recovers this"
 
@@ -1287,7 +1291,7 @@ def test_a_twice_crashed_anchor_promotion_resumes_on_the_next_ordinary_sync(
         _push(cloud.client())
     _fault(monkeypatch, None)
     assert [r["storage_path"] for r in cloud.rows("observation_images")] == [reserved_key]
-    assert _row("observations", obs_id)["sync_status"] == "synced", "stamped again before the images"
+    assert _row("observations", obs_id)["sync_status"] == "dirty", "still pending after the second crash"
     assert not cloud_sync._cloud_pending_image_repair_scan_due()[0]
 
     # A fresh client, as after a restart; no user edit, no forced scan.
