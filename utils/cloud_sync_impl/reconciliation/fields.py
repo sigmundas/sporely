@@ -416,6 +416,10 @@ LOCAL_ONLY_COLUMNS: dict[str, str] = {
     'sync_blocked_reason': 'sync bookkeeping',
     'sync_blocked_at': 'sync bookkeeping',
     'legacy_recovery_pending': 'sync bookkeeping (deletion item 5, B3)',
+    'sync_edit_seq': 'sync bookkeeping: the local revision (B2)',
+    'sync_link_generation': 'sync bookkeeping: the link generation (B2)',
+    'sync_held': 'sync bookkeeping: read again before clean (B2)',
+    'sync_child_pending': 'sync bookkeeping: pending child work (B2)',
 }
 
 FIELDS_BY_NAME: dict[str, ObservationField] = {field.name: field for field in OBSERVATION_FIELDS}

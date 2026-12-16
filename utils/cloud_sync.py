@@ -12646,7 +12646,7 @@ def pull_all(
                     no_baseline_fields = None
                     if protected_units:
                         no_baseline_fields = {
-                            field for field in (*_SNAPSHOT_OBS_FIELDS, TAXON_IDENTITY_SYNC_FIELD)
+                            field for field in (*CLASSIFIED_OBSERVATION_FIELDS, TAXON_IDENTITY_SYNC_FIELD)
                             if not (_units_for_sync_fields([field]) & protected_units)
                         }
                         pull_keep_units = protected_units

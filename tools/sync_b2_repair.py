@@ -45,10 +45,8 @@ def _differing_units(local_row: dict, snapshot_text: str) -> list[str]:
         _baseline_observation_compare_payload,
         _observation_compare_payload,
     )
-    from utils.cloud_sync_impl.reconciliation.values import (
-        _SNAPSHOT_OBS_FIELDS,
-        _observation_field_values_match,
-    )
+    from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
+    from utils.cloud_sync_impl.reconciliation.values import _observation_field_values_match
 
     baseline = _parse_cloud_observation_snapshot(snapshot_text).get("observation") or {}
     if not baseline:
@@ -56,8 +54,8 @@ def _differing_units(local_row: dict, snapshot_text: str) -> list[str]:
     local_payload = _observation_compare_payload(local_row, local=True)
     base_payload = _baseline_observation_compare_payload(baseline)
     units: list[str] = []
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == "id" or field not in baseline:
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
+        if field not in baseline:
             continue
         if _observation_field_values_match(field, local_payload.get(field), base_payload.get(field)):
             continue
