@@ -941,6 +941,7 @@ from utils.cloud_sync_impl.conflict_plan import (  # noqa: F401  (facade re-expo
     _CONFLICT_PLAN_BASELINE_SCHEMA_VERSION,
     _CONFLICT_PLAN_BASELINE_REQUIRED_KEYS,
     _validate_plan_baseline_shape,
+    _validate_plan_field_items,
     _verify_plan_baseline,
     _validate_plan_identity_state,
     _build_plan_operations,
@@ -5523,6 +5524,7 @@ def resolve_conflict_plan(
     # APIs and are unaffected.
     _validate_plan_baseline_shape(baseline)
     baseline = dict(baseline)
+    _validate_plan_field_items(items)
 
     # ── B2: partial-retry — carry forward completed operations ─────────────
     completed_prior_ops: list[dict] = []

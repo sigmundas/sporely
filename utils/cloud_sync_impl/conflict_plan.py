@@ -25,6 +25,7 @@ from utils.cloud_sync_impl.push_payloads import (
     _observation_compare_payload,
 )
 from utils.cloud_sync_impl.reconciliation.fields import (
+    executor_may_write,
     LOCATION_BUNDLE_KEYS,
 )
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
@@ -826,6 +827,29 @@ def _bundle_coordinate_field_ops(ops: list[dict]) -> list[dict]:
         for field in LOCATION_COORDINATE_FIELDS
         if field not in present
     ]
+
+
+def _validate_plan_field_items(items: list[dict]) -> None:
+    """Refuse a plan whose ``field`` item decides a field the executor may not write.
+
+    Only fields the registry marks executor-writable can be decided: a
+    preserve-only field (``region_id``), a location-bundle member that moves
+    only with its coordinates, a cloud-only, server-owned or unknown column
+    would otherwise be PATCHed as a value. Checked before anything is written.
+    """
+    refused = sorted({
+        str(item.get('field') or '').strip()
+        for item in items or []
+        if isinstance(item, dict)
+        and item.get('kind') == 'field'
+        and item.get('choice') in ('local', 'cloud')
+        and not executor_may_write(str(item.get('field') or '').strip())
+    })
+    if refused:
+        raise CloudSyncError(
+            'Conflict plan decides fields that cannot be resolved one by one: '
+            + ', '.join(name or '(blank)' for name in refused)
+        )
 
 
 def _build_plan_operations(items: list[dict]) -> list[dict]:
