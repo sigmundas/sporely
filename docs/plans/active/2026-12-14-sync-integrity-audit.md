@@ -72,6 +72,62 @@ accepted the five D0 simplifications:
 - (d) no automatic narrowing retry;
 - (e) no deletion columns in D1.
 
+**Fourth round (2026-12-15): D1 is approved in principle** (sporely-web #96,
+contract sporely-py #120):
+1. The three `SECURITY DEFINER` functions (`save_observation`,
+   `settle_save_attempt`, `get_active_taxonomy_release`), their private
+   helpers and the receipt tables are approved. Explicit ownership checks,
+   restricted execution grants and the existing security guarantees stay.
+2. Receipts may hold the acknowledged observation content for 30 days; the
+   minimal receipt lives until the observation or the account is deleted.
+3. The scoped media cascade changes, the `REVOKE TRIGGER` on
+   `spore_measurement_mosaics` and the privacy-quota hint are approved.
+4. No project-wide `TEMP` or `TRIGGER` revocation in D1. It is a separate
+   security-hardening item: inventory effective privileges (including
+   `PUBLIC` and inherited grants) and the legitimate dependencies before any
+   revocation is proposed.
+5. No hard per-observation receipt cap; the existing budget stays. Receipt
+   count, storage and excessive-growth monitoring go on the admin backlog.
+   Bulk desktop sync must handle the 429 budget correctly (D3 criterion,
+   D0 §3.4).
+6. The scheduled receipt-image purge is required for production: bounded
+   batches, failures visible in operational monitoring. Backup retention is
+   documented separately.
+7. The production preflight verifies the reviewed trigger function bodies and
+   security properties, not only trigger declarations, firing modes and
+   owners. A released migration is never edited to accommodate a later
+   trigger change.
+8. Pre-existing problems are tracked separately. The supautils
+   permission-denial crash is a D4 gate: show the hosted project is
+   unaffected, or find a supported mitigation, without destructive probes.
+9. The database test runner's file-name-only known failures are fixed so
+   they cannot mask new regressions.
+10. The client-visible contract stays identical in both repositories and
+    separates the implemented server capability from what released clients
+    use.
+
+Integration order: sporely-web #95, then #96; sporely-py #114, then #120.
+No production deployment, project-wide privilege revocation or retirement of
+existing interfaces without separate approval. The focus stays on the new
+sync architecture and deleting the superseded desktop mechanisms; no new
+broad redesign.
+
+Where each decision landed (2026-12-15):
+- 4, 5 (backlog), 6 (backup retention) and 8 (pre-existing problems):
+  sporely-web `docs/plans/active/2026-12-15-d1-follow-ups.md`.
+- 6: sporely-web `20261214130000_schedule_save_receipt_image_purge.sql`
+  (hourly pg_cron job, bounded batches, warnings in `admin_sync_health`).
+- 7: the D1 install check now covers trigger function bodies, language,
+  owner, `SECURITY DEFINER` and settings, and the tables' owners, RLS flags
+  and `TRIGGER` grantees; `supabase/save-observation-d4-preflight.sql`
+  computes the same for the pre-D1 state, read-only. Run against production
+  on 2026-12-15, it matched the reviewed state (latest migration
+  `20261209120000`).
+- 8 (supautils): production runs supautils 4.0.1; the crash is fixed in
+  3.2.2. The D4 preflight re-checks the version.
+- 9: sporely-web #95 (signature-matched known failures).
+- 10: `docs/supabase-sync-contract.md`, both repositories.
+
 ## 1. Invariants
 
 | # | Invariant | Meaning in this code |
@@ -818,7 +874,7 @@ The RPC outcomes and the three registry sets are fixed in D0, before C1.
 | D0 | This design (§7), with the RPC outcome vocabulary and the three column sets fixed, before B2 and C1 | — | — | — |
 | D1 (challenge) | Supabase, in the **isolated stack only**: `row_version`, the `ENABLE ALWAYS` version trigger, `save_observation`. pgTAP tests for trigger ordering, the column sets, the location final state, the rate guard, conflict, no-op, refusal (both `22023` cases), owner checks, quota and ban outcomes. | W3, S2, the server half of D1 and D2 | **Supabase migration** (not deployed) | additive |
 | D2 (challenge) | Web: `_save`, the AI path, identification and location use `save_observation`; conflict UX re-reads and shows the other edit; deletion items 6 (web) and 17 | W1 | none | after D1, against the isolated stack |
-| D3 (challenge) | Desktop: one save per observation with a persisted attempt; baselines from returned rows applied in the acknowledging transaction; `row_version` candidate selection; one executor; deletion items 8, 9 (code) and 11 to 16 | D1, D2, W2 | baseline table gains `row_version` and the attempt record (local) | after D1 |
+| D3 (challenge) | Desktop: one save per observation with a persisted attempt; baselines from returned rows applied in the acknowledging transaction; `row_version` candidate selection; one executor; the owner-wide `save_budget` pause (a bulk sync of more than 600 edits converges without a tight loop, D0 §3.4); deletion items 8, 9 (code) and 11 to 16 | D1, D2, W2 | baseline table gains `row_version` and the attempt record (local) | after D1 |
 | D4 | **Production rollout (owner-gated):** backup, migration, web deploy, desktop release, in that order, each verified | — | production migration | separate approval per operation |
 | D5 | **Enforcement (owner-gated):** revoke table `UPDATE`, grant the cover columns, verify effective privileges, revoke the old RPC signatures, update the old-client block list; deletion item 18 | legacy bypass | production permission change | after D4, and after queued captures and installed app builds are upgraded |
 | D6 | The same pattern for `observation_images`, then `spore_measurements`; then the child-level deletions | — | Supabase migrations | same order as D1 to D5 |
