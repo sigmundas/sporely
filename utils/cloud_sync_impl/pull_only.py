@@ -12,7 +12,8 @@ from utils.cloud_sync_impl.errors import PullOnlyModeError
 
 _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     '_patch', '_post', '_delete', '_storage_remove',
-    'push_observation', '_create_observation', 'push_image_metadata', 'push_measurement',
+    'push_observation', '_create_observation',
+    'save_observation_rpc', 'settle_save_attempt_rpc', '_send_rpc_once', '_save_answer', 'push_image_metadata', 'push_measurement',
     'upload_image_file', 'upload_original_image_file',
     'set_image_storage_path',
     'set_observation_selected_taxon', 'clear_observation_selected_taxon',

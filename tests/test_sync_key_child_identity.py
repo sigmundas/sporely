@@ -36,6 +36,7 @@ from database import schema
 from database.models import ImageDB, MeasurementDB, ObservationDB
 from utils import cloud_sync
 from utils.cloud_sync_impl import fault_injection
+from tests.save_observation_server import SaveObservationServer, bump_row_version
 from tests.test_sync_key_observation_identity import (
     USER_ID,
     _FakeResponse,
@@ -70,6 +71,8 @@ class ChildCloud:
         self.media_upgrade_required = False  # every media PUT answers 426
         self.fail_get = None  # callable(table, filters) -> error response or None
         self._next_id = 5000
+        # save_observation / settle_save_attempt over the observation rows (D3).
+        self.saves = SaveObservationServer(lambda: self.tables["observations"], _now)
 
     # ── wiring ──────────────────────────────────────────────────────────
     def client(self, user_id: str = USER_ID) -> cloud_sync.SporelyCloudClient:
@@ -77,7 +80,7 @@ class ChildCloud:
         session = client._s
 
         def request(method, url, **kwargs):
-            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {})}
+            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {}), "x-fake-user": user_id}
             return self.handle(method, url, headers=headers, payload=kwargs.get("json"))
 
         session.request = request
@@ -98,12 +101,17 @@ class ChildCloud:
     def edit_elsewhere(self, table: str, row_id: int, **values) -> None:
         for row in self.tables[table]:
             if row["id"] == row_id:
+                before = copy.deepcopy(row)
                 row.update(values)
                 row["updated_at"] = _now()
+                if table == "observations":
+                    bump_row_version(before, row)
 
     def insert_legacy_row(self, table: str, **values) -> dict:
         """A row written by a released desktop: ``desktop_id``, no key."""
         row = self._new_row({"user_id": USER_ID, **values})
+        if table == "observations":
+            bump_row_version(None, row)
         self.tables[table].append(row)
         return copy.deepcopy(row)
 
@@ -147,6 +155,12 @@ class ChildCloud:
             if method == "GET":
                 return _FakeResponse(200, [])
             if table == "rpc":
+                answered = self.saves.handle(
+                    str(headers.get("x-fake-user") or USER_ID), path.split("/", 1)[-1], payload,
+                )
+                if answered is not None:
+                    status, body, extra = answered
+                    return _FakeResponse(status, body, extra)
                 return _FakeResponse(200, None)
             return _FakeResponse(201, [])
         filters = [(k, v) for k, v in params if k not in {"select", "order", "limit", "offset"}]
@@ -233,6 +247,8 @@ class ChildCloud:
         if refusal is not None:
             self._next_id -= 1
             return refusal
+        if table == "observations":
+            bump_row_version(None, row)
         self.tables[table].append(row)
         if table in self.timeout_after_next_insert:
             self.timeout_after_next_insert.discard(table)
@@ -246,8 +262,11 @@ class ChildCloud:
             refusal = self._refusal(table, candidate, row)
             if refusal is not None:
                 return refusal
+            before = copy.deepcopy(row)
             row.update(payload)
             row["updated_at"] = _now()
+            if table == "observations":
+                bump_row_version(before, row)
             updated.append(copy.deepcopy(row))
         prefer = str(headers.get("Prefer") or "")
         return _FakeResponse(200, updated) if "representation" in prefer else _FakeResponse(204)

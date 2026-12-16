@@ -10,6 +10,16 @@ from utils import cloud_sync
 
 
 @pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
+
+@pytest.fixture(autouse=True)
 def _isolate_spore_summary_sync(monkeypatch):
     """Visibility/image tests do not exercise spore-summary networking."""
     monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *args, **kwargs: None)

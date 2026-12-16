@@ -68,14 +68,22 @@ def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_deskto
     assert _row("observations", obs_id)["sync_status"] == "dirty", "the review is durable"
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §3.3: converges without a user choice only "
-                                       "with D3's server receipt (D0 §6)")
 def test_a_same_field_revert_after_a_lost_answer_converges(two_desktops):
+    """Intent spec §3.3 with D3's server receipt (D0 §6, §7.3): the next sync
+    settles the lost attempt (its receipt proves "desktop note" landed), the
+    reverted local note reads as a new local change against that
+    acknowledged baseline, and the following save sends it. No user choice."""
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
+    calls_before = len(cloud.saves.calls)
 
     _sync_until_quiet(client)
 
     _converged(cloud, obs_id, obs_cloud_id, notes="first note")
+    later = cloud.saves.calls[calls_before:]
+    assert [c["rpc"] for c in later][:1] == ["settle_save_attempt"], "the lost attempt is settled first"
+    assert [c["params"]["p_changes"] for c in later if c["rpc"] == "save_observation"] == [
+        {"notes": "first note"}
+    ], "then the revert is sent once, as a new save"
 
 
 # ── Lossless date (spec §5, fourth challenge C1 #3) ──────────────────────────

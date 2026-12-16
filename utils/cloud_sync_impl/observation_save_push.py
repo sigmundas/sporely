@@ -1,0 +1,1176 @@
+"""One version-checked save per observation (sync-integrity D3).
+
+The desktop's write path for a linked observation's own fields: classify by
+unit, persist an attempt, send one ``save_observation``, and acknowledge the
+answer in one guarded local transaction. Normative text:
+``docs/plans/active/2026-12-14-d0-save-observation-contract.md`` §3.4
+(retries), §3.6 (recovery), §4 (identity), §5 (location), §7.2 (the attempt
+record) and §7.3 (acknowledgement); ``docs/plans/active/2026-12-14-sync-
+integrity-audit.md`` §7.3.
+
+- **Units.** The field classifier (``_analyze_observation_field_changes``,
+  kept as the three-way core) is lifted to the D0 units of the C1 registry.
+  A unit is sent whole; a unit changed on both sides is a conflict even when
+  its fields differ (I5).
+- **The attempt** (``observation_sync_baselines.attempt``) is written before
+  dispatch: mutation id, request, expected version, the classification's
+  revision and link generation, the read remote row, each unit's decision
+  and the captured local projection. One per observation.
+- **Dispatch** sends the identical request (same id) up to four times for a
+  transport failure or a transaction abort. A clean 429 records the
+  next-eligible time; a ``save_budget`` 429 pauses every save of the owner
+  (persisted, D0 §3.4). An attempt whose outcome is unknown is never sent
+  again: the next sync settles it (``settle_save_attempt``).
+- **Acknowledgement** (D0 §7.3). ``A`` is the answer's row (a live
+  ``updated``/``no_change``), the receipt's acknowledged image (a replay of
+  ``updated``) or the read remote row (a replay of ``no_change``). A unit
+  the user edited since the classification keeps its local value and its
+  intent: a sent unit's baseline still becomes ``A`` (the local edit then
+  reads as a local change against it); a cloud unit is not applied and its
+  baseline keeps the previous value. The rest of the row takes ``A``.
+  Baseline, local values, the retired intents and the consumed attempt are
+  one ``commit_sync_result`` transaction.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from database import observation_sync_state as state
+from database.schema import get_connection
+from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVED, TaxonIdentity
+
+from utils.cloud_sync_impl import observation_save as wire
+from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
+from utils.cloud_sync_impl.reconciliation.fields import (
+    BUNDLE_AI_SELECTION,
+    BUNDLE_ASSESSMENT,
+    BUNDLE_GEOGRAPHY,
+    BUNDLE_IDENTITY,
+    BUNDLE_POINT,
+    FIELDS_BY_NAME,
+    OBSERVATION_FIELDS,
+    PRESERVE_ONLY,
+    SCALAR_INPUT_COLUMNS,
+    TAXON_IDENTITY_FIELD,
+)
+from utils.cloud_sync_impl.sync_commit import (
+    SyncGuard,
+    commit_sync_result,
+    discard_save_attempt,
+    record_save_attempt,
+    update_save_attempt,
+)
+
+# Decisions (D0 §7.2).
+DECISION_SEND = 'send'
+DECISION_APPLY_REMOTE = 'apply_remote'
+DECISION_SHARED_SAME = 'shared_same'
+DECISION_UNCHANGED = 'unchanged'
+DECISION_CONFLICT = 'conflict'
+DECISION_WITHHELD = 'withheld'
+
+#: Deliveries of one request (the first and three resends, D0 §3.4).
+MAX_DELIVERIES = 4
+#: The attempt deadline (D0 §6): an older attempt is settled, never resent.
+ATTEMPT_DEADLINE = timedelta(days=25)
+
+# Attempt states.
+STATE_RECORDED = 'recorded'     # written; its delivery may be in flight
+STATE_WAITING = 'waiting'       # answered by a clean 429: safe to resend later
+STATE_RECOVERY = 'recovery'     # outcome unknown: settle only
+
+_AI_FIELDS = tuple(f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_AI_SELECTION)
+_ASSESSMENT_FIELDS = ('red_list_category', 'red_list_categories_json')
+_NAME_FIELDS = ('genus', 'species', 'common_name')
+_POINT_FIELDS = ('gps_latitude', 'gps_longitude', 'location_source', 'location_status')
+
+
+# Facade helpers this owner may not import (the import-direction rule):
+# installed by ``utils.cloud_sync`` at import time.
+_FACADE_HOOKS: dict = {}
+
+
+def install_facade_hooks(**hooks) -> None:
+    """``apply_remote_fields(local_id, remote, *, fields, cursor)``: the
+    pull's sync-owned field apply; ``sleep_backoff(delivery)``: the transport
+    backoff between deliveries."""
+    _FACADE_HOOKS.update(hooks)
+
+
+def _now() -> datetime:
+    """The scheduler's clock (a test seam)."""
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+# ── Units ────────────────────────────────────────────────────────────────
+
+def field_unit(name: str) -> str | None:
+    """The D0 unit a classified field belongs to; ``None`` for a field that
+    is never decided as a unit value (preserve-only ``region_id``, the derived
+    ``species_guess``)."""
+    if name == TAXON_IDENTITY_FIELD:
+        return BUNDLE_IDENTITY
+    if name == 'species_guess':
+        return None
+    entry = FIELDS_BY_NAME.get('visibility' if name == 'sharing_scope' else name)
+    if entry is None or entry.ownership == PRESERVE_ONLY:
+        return None
+    return entry.unit
+
+
+def unit_local_columns(unit: str) -> tuple[str, ...]:
+    """The local columns of a unit's projection (compared exactly)."""
+    if unit == BUNDLE_IDENTITY:
+        return tuple(state.UNIT_COLUMNS['identity'])
+    if unit == BUNDLE_POINT:
+        return _POINT_FIELDS
+    columns = []
+    for entry in OBSERVATION_FIELDS:
+        if entry.unit == unit and entry.local_column and entry.ownership != PRESERVE_ONLY:
+            columns.append(entry.local_column)
+    return tuple(dict.fromkeys(columns))
+
+
+def unit_fields(unit: str) -> tuple[str, ...]:
+    """The classifier's field names of a unit (what the pull's apply takes)."""
+    if unit == BUNDLE_IDENTITY:
+        return (*_NAME_FIELDS, 'species_guess', TAXON_IDENTITY_FIELD)
+    if unit == BUNDLE_POINT:
+        return _POINT_FIELDS
+    return tuple(
+        entry.name for entry in OBSERVATION_FIELDS
+        if entry.unit == unit and entry.cloud_column and entry.ownership != PRESERVE_ONLY
+        and entry.classify is not None
+    )
+
+
+def _b2_units(units) -> set[str]:
+    """The B2 intent-store names of registry units (their local columns)."""
+    names: set[str] = set()
+    for unit in units or ():
+        for column in unit_local_columns(unit):
+            b2 = state.unit_for_column(column)
+            if b2:
+                names.add(b2)
+    return names
+
+
+@dataclass(frozen=True)
+class Classification:
+    decisions: dict[str, str]
+    field_changes: dict
+
+    def units(self, decision: str) -> set[str]:
+        return {unit for unit, value in self.decisions.items() if value == decision}
+
+    @property
+    def conflicts(self) -> set[str]:
+        return self.units(DECISION_CONFLICT)
+
+
+def classify_units(field_changes: dict) -> Classification:
+    """Lift the field classification to D0 units (a unit is decided whole)."""
+    buckets: dict[str, set[str]] = {}
+    for key, decision in (
+        ('conflict_fields', DECISION_CONFLICT), ('local_only_fields', DECISION_SEND),
+        ('remote_only_fields', DECISION_APPLY_REMOTE), ('shared_same_fields', DECISION_SHARED_SAME),
+    ):
+        for name in field_changes.get(key) or ():
+            unit = field_unit(str(name))
+            if unit is not None:
+                buckets.setdefault(unit, set()).add(decision)
+    decisions: dict[str, str] = {}
+    for unit, seen in buckets.items():
+        if DECISION_CONFLICT in seen or {DECISION_SEND, DECISION_APPLY_REMOTE} <= seen:
+            decisions[unit] = DECISION_CONFLICT
+        elif DECISION_SEND in seen:
+            decisions[unit] = DECISION_SEND
+        elif DECISION_APPLY_REMOTE in seen:
+            decisions[unit] = DECISION_APPLY_REMOTE
+        else:
+            decisions[unit] = DECISION_SHARED_SAME
+    # A dependent decided for a dependency the cloud changed is a conflict
+    # (D0 §5.3, intent spec §3.1 rule 3.1): a country for a point the web
+    # moved, an assessment for a taxon the web replaced.
+    for dependent, dependency in ((BUNDLE_GEOGRAPHY, BUNDLE_POINT), (BUNDLE_ASSESSMENT, BUNDLE_IDENTITY)):
+        if decisions.get(dependent) == DECISION_SEND and decisions.get(dependency) in {
+            DECISION_APPLY_REMOTE, DECISION_CONFLICT,
+        }:
+            decisions[dependent] = DECISION_CONFLICT
+    return Classification(decisions, field_changes)
+
+
+# ── The request ──────────────────────────────────────────────────────────
+
+def _identity_columns_of(row: dict) -> dict:
+    return {
+        'genus': row.get('genus'), 'species': row.get('species'), 'common_name': row.get('common_name'),
+        'selected_sporely_taxon_id': row.get('selected_sporely_taxon_id'),
+        'taxon_identity_state': row.get('taxon_identity_state'),
+        'taxon_identity_source_system': row.get('taxon_identity_source_system'),
+        'taxon_identity_namespace': row.get('taxon_identity_namespace'),
+        'taxon_identity_external_id': row.get('taxon_identity_external_id'),
+        'taxon_identity_raw_external_id': row.get('taxon_identity_raw_external_id'),
+    }
+
+
+def _text_or_none(value) -> str | None:
+    text = str(value).strip() if value is not None else ''
+    return text or None
+
+
+def build_identity_operation(local: dict) -> dict:
+    """``p_identity`` for the local identity unit (D0 §4.1, §4.2).
+
+    The name is the local name. A proven Sporely concept is ``set_sporely``
+    (with its provider tuple, and the unresolved fallback when the evidence
+    is not Sporely's own: #112's policy); a local external tuple is
+    ``set_external_unresolved``; anything else is ``clear`` with the name:
+    an unproven local concept is never asserted.
+    """
+    identity = TaxonIdentity.from_row(local)
+    operation: dict = {
+        'genus': _text_or_none(local.get('genus')),
+        'species': _text_or_none(local.get('species')),
+        'common_name': _text_or_none(local.get('common_name')),
+    }
+    provider = None
+    if identity.has_external_evidence and identity.source_system and identity.namespace and identity.external_id:
+        provider = {
+            'source_system': identity.source_system,
+            'namespace': identity.namespace,
+            'external_id': identity.external_id,
+            'raw_external_id': identity.raw_external_id,
+        }
+    if identity.is_proven_sporely:
+        operation.update(action='set_sporely', sporely_taxon_id=int(identity.sporely_taxon_id))
+        if provider is not None:
+            operation['provider'] = provider
+            if identity.source_system != SPORELY_SOURCE_SYSTEM:
+                operation['fallback'] = 'external_unresolved'
+    elif identity.state == STATE_EXTERNAL_UNRESOLVED and provider is not None:
+        operation.update(action='set_external_unresolved', provider=provider)
+    else:
+        operation['action'] = 'clear'
+    return operation
+
+
+def _cloud_holds_concept(remote: dict) -> bool:
+    return remote.get('selected_sporely_taxon_id') is not None or bool(
+        _text_or_none(remote.get('taxon_identity_state'))
+    )
+
+
+def _restates_cloud_concept(operation: dict, remote: dict) -> bool:
+    """A local Sporely-namespace tuple naming exactly the cloud's concept."""
+    provider = operation.get('provider') or {}
+    return bool(
+        operation.get('action') == 'set_external_unresolved'
+        and provider.get('source_system') == SPORELY_SOURCE_SYSTEM
+        and remote.get('selected_sporely_taxon_id') is not None
+        and str(provider.get('external_id') or '').strip() == str(remote.get('selected_sporely_taxon_id'))
+    )
+
+
+def identity_clear_allowed(local: dict, remote: dict, baseline_obs: dict | None) -> bool:
+    """Whether a ``clear`` may drop a concept the cloud holds (the explicit
+    clear rule of sync-integrity follow-up 4, ``_maybe_clear_stale_cloud_
+    identity``): the baseline proves this desktop last synced a Sporely
+    selection, and the committed name changed since. The version check
+    supplies the rule's last condition (the cloud still holds the base).
+    Without a concept in the cloud a ``clear`` is a plain name change."""
+    from utils.cloud_sync_impl.reconciliation.identity import (
+        _IDENTITY_BASELINE_UNKNOWN,
+        _baseline_identity_key,
+        _identification_key,
+    )
+
+    if not _cloud_holds_concept(remote):
+        return True
+    if baseline_obs is None:
+        return False
+    baseline_key = _baseline_identity_key(baseline_obs)
+    if baseline_key is _IDENTITY_BASELINE_UNKNOWN or not str(baseline_key).startswith('sporely:'):
+        return False
+    return _identification_key(local) != _identification_key(dict(baseline_obs))
+
+
+def _requested_identity_columns(operation: dict) -> dict:
+    provider = operation.get('provider') or {}
+    action = operation.get('action')
+    return {
+        'genus': operation.get('genus'), 'species': operation.get('species'),
+        'common_name': operation.get('common_name'),
+        'selected_sporely_taxon_id': operation.get('sporely_taxon_id') if action == 'set_sporely' else None,
+        'taxon_identity_state': {'set_sporely': 'sporely_v2',
+                                 'set_external_unresolved': 'external_unresolved'}.get(action),
+        'taxon_identity_source_system': provider.get('source_system'),
+        'taxon_identity_namespace': provider.get('namespace'),
+        'taxon_identity_external_id': provider.get('external_id'),
+        'taxon_identity_raw_external_id': provider.get('raw_external_id'),
+    }
+
+
+def _same_identity(requested: dict, remote: dict) -> bool:
+    current = _identity_columns_of(remote)
+    for key, value in requested.items():
+        other = current.get(key)
+        if key == 'selected_sporely_taxon_id':
+            try:
+                value = int(value) if value is not None else None
+                other = int(other) if other is not None else None
+            except (TypeError, ValueError):
+                return False
+        if value != other:
+            return False
+    return True
+
+
+def _number(value):
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict | None:
+    """``p_location`` for the sent point and geography units (D0 §5).
+
+    A sent point is ``set_point`` with the desktop's NULL altitude and
+    accuracy and its pair when the pair is writable for the new coordinates
+    (else no pair: the server's invalidation result). A country sent without
+    its point is bound to the cloud's exact point (``annotate_point``), or
+    sent with a no-point ``set_point`` when the cloud has none.
+    """
+    from utils.cloud_sync_impl.reconciliation.location_provenance import location_pair_is_writable
+    from database.reverse_location_lookup import normalize_country_code
+
+    if BUNDLE_POINT in units:
+        latitude, longitude = _number(local.get('gps_latitude')), _number(local.get('gps_longitude'))
+        if latitude is None or longitude is None:
+            latitude = longitude = None
+        source, status = local.get('location_source'), local.get('location_status')
+        if not (source and status and location_pair_is_writable(source, status, latitude, longitude)):
+            source = status = None
+        operation = {
+            'op': 'set_point', 'latitude': latitude, 'longitude': longitude,
+            'altitude': None, 'accuracy': None, 'source': source, 'status': status,
+        }
+        if BUNDLE_GEOGRAPHY in units:
+            operation['country_code'] = normalize_country_code(local.get('country_code'))
+        return operation
+    if BUNDLE_GEOGRAPHY in units:
+        country = normalize_country_code(local.get('country_code'))
+        latitude, longitude = _number(remote.get('gps_latitude')), _number(remote.get('gps_longitude'))
+        if latitude is None or longitude is None:
+            return {
+                'op': 'set_point', 'latitude': None, 'longitude': None, 'altitude': None,
+                'accuracy': None, 'source': None, 'status': None, 'country_code': country,
+            }
+        return {'op': 'annotate_point', 'at': {'latitude': latitude, 'longitude': longitude},
+                'country_code': country}
+    return None
+
+
+def _json_value(value):
+    """A JSON-safe wire value (the push payload's normalised form)."""
+    return json.loads(json.dumps(value, default=str))
+
+
+def build_save_request(
+    local: dict, remote: dict, send_units: set[str], *, mutation_id: str | None = None,
+    withhold_identity: bool = False, baseline_obs: dict | None = None,
+    defaults: set[str] | None = None,
+) -> tuple[wire.SaveRequest, set[str]]:
+    """The request for ``send_units``, and the units it actually carries.
+
+    ``local`` is the guarded local row; ``remote`` the classified read.
+    An identity ``clear`` the explicit-clear rule does not allow is not
+    carried (``identity_clear_allowed``).
+    """
+    from utils.cloud_sync_impl.push_payloads import _observation_push_payload
+
+    payload = _observation_push_payload(local, local=True)
+    units = set(send_units)
+    name_only = False
+    if withhold_identity and BUNDLE_IDENTITY in units and not _cloud_holds_concept(remote):
+        # After a refused identity (D0 §4.3) the name still travels, as a
+        # plain-name identity, where the cloud holds no concept: nothing is
+        # cleared and no half of an identity is written. The refused
+        # concept stays local (#112's refusal record settles the pair) and
+        # its assessment is withheld (the replacement clears it).
+        name_only = True
+        withhold_identity = False
+        units.discard(BUNDLE_ASSESSMENT)
+    if BUNDLE_IDENTITY in units and not withhold_identity and not name_only:
+        operation = build_identity_operation(local)
+        if operation.get('action') != 'set_sporely' and _cloud_holds_concept(remote) \
+                and not _restates_cloud_concept(operation, remote) \
+                and not identity_clear_allowed(local, remote, baseline_obs):
+            # Only a deliberate re-identification may drop or replace a
+            # concept the cloud holds (the explicit-clear rule).
+            units.discard(BUNDLE_IDENTITY)
+            units.discard(BUNDLE_ASSESSMENT)
+    if withhold_identity:
+        units.discard(BUNDLE_IDENTITY)
+    changes: dict = {}
+    identity = None
+    carried: set[str] = set()
+    if BUNDLE_IDENTITY in units:
+        identity = build_identity_operation(local)
+        if _restates_cloud_concept(identity, remote):
+            # The local tuple is the cloud's own concept the desktop release
+            # lacks: restate it with the local name, never drop it.
+            identity = {key: identity[key] for key in ('genus', 'species', 'common_name')}
+            identity.update(action='set_sporely', sporely_taxon_id=int(remote['selected_sporely_taxon_id']))
+        if name_only:
+            identity = {key: identity[key] for key in ('genus', 'species', 'common_name')}
+            identity['action'] = 'clear'
+        carried.add(BUNDLE_IDENTITY)
+        if not _same_identity(_requested_identity_columns(identity), remote):
+            # A taxon replacement carries the assessment (D0 §4.4): the
+            # local one when the user changed it with the taxon, otherwise
+            # an explicit clear (the old taxon's assessment never travels).
+            if BUNDLE_ASSESSMENT not in units:
+                changes['red_list_category'] = None
+                changes['red_list_categories_json'] = None
+                if defaults is not None:
+                    defaults.add(BUNDLE_ASSESSMENT)
+            units.add(BUNDLE_ASSESSMENT)
+    elif withhold_identity:
+        # After a refusal the assessment of the refused taxon is withheld.
+        units.discard(BUNDLE_ASSESSMENT)
+    for unit in sorted(units):
+        if unit in {BUNDLE_IDENTITY, BUNDLE_POINT, BUNDLE_GEOGRAPHY}:
+            continue
+        columns = _AI_FIELDS if unit == BUNDLE_AI_SELECTION else (
+            _ASSESSMENT_FIELDS if unit == BUNDLE_ASSESSMENT else tuple(
+                entry.cloud_column for entry in OBSERVATION_FIELDS
+                if entry.unit == unit and entry.cloud_column in SCALAR_INPUT_COLUMNS
+            )
+        )
+        for column in columns:
+            if column in changes:
+                continue
+            changes[column] = _json_value(payload.get(column))
+        if columns:
+            carried.add(unit)
+    location = build_location_operation(local, remote, units)
+    if location is not None:
+        carried |= units & {BUNDLE_POINT, BUNDLE_GEOGRAPHY}
+        if location.get('op') == 'set_point' and BUNDLE_GEOGRAPHY not in units and defaults is not None:
+            # A move clears the country and region on the server (D0 §5.1).
+            defaults.add(BUNDLE_GEOGRAPHY)
+    for column, value in list(changes.items()):
+        if isinstance(value, str) and not value.strip() and remote.get(column) is None:
+            # A blank local text is not an edit of a cloud NULL.
+            changes[column] = None
+    request = wire.SaveRequest(
+        cloud_id=wire.wire_id(remote['id']),
+        expected_row_version=int(remote['row_version']),
+        mutation_id=mutation_id or wire.new_mutation_id(),
+        changes=changes, identity=identity, location=location,
+    )
+    return request, carried
+
+
+# ── The attempt record ───────────────────────────────────────────────────
+
+def _projection(row: dict, unit: str) -> dict:
+    return {column: row.get(column) for column in unit_local_columns(unit)}
+
+
+def new_attempt(guard: SyncGuard, request: wire.SaveRequest, classification: Classification,
+                local: dict, remote: dict, carried: set[str], defaults: set[str] = frozenset()) -> dict:
+    return {
+        'defaults': sorted(defaults),
+        'mutation_id': request.mutation_id,
+        'created_at': _now().isoformat(),
+        'state': STATE_RECORDED,
+        'deliveries': 0,
+        'not_before': None,
+        'request': request.to_record(),
+        'edit_seq': int(guard.edit_seq),
+        'link_generation': int(guard.link_generation),
+        'baseline_revision': guard.baseline_revision,
+        'remote': remote,
+        'sent_units': sorted(carried),
+        'decisions': dict(classification.decisions),
+        'captured': {unit: _projection(local, unit) for unit in set(classification.decisions) | set(defaults)},
+    }
+
+
+# ── Outcomes ─────────────────────────────────────────────────────────────
+
+@dataclass
+class SaveOutcome:
+    """What happened to one observation's save in this sync."""
+
+    status: str                      # 'acknowledged', 'nothing_to_send', 'pending', 'review', 'paused', 'refused', 'failed'
+    detail: str = ''
+    answer: wire.SaveAnswer | None = None
+    acknowledged_row: dict | None = None
+    error: Exception | None = None
+    review_units: set[str] = field(default_factory=set)
+
+    @property
+    def settled(self) -> bool:
+        return self.status in {'acknowledged', 'nothing_to_send'}
+
+
+class SavePaused(CloudSyncError):
+    """The owner-wide save budget is exhausted until ``until`` (D0 §3.4)."""
+
+    def __init__(self, until: datetime):
+        super().__init__(f'cloud save budget reached; saves resume after {until.isoformat()}')
+        self.until = until
+
+
+def save_pause_until() -> datetime | None:
+    conn = get_connection()
+    try:
+        value = state.save_paused_until(conn.cursor())
+        conn.commit()
+    finally:
+        conn.close()
+    until = _parse_time(value) if value else None
+    return until if until is not None and until > _now() else None
+
+
+def _set_save_pause(seconds: int | None) -> datetime:
+    until = _now() + timedelta(seconds=max(1, int(seconds or 60)))
+    conn = get_connection()
+    try:
+        state.set_save_paused_until(conn.cursor(), until.isoformat())
+        conn.commit()
+    finally:
+        conn.close()
+    return until
+
+
+def _local_row(observation_id: int) -> dict | None:
+    from database.models import ObservationDB
+
+    row = ObservationDB.get_observation(int(observation_id))
+    return dict(row) if row else None
+
+
+def _acknowledged_row(answer: wire.SaveAnswer, attempt: dict) -> tuple[dict | None, bool]:
+    """``A`` for an answer, and whether it is a replay (D0 §7.3)."""
+    cloud_id = attempt['request']['cloud_id']
+    if answer.status in {wire.UPDATED, wire.NO_CHANGE}:
+        return dict(answer.row or {}), False
+    original = answer.original or {}
+    status = original.get('status')
+    if status == wire.UPDATED:
+        image = original.get('acknowledged_image')
+        if isinstance(image, dict):
+            row = dict(image)
+            row['id'] = cloud_id
+            row['row_version'] = original.get('acknowledged_row_version')
+            return row, True
+        current = dict(answer.row or {})
+        if current.get('row_version') == original.get('acknowledged_row_version'):
+            return current, True
+        return None, True          # §3.6 rule 3: decided unit by unit
+    if status == wire.NO_CHANGE:
+        return dict(attempt.get('remote') or {}), True
+    return None, True
+
+
+def _moved_units(attempt: dict, current: dict) -> set[str]:
+    """Units the user edited since the classification (exact projection)."""
+    moved = set()
+    for unit, captured in (attempt.get('captured') or {}).items():
+        if _projection(current, unit) != captured:
+            moved.add(unit)
+    return moved
+
+
+def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, replay: bool,
+                identity_outcome: str | None = None, withheld_units: set[str] = frozenset(),
+                hold: bool = False, withheld_settled: bool = False) -> bool:
+    """Consume ``attempt`` with the acknowledged row ``A`` (D0 §7.3).
+
+    ``withheld_units`` keep their previous baseline. With
+    ``withheld_settled`` (a refused identity, whose #112 refusal record is
+    its settled state) their intents retire and they do not hold the row."""
+    from utils.cloud_sync_impl.baseline import _store_remote_snapshot
+    from utils.cloud_sync_impl.sync_commit import read_guard
+
+    _apply_remote_observation_fields = _FACADE_HOOKS['apply_remote_fields']
+
+    current_guard = read_guard(int(observation_id))
+    current = _local_row(int(observation_id))
+    if current_guard is None or current is None:
+        return False
+    if (current_guard.cloud_id or '') != str(attempt['request']['cloud_id']) \
+            or int(current_guard.link_generation) != int(attempt['link_generation']):
+        # Unlinked or relinked since: the attempt belonged to another binding.
+        return False
+    decisions = dict(attempt.get('decisions') or {})
+    sent = set(attempt.get('sent_units') or ())
+    moved = _moved_units(attempt, current)
+    withheld = set(withheld_units)
+    apply_units: set[str] = set()
+    keep_baseline_units: set[str] = set(withheld)
+    for unit in attempt.get('defaults') or ():
+        # A companion the server set by default (a cleared assessment or
+        # country): taken locally unless the user edited it meanwhile.
+        if unit not in moved and all(column in current for column in unit_local_columns(unit)):
+            apply_units.add(unit)
+    for unit, decision in decisions.items():
+        if unit in withheld or unit in (attempt.get('defaults') or ()):
+            continue
+        if unit in sent or decision == DECISION_SEND:
+            if unit not in sent:
+                # Classified as a local change but not carried (withheld by
+                # policy): its baseline stays and the unit stays pending.
+                keep_baseline_units.add(unit)
+            continue
+        if decision == DECISION_APPLY_REMOTE:
+            if unit in moved:
+                keep_baseline_units.add(unit)
+            else:
+                apply_units.add(unit)
+        elif decision == DECISION_CONFLICT:
+            keep_baseline_units.add(unit)
+    withheld_fields = {name for unit in keep_baseline_units for name in unit_fields(unit)}
+    apply_fields = {name for unit in apply_units for name in unit_fields(unit)}
+    if 'species_guess' not in current or current.get('species_guess') == row_a.get('species_guess'):
+        # The derived guess is applied only where the local row holds a
+        # different one (deletion item 10 is C3's).
+        apply_fields.discard('species_guess')
+    if BUNDLE_POINT in apply_units:
+        apply_fields |= {'gps_latitude', 'gps_longitude'}
+    if BUNDLE_GEOGRAPHY in apply_units:
+        apply_fields |= {'country_code', 'region_id'}
+    kept_for_intents = (keep_baseline_units - withheld) if withheld_settled else keep_baseline_units
+    keep_intents = _b2_units(kept_for_intents | (set(decisions) & moved))
+    guard = SyncGuard(
+        int(observation_id), int(current_guard.edit_seq), current_guard.cloud_id,
+        int(current_guard.link_generation), current_guard.child_pending,
+        attempt.get('baseline_revision'),
+    )
+    held = bool(hold or replay or kept_for_intents or moved)
+    results = []
+
+    def _commit(snapshot):
+        result = commit_sync_result(
+            guard,
+            apply=(lambda cursor: _apply_remote_observation_fields(
+                int(observation_id), row_a, fields=apply_fields, cursor=cursor,
+            )) if apply_fields else None,
+            baseline=snapshot,
+            settle=True,
+            settle_through=int(attempt['edit_seq']),
+            keep_intent_units=keep_intents,
+            # A classification without disagreement ends a review; a kept
+            # conflict leaves it open.
+            review=state_review_unset() if DECISION_CONFLICT in decisions.values() else frozenset(),
+            hold=held,
+            acknowledge_attempt=str(attempt['mutation_id']),
+        )
+        results.append(result)
+        return result
+
+    # The observation section only: the child baselines stay as they were
+    # (images and measurements keep their own baselines until D6; the
+    # push's final commit re-reads and adopts them).
+    _store_remote_snapshot(
+        client, str(attempt['request']['cloud_id']), remote=row_a,
+        include_images=False, include_measurements=False,
+        withhold_observation_fields=withheld_fields, commit=_commit,
+    )
+    if results and results[-1].committed:
+        from utils.cloud_sync_impl.location_precision import consume_confirmed_location_precision
+
+        consume_confirmed_location_precision(int(observation_id))
+        return True
+    return False
+
+
+def state_review_unset():
+    from utils.cloud_sync_impl.sync_commit import UNSET
+
+    return UNSET
+
+
+def _record_identity_outcome(cloud_id, local: dict, row_a: dict | None, outcome: str | None) -> None:
+    """#112's accepted pair after ``preserved_unresolved`` / ``enrichment_refused``
+    (D0 §4.3), and the refusal record of a ``refused`` identity."""
+    from utils.cloud_sync_impl.identity_refusals import (
+        clear_identity_release_refusal,
+        record_identity_release_refusal,
+    )
+    from utils.cloud_sync_impl.reconciliation.identity import _remote_identity_claim
+
+    if outcome in {'preserved_unresolved', 'enrichment_refused', 'refused'}:
+        claim = _remote_identity_claim(row_a) if row_a else None
+        record_identity_release_refusal(str(cloud_id), local, cloud_key=claim.key if claim else '')
+    elif outcome == 'applied':
+        clear_identity_release_refusal(str(cloud_id))
+
+
+# ── The scheduler ────────────────────────────────────────────────────────
+
+def _sleep_between_deliveries(delivery: int) -> None:
+    sleep = _FACADE_HOOKS.get('sleep_backoff')
+    if sleep is not None:
+        sleep(delivery)
+    else:  # pragma: no cover - the facade installs the hook
+        time.sleep(random.uniform(0.0, min(8.0, 0.5 * (2 ** max(0, int(delivery))))))
+
+
+def _dispatch(client, observation_id: int, attempt: dict) -> wire.SaveAnswer | Exception:
+    """Deliver the recorded request; returns the answer, or the error that
+    ended delivery. The attempt record is updated after every delivery."""
+    request = wire.SaveRequest.from_record(attempt['request'])
+    deliveries = int(attempt.get('deliveries') or 0)
+    last_error: Exception | None = None
+    while deliveries < MAX_DELIVERIES:
+        deliveries += 1
+        if deliveries > 1:
+            current = _local_row(observation_id) or {}
+            if not _carried_units_unchanged(attempt, current):
+                # The user changed a unit this request carries: never hand
+                # the old payload over again; the next sync settles the id.
+                update_save_attempt(observation_id, request.mutation_id, state=STATE_RECOVERY)
+                attempt['state'] = STATE_RECOVERY
+                return _AttemptStopped('superseded')
+        if not update_save_attempt(observation_id, request.mutation_id, deliveries=deliveries, state=STATE_RECORDED):
+            # Unlinked, reset or consumed meanwhile: nothing may be sent.
+            return _AttemptStopped('attempt_gone')
+        attempt['deliveries'] = deliveries
+        try:
+            return client.save_observation_rpc(request)
+        except wire.SaveTransportError as exc:
+            last_error = exc
+        except CloudWriteRejectedError as exc:
+            if wire.rejection_code(exc) in wire.ABORT_CODES:
+                last_error = exc
+            else:
+                return exc
+        if deliveries < MAX_DELIVERIES:
+            _sleep_between_deliveries(deliveries - 1)
+    update_save_attempt(observation_id, request.mutation_id, state=STATE_RECOVERY)
+    attempt['state'] = STATE_RECOVERY
+    return last_error or CloudSyncError('save_observation: no answer')
+
+
+class _AttemptStopped(CloudSyncError):
+    """Delivery stopped before a handoff (the attempt is gone or superseded)."""
+
+
+def _ambiguous(attempt: dict) -> bool:
+    """Whether an earlier delivery of this id may still have run."""
+    return int(attempt.get('deliveries') or 0) > 1 or attempt.get('state') == STATE_RECOVERY
+
+
+def handle_answer(client, observation_id: int, attempt: dict, answer, *, local: dict) -> SaveOutcome:
+    """Act on one answer (or the error that ended delivery) for ``attempt``."""
+    mutation_id = str(attempt['mutation_id'])
+    cloud_id = attempt['request']['cloud_id']
+    if isinstance(answer, _AttemptStopped):
+        return SaveOutcome('pending', str(answer), error=answer)
+    if isinstance(answer, Exception):
+        return _handle_error(observation_id, attempt, answer)
+    if answer.status in {wire.UPDATED, wire.NO_CHANGE} and not (
+        isinstance(answer.row, dict) and answer.row.get('id') is not None and answer.row.get('row_version') is not None
+    ):
+        # No acknowledgement without its evidence (never a read-back): the
+        # outcome is unknown and the next sync settles the id.
+        update_save_attempt(observation_id, mutation_id, state=STATE_RECOVERY)
+        return SaveOutcome('pending', 'answer_without_row', answer)
+    if answer.status in {wire.UPDATED, wire.NO_CHANGE, wire.REPLAY, wire.RECEIPT}:
+        original_status = answer.original_status if answer.status in {wire.REPLAY, wire.RECEIPT} else answer.status
+        if original_status == wire.ABANDONED:
+            discard_save_attempt(observation_id, mutation_id)
+            return SaveOutcome('pending', 'abandoned', answer)
+        if original_status == wire.REFUSED:
+            return _handle_refused(client, observation_id, attempt, answer, local=local)
+        row_a, replay = _acknowledged_row(answer, attempt)
+        outcome = answer.identity_outcome if not replay else (answer.original or {}).get('identity_outcome')
+        if row_a is None:
+            return _acknowledge_without_image(client, observation_id, attempt, answer, local=local)
+        if (attempt['request'].get('identity') or {}).get('action') == 'set_sporely' or outcome != 'applied':
+            # A name-only follow-up of a refusal never clears its record.
+            _record_identity_outcome(cloud_id, local, row_a, outcome)
+        acknowledged = acknowledge(client, observation_id, attempt, row_a, replay=replay,
+                                   identity_outcome=outcome)
+        return SaveOutcome('acknowledged' if acknowledged else 'pending', original_status or '', answer,
+                           acknowledged_row=row_a)
+    if answer.status == wire.ABANDONED:
+        discard_save_attempt(observation_id, mutation_id)
+        return SaveOutcome('pending', 'abandoned', answer)
+    if answer.status == wire.CONFLICT:
+        # Nothing was written or recorded (versions only grow, so an earlier
+        # delivery of this id would conflict too): reclassify.
+        discard_save_attempt(observation_id, mutation_id)
+        return SaveOutcome('pending', 'conflict', answer, acknowledged_row=answer.row)
+    if answer.status == wire.REFUSED:
+        return _handle_refused(client, observation_id, attempt, answer, local=local)
+    if answer.status == wire.RATE_LIMITED:
+        until = _now() + timedelta(seconds=int(answer.retry_after_seconds or 60))
+        next_state = STATE_RECOVERY if _ambiguous(attempt) else STATE_WAITING
+        update_save_attempt(observation_id, mutation_id, state=next_state, not_before=until.isoformat())
+        if answer.reason == wire.SAVE_BUDGET:
+            raise SavePaused(_set_save_pause(answer.retry_after_seconds))
+        return SaveOutcome('pending', 'taxon_rate', answer)
+    return SaveOutcome('failed', f'unexpected answer {answer.status}', answer)
+
+
+def _handle_error(observation_id: int, attempt: dict, error: Exception) -> SaveOutcome:
+    mutation_id = str(attempt['mutation_id'])
+    hint = wire.rejection_hint(error)
+    if isinstance(error, (wire.SaveTransportError,)) or wire.rejection_code(error) in wire.ABORT_CODES:
+        # Unknown outcome after every delivery: settled by a later sync. The
+        # cloud is unreachable, so the sync stops here, as for any other
+        # outage (the attempt is persisted; nothing is lost).
+        from utils.cloud_sync_impl.errors import (
+            CloudTemporarilyUnavailableError,
+            _CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE,
+        )
+
+        raise CloudTemporarilyUnavailableError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from error
+    if isinstance(error, wire.SaveRpcMissingError):
+        discard_save_attempt(observation_id, mutation_id)
+        return SaveOutcome('failed', str(error), error=error)
+    if hint in wire.WRITER_REFUSALS:
+        # Never proves the original failed: kept for settle (D0 §3.4).
+        update_save_attempt(observation_id, mutation_id, state=STATE_RECOVERY)
+        raise error
+    if hint == wire.NOT_OWNER:
+        discard_save_attempt(observation_id, mutation_id)
+        return SaveOutcome('failed', 'not_owner', error=error)
+    if hint in {wire.INVALID_INPUT, wire.INVALID_IDENTITY}:
+        discard_save_attempt(observation_id, mutation_id)
+        return SaveOutcome('failed', hint, error=error)
+    if hint == wire.MUTATION_ID_REUSED:
+        sent = set(attempt.get('sent_units') or ())
+        discard_save_attempt(observation_id, mutation_id, review=_b2_units(sent) or None,
+                             review_reasons=['mutation_id_reused'])
+        return SaveOutcome('review', hint, error=error, review_units=sent)
+    # A refusal that records no receipt and can change later (privacy quota,
+    # a suppressed save, another guard): final for this id unless an earlier
+    # delivery is still ambiguous, which a settle decides first.
+    if _ambiguous(attempt):
+        update_save_attempt(observation_id, mutation_id, state=STATE_RECOVERY)
+        return SaveOutcome('pending', 'settle_first', error=error)
+    discard_save_attempt(observation_id, mutation_id)
+    return SaveOutcome('failed', hint or str(error), error=error)
+
+
+def _handle_refused(client, observation_id: int, attempt: dict, answer: wire.SaveAnswer, *,
+                    local: dict) -> SaveOutcome:
+    """A refused identity (D0 §4.3): the identity unit stays pending and is
+    recorded; the rest goes in a new save, same expected version, without
+    the identity and the assessment of the refused taxon."""
+    from utils.cloud_sync_impl.identity_refusals import record_identity_release_refusal
+    from utils.cloud_sync_impl.reconciliation.identity import _remote_identity_claim
+
+    cloud_id = attempt['request']['cloud_id']
+    remote = dict(attempt.get('remote') or {})
+    claim = _remote_identity_claim(remote)
+    record_identity_release_refusal(str(cloud_id), local, cloud_key=claim.key if claim else '')
+    discard_save_attempt(observation_id, str(attempt['mutation_id']), hold=True)
+    return SaveOutcome('refused', 'identity_refused', answer)
+
+
+def _acknowledge_without_image(client, observation_id: int, attempt: dict, answer: wire.SaveAnswer, *,
+                               local: dict) -> SaveOutcome:
+    """§3.6 rule 3: the save applied but ``A`` is unknown. Each sent unit is
+    converged when local equals the cloud, agreed when the cloud holds the
+    sent value, else reviewed; nothing is applied locally and the row is
+    held, so the next full read classifies it."""
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
+
+    current_remote = dict(answer.row or {})
+    current_local = _local_row(observation_id) or local
+    changes = _analyze_observation_field_changes(current_local, current_remote, current_remote)
+    differing = {field_unit(name) for key in ('local_only_fields', 'conflict_fields')
+                 for name in changes.get(key) or ()} - {None}
+    sent = set(attempt.get('sent_units') or ())
+    review = sent & differing
+    discard_save_attempt(observation_id, str(attempt['mutation_id']), hold=True,
+                         review=_b2_units(review) or None, review_reasons=['receipt_without_image'])
+    return SaveOutcome('review' if review else 'pending', 'receipt_without_image', answer, review_units=review)
+
+
+def settle(client, observation_id: int, attempt: dict, *, local: dict) -> SaveOutcome:
+    """Resolve an attempt whose outcome is unknown, read-only (D0 §3.6)."""
+    try:
+        answer = client.settle_save_attempt_rpc(attempt['request']['cloud_id'], attempt['mutation_id'])
+    except wire.SaveTransportError as exc:
+        from utils.cloud_sync_impl.errors import (
+            CloudTemporarilyUnavailableError,
+            _CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE,
+        )
+
+        raise CloudTemporarilyUnavailableError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from exc
+    except CloudWriteRejectedError as exc:
+        hint = wire.rejection_hint(exc)
+        if hint == wire.NOT_OWNER:
+            discard_save_attempt(observation_id, str(attempt['mutation_id']))
+            return SaveOutcome('failed', 'not_owner', error=exc)
+        if hint in wire.WRITER_REFUSALS:
+            raise
+        if wire.rejection_code(exc) in wire.ABORT_CODES:
+            return SaveOutcome('pending', 'settle_aborted', error=exc)
+        if hint == wire.MUTATION_ID_REUSED:
+            return _handle_error(observation_id, attempt, exc)
+        return SaveOutcome('failed', hint or str(exc), error=exc)
+    if answer.status == wire.RATE_LIMITED:
+        until = _now() + timedelta(seconds=int(answer.retry_after_seconds or 60))
+        update_save_attempt(observation_id, str(attempt['mutation_id']), state=STATE_RECOVERY,
+                            not_before=until.isoformat())
+        if answer.reason == wire.SAVE_BUDGET:
+            raise SavePaused(_set_save_pause(answer.retry_after_seconds))
+        return SaveOutcome('pending', 'settle_rate_limited', answer)
+    return handle_answer(client, observation_id, attempt, answer, local=local)
+
+
+def _carried_units_unchanged(attempt: dict, current: dict) -> bool:
+    captured = attempt.get('captured') or {}
+    for unit in attempt.get('sent_units') or ():
+        if unit in captured and _projection(current, unit) != captured[unit]:
+            return False
+    return True
+
+
+def resolve_outstanding(client, observation_id: int, attempt: dict) -> SaveOutcome:
+    """An attempt left by an earlier sync: resend it (a clean 429 that is
+    due, the units still the user's intent) or settle it."""
+    local = _local_row(observation_id) or {}
+    if attempt.get('unreadable') or not attempt.get('mutation_id') or not attempt.get('request'):
+        # Nothing can be settled without its id: hold for review.
+        conn = get_connection()
+        try:
+            state.store_save_attempt(conn.cursor(), int(observation_id), None)
+            state.record_review(conn.cursor(), int(observation_id), [state.WHOLE_ROW_REVIEW],
+                                reasons=['unreadable_attempt'])
+            conn.commit()
+        finally:
+            conn.close()
+        return SaveOutcome('review', 'unreadable_attempt')
+    not_before = _parse_time(attempt.get('not_before')) if attempt.get('not_before') else None
+    if not_before is not None and not_before > _now():
+        return SaveOutcome('pending', 'waiting')
+    created = _parse_time(attempt.get('created_at'))
+    expired = created is None or created > _now() or _now() - created > ATTEMPT_DEADLINE
+    if attempt.get('state') == STATE_WAITING and not expired and _carried_units_unchanged(attempt, local) \
+            and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES:
+        answer = _dispatch(client, observation_id, attempt)
+        return handle_answer(client, observation_id, attempt, answer, local=local)
+    return settle(client, observation_id, attempt, local=local)
+
+
+def send_save(client, guard: SyncGuard, local: dict, remote: dict, classification: Classification, *,
+              withhold_identity: bool = False, baseline_obs: dict | None = None) -> SaveOutcome:
+    """Record and send one save for the classification's ``send`` units, or
+    acknowledge the read when nothing is to be sent."""
+    observation_id = int(guard.observation_id)
+    send_units = classification.units(DECISION_SEND)
+    if send_units and 'row_version' not in remote:
+        raise CloudSyncError(
+            f'observation {observation_id}: the cloud row has no row_version; '
+            f'version-checked saves need the D1 server'
+        )
+    if send_units:
+        defaults: set[str] = set()
+        request, carried = build_save_request(local, remote, send_units, withhold_identity=withhold_identity,
+                                              baseline_obs=baseline_obs, defaults=defaults)
+        skipped = send_units - carried - {BUNDLE_IDENTITY, BUNDLE_ASSESSMENT} if withhold_identity else set()
+        if not withhold_identity and BUNDLE_IDENTITY in send_units and BUNDLE_IDENTITY not in carried:
+            # Not a deliberate re-identification (the clear rule): nothing
+            # to send for the identity; its baseline follows the cloud.
+            classification = Classification(
+                {unit: (DECISION_UNCHANGED if unit in {BUNDLE_IDENTITY, BUNDLE_ASSESSMENT}
+                        and unit not in carried else decision)
+                 for unit, decision in classification.decisions.items()},
+                classification.field_changes,
+            )
+            send_units = classification.units(DECISION_SEND)
+        del skipped
+    else:
+        request, carried = None, set()
+    if request is None or request.is_empty:
+        # A classification that sends nothing is acknowledged with its own
+        # read (intent spec §3.4), through a pseudo attempt.
+        attempt = new_attempt(guard, wire.SaveRequest(wire.wire_id(remote['id']), int(remote.get('row_version') or 0),
+                                                      wire.new_mutation_id()),
+                              classification, local, remote, set())
+        if send_units:
+            attempt['decisions'] = {unit: (DECISION_WITHHELD if unit in send_units else d)
+                                    for unit, d in classification.decisions.items()}
+        recorded = record_save_attempt(guard, attempt)
+        if not recorded:
+            return SaveOutcome('pending', f'not recorded ({recorded.reason})')
+        ok = acknowledge(client, observation_id, attempt, dict(remote), replay=False,
+                         withheld_units=send_units, withheld_settled=withhold_identity)
+        return SaveOutcome('nothing_to_send' if ok else 'pending', '', acknowledged_row=dict(remote))
+    attempt = new_attempt(guard, request, classification, local, remote, carried, defaults)
+    recorded = record_save_attempt(guard, attempt)
+    if not recorded:
+        return SaveOutcome('pending', f'not recorded ({recorded.reason})')
+    answer = _dispatch(client, observation_id, attempt)
+    return handle_answer(client, observation_id, attempt, answer, local=local)
+
+
+# ── Entry points for the push ────────────────────────────────────────────
+
+def load_outstanding_save_attempt(observation_id: int) -> dict | None:
+    conn = get_connection()
+    try:
+        attempt = state.load_save_attempt(conn.cursor(), int(observation_id))
+        conn.commit()
+        return attempt
+    finally:
+        conn.close()
+
+
+def _open_review(observation_id: int, units: set[str], reasons) -> None:
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), int(observation_id), _b2_units(units) or [state.WHOLE_ROW_REVIEW],
+                            reasons=reasons)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict, field_changes: dict | None, *,
+                            baseline_obs: dict | None, withhold_identity: bool = False) -> SaveOutcome:
+    """Classify, send and acknowledge one linked observation's own fields.
+
+    ``field_changes`` is the three-way classification against the stored
+    baseline; ``None`` when the row has none: the local value is then sent
+    where it differs from the cloud (the desktop's rule for a row without a
+    baseline; the identity disagreement is withheld by the caller).
+
+    A ``conflict`` answer (the row moved since the read) is reclassified
+    once against the answer's row; a refused identity is followed by the
+    reduced save at the same expected version (D0 §4.3).
+    """
+    from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
+
+    observation_id = int(guard.observation_id)
+    guarded = _guard_local_location_precision(local, remote, baseline_obs)
+    if field_changes is None:
+        # An unknown base proves no local change (intent spec §3.1 rule 2):
+        # every difference is reviewed, nothing is sent.
+        changes = _analyze_observation_field_changes(guarded, remote, remote)
+        differing = {field_unit(name) for name in changes.get('local_only_fields') or ()} - {None}
+        if withhold_identity:
+            differing.add(BUNDLE_IDENTITY)
+        if differing:
+            _open_review(observation_id, differing, ['push_blocked', 'no_baseline'])
+            return SaveOutcome('review', 'no_baseline', review_units=differing)
+        field_changes = changes
+    conn = get_connection()
+    try:
+        # Units written from a value the row no longer held, or edited under
+        # review, wait for the user (intent spec §2): never sent around the
+        # review. A review whose cloud value was read ends when the
+        # classification finds no disagreement (audit §7.1.6).
+        unread_reviews = {
+            str(row[0]) for row in conn.execute(
+                "SELECT unit FROM observation_sync_reviews WHERE observation_id = ? AND cloud_read = 0",
+                (observation_id,),
+            )
+        }
+        conn.commit()
+    finally:
+        conn.close()
+    reclassified = False
+    outcome = SaveOutcome('pending', 'not sent')
+    for _round in range(3):
+        if field_changes is None:
+            changes = _analyze_observation_field_changes(guarded, remote, remote)
+        else:
+            changes = field_changes
+        classification = classify_units(changes)
+        blocked = {
+            unit for unit in classification.units(DECISION_SEND)
+            if state.WHOLE_ROW_REVIEW in unread_reviews or _b2_units({unit}) & unread_reviews
+        }
+        if blocked:
+            return SaveOutcome('review', 'unread_review', review_units=blocked)
+        if classification.conflicts:
+            _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
+            return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts)
+        outcome = send_save(client, guard, guarded, remote, classification, withhold_identity=withhold_identity,
+                            baseline_obs=baseline_obs)
+        if outcome.status == 'refused' and not withhold_identity:
+            withhold_identity = True
+            continue
+        if outcome.status == 'pending' and outcome.detail == 'conflict' and not reclassified \
+                and outcome.acknowledged_row:
+            reclassified = True
+            remote = dict(outcome.acknowledged_row)
+            field_changes = _analyze_observation_field_changes(local, remote, baseline_obs or {})
+            continue
+        return outcome
+    return outcome
+
+
+def needs_identity_phase(local: dict) -> bool:
+    """Whether a created observation's identity needs phase 2 (D0 §10): a
+    concept or a provider tuple, which only the identity operation writes."""
+    from utils.cloud_sync_impl.observation_identity import needs_identity_phase_two
+
+    return needs_identity_phase_two(local)
+
+
+def save_created_identity(client, guard: SyncGuard, local: dict, created_row: dict) -> SaveOutcome | None:
+    """Phase 2 of a create: the identity and its assessment, versioned
+    against the INSERT's own row (version 1)."""
+    if not needs_identity_phase(local):
+        return None
+    if save_pause_until() is not None:
+        return SaveOutcome('pending', 'save_budget_paused')
+    classification = Classification({BUNDLE_IDENTITY: DECISION_SEND, BUNDLE_ASSESSMENT: DECISION_SEND}, {})
+    outcome = send_save(client, guard, local, created_row, classification)
+    if outcome.status == 'refused':
+        # Nothing else to send: the identity stays local and pending.
+        outcome = send_save(client, guard, local, created_row, classification, withhold_identity=True)
+    return outcome
+
+
+_CREATED_ROWS_ATTR = '_d3_created_rows'
+
+
+def remember_created_row(client, cloud_id, row: dict) -> None:
+    """The INSERT's returned row (the create's acknowledgement, D0 §10)."""
+    rows = getattr(client, _CREATED_ROWS_ATTR, None)
+    if not isinstance(rows, dict):
+        rows = {}
+        try:
+            setattr(client, _CREATED_ROWS_ATTR, rows)
+        except Exception:
+            return
+    rows[str(cloud_id)] = dict(row or {})
+
+
+def take_created_row(client, cloud_id) -> dict | None:
+    rows = getattr(client, _CREATED_ROWS_ATTR, None)
+    if not isinstance(rows, dict):
+        return None
+    row = rows.pop(str(cloud_id), None)
+    return dict(row) if isinstance(row, dict) and row else None

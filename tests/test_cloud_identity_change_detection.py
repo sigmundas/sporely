@@ -251,18 +251,31 @@ def test_snapshot_records_the_cloud_identity_key():
 
 
 def test_identity_only_cloud_change_is_a_meaningful_remote_change():
-    stored = cloud_sync._cloud_observation_snapshot(_remote(83668), [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], stored) is False
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(99), [], [], stored) is True
+    """D3: a remote change is a row_version different from the baseline's
+    (deletion item 13). An identity-only web edit bumps it: the identity
+    columns are versioned (the server trigger, faked by bump_row_version)."""
+    from tests.save_observation_server import bump_row_version
+
+    before = _remote(83668, row_version=1)
+    stored = cloud_sync._cloud_observation_snapshot(before, [], [])
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(before), [], [], stored) is False
+    after = _remote(99, row_version=1)
+    bump_row_version(before, after)
+    assert after["row_version"] == 2, "an identity-only edit is a versioned change"
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(after, [], [], stored) is True
 
 
 def test_pre_identity_snapshot_reconciles_once_then_is_quiet():
+    """A snapshot stored before identity tracking (and before D3's
+    row_version) is an unknown baseline: compared once; the snapshot then
+    stored with the row's version is quiet."""
+    remote = _remote(83668, row_version=4)
     old = json.dumps({"schema_version": 2, "observation": {
-        k: v for k, v in _snapshot_of(_remote(83668))["observation"].items() if k != F
+        k: v for k, v in _snapshot_of(remote)["observation"].items() if k not in {F, "row_version"}
     }})
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], old) is True
-    new = cloud_sync._cloud_observation_snapshot(_remote(83668), [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], new) is False
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), [], [], old) is True
+    new = cloud_sync._cloud_observation_snapshot(remote, [], [])
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), [], [], new) is False
 
 
 def test_three_way_analysis_reports_identity_with_the_identification():

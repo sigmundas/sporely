@@ -96,6 +96,12 @@ STATE_COLUMNS = (
     ("sync_child_pending", "INTEGER NOT NULL DEFAULT 0"),
 )
 
+# D3 columns of ``observation_sync_baselines`` (sync-integrity D3).
+BASELINE_D3_COLUMNS = (
+    ("row_version", "INTEGER"),
+    ("attempt", "TEXT"),
+)
+
 # Unit name of a review that covers the whole row (a keyed-copy adoption
 # conflict, a missing image baseline): the classifier reported no field.
 WHOLE_ROW_REVIEW = "*"
@@ -150,7 +156,13 @@ def _self_healing(function):
             return function(cursor, *args, **kwargs)
         except sqlite3.OperationalError as exc:
             text = str(exc)
-            if "no such table: observation_sync_" not in text and "no such column: sync_" not in text:
+            if (
+                "no such table: observation_sync_" not in text
+                and "no such column: sync_" not in text
+                and "no such column: attempt" not in text
+                and "no such column: row_version" not in text
+                and "no such column: b.attempt" not in text
+            ):
                 raise
             ensure_observation_sync_state_schema(cursor, backfill=False)
             return function(cursor, *args, **kwargs)
@@ -210,6 +222,14 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_observation_sync_baselines_observation "
         "ON observation_sync_baselines(observation_id) WHERE observation_id IS NOT NULL"
     )
+    # D3: the acknowledged cloud ``row_version`` of the stored baseline, and
+    # the persisted ``save_observation`` attempt (D0 §7.2), at most one per
+    # observation, on the same row: written and consumed only together with
+    # the baseline it was classified against.
+    baseline_columns = _columns(cursor, "observation_sync_baselines")
+    for name, definition in BASELINE_D3_COLUMNS:
+        if name not in baseline_columns:
+            cursor.execute(f"ALTER TABLE observation_sync_baselines ADD COLUMN {name} {definition}")
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS observation_sync_intents (
@@ -324,6 +344,11 @@ def pending_reasons(cursor, observation_id: int) -> dict[str, bool]:
         (int(observation_id), int(observation_id)),
     )
     intents, reviews = cursor.fetchone()
+    cursor.execute(
+        "SELECT EXISTS(SELECT 1 FROM observation_sync_baselines WHERE observation_id = ? AND attempt IS NOT NULL)",
+        (int(observation_id),),
+    )
+    (attempt,) = cursor.fetchone()
     return {
         "linked": bool(str(row[0] or "").strip()),
         "blocked": str(row[1] or "") == "blocked",
@@ -331,13 +356,16 @@ def pending_reasons(cursor, observation_id: int) -> dict[str, bool]:
         "child_pending": bool(row[3]),
         "intents": bool(intents),
         "review": bool(reviews),
+        "attempt": bool(attempt),
     }
 
 
 _PENDING_SQL = (
     "(observations.sync_held <> 0 OR observations.sync_child_pending <> 0 "
     "OR EXISTS (SELECT 1 FROM observation_sync_intents i WHERE i.observation_id = observations.id) "
-    "OR EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = observations.id))"
+    "OR EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = observations.id) "
+    "OR EXISTS (SELECT 1 FROM observation_sync_baselines b "
+    "WHERE b.observation_id = observations.id AND b.attempt IS NOT NULL))"
 )
 
 
@@ -645,15 +673,119 @@ def write_baseline(
         return
     cursor.execute(
         "INSERT INTO observation_sync_baselines "
-        "(cloud_id, observation_id, link_generation, revision, snapshot, stored_at) "
-        "VALUES (?, ?, ?, 1, ?, ?) "
+        "(cloud_id, observation_id, link_generation, revision, snapshot, stored_at, row_version) "
+        "VALUES (?, ?, ?, 1, ?, ?, ?) "
         "ON CONFLICT(cloud_id) DO UPDATE SET observation_id = excluded.observation_id, "
         "link_generation = excluded.link_generation, "
         "revision = observation_sync_baselines.revision + 1, "
-        "snapshot = excluded.snapshot, stored_at = excluded.stored_at",
+        "snapshot = excluded.snapshot, stored_at = excluded.stored_at, "
+        "row_version = excluded.row_version",
         (cloud_value, None if observation_id is None else int(observation_id),
-         int(link_generation), text, _now()),
+         int(link_generation), text, _now(), snapshot_row_version(text)),
     )
+
+
+def snapshot_row_version(snapshot: str | None) -> int | None:
+    """The cloud ``row_version`` a baseline snapshot records (D3), if any."""
+    try:
+        data = json.loads(str(snapshot or "").strip() or "{}")
+    except (TypeError, ValueError):
+        return None
+    observation = data.get("observation") if isinstance(data, dict) else None
+    value = observation.get("row_version") if isinstance(observation, dict) else None
+    try:
+        return int(value) if value is not None and not isinstance(value, bool) else None
+    except (TypeError, ValueError):
+        return None
+
+
+@_self_healing
+def baseline_row_version(cursor, observation_id: int) -> int | None:
+    """The acknowledged ``row_version`` of the row's baseline (``None``: unknown)."""
+    cursor.execute(
+        "SELECT row_version FROM observation_sync_baselines WHERE observation_id = ?",
+        (int(observation_id),),
+    )
+    row = cursor.fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+# ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
+
+@_self_healing
+def load_save_attempt(cursor, observation_id: int) -> dict | None:
+    """The row's outstanding ``save_observation`` attempt, or ``None``."""
+    cursor.execute(
+        "SELECT attempt FROM observation_sync_baselines WHERE observation_id = ?",
+        (int(observation_id),),
+    )
+    row = cursor.fetchone()
+    if not row or not row[0]:
+        return None
+    try:
+        attempt = json.loads(str(row[0]))
+    except (TypeError, ValueError):
+        # An unreadable record still proves an attempt may have been sent:
+        # it is settled by its id if one can be found, else reviewed.
+        return {"unreadable": True}
+    return attempt if isinstance(attempt, dict) else {"unreadable": True}
+
+
+@_self_healing
+def store_save_attempt(cursor, observation_id: int, attempt: dict | None) -> bool:
+    """Write (or with ``None`` clear) the row's attempt record; ``False``
+    when the row has no baseline to carry it."""
+    text = None if attempt is None else _value_text(attempt)
+    cursor.execute(
+        "UPDATE observation_sync_baselines SET attempt = ? WHERE observation_id = ?",
+        (text, int(observation_id)),
+    )
+    return bool(cursor.rowcount)
+
+
+@_self_healing
+def create_attempt_carrier(cursor, observation_id: int, cloud_id: str, link_generation: int,
+                           attempt: dict) -> None:
+    """An empty baseline row for a linked observation that has none, so its
+    attempt can be persisted (D3). ``load_baseline`` reads it as no
+    baseline and its revision stays 0, as for a missing row."""
+    cursor.execute(
+        "INSERT INTO observation_sync_baselines "
+        "(cloud_id, observation_id, link_generation, revision, snapshot, stored_at, attempt) "
+        "VALUES (?, ?, ?, 0, '', ?, ?)",
+        (str(cloud_id), int(observation_id), int(link_generation), _now(), _value_text(attempt)),
+    )
+
+
+@_self_healing
+def observation_ids_with_attempts(cursor) -> list[int]:
+    cursor.execute(
+        "SELECT observation_id FROM observation_sync_baselines "
+        "WHERE attempt IS NOT NULL AND observation_id IS NOT NULL ORDER BY observation_id"
+    )
+    return [int(row[0]) for row in cursor.fetchall()]
+
+
+_SAVE_PAUSE_KEY = "save_budget_paused_until"
+
+
+@_self_healing
+def save_paused_until(cursor) -> str | None:
+    """The owner-wide ``save_budget`` pause (D0 §3.4): no save before it."""
+    cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (_SAVE_PAUSE_KEY,))
+    row = cursor.fetchone()
+    return str(row[0]) if row and row[0] else None
+
+
+@_self_healing
+def set_save_paused_until(cursor, until_iso: str | None) -> None:
+    if until_iso:
+        cursor.execute(
+            "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+            (_SAVE_PAUSE_KEY, str(until_iso)),
+        )
+    else:
+        cursor.execute("DELETE FROM observation_sync_meta WHERE key = ?", (_SAVE_PAUSE_KEY,))
 
 
 @_self_healing

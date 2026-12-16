@@ -281,9 +281,13 @@ def _remote_measurement_row(
     }
 
 
-def _baseline_remote_obs(*, notes: str = "baseline note", common: str = "Baseline common") -> dict:
+def _baseline_remote_obs(
+    *, notes: str = "baseline note", common: str = "Baseline common", row_version: int = 1
+) -> dict:
+    # Every observation read selects row_version (D3); a web edit bumps it.
     return {
         "id": "cloud-obs-1",
+        "row_version": row_version,
         "desktop_id": 1,
         "date": "2026-05-01",
         "genus": "Amanita",
@@ -327,6 +331,24 @@ def _load_obs_sync_state(db_path, observation_id: int = 1) -> dict:
     return dict(row) if row else {}
 
 
+def _save_as_push(params: dict) -> dict:
+    """A save_observation call in the old push payload's local vocabulary:
+    its scalar changes, and its identity operation as local identity columns
+    (``set_sporely`` reads as a proven selection)."""
+    pushed = dict(params.get("p_changes") or {})
+    identity = params.get("p_identity")
+    if identity:
+        pushed.update(genus=identity.get("genus"), species=identity.get("species"),
+                      common_name=identity.get("common_name"))
+        if identity.get("action") == "set_sporely":
+            pushed.update(sporely_taxon_id=identity["sporely_taxon_id"], taxon_identity_state="sporely_v2",
+                          taxon_identity_proof="taxonomy_v2_artifact", taxon_identity_source_system="sporely",
+                          taxon_identity_namespace="sporely_taxon_id",
+                          taxon_identity_external_id=str(identity["sporely_taxon_id"]))
+    pushed["_save"] = params
+    return pushed
+
+
 class _StubClient:
     """Client stub matching the surface push_all + resolution paths touch."""
 
@@ -338,12 +360,19 @@ class _StubClient:
     ):
         self.user_id = "user-123"
         self.remote_obs = dict(remote_obs)
+        self.remote_obs.setdefault("row_version", 1)
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]
         self.remote_measurements = [dict(row or {}) for row in (remote_measurements or [])]
         self.push_observation_calls: list[dict] = []
         self.push_image_metadata_calls: list[dict] = []
         self.upload_image_calls: list[str] = []
         self.delete_calls: list[str] = []
+        # D3: save_observation over the one remote row; each save is also
+        # logged in push_observation_calls in the local vocabulary.
+        from tests.save_observation_server import install_save_rpc
+
+        double = install_save_rpc(self, lambda: [self.remote_obs], user_id=self.user_id)
+        double.on_call = lambda _name, params: self.push_observation_calls.append(_save_as_push(params))
 
     # --- observation endpoints -------------------------------------------------
     def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -453,7 +482,14 @@ def _stub_snapshot_and_signature(
 ):
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
+    def _store(client, cloud_id, remote=None, *args, commit=None, **kwargs):
+        # D3: the acknowledgement's commit (baseline, local apply, attempt)
+        # still runs; only the stored text is this harness's fixed one.
+        if commit is not None:
+            return commit(stored_snapshot or cloud_sync._cloud_observation_snapshot(remote or {}, [], []))
+        return None
+
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _store)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
 
@@ -711,7 +747,7 @@ def test_push_all_blocks_on_observation_metadata_conflict(monkeypatch, tmp_path)
     stored_snapshot = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -888,7 +924,7 @@ def test_push_all_blocks_on_mixed_metadata_and_measurement_conflict(monkeypatch,
     )
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     live_remote_measurement = _remote_measurement_row(length_um=15.0)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
@@ -949,7 +985,7 @@ def test_push_all_applies_remote_only_fields_without_conflict(monkeypatch, tmp_p
         conn.close()
     _mark_observation_dirty(db_path)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud added note", common="Baseline common")
+    live_remote_obs = _baseline_remote_obs(notes="cloud added note", common="Baseline common", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -968,15 +1004,28 @@ def test_push_all_applies_remote_only_fields_without_conflict(monkeypatch, tmp_p
         prepare_images_cb=prepare_images_cb,
     )
 
-    # No conflict error, observation was pushed with the remote-only merge applied.
+    # No conflict error: one save carries the local-only edit and never the
+    # cloud-only unit; the cloud-only edit is applied locally from the
+    # acknowledged answer row (D3: D0 §7.3).
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
     assert review_errors == []
-    assert client.push_observation_calls, "expected a push_observation call after successful preflight"
-    pushed_payload = client.push_observation_calls[0]
-    # Remote-only field merged into push payload.
-    assert pushed_payload.get("notes") == "cloud added note"
-    # Local-only field still present on the payload.
-    assert pushed_payload.get("common_name") == "Local common"
+    assert len(client.push_observation_calls) == 1, client.push_observation_calls
+    save = client.push_observation_calls[0]["_save"]
+    assert "notes" not in (save.get("p_changes") or {})
+    assert save["p_expected_row_version"] == 2
+    assert save["p_identity"]["common_name"] == "Local common"
+    # The cloud keeps the web's note and takes the local common name.
+    assert client.remote_obs["notes"] == "cloud added note"
+    assert client.remote_obs["common_name"] == "Local common"
+    conn = sqlite3.connect(db_path)
+    try:
+        local_notes, local_common = conn.execute(
+            "SELECT notes, common_name FROM observations WHERE id = 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert local_notes == "cloud added note"
+    assert local_common == "Local common"
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "synced"
@@ -1003,7 +1052,7 @@ def test_review_later_leaves_observation_blocked_second_sync_reevaluates(monkeyp
     stored_snapshot = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -1062,7 +1111,7 @@ def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeyp
     # Precondition: observation is already conflict-blocked from a prior sync.
     cloud_sync._record_observation_review(1)
 
-    remote_obs = _baseline_remote_obs(notes="cloud edit")
+    remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     remote_image = _remote_image_row(notes="baseline image note")
 
     # No image / measurement / mosaic side-effects for this focused resolution test.
@@ -1125,7 +1174,7 @@ def test_resolutions_adopt_cloud_only_image_edits_before_baseline(monkeypatch, t
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
 
-    client = _StubClient(_baseline_remote_obs(notes="cloud edit"), [remote_image])
+    client = _StubClient(_baseline_remote_obs(notes="cloud edit", row_version=2), [remote_image])
     client._observation_images_support_ai_crop = lambda: True
 
     getattr(cloud_sync, resolver)(client, local_id=1, prepare_images_cb=lambda obs, progress_cb: ([], None, []))
@@ -1149,7 +1198,7 @@ def test_resolve_keep_cloud_clears_conflict_marker_without_local_overwrite(monke
     _seed_observation(db_path, image_path, obs_notes="local edit")
     cloud_sync._record_observation_review(1)
 
-    remote_obs = _baseline_remote_obs(notes="cloud edit")
+    remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     remote_image = _remote_image_row(notes="baseline image note")
 
     monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda client, cloud_id: [dict(remote_image)])
@@ -1244,7 +1293,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     stored_snapshot_a = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
 
     # Only cloud-obs-1 has a stored snapshot; cloud-obs-2 is new (no snapshot).
     def stub_load_snapshot(cloud_id):
@@ -1339,6 +1388,10 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
 
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
     assert review_errors == []
+
+    # The local edit went up in one versioned save.
+    assert [call["_save"]["p_changes"] for call in client.push_observation_calls] == [{"notes": "local edit"}]
+    assert client.remote_obs["notes"] == "local edit"
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "synced"

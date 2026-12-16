@@ -408,9 +408,15 @@ def _push_all_harness(monkeypatch, db_path, remote_rows: list[dict]):
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *a, **k: "")
 
     snapshot_calls: list[str] = []
-    monkeypatch.setattr(
-        cloud_sync, "_store_remote_snapshot", lambda client, cloud_id, **_kw: snapshot_calls.append(cloud_id)
-    )
+    def _store_snapshot(client, cloud_id, **kw):
+        snapshot_calls.append(cloud_id)
+        commit = kw.get("commit")
+        # D3: an acknowledgement's commit (baseline, attempt) still runs.
+        if commit is not None:
+            return commit(cloud_sync._cloud_observation_snapshot(kw.get("remote") or {}, [], []))
+        return None
+
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _store_snapshot)
     # The stored snapshot equals current remote state: the pull-only import
     # captured it, and the cloud has not drifted since.
     snapshots = {
@@ -456,10 +462,14 @@ def _observation_row(db_path, local_id: int):
 def test_pull_only_import_then_metadata_edit_patches_original_row(tmp_path, monkeypatch):
     """Regression 1: pull-only import (remote desktop_id NULL) later edited
     locally must PATCH cloud row 1100 — never POST a duplicate."""
+    from tests.save_observation_server import install_save_rpc
+
     db_path = _init_db(tmp_path)
     _insert_pull_only_import(db_path, 762, "1100")
-    remote = _remote_observation("1100", desktop_id=None)
+    remote = _remote_observation("1100", desktop_id=None, row_version=1)
     client, calls = _push_all_harness(monkeypatch, db_path, [remote])
+    live = dict(remote)
+    install_save_rpc(client, lambda: [live], user_id="user-123")
 
     # Local metadata edit marks the row dirty.
     conn = sqlite3.connect(db_path)
@@ -476,8 +486,13 @@ def test_pull_only_import_then_metadata_edit_patches_original_row(tmp_path, monk
 
     assert result["errors"] == []
     assert calls["post"] == [], "pull-only imported observation must never be re-POSTed"
-    assert [path for path, _ in calls["patch"]] == ["observations?id=eq.1100"]
-    assert "desktop_id" not in calls["patch"][0][1]
+    # D3: one versioned save of the edit, against the original row 1100.
+    saves = [c["params"] for c in client.saves.calls if c["rpc"] == "save_observation"]
+    assert len(saves) == 1
+    assert str(saves[0]["p_observation_id"]) == "1100"
+    assert saves[0]["p_changes"] == {"notes": "edited note"}
+    assert "desktop_id" not in saves[0]["p_changes"]
+    assert live["notes"] == "edited note"
     assert _observation_row(db_path, 762) == ("1100", "synced")
 
 

@@ -428,14 +428,32 @@ def test_production_never_stores_a_baseline_outside_the_guarded_commit():
     assert offenders == [], offenders
 
 
+# D3's save scheduler may not import the facade, so the facade hands it the
+# apply as a pure forwarder (bottom of utils/cloud_sync.py). The forwarder
+# passes the caller's keywords through; its one caller is checked below.
+_FACADE_HOOK_FORWARDER = "apply_remote_fields=lambda *args, **kwargs: _apply_remote_observation_fields(*args, **kwargs)"
+
+
 def test_production_sync_applies_run_inside_the_guarded_commit():
     text = (ROOT / "utils" / "cloud_sync.py").read_text(encoding="utf-8")
+    assert text.count(_FACADE_HOOK_FORWARDER) <= 1
+    forwarder = text.find(_FACADE_HOOK_FORWARDER)
+    forwarded_call = forwarder + _FACADE_HOOK_FORWARDER.index("_apply_remote_observation_fields(") \
+        if forwarder >= 0 else -1
     calls = [m.start() for m in re.finditer(r"(?<!def )_apply_remote_observation_fields\(", text)]
     for start in calls:
         snippet = text[start:start + 300]
         if "cursor=own" in snippet:
             continue                         # the test-only unguarded wrapper
+        if start == forwarded_call:
+            continue                         # the D3 hook forwarder, checked at its caller
         assert "cursor=cursor" in snippet, text[start - 200:start + 200]
+    # The forwarder's caller: the acknowledgement applies inside its commit.
+    save_push = (ROOT / "utils" / "cloud_sync_impl" / "observation_save_push.py").read_text(encoding="utf-8")
+    hook_calls = [m.start() for m in re.finditer(r"(?<!def )_apply_remote_observation_fields\(", save_push)]
+    assert hook_calls, "the save scheduler's apply moved: update this scan"
+    for start in hook_calls:
+        assert "cursor=cursor" in save_push[start:start + 300], save_push[start - 200:start + 200]
 
 
 # ── The one-time repair script ───────────────────────────────────────────────

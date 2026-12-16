@@ -43,6 +43,16 @@ from utils.cloud_sync import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
+
 # ---------------------------------------------------------------------------
 # Push payload — red_list is now pushable so LC on desktop reaches cloud
 # ---------------------------------------------------------------------------

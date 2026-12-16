@@ -135,6 +135,14 @@ def _cloud_observation_snapshot(
     for field in LOCATION_CLOUD_ONLY_BUNDLE_FIELDS:
         if field in (remote or {}):
             obs_part[field] = _normalize_snapshot_value(remote.get(field))
+    # D3: the content version this baseline acknowledges (sporely-web D1).
+    # Pull candidates compare it; a row without it has an unknown version.
+    row_version = (remote or {}).get('row_version')
+    if row_version is not None and not isinstance(row_version, bool):
+        try:
+            obs_part['row_version'] = int(row_version)
+        except (TypeError, ValueError):
+            pass
     payload: dict = {
         'schema_version': _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
         'observation': obs_part,

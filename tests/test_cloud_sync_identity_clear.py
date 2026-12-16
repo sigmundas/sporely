@@ -43,6 +43,9 @@ def _now_text() -> str:
     return (datetime.now(timezone.utc) + timedelta(microseconds=next(_TICK))).isoformat()
 
 
+from tests.save_observation_server import bump_row_version  # noqa: E402
+
+
 class _FakeCloud(cloud_sync.SporelyCloudClient):
     """One user's `observations` table, held in memory.
 
@@ -61,6 +64,10 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self.posts: list[dict] = []
         self.rpcs: list[tuple[str, dict]] = []
         self._next_id = 900
+        # D3: save_observation / settle_save_attempt over these rows.
+        from tests.save_observation_server import install_save_rpc
+
+        install_save_rpc(self, lambda: list(self.rows.values()), user_id=USER_ID)
 
     # ── reads ────────────────────────────────────────────────────────────
     def fetch_current_user_id(self):
@@ -96,8 +103,10 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         self.patches.append(copy.deepcopy(payload))
         row = self.rows[cloud_id]
+        before = copy.deepcopy(row)
         row.update({k: v for k, v in payload.items() if k != "user_id"})
         row["updated_at"] = _now_text()
+        bump_row_version(before, row)
 
     def _patch_with_precondition(self, path, payload):
         """Real-shaped equivalent of a PostgREST precondition PATCH with
@@ -124,8 +133,10 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
             if current_text != expected:
                 return []  # precondition mismatch -> lost race, no write
         self.patches.append(copy.deepcopy(payload))
+        before = copy.deepcopy(row)
         row.update({k: v for k, v in payload.items() if k != "user_id"})
         row["updated_at"] = _now_text()
+        bump_row_version(before, row)
         return [copy.deepcopy(row)]
 
     def _post(self, path, payload):
@@ -135,6 +146,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self._next_id += 1
         row = {k: v for k, v in payload.items() if k != "user_id"}
         row.update({"id": cloud_id, "created_at": _now_text(), "updated_at": _now_text()})
+        bump_row_version(None, row)
         self.rows[cloud_id] = row
         return [copy.deepcopy(row)]
 
@@ -168,18 +180,34 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
 
     # ── another device ───────────────────────────────────────────────────
     def edit_from_other_device(self, cloud_id, **fields):
+        before = copy.deepcopy(self.rows[str(cloud_id)])
         self.rows[str(cloud_id)].update(fields)
         self.rows[str(cloud_id)]["updated_at"] = _now_text()
+        bump_row_version(before, self.rows[str(cloud_id)])
 
     @property
     def writes(self) -> int:
         return len(self.patches) + len(self.posts) + len(self.rpcs)
 
+    # D3: the identity travels in save_observation's p_identity (deletion
+    # item 14); a clear is the `clear` action, a selection `set_sporely`.
+    def _identity_saves(self, index: int, action: str) -> list[dict]:
+        return [
+            payload for name, payload in self.rpcs[index:]
+            if name == "save_observation" and (payload.get("p_identity") or {}).get("action") == action
+        ]
+
     def clear_rpcs_since(self, index: int = 0) -> list[dict]:
-        return [payload for name, payload in self.rpcs[index:] if name == "set_observation_identification_v2"]
+        return self._identity_saves(index, "clear")
 
     def select_rpcs_since(self, index: int = 0) -> list[dict]:
-        return [payload for name, payload in self.rpcs[index:] if name == "set_observation_selected_taxon_v2"]
+        return self._identity_saves(index, "set_sporely")
+
+    def identity_saves_since(self, index: int = 0) -> list[dict]:
+        return [
+            payload for name, payload in self.rpcs[index:]
+            if name == "save_observation" and "p_identity" in payload
+        ]
 
 
 @pytest.fixture
@@ -360,7 +388,7 @@ def test_unrelated_edit_keeps_identity_and_issues_no_clear(env):
 
     row = cloud.rows[cloud_id]
     assert row["selected_sporely_taxon_id"] == 83668, "an unrelated edit must not clear identity"
-    assert len(cloud.rpcs) == rpcs_before, "no RPC at all for a matching, unchanged identity"
+    assert cloud.identity_saves_since(rpcs_before) == [], "no identity operation for a matching, unchanged identity"
     local = _local(local_id)
     assert TaxonIdentity.from_row(local).sporely_taxon_id == 83668
     assert local["notes"] == "notes A2"
@@ -381,7 +409,7 @@ def test_identity_cleared_without_a_name_change_is_never_pushed(env):
 
     assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] == 83668
     assert cloud.rows[cloud_id]["taxon_identity_state"] == "sporely_v2"
-    assert len(cloud.rpcs) == rpcs_before, "no identity RPC for a clear without an identification edit"
+    assert cloud.identity_saves_since(rpcs_before) == [], "no identity operation for a clear without an identification edit"
 
 
 # ── C2: cloud identity moved to a THIRD concept since the baseline ──────────
@@ -449,7 +477,7 @@ def test_picker_reselection_uses_the_selection_rpc_not_a_clear(env):
     assert row["selected_sporely_taxon_id"] == 99001
     assert cloud.clear_rpcs_since() == [], "a picker re-selection is never routed through the clear RPC"
     select_rpcs = cloud.select_rpcs_since()
-    assert select_rpcs and select_rpcs[-1]["p_sporely_taxon_id"] == 99001
+    assert select_rpcs and select_rpcs[-1]["p_identity"]["sporely_taxon_id"] == 99001
 
 
 # ── E: legacy/no-baseline identity never speculatively clears ───────────────
@@ -466,9 +494,12 @@ def test_legacy_row_with_no_baseline_identity_issues_no_clear(env):
 
     result = _sync(cloud)
     assert result["errors"] == []
-    assert cloud.rpcs == [], "no baseline proof of a prior selection: no speculative clear"
+    # D3: the name travels as the identity unit (a `clear` with the name):
+    # the cloud never held a concept, so nothing is cleared but the name.
     row = cloud.rows[cloud_id]
     assert row.get("selected_sporely_taxon_id") is None
+    assert (row["genus"], row["species"]) == ("Coprinus", "comatus")
+    assert [save["p_identity"]["action"] for save in cloud.identity_saves_since()] == ["clear"]
 
 
 # ── F: contradictory cloud concept vs. committed names is not adopted ───────
@@ -528,10 +559,17 @@ def test_external_unresolved_identity_is_never_treated_as_a_clear_target(env):
     assert result["errors"] == []
     assert cloud.clear_rpcs_since(rpcs_before) == [], "an external-unresolved identity must never trigger a clear"
     assert cloud.select_rpcs_since(rpcs_before) == [], "an external-unresolved identity is not a proven Sporely selection"
+    # D3 (D0 §4.1): the user's re-identification is one atomic identity
+    # operation, `set_external_unresolved` with the new name and its tuple.
+    # Before D3 the names were PATCHed beside the old concept, leaving
+    # "Something else" bound to 83668; the unit is now never split.
+    [save] = cloud.identity_saves_since(rpcs_before)
+    assert save["p_identity"]["action"] == "set_external_unresolved"
     row = cloud.rows[cloud_id]
-    assert row["selected_sporely_taxon_id"] == 83668, (
-        "unproven external evidence is not proof the prior cloud concept is wrong"
-    )
+    assert (row["genus"], row["species"]) == ("Something", "else")
+    assert row["selected_sporely_taxon_id"] is None
+    assert row["taxon_identity_state"] == "external_unresolved"
+    assert row["taxon_identity_external_id"] == "53482"
 
 
 # ── H: fresh-device download after the clear ─────────────────────────────────
@@ -599,7 +637,7 @@ def test_second_sync_after_clear_issues_no_repeated_clear(env):
     _edit_locally(local_id, notes="notes A2")
     result = _sync(cloud)
     assert result["errors"] == []
-    assert len(cloud.rpcs) == rpcs_after_clear, "no repeated clear on a later unrelated sync"
+    assert cloud.clear_rpcs_since(rpcs_after_clear) == [], "no repeated clear on a later unrelated sync"
     assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] is None
 
 
@@ -620,17 +658,26 @@ def test_second_sync_after_clear_issues_no_repeated_clear(env):
 
 
 class _SilentlySuppressedCloud(_FakeCloud):
-    """Simulates the row-suppression trigger: the identification RPC call
-    completes without raising (as it would if some future/edge-case server
-    behaviour reported success), but the row's own identity is left
-    untouched — exactly what the read-back must catch."""
+    """D3: the server's taxon rate guard suppressing the save's UPDATE is
+    answered ``rate_limited`` (D0 §3.1 step 11.1), never a false success;
+    the read-back after the old identity RPC (deletion item 14) is gone.
+    Here every save carrying an identity ``clear`` is suppressed."""
 
-    def _rpc(self, function_name, payload=None):
-        payload = dict(payload or {})
-        self.rpcs.append((function_name, dict(payload)))
-        if function_name == "set_observation_identification_v2":
-            return None  # looks like success; the row is NOT updated
-        return super()._rpc(function_name, payload)
+    def __init__(self):
+        super().__init__()
+        real = self.save_observation_rpc
+
+        def suppressed(request):
+            if (request.identity or {}).get("action") == "clear":
+                self.rpcs.append(("save_observation", request.params()))
+                from utils.cloud_sync_impl import observation_save as wire
+
+                return wire.SaveAnswer.parse(
+                    {"status": "rate_limited", "reason": "taxon_rate", "retry_after_seconds": 60},
+                )
+            return real(request)
+
+        self.save_observation_rpc = suppressed
 
 
 def test_silently_suppressed_clear_fails_closed_via_readback(env):
@@ -656,14 +703,12 @@ def test_silently_suppressed_clear_fails_closed_via_readback(env):
     )
     result = _sync(cloud)
 
-    # The RPC "succeeded" (no exception from the fake), but the row-suppression
-    # left the cloud's identity untouched — the read-back must have caught it.
-    assert cloud.clear_rpcs_since(0), "the clear RPC was still attempted"
+    # The suppressed save is a rate-limited answer: nothing applied, the
+    # attempt waits for Retry-After, the row stays pending.
+    assert cloud.clear_rpcs_since(0), "the clear was still attempted"
     row = cloud.rows[cloud_id]
     assert row["selected_sporely_taxon_id"] == 83668, "the fake never actually cleared it"
-    assert any("did not take effect" in str(e).lower() or "not overwritten" in str(e).lower()
-               or "cloud sync" in str(e).lower() or "identification" in str(e).lower()
-               for e in result.get("errors") or []), result["errors"]
+    assert result["errors"] == [], "a rate-limited save is pending, not failed"
 
     local = _local(local_id)
     assert local["sync_status"] == "dirty", "must stay dirty, never advance as if the clear succeeded"

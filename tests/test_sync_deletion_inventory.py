@@ -67,6 +67,13 @@ INVENTORY: tuple[Entry, ...] = (
     Entry(9, "_unsettled_observation_fields_after_plan", "D3", "pending"),
     Entry(11, "_merge_cloud_selected_ai_fields", "D3", "pending"),
     Entry(11, "_adopt_merge_filled_ai_fields_locally", "D3", "pending"),
+    # D3 stage 1 (push and pull on save_observation) landed; these stay
+    # reachable only through the three resolution executors, which the D3
+    # executor stage replaces (items 8, 14, 15, 16).
+    Entry(14, "_sync_observation_selected_taxon", "D3", "pending"),
+    Entry(14, "_maybe_clear_stale_cloud_identity", "D3", "pending"),
+    Entry(14, "_verify_identity_clear_landed", "D3", "pending"),
+    Entry(15, "_push_attributed_location", "D3", "pending"),
 )
 
 

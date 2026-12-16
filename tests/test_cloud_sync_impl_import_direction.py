@@ -98,6 +98,12 @@ OWNER_LAYERS: dict[str, int] = {
     # owners pass into the pure identity classifier.
     "utils.cloud_sync_impl.installed_taxonomy": 0,
     "utils.cloud_sync_impl.identity_refusals": 1,
+    # Sync-integrity D3: the save_observation wire (send-once client methods)
+    # is a leaf over the errors; the save scheduler (attempt, dispatch,
+    # acknowledgement) sits above the baseline, the location-precision
+    # guard and the payload owners it composes.
+    "utils.cloud_sync_impl.observation_save": 2,
+    "utils.cloud_sync_impl.observation_save_push": 6,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

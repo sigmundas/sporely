@@ -33,6 +33,10 @@ Sync-integrity follow-ups (docs/plans/active/2026-09-25-sync-integrity-follow-up
    MUST exist (the RPC just ran against this exact `cloud_id` without
    raising) — those were treated as "nothing to enforce" and silently let
    the clear count as confirmed.
+   D3 removed that read-back (deletion item 14: the save's RETURNING row
+   proves the update), so the three shapes are now tested on the save's
+   own answer: lost (transport failure), a row without its identity, and an
+   ``updated`` answer without a row.
 
 Uses the same harness as tests/test_cloud_sync_identity_clear.py and
 tests/test_cloud_sync_no_baseline_identity_contradiction.py: a
@@ -283,96 +287,164 @@ def _arm_rename_clear(local_id):
     )
 
 
-class _TransportFailureOnVerifyCloud(_FakeCloud):
-    """The identity-clear RPC succeeds; the desktop's OWN read-back call
-    then hits a transport failure (network error) instead of a response."""
+def _is_clear(params: dict) -> bool:
+    return (params.get("p_identity") or {}).get("action") == "clear"
+
+
+class _LostClearAnswerCloud(_FakeCloud):
+    """The clear's save runs on the server, then its answer is lost (a
+    transport failure after the commit), for every delivery in this sync."""
 
     def __init__(self):
         super().__init__()
-        self.raise_on_next_get_observation = False
+        self.lose_clear_answers = False
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._lossy_save
 
-    def get_observation(self, cloud_id):
-        if self.raise_on_next_get_observation:
-            self.raise_on_next_get_observation = False
-            raise ConnectionError("simulated transport failure")
-        return super().get_observation(cloud_id)
+    def _lossy_save(self, request):
+        from utils.cloud_sync_impl.observation_save import SaveTransportError
+
+        answer = self._save(request)
+        if self.lose_clear_answers and _is_clear(request.params()):
+            raise SaveTransportError("save_observation: no answer (simulated)")
+        return answer
 
 
-def test_identity_clear_readback_transport_failure_fails_closed(make_identity_env):
-    cloud, local_id, cloud_id = make_identity_env(_TransportFailureOnVerifyCloud())
+def _baseline_identity(cloud_id):
+    import json
+
+    stored = cloud_sync._load_cloud_observation_snapshot(cloud_id)
+    return json.loads(stored)["observation"].get(cloud_sync.TAXON_IDENTITY_SYNC_FIELD) if stored else None
+
+
+def test_identity_clear_lost_answer_fails_closed_then_settles(make_identity_env, monkeypatch):
+    """D3 replacement of the read-back transport failure: the read-back GET
+    is gone (deletion item 14, RETURNING proves the update), so the
+    fail-closed case is the save's own answer lost after the server ran
+    it. The clear is never counted as confirmed: the row stays dirty, the
+    attempt stays outstanding and the baseline keeps 83668. The next sync
+    settles that same attempt (no second clear) and only then advances."""
+    from utils.cloud_sync_impl.observation_save_push import load_outstanding_save_attempt
+
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda attempt: None)
+    cloud, local_id, cloud_id = make_identity_env(_LostClearAnswerCloud())
     _establish_proven_identity(cloud, local_id, cloud_id)
     _arm_rename_clear(local_id)
 
-    cloud.raise_on_next_get_observation = True
+    cloud.lose_clear_answers = True
+    # No answer after every delivery: the cloud is unreachable, and the sync
+    # stops as for any outage (the attempt is persisted).
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        _sync(cloud)
+
+    assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] is None, "the server did run the clear"
+    local = _local(local_id)
+    assert local["sync_status"] == "dirty", "a lost answer must stay dirty, never advance as verified"
+    attempt = load_outstanding_save_attempt(local_id)
+    assert attempt is not None and _is_clear({"p_identity": attempt["request"]["identity"]})
+    assert _baseline_identity(cloud_id) == "sporely:83668", "the clear is not recorded as the baseline"
+
+    cloud.lose_clear_answers = False
+    saves_before = [c for c in cloud.saves.calls if c["rpc"] == "save_observation"]
     result = _sync(cloud)
 
-    assert any(
-        "identity clear did not take effect" in str(e).lower() for e in result.get("errors") or []
-    ), result["errors"]
-    local = _local(local_id)
-    assert local["sync_status"] == "dirty", "a failed read-back must stay dirty, never advance as verified"
+    assert result["errors"] == [], result["errors"]
+    new_saves = [c for c in cloud.saves.calls if c["rpc"] == "save_observation"][len(saves_before):]
+    assert not any(_is_clear(c["params"]) for c in new_saves), "settled, never re-sent as a new clear"
+    assert any(c["rpc"] == "settle_save_attempt" for c in cloud.saves.calls)
+    assert load_outstanding_save_attempt(local_id) is None
+    assert _baseline_identity(cloud_id) == ""
+    # A settled replay is classified once more before the row is clean
+    # (D0 §7.3); that pass sends no identity again.
+    calls_before = len(cloud.saves.calls)
+    assert _sync(cloud)["errors"] == []
+    assert not any(_is_clear(c["params"]) for c in cloud.saves.calls[calls_before:])
+    assert _local(local_id)["sync_status"] == "synced"
+    assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] is None
 
 
-class _MalformedVerifyCloud(_FakeCloud):
-    """The identity-clear RPC succeeds; the read-back returns a row that is
-    missing `selected_sporely_taxon_id` entirely — a malformed/incomplete
-    response, never to be conflated with "confirmed cleared"."""
+class _MalformedAnswerCloud(_FakeCloud):
+    """The clear's save runs; its answer row lacks the identity columns."""
 
     def __init__(self):
         super().__init__()
-        self.malform_next_get_observation = False
+        self.malform_clear_answer = False
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._malformed_save
 
-    def get_observation(self, cloud_id):
-        if self.malform_next_get_observation:
-            self.malform_next_get_observation = False
-            row = super().get_observation(cloud_id) or {}
+    def _malformed_save(self, request):
+        import dataclasses
+
+        answer = self._save(request)
+        if self.malform_clear_answer and _is_clear(request.params()) and answer.row:
+            self.malform_clear_answer = False
+            row = dict(answer.row)
             row.pop("selected_sporely_taxon_id", None)
-            return row
-        return super().get_observation(cloud_id)
+            row.pop("taxon_identity_state", None)
+            return dataclasses.replace(answer, row=row)
+        return answer
 
 
-def test_identity_clear_readback_malformed_row_fails_closed(make_identity_env):
-    cloud, local_id, cloud_id = make_identity_env(_MalformedVerifyCloud())
+def test_identity_clear_malformed_answer_row_fails_closed(make_identity_env):
+    """D3 replacement of the malformed read-back row: the answer row (the
+    acknowledged baseline, D0 §7.3) lacks the identity columns. The clear
+    is never recorded as confirmed: the identity baseline stays unknown
+    (not ``""``), so a later contradicting cloud identity is a review, and
+    the local rename is kept."""
+    cloud, local_id, cloud_id = make_identity_env(_MalformedAnswerCloud())
     _establish_proven_identity(cloud, local_id, cloud_id)
     _arm_rename_clear(local_id)
 
-    cloud.malform_next_get_observation = True
-    result = _sync(cloud)
+    cloud.malform_clear_answer = True
+    _sync(cloud)
 
-    assert any(
-        "identity clear did not take effect" in str(e).lower() for e in result.get("errors") or []
-    ), result["errors"]
+    assert cloud.clear_rpcs_since(0), "the clear was sent"
+    assert _baseline_identity(cloud_id) is None, "a row without its identity never confirms the clear"
     local = _local(local_id)
-    assert local["sync_status"] == "dirty"
+    assert (local["genus"], local["species"]) == ("Funny", "brown mushroom")
+    assert local["sync_status"] in {"synced", "dirty"}
 
 
-class _EmptyVerifyCloud(_FakeCloud):
-    """The identity-clear RPC succeeds; the read-back returns `None` for a
-    row that MUST exist (this exact cloud_id was just mutated by the RPC
-    without raising) — a concurrency-loss/inaccessible shape that must not
-    be treated as "confirmed cleared" either."""
+class _EmptyAnswerCloud(_FakeCloud):
+    """The clear's save runs; its ``updated`` answer carries no row. Before
+    the desktop could read the row again, the web edits the notes."""
 
     def __init__(self):
         super().__init__()
-        self.empty_next_get_observation = False
+        self.empty_clear_answer = False
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._empty_save
+        self._web_edit_pending = False
 
-    def get_observation(self, cloud_id):
-        if self.empty_next_get_observation:
-            self.empty_next_get_observation = False
-            return None
-        return super().get_observation(cloud_id)
+    def _empty_save(self, request):
+        import dataclasses
+
+        answer = self._save(request)
+        if self.empty_clear_answer and _is_clear(request.params()):
+            self.empty_clear_answer = False
+            cloud_id = str(request.params()["p_observation_id"])
+            # A web edit lands right after the save, before any later read.
+            self.edit_from_other_device(cloud_id, notes="web edit after the save")
+            return dataclasses.replace(answer, row=None)
+        return answer
 
 
-def test_identity_clear_readback_unexpected_empty_fails_closed(make_identity_env):
-    cloud, local_id, cloud_id = make_identity_env(_EmptyVerifyCloud())
+def test_identity_clear_answer_without_row_fails_closed(make_identity_env):
+    """D3 replacement of the empty read-back: an ``updated`` answer without
+    its row leaves ``A`` unknown. The row must not be acknowledged with a
+    LATER read of the cloud row (a read-back), which would bake a web edit
+    made after the save into the baseline without applying it locally: the
+    web edit must reach the local row, or the row must stay pending."""
+    cloud, local_id, cloud_id = make_identity_env(_EmptyAnswerCloud())
     _establish_proven_identity(cloud, local_id, cloud_id)
     _arm_rename_clear(local_id)
 
-    cloud.empty_next_get_observation = True
-    result = _sync(cloud)
+    cloud.empty_clear_answer = True
+    _sync(cloud)
+    _sync(cloud)
 
-    assert any(
-        "identity clear did not take effect" in str(e).lower() for e in result.get("errors") or []
-    ), result["errors"]
     local = _local(local_id)
-    assert local["sync_status"] == "dirty"
+    assert cloud.rows[cloud_id]["notes"] == "web edit after the save"
+    assert local["notes"] == "web edit after the save" or local["sync_status"] == "dirty", (
+        "the web edit is lost: the baseline records it, the local row never gets it"
+    )

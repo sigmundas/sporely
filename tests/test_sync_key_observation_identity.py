@@ -87,6 +87,10 @@ class FakePostgrest:
         self.timeout_after_next_insert = False
         self.after_get = None  # callable(filters) run after answering a GET
         self._next_id = 1000
+        from tests.save_observation_server import SaveObservationServer
+
+        # save_observation / settle_save_attempt over the rows (D3).
+        self.saves = SaveObservationServer(lambda: self.rows, _now)
 
     # ── wiring ──────────────────────────────────────────────────────────
     def client(self, user_id: str = USER_ID) -> cloud_sync.SporelyCloudClient:
@@ -94,7 +98,7 @@ class FakePostgrest:
         session = client._s
 
         def request(method, url, **kwargs):
-            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {})}
+            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {}), "x-fake-user": user_id}
             return self.handle(method, url, headers=headers, payload=kwargs.get("json"))
 
         session.request = request
@@ -114,14 +118,17 @@ class FakePostgrest:
         """A row written by a released desktop: ``desktop_id``, no key."""
         row = self._new_row({"user_id": USER_ID, **values})
         row["sync_key"] = None
+        _bump(None, row)
         self.rows.append(row)
         return copy.deepcopy(row)
 
     def edit_elsewhere(self, row_id: int, **values) -> None:
         for row in self.rows:
             if row["id"] == row_id:
+                before = copy.deepcopy(row)
                 row.update(values)
                 row["updated_at"] = _now()
+                _bump(before, row)
 
     # ── PostgREST emulation ────────────────────────────────────────────
     def handle(self, method: str, url: str, *, headers: dict, payload) -> _FakeResponse:
@@ -168,10 +175,14 @@ class FakePostgrest:
     })
 
     def _rpc(self, name: str, payload: dict, headers: dict) -> _FakeResponse:
-        if name in self._WRITE_RPCS:
+        if name in self._WRITE_RPCS or name in {"save_observation", "settle_save_attempt"}:
             refusal = self._write_block_refusal(headers)
             if refusal is not None:
                 return refusal
+        answered = self.saves.handle(str(headers.get("x-fake-user") or USER_ID), name, payload)
+        if answered is not None:
+            status, body, extra = answered
+            return _FakeResponse(status, body, extra)
         if name == "set_observation_selected_taxon_v2":
             self.edit_elsewhere(
                 int(payload["p_observation_id"]),
@@ -264,6 +275,7 @@ class FakePostgrest:
         if refusal is not None:
             self._next_id -= 1
             return refusal
+        _bump(None, row)
         self.rows.append(row)
         if self.timeout_after_next_insert:
             self.timeout_after_next_insert = False
@@ -277,11 +289,19 @@ class FakePostgrest:
             refusal = self._guard(candidate, row) or self._unique_violation(candidate, row)
             if refusal is not None:
                 return refusal
+            before = copy.deepcopy(row)
             row.update(payload)
             row["updated_at"] = _now()
+            _bump(before, row)
             updated.append(copy.deepcopy(row))
         prefer = str(headers.get("Prefer") or "")
         return _FakeResponse(200, updated) if "representation" in prefer else _FakeResponse(204)
+
+
+def _bump(before, row) -> None:
+    from tests.save_observation_server import bump_row_version
+
+    bump_row_version(before, row)
 
 
 def _now() -> str:
@@ -405,9 +425,13 @@ def test_an_l2_edit_patches_by_verified_cloud_id_without_identity_columns(two_de
     ObservationDB.update_observation(local_id, notes="edited on A")
     cloud.requests.clear()
     assert _push(cloud.client())["errors"] == []
-    patches = [w for w in cloud.observation_writes() if w["method"] == "PATCH"]
-    assert [p["params"] for p in patches] == [[("id", f"eq.{cloud_id}")]]
-    assert not [w for w in cloud.observation_writes() if w["method"] == "POST"]
+    # D3: no PATCH; one save_observation by the verified cloud id, carrying
+    # only the changed unit (no identity, no key).
+    assert cloud.observation_writes() == []
+    [save] = [r for r in cloud.requests if r["path"] == "rpc/save_observation"]
+    assert save["payload"]["p_observation_id"] == int(cloud_id)
+    assert save["payload"]["p_changes"] == {"notes": "edited on A"}
+    assert "p_identity" not in save["payload"]
     _no_identity_columns_sent(cloud)
 
 
@@ -1054,7 +1078,7 @@ def test_kill_after_insert_with_a_proven_selection_adopts_then_sends_it_as_a_loc
     cloud.requests.clear()
     assert _push(cloud.client())["errors"] == []
     assert cloud.rows_for()[0]["selected_sporely_taxon_id"] == 4242
-    assert _rpcs(cloud) == ["rpc/set_observation_selected_taxon_v2"]
+    assert _rpcs(cloud) == ["rpc/save_observation"], "D3: one versioned save carries the identity"
 
     cloud.requests.clear()
     assert _push(cloud.client())["errors"] == []
@@ -1215,7 +1239,7 @@ def test_restart_after_the_link_commit_keeps_the_pending_selection_and_baseline(
     assert _push(cloud.client())["errors"] == []
     rows = cloud.rows_for()
     assert len(rows) == 1 and rows[0]["selected_sporely_taxon_id"] == 4242
-    assert _rpcs(cloud) == ["rpc/set_observation_selected_taxon_v2"]
+    assert _rpcs(cloud) == ["rpc/save_observation"], "D3: one versioned save carries the identity"
     assert not [w for w in cloud.observation_writes() if w["method"] in {"POST", "PATCH"}]
     assert _local(local_id)["sync_status"] == "synced"
 

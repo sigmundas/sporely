@@ -104,8 +104,7 @@ def _seed_contradictory_observation(cloud, *, notes="notes A"):
     obs = models.ObservationDB.get_observation(local_id)
     cloud_id = obs["cloud_id"]
     # Cloud independently binds identity A = 83668 (e.g. the web).
-    cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
-    cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
+    cloud.edit_from_other_device(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
     # No usable baseline: wipe the stored snapshot.
     cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     # Local's own committed identification is B, contradicting A, with no
@@ -125,8 +124,7 @@ def _seed_partial_local_identification(cloud, *, local_genus, local_species):
     _sync(cloud)
     obs = models.ObservationDB.get_observation(local_id)
     cloud_id = obs["cloud_id"]
-    cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
-    cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
+    cloud.edit_from_other_device(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
     cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     _edit_locally(local_id, genus=local_genus, species=local_species)
     return local_id, cloud_id
@@ -335,11 +333,12 @@ def test_picker_resolution_to_a_different_concept_stays_under_review_not_a_clear
     with no baseline — the ALREADY-covered case
     (tests/test_cloud_identity_fail_closed.py::
     test_no_baseline_disagreement_stays_under_review_and_blocks_the_next_push):
-    the identity RPC is withheld and the observation stays under review, but
-    ordinary fields (here, genus/species) are still pushed per that existing
-    accepted partial-push policy. It must NOT go through the explicit-clear
-    path either (there is still no baseline to justify a clear), and it must
-    NOT silently bind the cloud to 99001 without review.
+    the identity is withheld and the observation stays under review. D3:
+    genus/species belong to the identity unit (D0 §4.1), which is withheld
+    whole, so the names do not go out without their concept either (that
+    would write the new names beside the old 83668). It must NOT go through
+    the explicit-clear path (there is still no baseline to justify a clear),
+    and it must NOT silently bind the cloud to 99001 without review.
     """
     cloud = env
     local_id, cloud_id = _seed_contradictory_observation(cloud)
@@ -358,14 +357,15 @@ def test_picker_resolution_to_a_different_concept_stays_under_review_not_a_clear
     assert local["sync_status"] == "dirty"
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
     row = cloud.rows[cloud_id]
-    # Ordinary fields go out per the existing accepted partial-push policy...
-    assert (row["genus"], row["species"]) == ("Amanita", "muscaria")
-    # ...but the identity itself is withheld, never silently bound to 99001.
+    # The whole identity unit is withheld: never silently bound to 99001,
+    # and no new names beside the old concept.
     assert row["selected_sporely_taxon_id"] == 83668
-    select_rpcs = [p for name, p in cloud.rpcs if name == "set_observation_selected_taxon_v2"]
-    assert select_rpcs == [], "the identity RPC is withheld while under review, not silently issued"
-    clear_rpcs = [p for name, p in cloud.rpcs if name == "set_observation_identification_v2"]
-    assert clear_rpcs == [], "resolving to a new concept is a selection, not a clear"
+    assert (row["genus"], row["species"]) == ("Conocybe", "rugosa")
+    assert cloud.select_rpcs_since() == [], "the identity is withheld while under review, not silently issued"
+    assert cloud.clear_rpcs_since() == [], "resolving to a new concept is a selection, not a clear"
+    assert cloud.identity_saves_since() == []
+    # The local pick is kept for the review.
+    assert TaxonIdentity.from_row(local).sporely_taxon_id == 99001
 
 
 # ── (d): does a manual free-text rename (the supported non-picker action) ───

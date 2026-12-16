@@ -85,6 +85,10 @@ class _ProvenanceCloud(_FakeCloud):
     def location_rpcs(self) -> list[dict]:
         return [args for name, args in self.rpcs if name == "set_observation_location"]
 
+    def save_calls(self) -> list[dict]:
+        """D3: the save_observation calls (the location is its p_location)."""
+        return [args for name, args in self.rpcs if name == "save_observation"]
+
 
 @pytest.fixture
 def penv(env, monkeypatch):
@@ -95,8 +99,7 @@ def penv(env, monkeypatch):
     cloud._next_id = old_cloud._next_id
     for field in _PAIR:
         cloud.rows[cloud_id].setdefault(field, None)
-    cloud.rows[cloud_id].update(gps_latitude=63.4, gps_longitude=10.4)
-    cloud.rows[cloud_id]["updated_at"] = _now_text()
+    cloud.edit_from_other_device(cloud_id, gps_latitude=63.4, gps_longitude=10.4)
     assert _sync(cloud)["errors"] == []
     assert _local(local_id)["gps_latitude"] == 63.4
     assert not _is_dirty(local_id)
@@ -376,11 +379,10 @@ def test_cloud_pair_reaches_desktop_and_survives_an_unrelated_desktop_edit(penv)
 
     models.ObservationDB.update_observation(local_id, notes="desktop edit")
     assert _sync(cloud)["errors"] == []
-    assert len(cloud.patches) == 1
-    patch = cloud.patches[0]
-    assert patch["notes"] == "desktop edit"
-    assert not set(_PAIR) & set(patch), "an ordinary PATCH never sends provenance"
-    assert not {"gps_latitude", "gps_longitude"} & set(patch), "unchanged coordinates are not resent"
+    [save] = cloud.save_calls()
+    patch = save["p_changes"]
+    assert patch == {"notes": "desktop edit"}
+    assert "p_location" not in save, "an ordinary save never sends provenance or unchanged coordinates"
     assert cloud.location_rpcs() == []
     assert _pair(cloud.rows[cloud_id]) == ("device_gps", "acquired")
 
@@ -399,7 +401,11 @@ def test_legacy_coordinate_change_patches_and_records_the_invalidated_pair(penv)
     assert _pair(_local(local_id)) == (None, None)
     assert _sync(cloud)["errors"] == []
     assert cloud.location_rpcs() == []
-    assert cloud.patches[-1]["gps_latitude"] == 60.0
+    # D3: one set_point with no pair (coordinates of unknown origin).
+    assert cloud.save_calls()[-1]["p_location"] == {
+        "op": "set_point", "latitude": 60.0, "longitude": 10.0, "altitude": None, "accuracy": None,
+        "source": None, "status": None,
+    }
     assert _pair(cloud.rows[cloud_id]) == (None, None), "server invalidation"
     assert _pair(_baseline(cloud_id)) == (None, None)
     assert not _is_dirty(local_id)
@@ -424,17 +430,15 @@ def test_attributed_coordinate_change_uses_the_aware_operation(penv, lat, lon, p
         location_source=pair[0], location_status=pair[1],
     )
     assert _sync(cloud)["errors"] == []
-    assert cloud.location_rpcs() == [{
-        "p_observation_id": int(cloud_id),
-        "p_gps_latitude": lat,
-        "p_gps_longitude": lon,
-        "p_gps_altitude": None,
-        "p_gps_accuracy": None,
-        "p_location_source": pair[0],
-        "p_location_status": pair[1],
-    }]
-    for patch in cloud.patches:
-        assert not {"gps_latitude", "gps_longitude"} & set(patch), "coordinates go only through the RPC"
+    # D3: the point travels as the save's location operation (deletion
+    # item 15), with its pair; never a separate location RPC.
+    assert cloud.location_rpcs() == []
+    [save] = cloud.save_calls()
+    assert save["p_location"] == {
+        "op": "set_point", "latitude": lat, "longitude": lon, "altitude": None, "accuracy": None,
+        "source": pair[0], "status": pair[1],
+    }
+    assert cloud.patches == []
     row = cloud.rows[cloud_id]
     assert (row["gps_latitude"], row["gps_longitude"]) == (lat, lon)
     assert _pair(row) == pair
@@ -447,31 +451,30 @@ def test_attributed_coordinate_change_uses_the_aware_operation(penv, lat, lon, p
     assert cloud.writes == writes
 
 
-def test_missing_rpc_falls_back_to_the_ordinary_coordinate_patch(penv, monkeypatch):
+def test_a_server_without_save_observation_fails_closed(penv, monkeypatch):
+    """D3 (deletion item 15): no fallback to a coordinate PATCH. A server
+    without the versioned save reports an error and writes nothing; the
+    edit stays pending."""
     cloud, local_id, cloud_id = penv
-    real_rpc = cloud._rpc
 
-    def _rpc(function_name, payload=None):
-        if function_name == "set_observation_location":
-            raise cloud_sync.CloudSyncError(
-                'RPC set_observation_location: {"code":"PGRST202","message":"Could not find the function '
-                'public.set_observation_location(...) in the schema cache"}'
-            )
-        return real_rpc(function_name, payload)
+    def _missing(request):
+        raise cloud_sync.SaveRpcMissingError("save_observation is not available on this server")
 
-    monkeypatch.setattr(cloud, "_rpc", _rpc)
+    monkeypatch.setattr(cloud, "save_observation_rpc", _missing)
     models.ObservationDB.update_observation(
         local_id, gps_latitude=60.0, gps_longitude=10.0,
         location_source="manual", location_status="acquired",
     )
-    assert _sync(cloud)["errors"] == []
-    assert cloud.patches[-1]["gps_latitude"] == 60.0
-    assert cloud.rows[cloud_id]["gps_latitude"] == 60.0
+    result = _sync(cloud)
+    assert any("save_observation is not available" in str(error) for error in result["errors"])
+    assert cloud.patches == [] and cloud.location_rpcs() == []
+    assert cloud.rows[cloud_id]["gps_latitude"] == 63.4
+    assert _is_dirty(local_id)
 
 
 def test_old_snapshot_without_provenance_keys_adopts_and_writes_nothing(penv):
     cloud, local_id, cloud_id = penv
-    cloud.rows[cloud_id].update(location_source="image_exif", location_status="acquired")
+    cloud.edit_from_other_device(cloud_id, location_source="image_exif", location_status="acquired")
     raw = json.loads(cloud_sync._load_cloud_observation_snapshot(cloud_id))
     for field in _PAIR:
         raw["observation"].pop(field, None)
@@ -614,8 +617,7 @@ def test_observation_reads_and_snapshots_carry_altitude_and_accuracy():
 
 def test_concurrent_cloud_accuracy_change_blocks_an_attributed_local_push(penv):
     cloud, local_id, cloud_id = penv
-    cloud.rows[cloud_id].update(gps_altitude=120.0, gps_accuracy=10.0)
-    cloud.rows[cloud_id]["updated_at"] = _now_text()
+    cloud.edit_from_other_device(cloud_id, gps_altitude=120.0, gps_accuracy=10.0)
     assert _sync(cloud)["errors"] == []
     assert _baseline(cloud_id)["gps_accuracy"] == 10.0
 
@@ -644,11 +646,10 @@ def test_a_pull_keeps_a_cloud_only_bundle_change_beside_a_desktop_move_in_confli
     cloud, local_id, cloud_id = penv
     # Both sides hold the same pair, so the pair check beside the change
     # check cannot notice the cloud change on its own.
-    cloud.rows[cloud_id].update(
-        gps_altitude=120.0, gps_accuracy=10.0,
+    cloud.edit_from_other_device(
+        cloud_id, gps_altitude=120.0, gps_accuracy=10.0,
         location_source="manual", location_status="acquired",
     )
-    cloud.rows[cloud_id]["updated_at"] = _now_text()
     assert _sync(cloud)["errors"] == []
     assert _pair(_local(local_id)) == ("manual", "acquired")
     models.ObservationDB.update_observation(
@@ -681,8 +682,7 @@ def test_a_pull_keeps_a_cloud_pair_change_beside_a_desktop_move_in_conflict(penv
     but the cloud changed the recorded pair: a location conflict, not a
     pair already seen."""
     cloud, local_id, cloud_id = penv
-    cloud.rows[cloud_id].update(location_source="image_exif", location_status="acquired")
-    cloud.rows[cloud_id]["updated_at"] = _now_text()
+    cloud.edit_from_other_device(cloud_id, location_source="image_exif", location_status="acquired")
     assert _sync(cloud)["errors"] == []
     assert _pair(_baseline(cloud_id)) == ("image_exif", "acquired")
     models.ObservationDB.update_observation(

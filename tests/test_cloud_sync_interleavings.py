@@ -117,6 +117,9 @@ class InterleavingCloud(ChildCloud):
 
     def handle(self, method: str, url: str, *, headers: dict, payload):
         table = url.split("/rest/v1/", 1)[-1].split("?", 1)[0].split("/", 1)[0]
+        if table == "rpc":
+            # An RPC is named by its function: "rpc/save_observation" (D3).
+            table = "rpc/" + url.split("/rest/v1/rpc/", 1)[-1].split("?", 1)[0]
         fault = self._take_fault(method, table, url)
         self._fire("before", method, table)
         if fault is not None and fault["kind"] == "answer":
@@ -215,33 +218,31 @@ def _converged(cloud, obs_id: int, obs_cloud_id: str, **expected) -> None:
 
 # ── A. Concurrent cloud edit around an ordinary push ─────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="audit D1: the observation PATCH has no precondition")
 def test_a_web_edit_between_the_sync_read_and_the_patch_is_never_overwritten(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
     remote_rows = client.list_remote_observations()  # the sync's read
     # The web saves another field after that read, before the desktop PATCH.
-    cloud.at("before", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("before", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
 
     _push_with(client, remote_rows)
 
-    assert cloud.fired == ["before PATCH observations"]
+    assert cloud.fired == ["before POST rpc/save_observation"]
     assert _cloud(cloud, obs_cloud_id)["habitat"] == "web habitat", (
         "the desktop PATCH sent its stale habitat over the web edit"
     )
     assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "desktop note")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D1: the observation PATCH has no precondition")
 def test_a_web_edit_between_the_sync_read_and_the_patch_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
     remote_rows = client.list_remote_observations()
-    cloud.at("before", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("before", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
     _push_with(client, remote_rows)
@@ -251,18 +252,17 @@ def test_a_web_edit_between_the_sync_read_and_the_patch_converges(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="desktop note", habitat="web habitat")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D2: the post-push snapshot is a fresh read")
 def test_a_web_edit_between_the_patch_and_the_snapshot_still_reaches_the_desktop(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
     # The web saves another field right after the desktop PATCH lands, before
     # the push reads the row back for its baseline.
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
     assert _push(client, images=False)["errors"] == []
-    assert cloud.fired == ["after PATCH observations"]
+    assert cloud.fired == ["after POST rpc/save_observation"]
 
     _pull(client)
 
@@ -271,12 +271,11 @@ def test_a_web_edit_between_the_patch_and_the_snapshot_still_reaches_the_desktop
     )
 
 
-@pytest.mark.xfail(strict=True, reason="audit D2: fast pull prunes the row by synced_at")
 def test_a_web_edit_between_the_patch_and_the_synced_stamp_reaches_the_desktop_on_a_fast_pull(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
     assert _push(client, images=False)["errors"] == []
@@ -290,12 +289,11 @@ def test_a_web_edit_between_the_patch_and_the_synced_stamp_reaches_the_desktop_o
     )
 
 
-@pytest.mark.xfail(strict=True, reason="audit D2: an unseen web edit becomes a local change")
 def test_a_web_edit_baked_into_the_baseline_is_not_pushed_over_later(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
     assert _push(client, images=False)["errors"] == []
@@ -310,12 +308,11 @@ def test_a_web_edit_baked_into_the_baseline_is_not_pushed_over_later(two_desktop
     assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "second desktop note")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D2: an unseen web edit becomes a local change")
 def test_a_web_edit_between_the_patch_and_the_snapshot_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat="web habitat",
     ))
     assert _push(client, images=False)["errors"] == []
@@ -334,9 +331,9 @@ def test_a_desktop_edit_made_while_the_push_runs_is_still_pushed(two_desktops):
     _desktop_edit(obs_id, notes="desktop note")
     # The user saves the observation again while its PATCH is in flight (the
     # push read the row before this edit).
-    cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
+    cloud.at("after", "POST", "rpc/save_observation", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
     _push(client, images=False)
-    assert cloud.fired == ["after PATCH observations"]
+    assert cloud.fired == ["after POST rpc/save_observation"]
     row = _row("observations", obs_id)
     assert row["habitat"] == "desktop habitat"
 
@@ -352,7 +349,7 @@ def test_a_desktop_edit_made_while_the_push_runs_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
+    cloud.at("after", "POST", "rpc/save_observation", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
     _push(client, images=False)
 
     _sync_until_quiet(client)
@@ -361,30 +358,28 @@ def test_a_desktop_edit_made_while_the_push_runs_converges(two_desktops):
 
 
 def test_a_desktop_edit_made_while_the_push_runs_is_not_overwritten_by_a_later_pull(two_desktops):
-    """Bound: nothing is overwritten by a later pull.
-
-    B2 settles a push only when the row's revision did not move during it
-    (audit §9 B2, D0 §7.0): this push's result is not committed, so the
-    baseline keeps the first note and the web's later note is a two-sided
-    change until D3 acknowledges by unit. The owner accepted that pre-D3
-    spurious review; no edit is lost.
-    """
+    """D3 acknowledges by unit (D0 §7.3): the sent note is acknowledged
+    (baseline = the desktop note), the habitat edited during the push keeps
+    its local value and its intent. The web's later note is then a
+    cloud-only change: the pull applies it, never over the habitat, and no
+    review opens (B2's accepted pre-D3 spurious review is gone)."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
+    cloud.at("after", "POST", "rpc/save_observation", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
     _push(client, images=False)
-    assert _baseline(obs_cloud_id).get("notes") == "first note", "the stale result was not committed"
+    assert _baseline(obs_cloud_id).get("notes") == "desktop note", "the sent unit is acknowledged"
+    assert _baseline(obs_cloud_id).get("habitat") == "first habitat"
 
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     _pull(client)
 
     row = _row("observations", obs_id)
-    assert row["habitat"] == "desktop habitat"
-    assert row["notes"] == "desktop note", "the web note never overwrites the desktop note"
+    assert row["habitat"] == "desktop habitat", "the edit made during the push is kept"
+    assert row["notes"] == "web note", "the later web note is a cloud-only change"
     assert _cloud(cloud, obs_cloud_id)["notes"] == "web note"
-    assert row["sync_status"] == "dirty", "the unpushed local habitat and the review keep it pending"
-    assert cloud_sync._observation_under_review(obs_id)
+    assert row["sync_status"] == "dirty", "the unpushed local habitat keeps it pending"
+    assert not cloud_sync._observation_under_review(obs_id)
 
 
 # ── C. Location bundle: altitude/accuracy on the pull's change check ──────────
@@ -518,7 +513,7 @@ def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     # The web saves the same field again right after the plan's PATCH lands.
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), notes="second web note",
     ))
 
@@ -527,7 +522,7 @@ def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_
         "derived_statistics": "unchanged",
         "items": [{"kind": "field", "field": "notes", "choice": "local"}],
     })
-    assert cloud.fired == ["after PATCH observations"]
+    assert cloud.fired == ["after POST rpc/save_observation"]
     _desktop_edit(obs_id, habitat="desktop habitat")
     _push(client, images=False)
 
@@ -537,14 +532,13 @@ def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_
     assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "habitat", "desktop habitat")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D2: the plan's final read is unconditional")
 def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    cloud.at("after", "PATCH", "observations", lambda: cloud.edit_elsewhere(
+    cloud.at("after", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), notes="second web note",
     ))
     cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={

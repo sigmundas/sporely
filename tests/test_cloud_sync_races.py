@@ -16,18 +16,16 @@ fails on today's code is ``xfail(strict=True)`` with the plan finding in its
 reason; the fix's PR removes the marker. Each xfail was run with
 ``--runxfail`` and fails at its invariant assertion, not in setup.
 
-The faults target today's requests: the observation write is the PATCH
-(``OBS_WRITE``) and the baseline read is a single-row GET. B2 left those
-requests unchanged (owner decision: D before B2's push changes); D3
-(``save_observation``) changes them, so its PR retargets the faults here
-before removing markers; a strict xfail whose setup fails after such a
-change would otherwise stay silently xfailed. "Pending" is ``_pending``: today ``sync_status='dirty'``,
+The faults target the observation write (``OBS_WRITE``). Since D3 that is
+the one ``save_observation`` call per observation, with the D0 server
+semantics of ``tests/save_observation_server`` (row version, receipts,
+replay, settle); D3 retargeted the faults from the PATCH and removed the
+read-back after it (the acknowledged row is the baseline). "Pending" is ``_pending``: today ``sync_status='dirty'``,
 extended by B2 to its separate child-pending state.
 
-The fake has no identity, location or save RPC semantics: the location and
-name units travel in the observation PATCH here, and the server's taxon rate
-guard (a suppressed UPDATE, D0 §3.1) is not modelled; rate suppression here
-is the HTTP 429 path. Fake-cloud tests are not evidence of database
+The fake's save RPC models the version check, receipts and the budget; the
+server's taxon rate guard (a suppressed UPDATE, D0 §3.1) is modelled only as
+its HTTP 429 answer. Fake-cloud tests are not evidence of database
 guarantees (plan amendment 8); those are D1's pgTAP tests on the isolated
 Supabase stack.
 """
@@ -62,7 +60,7 @@ from tests.test_sync_key_child_identity import (
 )
 
 Unavailable = cloud_sync.CloudTemporarilyUnavailableError
-OBS_WRITE = ("PATCH", "observations")  # D3 retargets this to the save RPC
+OBS_WRITE = ("POST", "rpc/save_observation")  # D3: the versioned save
 NEW_SIGN_IN = "2f6a0c1e-7d3b-4c5a-9e8f-1a2b3c4d5e6f"  # the account signed in after a reset
 
 
@@ -127,7 +125,9 @@ def _linked_with_image(tmp_path) -> tuple[InterleavingCloud, int, int, str]:
 # ── 1. Lost responses ─────────────────────────────────────────────────────────
 
 def _lost_patch(cloud, client) -> None:
-    """The desktop PATCH lands every time; every answer is lost."""
+    """The desktop save lands once; every answer is lost (its retransmissions
+    with the same mutation id are replays). The attempt stays unresolved and
+    the sync stops as for any outage."""
     cloud.lose_response(*OBS_WRITE, times=EVERY_ATTEMPT)
     with pytest.raises(Unavailable):
         _push(client, images=False)
@@ -159,8 +159,6 @@ def test_a_lost_patch_answer_converges(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="desktop note")
 
 
-@pytest.mark.xfail(strict=True, reason="audit I6, D0 §7.2: no attempt record for a lost answer; "
-                                       "the retry PATCH has no precondition (D1)")
 def test_a_web_revert_after_a_lost_patch_answer_is_never_overwritten(two_desktops):
     """The desktop note landed; the web user then saved the first note back.
     The desktop cannot tell that from "never landed" without the answer.
@@ -179,8 +177,6 @@ def test_a_web_revert_after_a_lost_patch_answer_is_never_overwritten(two_desktop
     )
 
 
-@pytest.mark.xfail(strict=True, reason="audit I6, D0 §7.2: no attempt record for a lost answer; "
-                                       "the retry PATCH has no precondition (D1)")
 def test_a_web_revert_after_a_lost_patch_answer_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
@@ -194,8 +190,11 @@ def test_a_web_revert_after_a_lost_patch_answer_converges(two_desktops):
 
 
 def test_a_web_edit_after_a_lost_patch_answer_is_never_overwritten(two_desktops):
-    """Today the desktop reports a conflict and keeps its note; with an
-    acknowledgement (D0 §7.3) it applies the later web note instead."""
+    """D3: the next sync settles the lost attempt by its receipt and
+    acknowledges the desktop note it applied (D0 §3.6, §7.3), so the later
+    web note is a cloud-only change: never overwritten, never a conflict.
+    The settling sync stops at the acknowledgement; the row stays pending
+    and the following sync applies the web note (the convergence test)."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
@@ -205,12 +204,12 @@ def test_a_web_edit_after_a_lost_patch_answer_is_never_overwritten(two_desktops)
     result = _push(client, images=False)
 
     assert _cloud(cloud, obs_cloud_id)["notes"] == "web note"
+    assert _conflicts(result) == []
+    assert _baseline(obs_cloud_id).get("notes") == "desktop note", "the receipt acknowledged the landed note"
     local_notes = _row("observations", obs_id)["notes"]
-    assert (local_notes == "desktop note" and _conflicts(result) == [obs_id]) or local_notes == "web note"
+    assert local_notes == "web note" or (local_notes == "desktop note" and _pending(obs_id))
 
 
-@pytest.mark.xfail(strict=True, reason="audit I6, D0 §7.2: without the acknowledgement a later web "
-                                       "edit reads as two-sided and needs a manual decision")
 def test_a_web_edit_after_a_lost_patch_answer_converges(two_desktops):
     """The web edit came after the desktop note landed, so it is a
     cloud-only change against the acknowledged note (D0 §7.3)."""
@@ -240,8 +239,6 @@ def _web_edit_between_transport_attempts():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="audit D1, I6: the transport retry resends the whole PATCH "
-                                       "with no precondition")
 def test_a_web_edit_between_transport_retries_is_never_overwritten(two_desktops):
     cloud, _client, obs_id, obs_cloud_id = _web_edit_between_transport_attempts()
 
@@ -251,8 +248,6 @@ def test_a_web_edit_between_transport_retries_is_never_overwritten(two_desktops)
     assert _desktop_edit_held(cloud, obs_id, obs_cloud_id, "notes", "desktop note")
 
 
-@pytest.mark.xfail(strict=True, reason="audit D1, I6: the transport retry resends the whole PATCH "
-                                       "with no precondition")
 def test_a_web_edit_between_transport_retries_converges(two_desktops):
     cloud, client, obs_id, obs_cloud_id = _web_edit_between_transport_attempts()
 
@@ -309,19 +304,17 @@ def test_a_failed_image_write_after_the_observation_patch_converges(two_desktops
 
 
 def _patch_then_failed_read_back():
-    """Today's push reads the row back for its baseline. B2's
-    ``return=representation`` removes that read; its PR moves this fault to
-    the PATCH answer (D0 §7.4)."""
+    """D3 has no read-back after the write: the save's answer is the
+    acknowledgement. The fault moved to that answer (a 503 with no answer,
+    every delivery): the outcome is unknown, so nothing is acknowledged."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
     remote_rows = client.list_remote_observations()  # the sync's own read
-    # The single-row read after the PATCH (the post-push baseline read) fails.
-    cloud.answer("GET", "observations", 503, {"message": "service unavailable"},
-                 times=EVERY_ATTEMPT, match="?id=eq.")
+    cloud.answer(*OBS_WRITE, 503, {"message": "service unavailable"}, times=EVERY_ATTEMPT)
     with pytest.raises(Unavailable):
         _push_with(client, remote_rows)
-    assert cloud.fired == ["503 GET observations"] * EVERY_ATTEMPT
+    assert cloud.fired == [f"503 {' '.join(OBS_WRITE)}"] * EVERY_ATTEMPT
     return cloud, client, obs_id, obs_cloud_id
 
 
@@ -500,12 +493,22 @@ def test_an_image_edit_beside_a_cloud_change_after_a_media_skipping_pull_converg
 
 # ── 5. Rate suppression (HTTP 429 with Retry-After) ──────────────────────────
 
-def _rate_limited_patch(cloud, client, retry_sleeps) -> None:
-    cloud.rate_limit(*OBS_WRITE, retry_after="7", times=EVERY_ATTEMPT)
-    with pytest.raises(Unavailable):
-        _push(client, images=False)
-    assert cloud.fired == ["429 PATCH observations"] * EVERY_ATTEMPT
-    assert retry_sleeps == [7.0] * (EVERY_ATTEMPT - 1), "each retry waited Retry-After"
+def _rate_limited_save(cloud, client, retry_sleeps) -> None:
+    """A 429 on the save: D3's scheduler persists Retry-After for the
+    observation and never sleeps on it within the sync (D0 §3.4)."""
+    cloud.rate_limit(*OBS_WRITE, retry_after="7", times=1)
+    assert _push(client, images=False)["errors"] == [], "a rate-limited save is pending, not failed"
+    assert cloud.fired == [f"429 {' '.join(OBS_WRITE)}"]
+    assert retry_sleeps == [], "the shared helper never sleeps on a save's 429"
+
+
+def _after_retry_after(monkeypatch, seconds: float) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from utils.cloud_sync_impl import observation_save_push
+
+    later = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    monkeypatch.setattr(observation_save_push, "_now", lambda: later)
 
 
 def test_a_rate_limited_patch_keeps_the_edit_pending(two_desktops, retry_sleeps):
@@ -513,7 +516,7 @@ def test_a_rate_limited_patch_keeps_the_edit_pending(two_desktops, retry_sleeps)
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
 
-    _rate_limited_patch(cloud, client, retry_sleeps)
+    _rate_limited_save(cloud, client, retry_sleeps)
 
     assert _cloud(cloud, obs_cloud_id)["notes"] == "first note", "a refused write is not applied"
     assert _row("observations", obs_id)["notes"] == "desktop note"
@@ -521,29 +524,30 @@ def test_a_rate_limited_patch_keeps_the_edit_pending(two_desktops, retry_sleeps)
     assert _baseline(obs_cloud_id).get("notes") == "first note"
 
 
-def test_a_rate_limited_patch_converges(two_desktops, retry_sleeps):
+def test_a_rate_limited_save_waits_for_retry_after(two_desktops, retry_sleeps):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
-    _rate_limited_patch(cloud, client, retry_sleeps)
+    _rate_limited_save(cloud, client, retry_sleeps)
+    saves = len(cloud.saves.calls)
+
+    _push(client, images=False)
+
+    assert len(cloud.saves.calls) == saves, "nothing is resent before Retry-After"
+    assert _pending(obs_id)
+
+
+def test_a_rate_limited_patch_converges(two_desktops, retry_sleeps, monkeypatch):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first note")
+    client = cloud.client()
+    _desktop_edit(obs_id, notes="desktop note")
+    _rate_limited_save(cloud, client, retry_sleeps)
+    _after_retry_after(monkeypatch, 8)
 
     _sync_until_quiet(client)
 
     _converged(cloud, obs_id, obs_cloud_id, notes="desktop note")
-
-
-@pytest.mark.parametrize(("retry_after", "waited"), [("7", 7.0), ("600", 60.0)])
-def test_a_single_429_is_absorbed_within_the_sync(two_desktops, retry_sleeps, retry_after, waited):
-    cloud, obs_id, obs_cloud_id = _linked(notes="first note")
-    client = cloud.client()
-    _desktop_edit(obs_id, notes="desktop note")
-    cloud.rate_limit(*OBS_WRITE, retry_after=retry_after, times=1)
-
-    assert _push(client, images=False)["errors"] == []
-
-    assert cloud.fired == ["429 PATCH observations"]
-    assert retry_sleeps == [waited], "Retry-After is honoured, bounded to 60 s"
-    _converged(cloud, obs_id, obs_cloud_id, notes="desktop note")
+    assert retry_sleeps == []
 
 
 # ── 6. Mixed local-only and cloud-only edits ──────────────────────────────────
@@ -695,8 +699,6 @@ def test_an_edit_after_an_accepted_push_is_never_acknowledged_with_the_earlier_o
 
 
 @pytest.mark.parametrize("unit", list(_UNITS))
-@pytest.mark.xfail(strict=True, reason="D0 §7.0, §7.3: before D3 a push whose row moved is not "
-                                       "acknowledged (owner decision a); D3 acknowledges by unit")
 def test_an_edit_after_an_accepted_push_stays_pending_without_a_conflict(two_desktops, unit):
     cloud, _client, obs_id, obs_cloud_id, result, sent, later = _acknowledged_then_edited(unit)
 
@@ -711,8 +713,6 @@ def test_an_edit_after_an_accepted_push_stays_pending_without_a_conflict(two_des
 
 
 @pytest.mark.parametrize("unit", list(_UNITS))
-@pytest.mark.xfail(strict=True, reason="D0 §7.0, §7.3: before D3 a push whose row moved is not "
-                                       "acknowledged (owner decision a); D3 acknowledges by unit")
 def test_an_edit_after_an_accepted_push_converges(two_desktops, unit):
     cloud, client, obs_id, obs_cloud_id, _result, _sent, later = _acknowledged_then_edited(unit)
 
