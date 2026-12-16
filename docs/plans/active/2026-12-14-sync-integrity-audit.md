@@ -875,6 +875,41 @@ xfails, for D3: D1, D2, the lost answer and revert, the transport retry, the
 acknowledgement example (§7.3), and the plan's final read; for C1/C2: D6, D8,
 the lossless date and the assessment context.
 
+Codex challenge (`gpt-6.2-astra`, 2026-12-16) of the first B2 commits: 16
+findings, all checked against the code and confirmed; 14 fixed in full and
+2 in part, with regression tests in `tests/test_cloud_sync_b2_state.py`:
+- the user writer read its row before taking the write lock (now
+  `BEGIN IMMEDIATE` first);
+- an account reset during a running sync (a database-wide binding
+  generation, checked by every sync commit; a row a pull created for the
+  old account is removed again);
+- sync child writes after a refused parent (in part: the image metadata and
+  delete writes, image and measurement link stamps and adopted image edits
+  check the observation's guard in their own transaction; a download that
+  creates a new local image row, and the explicit resolutions' child writes,
+  do not yet);
+- two sync results from one read (the guard carries the baseline revision);
+- the create and import paths acknowledging later edits (the insertion
+  revision is carried; the import settles media only when every image is
+  linked);
+- Keep Cloud applying a stale dialog's cloud row (the cloud id must match
+  the binding; an unlinked row adopts only its own keyed copy);
+- the reviewed same-key adoption link without a baseline (S6: link and
+  judged baseline commit together, and a plan that fails before writing
+  undoes the link);
+- pulls retiring unsent intents (a settle keeps local-only units; a
+  no-baseline pull never overwrites a unit with a live intent);
+- the refresh push's signature over a skipped image edit, and a signature
+  acknowledged beside a refused commit;
+- child work settled by the mode rather than the work (child-pending is a
+  counter; merge never settles child work);
+- calibration clearing not counted as an edit;
+- the migration's partial-run, the repair dry run that wrote, legacy review
+  markers lost on upgrade, and a compound edit's dependent context.
+- a stale plan (in part): a plan whose commit is refused now reports
+  `settled: False`; carrying the dialog's review generation into the plan is
+  C2's (the review model).
+
 Verification and review: see the PR. The owner runs the repair script once
 (dry run first) after installing the build.
 
