@@ -855,14 +855,14 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
 
 ## Version-checked observation saves (`save_observation`, sync-integrity D1)
 
-**Status (2026-12-15).** Keep the two columns apart: what the server can do
-is not what released clients do.
+**Status (2026-12-16).** Keep the columns apart: what the server can do is
+not what released clients do.
 
-| | Server capability | Used by released clients |
-|---|---|---|
-| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it |
-| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none |
-| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none |
+| | Server capability | Used by released clients | Unreleased client work |
+|---|---|---|---|
+| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it | desktop D3 (sporely-py, PR open) reads it on every observation read |
+| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none | desktop D3 (push of a linked observation's own fields; create phase 2); web D2 (draft) |
+| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none | desktop D3 (unknown outcomes) |
 | `public.get_active_taxonomy_release()` | implemented, not deployed | none |
 | Hourly receipt-image purge and its admin warnings (`20261214130000`) | implemented, not deployed | not client-visible |
 | Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged | **yes**: every released desktop and web build |
@@ -907,6 +907,62 @@ revision 4.1); the rules below are its client-visible summary.
   removed with it or with the account. The acknowledged row image is served
   for 30 days, then cleared by the hourly purge. Backups keep a cleared image
   for as long as the backup itself is kept.
+
+### The desktop on `save_observation` (D3, unreleased)
+
+The desktop build of sporely-py D3 (not released; it must not ship before
+D4 deploys the server) writes a linked observation's own fields only
+through `save_observation`. Child rows (images, measurements) keep their
+direct writes and their own baselines until D6.
+
+- **One save per observation and sync**, carrying only the units the user
+  changed against the baseline: scalar inputs in `p_changes`, the identity
+  as one `p_identity` operation, the point and country as one
+  `p_location` operation. `species_guess`, `region_id`, `row_version` and
+  server-owned columns are never sent. A taxon replacement carries the
+  assessment (the user's, or an explicit clear). A `clear` that would drop a
+  concept the cloud holds is sent only when the baseline proves the
+  desktop's own Sporely selection and the name changed since; otherwise the
+  identity is not sent. After a `refused` identity the rest is sent at the
+  same expected version, and the name alone (a `clear` with the name) only
+  where the cloud holds no concept.
+- **Attempt record.** Before dispatch the desktop persists the attempt (id,
+  request, expected version, the classified read, each unit's decision and
+  its local projection) on the observation's baseline row. A transport
+  failure, `40P01` or `40001` resends the identical request, at most 3
+  times; then the sync stops as for any outage and the next sync settles the
+  id. A 429 is never slept on: `taxon_rate` (or a gateway 429) waits for
+  that observation, `save_budget` pauses every save of the owner (persisted)
+  while the other rows stay pending.
+- **Acknowledgement.** The answer's row (or the receipt's image, or for a
+  replayed `no_change` the classified read) is the baseline, applied unit by
+  unit in the same local transaction that consumes the attempt: a unit the
+  user edited during the save keeps its local value and stays pending; a
+  cloud-only unit is applied locally only if the user did not edit it. No
+  observation baseline is ever taken from a read after the write. While an
+  attempt is outstanding no pull, Download from Cloud or other commit
+  advances that observation's baseline.
+- **Conflict.** A `conflict` answer is classified once more against its
+  row; a change on both sides of one unit goes to review.
+- **Creation.** The INSERT's own returned row is the first baseline. When
+  the identity needs an operation (a proven concept or an external tuple),
+  the INSERT carries neither the identity nor the assessment, and a versioned
+  save at version 1 writes them (D0 §10). A keyed row exactly as the INSERT
+  left it (version 1, identity and assessment empty) is adopted after a
+  lost answer.
+- **Pull.** A linked row is a candidate when its `row_version` differs from
+  the baseline's (or either is unknown), or the child-change cursor names
+  it. `updated_at` is no longer compared with the local `synced_at`.
+- **Download from Cloud** never calls `save_observation` or
+  `settle_save_attempt`; an outstanding attempt stays pending for the next
+  sync that may write.
+- **Against a server without D1** every observation read fails (the
+  `row_version` column is selected) and the RPC is reported missing; the
+  desktop writes nothing and never falls back to a PATCH.
+- **Not yet in D3's first stage:** the conflict-resolution executors (Keep
+  local, Keep cloud, Merge, the conflict plan) and the visibility narrowing
+  under review still write with the pre-D3 PATCH and identity RPCs (direct
+  writes stay allowed until D5); the D3 executor stage moves them.
 
 ## Observation field registry (sync-integrity C1)
 
