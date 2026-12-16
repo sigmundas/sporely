@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from database.observation_sync_state import child_write_allowed_for_image
 from database.schema import get_app_settings, get_connection
 
 from utils.cloud_sync_impl.anchors import (
@@ -249,6 +250,11 @@ def _push_measurements_for_observation(
             try:
                 conn = get_connection()
                 try:
+                    conn.execute('BEGIN IMMEDIATE')
+                    if not child_write_allowed_for_image(conn.cursor(), meas.get('image_id')):
+                        # The observation moved since this push read it (B2).
+                        conn.rollback()
+                        raise CloudSyncError('observation changed during the measurement push')
                     conn.execute(
                         'UPDATE spore_measurements SET cloud_id = ? WHERE id = ?',
                         (normalized_cloud_meas_id, int(meas['id'])),

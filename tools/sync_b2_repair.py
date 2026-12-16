@@ -88,12 +88,17 @@ def survey(conn: sqlite3.Connection) -> dict:
             report["held"].append({"id": local["id"], "units": units, "has_intents": sorted(intents)})
         elif str(local.get("sync_status") or "") == "synced" and units:
             report["clean_differs"].append({"id": local["id"], "units": units})
+    report["legacy_settings_keys_kept"] = []
     if cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
-        report["legacy_settings_keys"] = [
-            r[0] for r in cursor.execute(
-                "SELECT key FROM settings WHERE key LIKE ?", (f"{state.LEGACY_SNAPSHOT_SETTING_PREFIX}%",),
-            )
-        ]
+        for (key,) in cursor.execute(
+            "SELECT key FROM settings WHERE key LIKE ?", (f"{state.LEGACY_SNAPSHOT_SETTING_PREFIX}%",),
+        ).fetchall():
+            cloud_id = key[len(state.LEGACY_SNAPSHOT_SETTING_PREFIX):]
+            migrated = cursor.execute(
+                "SELECT 1 FROM observation_sync_baselines WHERE cloud_id = ?", (cloud_id,),
+            ).fetchone()
+            # Deleted only when its baseline exists in the table; otherwise kept.
+            report["legacy_settings_keys" if migrated else "legacy_settings_keys_kept"].append(key)
     return report
 
 
@@ -131,7 +136,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     path = schema.get_database_path()
     print(f"database: {path}")
-    conn = sqlite3.connect(path)
+    if args.apply:
+        conn = sqlite3.connect(path)
+    else:
+        # A dry run reads the profile only: the migration runs on an
+        # in-memory copy, so the report shows the migrated state and the
+        # file is never written.
+        source = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(":memory:")
+        source.backup(conn)
+        source.close()
     try:
         state.ensure_observation_sync_state_schema(conn.cursor())
         conn.commit()

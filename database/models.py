@@ -24,6 +24,7 @@ from .schema import (
     APP_SETTINGS_LOCK,
 )
 from .observation_sync_state import (
+    child_write_allowed,
     forget_cloud_binding,
     mark_child_pending,
     record_child_edits_for_images,
@@ -2426,9 +2427,14 @@ class ObservationDB:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         try:
+            # The write lock first: the row compared for the intent is the row
+            # written, so no sync commit can land between the read and the
+            # write and leave an edit unrecorded.
+            cursor.execute('BEGIN IMMEDIATE')
             cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
             row = cursor.fetchone()
             if not row:
+                conn.rollback()
                 return None
             before = dict(row)
             new_folder_path = ObservationDB._write_observation_columns(cursor, observation_id, **columns)
@@ -3760,11 +3766,18 @@ class ImageDB:
 
         ``sync_owned``: a write the sync makes (media materialization, a
         cloud image edit adopted, a plan's presentation step), never the
-        user's edit (B2): it records no edit on the observation."""
+        user's edit (B2): it records no edit on the observation, and it is
+        skipped when the observation moved since the sync read it."""
         conn = get_connection()
         cursor = conn.cursor()
+        if sync_owned:
+            cursor.execute('BEGIN IMMEDIATE')
         cursor.execute('SELECT observation_id FROM images WHERE id = ?', (image_id,))
         image_row = cursor.fetchone()
+        if sync_owned and image_row and image_row[0] is not None and not child_write_allowed(cursor, image_row[0]):
+            conn.rollback()
+            conn.close()
+            return
         try:
             observation_id = int(image_row[0]) if image_row and image_row[0] is not None else None
         except Exception:
@@ -3979,6 +3992,9 @@ class ImageDB:
                 observation_id = int(image_row[0]) if image_row and image_row[0] is not None else None
             except Exception:
                 observation_id = None
+            if sync_owned and observation_id and not child_write_allowed(cursor, observation_id):
+                # The observation moved since the sync read it (B2): keep it.
+                return failed_paths
             if image_row:
                 filepath = image_row[1]
                 original_filepath = image_row[2]
@@ -6141,10 +6157,18 @@ class CalibrationDB:
         updates = ["calibration_id = NULL", "scale_microns_per_pixel = NULL"]
         if clear_objective:
             updates.append("objective_name = NULL")
+        cursor.execute("BEGIN IMMEDIATE")
+        cleared_image_ids = [
+            row[0] for row in cursor.execute(
+                "SELECT id FROM images WHERE calibration_id = ?", (calibration_id,),
+            ).fetchall()
+        ]
         cursor.execute(
             f"UPDATE images SET {', '.join(updates)} WHERE calibration_id = ?",
             (calibration_id,),
         )
+        # Clearing the calibration of these images is the user's child edit (B2).
+        record_child_edits_for_images(cursor, cleared_image_ids)
         conn.commit()
         conn.close()
 

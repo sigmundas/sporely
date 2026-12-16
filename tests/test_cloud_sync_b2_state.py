@@ -18,6 +18,8 @@ import re
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 
 from database import observation_sync_state as state
 from database import schema
@@ -102,7 +104,7 @@ def test_the_migration_moves_snapshots_and_holds_legacy_dirty_rows(tmp_path):
     counts = state.ensure_observation_sync_state_schema(conn.cursor())
     conn.commit()
 
-    assert counts == {"baselines": 2, "dropped_snapshots": 1, "held": 1}
+    assert counts == {"baselines": 2, "dropped_snapshots": 1, "held": 1, "reviews": 0}
     rows = {r[0]: r[1:] for r in conn.execute(
         "SELECT id, sync_status, sync_held, sync_child_pending, sync_edit_seq, sync_link_generation "
         "FROM observations"
@@ -134,7 +136,7 @@ def test_the_migration_runs_once_and_round_trips(tmp_path):
     again = state.ensure_observation_sync_state_schema(conn.cursor())
     conn.commit()
 
-    assert again == {"baselines": 0, "dropped_snapshots": 0, "held": 0}
+    assert again == {"baselines": 0, "dropped_snapshots": 0, "held": 0, "reviews": 0}
     assert conn.execute("SELECT sync_held FROM observations WHERE id = 2").fetchone()[0] == 0
     snapshot = conn.execute("SELECT snapshot FROM observation_sync_baselines WHERE observation_id = 1").fetchone()[0]
     assert json.loads(snapshot)["observation"]["notes"] == "clean"
@@ -237,7 +239,7 @@ def test_a_child_edit_is_a_revision_and_child_pending_not_an_intent(two_desktops
     ImageDB.update_image(image_id, notes="edited")
 
     assert read_guard(obs_id).edit_seq == before + 1
-    assert _row("observations", obs_id)["sync_child_pending"] == 1
+    assert _row("observations", obs_id)["sync_child_pending"] >= 1
     assert _intents(obs_id) == {}
     # The materializer's write of the same column is the sync's.
     ImageDB.update_image(image_id, notes="from cloud", sync_owned=True)
@@ -542,4 +544,177 @@ def test_raw_child_writers_record_a_user_edit(two_desktops, tmp_path):
 
     CalibrationDB.clear_objective_usage("obj-x")
     assert read_guard(obs_id).edit_seq == start + 3
-    assert _row("observations", obs_id)["sync_child_pending"] == 1
+    assert _row("observations", obs_id)["sync_child_pending"] >= 1
+
+
+def test_an_interrupted_migration_rolls_back_whole_and_reruns(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.db"
+    _legacy_database(path)
+    conn = sqlite3.connect(path)
+    real = state.ensure_observation_sync_state_schema
+
+    calls = {"n": 0}
+    original_execute = sqlite3.Cursor.execute
+
+    class Boom(Exception):
+        pass
+
+    class FailingCursor(sqlite3.Cursor):
+        def execute(self, sql, *args):
+            if "INSERT OR REPLACE INTO observation_sync_baselines" in sql:
+                calls["n"] += 1
+                raise Boom()
+            return original_execute(self, sql, *args)
+
+    with pytest.raises(Boom):
+        real(conn.cursor(FailingCursor))
+    conn.rollback()
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(observations)")}
+    assert "sync_edit_seq" not in columns, "no half-added column survives"
+    assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'sporely_cloud_snapshot_obs_%'").fetchone()[0] == 3
+
+    counts = real(conn.cursor())
+    conn.commit()
+    assert counts["baselines"] == 2
+    conn.close()
+
+
+def test_a_legacy_review_marker_becomes_a_review(tmp_path):
+    path = tmp_path / "legacy.db"
+    _legacy_database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE observations SET sync_blocked_reason = 'conflict_review_pending' WHERE id = 2")
+    conn.commit()
+
+    counts = state.ensure_observation_sync_state_schema(conn.cursor())
+    conn.commit()
+
+    assert counts["reviews"] == 1
+    assert state.review_units(conn.cursor(), 2) == {state.WHOLE_ROW_REVIEW}
+    assert conn.execute("SELECT sync_blocked_reason FROM observations WHERE id = 2").fetchone()[0] is None
+    conn.close()
+
+
+def test_the_repair_dry_run_never_writes_the_profile(two_desktops, capsys):
+    from tools import sync_b2_repair
+
+    with _conn() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('sporely_cloud_snapshot_obs_x', '{}')")
+    before = Path(schema.get_database_path()).read_bytes()
+
+    assert sync_b2_repair.main([]) == 0
+
+    assert Path(schema.get_database_path()).read_bytes() == before
+    assert "dry run" in capsys.readouterr().out
+
+
+def test_a_compound_edit_binds_the_dependent_to_the_new_dependency(two_desktops):
+    obs_id = _observation(genus="Amanita", species="muscaria")
+    _link(obs_id)
+
+    ObservationDB.update_observation(obs_id, genus="Boletus", species="edulis", red_list_category="LC")
+
+    context = json.loads(_intents(obs_id)["assessment"]["context"])
+    assert (context["identity"]["genus"], context["identity"]["species"]) == ("Boletus", "edulis")
+
+
+def test_two_sync_results_from_one_read_never_both_commit(two_desktops):
+    """D0 §13.7: a second result read before the first committed is refused."""
+    obs_id = _observation()
+    _link(obs_id)
+    guard = read_guard(obs_id)
+
+    assert commit_sync_result(guard, baseline='{"observation":{"notes":"first"}}', review={"notes"})
+    late = commit_sync_result(guard, baseline='{"observation":{"notes":"older"}}', review=frozenset())
+
+    assert not late and late.reason == "baseline_revision"
+    assert json.loads(cloud_sync._load_cloud_observation_snapshot("c-1"))["observation"]["notes"] == "first"
+    assert cloud_sync._observation_under_review(obs_id)
+
+
+def test_a_child_mark_made_during_a_push_survives_its_settle(two_desktops):
+    obs_id = _observation()
+    _link(obs_id)
+    cloud_sync.mark_observation_child_pending(obs_id)
+    guard = read_guard(obs_id)                 # the push reads one pending mark
+    cloud_sync.mark_observation_child_pending(obs_id)   # the push marks more work
+
+    assert commit_sync_result(guard, settle=True, settle_children=True)
+
+    assert _row("observations", obs_id)["sync_child_pending"] >= 1
+    assert _row("observations", obs_id)["sync_status"] == "dirty"
+
+
+def test_a_settle_keeps_the_intents_of_units_it_did_not_send(two_desktops):
+    obs_id = _observation()
+    _link(obs_id)
+    ObservationDB.update_observation(obs_id, ai_selected_service="artsorakel", notes="n")
+
+    assert commit_sync_result(read_guard(obs_id), settle=True, keep_intent_units={"ai_selection"})
+
+    assert set(_intents(obs_id)) == {"ai_selection"}
+    assert _row("observations", obs_id)["sync_status"] == "dirty"
+
+
+def test_a_no_baseline_pull_never_overwrites_a_unit_with_a_live_intent(two_desktops):
+    from tests.test_cloud_sync_interleavings import InterleavingCloud, _pull
+    from tests.test_sync_key_child_identity import _push
+
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first", habitat="first")
+    assert _push(cloud.client())["errors"] == []
+    cloud_id = _row("observations", obs_id)["cloud_id"]
+    cloud_sync._clear_cloud_observation_snapshot(cloud_id)        # no baseline
+    ObservationDB.update_observation(obs_id, notes="desktop")       # a live intent
+    cloud.edit_elsewhere("observations", int(cloud_id), notes="web", habitat="web habitat")
+
+    _pull(cloud.client(), full=True)
+
+    row = _row("observations", obs_id)
+    assert row["notes"] == "desktop", "the unsent edit is kept"
+    assert row["habitat"] == "web habitat", "the other units apply"
+    assert "notes" in _intents(obs_id) and row["sync_status"] == "dirty"
+
+
+def test_an_account_reset_during_a_pull_lets_nothing_of_the_old_account_land(two_desktops):
+    from tests.test_cloud_sync_interleavings import InterleavingCloud, _pull
+    from tests.test_sync_key_child_identity import _push
+
+    cloud = InterleavingCloud()
+    kept = _observation(notes="kept")
+    assert _push(cloud.client())["errors"] == []
+    gone = _observation(notes="pulled back")
+    assert _push(cloud.client())["errors"] == []
+    gone_cloud_id = _row("observations", gone)["cloud_id"]
+    with _conn() as conn:
+        conn.execute("DELETE FROM observations WHERE id = ?", (gone,))   # a cloud-only row now
+    cloud.edit_elsewhere("observations", int(_row("observations", kept)["cloud_id"]), notes="web")
+    cloud.at("after", "GET", "observation_images", reset_cloud_sync_state)
+
+    _pull(cloud.client(), full=True)
+
+    assert cloud.fired == ["after GET observation_images"]
+    with _conn() as conn:
+        rows = conn.execute("SELECT id, cloud_id, notes FROM observations").fetchall()
+    assert [(r["id"], r["cloud_id"], r["notes"]) for r in rows] == [(kept, None, "kept")], (
+        "no old-account row was imported, re-linked or applied after the reset"
+    )
+    assert not any(str(r["cloud_id"]) == str(gone_cloud_id) for r in rows)
+
+
+def test_a_sync_child_write_is_skipped_once_the_observation_moved(two_desktops, tmp_path):
+    """D0 §13.4: a materialized child value never lands over a user edit or
+    an unlink made while the sync ran."""
+    obs_id = _observation()
+    image_id = _image(obs_id, tmp_path)
+    _link(obs_id)
+    token = state.set_child_write_guard({"guard": read_guard(obs_id)})
+    try:
+        ImageDB.update_image(image_id, notes="user edit")                 # the user, meanwhile
+        ImageDB.update_image(image_id, notes="from cloud", sync_owned=True)
+        assert _row("images", image_id)["notes"] == "user edit"
+        cloud_sync.unlink_local_observation_from_cloud(obs_id)
+        assert not cloud_sync._reconcile_local_image_cloud_id(image_id, "c-img")
+        assert _row("images", image_id)["cloud_id"] is None, "no link for the old binding"
+    finally:
+        state.reset_child_write_guard(token)

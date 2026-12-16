@@ -12527,12 +12527,18 @@ class ObservationsTab(QWidget):
         guard = read_guard(int(local_observation_id))
         if guard is None:
             return
+        # Child work is settled only when every imported image has its cloud
+        # row; an unmatched image stays pending for the next media sync.
+        all_images_linked = all(
+            str(getattr(result, "cloud_image_id", None) or "").strip()
+            for result in (image_results or [])
+        )
         commit_sync_result(
             guard,
             install_cloud_id=cloud_id,
             apply=_link_images,
             settle=True,
-            settle_children=True,
+            settle_children=all_images_linked,
         )
 
     def cloud_row_on_this_desktop(self, row_data: dict) -> bool:

@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 
 from database.models import ImageDB
+from database.observation_sync_state import child_write_allowed
 from database.schema import get_connection
 from utils.original_sync_policy import (
     FULL_RESOLUTION_ORIGINAL_UPLOAD_MAX_BYTES,
@@ -616,6 +617,10 @@ def _adopt_remote_image_edits_before_baseline(
             values[i] = _local_calibration_id_for_image({'calibration_uuid': values[i]})
         conn = get_connection()
         try:
+            conn.execute('BEGIN IMMEDIATE')
+            if not child_write_allowed(conn.cursor(), obs_local_id):
+                conn.rollback()
+                continue     # the observation moved since this push read it (B2)
             conn.execute(
                 f"UPDATE images SET {', '.join(f'{f} = ?' for f in columns)} WHERE id = ?",
                 values + [_safe_int(img.get('id'))],
@@ -1434,6 +1439,14 @@ def _push_images_for_observation(
                     # before this repeats the same create, which adopts.
                     conn = get_connection()
                     try:
+                        conn.execute('BEGIN IMMEDIATE')
+                        if not child_write_allowed(conn.cursor(), _safe_int(obs.get('id'))):
+                            # Unlinked, reset or edited since this push read the
+                            # observation (B2): no link for the old binding.
+                            conn.rollback()
+                            raise CloudSyncError(
+                                f"obs {obs.get('id')}: changed during the image upload; left pending"
+                            )
                         conn.execute(
                             'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
                             (img_cloud_id, datetime.now(timezone.utc).isoformat(), image_id),

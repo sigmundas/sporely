@@ -15,9 +15,10 @@ Per observation:
   (the unit's new local value and the dependency values it was decided
   for). A newer edit supersedes it. Intents are retired only by a guarded
   sync commit that settles the row.
-- ``sync_child_pending``: child media or measurement work is waiting. It is
-  separate from intents: a child edit sets it, the pending-image scan
-  re-flags it, and only a push that actually synced the media clears it.
+- ``sync_child_pending``: child media or measurement work is waiting (a
+  counter). It is separate from intents: a child edit or the pending-image
+  scan increments it, and only a push that actually synced the media clears
+  it, and only if no new mark arrived since that push read the row.
 - ``sync_held``: the row must be read and classified again before it can
   count as clean (a legacy dirty row, failed or partial work, a commit that
   was refused, work left after a merge).
@@ -100,6 +101,9 @@ STATE_COLUMNS = (
 WHOLE_ROW_REVIEW = "*"
 
 LEGACY_SNAPSHOT_SETTING_PREFIX = "sporely_cloud_snapshot_obs_"
+# Written last, in the migration's transaction: the backfill ran.
+_MIGRATION_MARKER = "b2_migration"
+_LEGACY_REVIEW_MARKER = "conflict_review_pending"
 
 
 def unit_for_column(column: str) -> str | None:
@@ -178,10 +182,14 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
 
     Returns counts of what moved.
     """
-    counts = {"baselines": 0, "dropped_snapshots": 0, "held": 0}
+    counts = {"baselines": 0, "dropped_snapshots": 0, "held": 0, "reviews": 0}
+    connection = getattr(cursor, "connection", None)
+    if backfill and connection is not None and not connection.in_transaction:
+        # All or nothing: an interrupted migration leaves no column, table or
+        # half-moved snapshot behind (SQLite DDL is transactional).
+        cursor.execute("BEGIN")
     has_observations = _table_exists(cursor, "observations")
     columns = _columns(cursor, "observations") if has_observations else set()
-    first_time = has_observations and "sync_edit_seq" not in columns
     for name, definition in STATE_COLUMNS:
         if has_observations and name not in columns:
             cursor.execute(f"ALTER TABLE observations ADD COLUMN {name} {definition}")
@@ -218,6 +226,9 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         """
     )
     cursor.execute(
+        "CREATE TABLE IF NOT EXISTS observation_sync_meta (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS observation_sync_reviews (
             observation_id INTEGER NOT NULL
@@ -231,9 +242,32 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         )
         """
     )
-    if not first_time or not backfill:
+    if not backfill or not has_observations:
+        return counts
+    cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (_MIGRATION_MARKER,))
+    if cursor.fetchone() is not None:
         return counts
     columns = _columns(cursor, "observations")
+    if "cloud_id" in columns and "sync_blocked_reason" in columns:
+        # An unresolved review from before B2 stays a review (whole row).
+        cursor.execute(
+            "SELECT id FROM observations WHERE sync_blocked_reason = ? "
+            "AND cloud_id IS NOT NULL AND TRIM(cloud_id) <> ''",
+            (_LEGACY_REVIEW_MARKER,),
+        )
+        for (observation_id,) in cursor.fetchall():
+            cursor.execute(
+                "INSERT OR IGNORE INTO observation_sync_reviews "
+                "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
+                "VALUES (?, ?, 1, 1, ?, ?)",
+                (int(observation_id), WHOLE_ROW_REVIEW, _value_text(["legacy_review"]), _now()),
+            )
+            counts["reviews"] += 1
+        cursor.execute(
+            "UPDATE observations SET sync_blocked_reason = NULL, sync_blocked_at = NULL "
+            "WHERE sync_blocked_reason = ?",
+            (_LEGACY_REVIEW_MARKER,),
+        )
     if "cloud_id" in columns and "sync_status" in columns:
         cursor.execute(
             "UPDATE observations SET sync_held = 1, sync_child_pending = 1 "
@@ -265,6 +299,10 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
             else:
                 counts["dropped_snapshots"] += 1
             cursor.execute("DELETE FROM settings WHERE key = ?", (key,))
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+        (_MIGRATION_MARKER, _now()),
+    )
     return counts
 
 
@@ -407,7 +445,12 @@ def record_local_edit(
     shown_row.update(dict(shown or {}))
     now = _now()
     for unit in units:
-        context = {dep: _unit_value(shown_row, dep) for dep in UNIT_DEPENDENCIES.get(unit, ())}
+        # A dependency changed in this same save is the one the user chose
+        # (a new taxon with its assessment); otherwise the one shown.
+        context = {
+            dep: _unit_value(after if dep in units else shown_row, dep)
+            for dep in UNIT_DEPENDENCIES.get(unit, ())
+        }
         moves = 0
         if unit == "point":
             moves = int(
@@ -471,7 +514,9 @@ def record_local_child_edit(cursor, observation_id: int) -> None:
     if obs_id <= 0:
         return
     _bump_edit_seq(cursor, obs_id)
-    cursor.execute("UPDATE observations SET sync_child_pending = 1 WHERE id = ?", (obs_id,))
+    cursor.execute(
+        "UPDATE observations SET sync_child_pending = sync_child_pending + 1 WHERE id = ?", (obs_id,),
+    )
     _unblock_after_user_edit(cursor, obs_id)
     refresh_sync_status(cursor, obs_id)
 
@@ -488,7 +533,11 @@ def mark_child_pending(cursor, observation_id: int) -> None:
         return
     if obs_id <= 0:
         return
-    cursor.execute("UPDATE observations SET sync_child_pending = 1 WHERE id = ?", (obs_id,))
+    # A counter, not a flag: a push settles only the child work it read, so
+    # a mark made while it runs survives its commit.
+    cursor.execute(
+        "UPDATE observations SET sync_child_pending = sync_child_pending + 1 WHERE id = ?", (obs_id,),
+    )
     refresh_sync_status(cursor, obs_id)
 
 
@@ -637,6 +686,8 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
         (status, *params),
     )
     changed = max(0, cursor.rowcount or 0)
+    if observation_id is None:
+        _bump_binding_generation(cursor)
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
@@ -751,3 +802,88 @@ def record_child_edits_for_measurements(cursor, measurement_ids) -> None:
         ids,
     )
     record_child_edits_for_images(cursor, [row[0] for row in cursor.fetchall() if row[0] is not None])
+
+
+_BINDING_GENERATION_KEY = "binding_generation"
+
+
+@_self_healing
+def binding_generation(cursor) -> int:
+    """The database-wide account binding generation: an account reset
+    increments it, so a sync that started for the old account commits
+    nothing afterwards (not even for rows read or created after the reset)."""
+    cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (_BINDING_GENERATION_KEY,))
+    row = cursor.fetchone()
+    try:
+        return int(row[0]) if row else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _bump_binding_generation(cursor) -> None:
+    current = binding_generation(cursor)
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+        (_BINDING_GENERATION_KEY, str(current + 1)),
+    )
+
+
+# ── Child writes made by a sync ──────────────────────────────────────────────
+# A sync that writes child rows (media materialization, image and measurement
+# link stamps, adopted cloud image edits) does so under its observation's
+# guard: ``child_writes_guarded`` sets it, and each sync-owned child writer
+# checks it in its own transaction. A user edit, unlink or reset since the
+# sync read the observation skips the child write; the next sync reads the
+# row again (D0 §13.4, §13.7).
+
+import contextvars as _contextvars
+
+_CHILD_WRITE_GUARD: _contextvars.ContextVar[dict | None] = _contextvars.ContextVar(
+    "observation_child_write_guard", default=None,
+)
+
+
+def set_child_write_guard(holder: dict | None):
+    """Set the guard holder (``{"guard": <SyncGuard>}``); returns the token."""
+    return _CHILD_WRITE_GUARD.set(holder)
+
+
+def reset_child_write_guard(token) -> None:
+    _CHILD_WRITE_GUARD.reset(token)
+
+
+def child_write_allowed(cursor, observation_id) -> bool:
+    """Whether a sync-owned write of this observation's children may land."""
+    holder = _CHILD_WRITE_GUARD.get()
+    guard = (holder or {}).get("guard")
+    try:
+        obs_id = int(observation_id or 0)
+    except (TypeError, ValueError):
+        return True
+    if guard is None or obs_id != int(getattr(guard, "observation_id", -1)):
+        return True
+    try:
+        cursor.execute(
+            "SELECT sync_edit_seq, cloud_id, sync_link_generation FROM observations WHERE id = ?",
+            (obs_id,),
+        )
+    except sqlite3.OperationalError:
+        return True
+    row = cursor.fetchone()
+    if row is None:
+        return False
+    cloud_id = str(row[1] or "").strip() or None
+    return (
+        int(row[0] or 0) == int(guard.edit_seq)
+        and cloud_id == (str(guard.cloud_id).strip() if guard.cloud_id else None)
+        and int(row[2] or 0) == int(guard.link_generation)
+    )
+
+
+def child_write_allowed_for_image(cursor, image_id) -> bool:
+    try:
+        cursor.execute("SELECT observation_id FROM images WHERE id = ?", (int(image_id),))
+    except (sqlite3.OperationalError, TypeError, ValueError):
+        return True
+    row = cursor.fetchone()
+    return True if row is None or row[0] is None else child_write_allowed(cursor, row[0])

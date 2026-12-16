@@ -199,7 +199,10 @@ def _prune_main_database(
             connection.execute(f"DELETE FROM {table}")
         # Sync-integrity B2 sync state: never exported (a profile from before
         # B2 has no such tables).
-        for table in ("observation_sync_baselines", "observation_sync_intents", "observation_sync_reviews"):
+        for table in (
+            "observation_sync_baselines", "observation_sync_intents",
+            "observation_sync_reviews", "observation_sync_meta",
+        ):
             if connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,),
             ).fetchone():
