@@ -43,6 +43,7 @@ from tests.test_cloud_sync_interleavings import (
     _pull,
 )
 from tests.test_sync_key_child_identity import (
+    _create_full,
     _observation,
     _push,
     _row,
@@ -123,7 +124,36 @@ def test_the_contract_prints_the_registry_export():
     assert _contract_export() == registry.registry_export()
 
 
+#: D0 §1.1 and §1.2, written out by hand (not derived from the registry).
+_D0_SCALAR_INPUTS = frozenset("""
+date uncertain unspontaneous determination_method interesting_comment location location_public
+location_precision is_draft visibility habitat habitat_nin2_path habitat_substrate_path
+habitat_host_genus habitat_host_species habitat_host_common_name habitat_nin2_note
+habitat_substrate_note habitat_grows_on_note notes open_comment publish_target artsdata_id
+artportalen_id inaturalist_id mushroomobserver_id auto_threshold source_type citation
+data_provider author spore_data_visibility
+ai_selected_service ai_selected_taxon_id ai_selected_scientific_name ai_selected_probability
+ai_selected_at red_list_category red_list_categories_json spore_statistics
+""".split())
+_D0_BUNDLE_INPUTS = frozenset("""
+genus species common_name selected_sporely_taxon_id taxon_identity_state
+taxon_identity_source_system taxon_identity_namespace taxon_identity_external_id
+taxon_identity_raw_external_id
+gps_latitude gps_longitude gps_altitude gps_accuracy location_source location_status
+country_code region_id
+""".split())
+_D0_UNVERSIONED = frozenset("""
+id user_id created_at updated_at media_version image_key thumb_key sync_key desktop_id
+resolved_sporely_taxon_id row_version captured_at private_comment ai_state_json synced_at
+""".split())
+
+
 def test_the_three_sets_are_the_d0_sets():
+    assert registry.SCALAR_INPUT_COLUMNS == _D0_SCALAR_INPUTS
+    assert registry.BUNDLE_INPUT_COLUMNS == _D0_BUNDLE_INPUTS
+    assert registry.VERSIONED_COLUMNS == _D0_SCALAR_INPUTS | _D0_BUNDLE_INPUTS | {'species_guess'}
+    assert set(registry.COLUMN_DISPOSITIONS) - registry.VERSIONED_COLUMNS == _D0_UNVERSIONED
+    assert registry.COLUMN_DISPOSITIONS['species_guess'] == ('derived', 'identity')
     export = registry.registry_export()
     dispositions = {column: tuple(pair) for column, pair in export['dispositions'].items()}
     assert set(export['versioned']) == {
@@ -256,8 +286,9 @@ def _plan(client, obs_id, obs_cloud_id, items: list[dict]) -> dict:
 
 
 def _is_quiet(cloud, client) -> bool:
+    """A successful push writes nothing for the observation."""
     before = len(cloud.writes("observations"))
-    _push(client, images=False)
+    assert _push(client, images=False)["errors"] == []
     return len(cloud.writes("observations")) == before
 
 
@@ -287,7 +318,7 @@ _NOT_IN_DIALOG = pytest.mark.xfail(
     )
     for f in SYNCED_FIELDS if f.name != 'is_draft'
 ])
-def test_the_dialog_offers_a_two_sided_edit_of_every_synced_field(two_desktops, field):
+def test_conflict_detail_offers_a_two_sided_edit_of_every_synced_field(two_desktops, field):
     base, local_value, web_value = _triple(field)
     cloud, obs_id, obs_cloud_id = _linked_with(field, base)
     _two_sided(field, cloud, obs_id, obs_cloud_id, local_value, web_value)
@@ -331,16 +362,22 @@ def test_a_preserve_only_field_is_never_sent_as_a_value(two_desktops, field):
     spec = F[field]
     cloud = InterleavingCloud()
     obs_id = _observation()
-    _set("observations", obs_id, **{spec.local_column: "local-region"}, sync_status="dirty")
     client = cloud.client()
     assert _push(client, images=False)["errors"] == []
     obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    # The cloud assigns it; the pull brings it to the desktop.
     cloud.edit_elsewhere("observations", int(obs_cloud_id), **{spec.cloud_column: "web-region"})
     _pull(client)
-    # A later desktop edit of the field itself, and of an unrelated field.
-    _set("observations", obs_id, **{spec.local_column: "edited-region"}, notes="n", sync_status="dirty")
+    assert _row("observations", obs_id)[spec.local_column] == "web-region"
+    # An ordinary desktop edit of another field goes out without the value.
+    _set("observations", obs_id, notes="n", sync_status="dirty")
+    assert _push(client, images=False)["errors"] == []
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "n", "the push ran and sent the unrelated edit"
+    assert all(value is None for value in _sent_values(cloud, spec.cloud_column))
+    # No desktop writer changes it; if a local write did, it is still never
+    # sent (today the push stops for review instead).
+    _set("observations", obs_id, **{spec.local_column: "edited-region"}, sync_status="dirty")
     _push(client, images=False)
-
     assert all(value is None for value in _sent_values(cloud, spec.cloud_column))
     assert _cloud(cloud, obs_cloud_id)[spec.cloud_column] == "web-region"
 
@@ -373,6 +410,24 @@ def test_the_executor_writes_no_field_that_is_not_a_decision(two_desktops, field
     with pytest.raises(cloud_sync.CloudSyncError, match="cannot be resolved one by one"):
         _plan(client, obs_id, obs_cloud_id, [{"kind": "field", "field": field.name, "choice": "local"}])
     assert len(cloud.writes("observations")) == before
+
+
+def test_a_refused_plan_does_not_link_an_unlinked_row_first(two_desktops):
+    """The refusal comes before every write, the sync-key adoption link included."""
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    # The row lost its link but keeps its key, as after an adoption conflict.
+    _set("observations", obs_id, cloud_id=None, sync_status="dirty")
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="cannot be resolved one by one"):
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+            "baseline": {}, "derived_statistics": "unchanged",
+            "items": [{"kind": "field", "field": "region_id", "choice": "local"}],
+        })
+    assert _row("observations", obs_id)["cloud_id"] is None
 
 
 # ── Derived ──────────────────────────────────────────────────────────────────
@@ -421,7 +476,32 @@ def test_a_pulled_name_rederives_the_guess(two_desktops):
 
     row = _row("observations", obs_id)
     assert (row["genus"], row["species"]) == ('Russula', 'emetica')
-    assert row["species_guess"] in {None, 'Russula emetica'}
+    assert row["species_guess"] == 'Russula emetica'
+
+
+def test_spore_statistics_follow_the_measurements(two_desktops, tmp_path):
+    """A plan that recomputes statistics puts the measurements' value on both sides."""
+    cloud = InterleavingCloud()
+    obs_id, _image_id, _measurement_id = _create_full(tmp_path)
+    client = cloud.client()
+    assert _push(client)["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    expected = cloud_sync._format_recomputed_spore_statistics(obs_id)
+    assert expected, "the fixture's measurement yields statistics"
+    stale = '{"stale": true}'
+    _set("observations", obs_id, spore_statistics=stale, sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), spore_statistics={"web": "stale"})
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "derived_statistics": "recompute_from_measurements",
+        "items": [],
+    })
+
+    local, remote, baseline = _sides('spore_statistics', obs_id, cloud, obs_cloud_id)
+    recomputed = values._normalize_observation_json_value(expected)
+    assert _agree('spore_statistics', recomputed, local, remote, baseline), (local, remote, baseline)
 
 
 # ── Bundles ──────────────────────────────────────────────────────────────────
@@ -462,7 +542,8 @@ def test_choosing_the_cloud_point_brings_the_whole_bundle(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_at(60.1, 10.1)
     _set("observations", obs_id, gps_latitude=61.0, gps_longitude=11.0, sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=62.0, gps_longitude=12.0,
-                         location_source='device_gps', location_status='acquired')
+                         location_source='device_gps', location_status='acquired',
+                         gps_altitude=120.0, gps_accuracy=8.0)
     client = cloud.client()
 
     _plan(client, obs_id, obs_cloud_id, [{"kind": "field", "field": "gps_latitude", "choice": "cloud"}])
@@ -471,9 +552,11 @@ def test_choosing_the_cloud_point_brings_the_whole_bundle(two_desktops):
     assert (row["gps_latitude"], row["gps_longitude"]) == (62.0, 12.0)
     assert (row["location_source"], row["location_status"]) == ('device_gps', 'acquired')
     baseline = _baseline(obs_cloud_id)
+    remote = _cloud(cloud, obs_cloud_id)
+    assert (remote["gps_altitude"], remote["gps_accuracy"]) == (120.0, 8.0)
     for name in registry.LOCATION_BUNDLE_KEYS:
-        if name in baseline:
-            assert _agree(name, baseline[name], _cloud(cloud, obs_cloud_id).get(name)), name
+        assert name in baseline, f"{name} missing from the baseline"
+        assert _agree(name, baseline[name], remote.get(name)), name
     assert _is_quiet(cloud, client)
 
 
@@ -519,16 +602,29 @@ def test_a_bundle_is_never_split_between_the_sides(two_desktops, bundle):
     _set("observations", obs_id, **local_edit, sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), **web_edit)
 
+    writes_before = len(cloud.writes("observations"))
+    row_before = _row("observations", obs_id)
     try:
         _plan(client, obs_id, obs_cloud_id, [
             {"kind": "field", "field": first.name, "choice": "local"},
             {"kind": "field", "field": second.name, "choice": "cloud"},
         ])
-    except cloud_sync.CloudSyncError:
-        return  # refusing the split plan keeps the bundle whole
+    except cloud_sync.CloudSyncError as exc:
+        # Refusing the split plan keeps the bundle whole, if nothing was written.
+        assert "same side" in str(exc), exc
+        assert len(cloud.writes("observations")) == writes_before
+        assert _row("observations", obs_id) == row_before
+        return
     row = _row("observations", obs_id)
-    sides = {
-        'local' if row[m.local_column] == local_edit[m.local_column] else 'cloud'
-        for m in (first, second)
-    }
+    sides = set()
+    for member in (first, second):
+        local_payload = cloud_sync._observation_compare_payload(row, local=True)[member.name]
+        if _agree(member.name, local_payload, cloud_sync._observation_compare_payload(
+                {member.local_column: local_edit[member.local_column]}, local=True)[member.name]):
+            sides.add('local')
+        elif _agree(member.name, local_payload, cloud_sync._observation_compare_payload(
+                {member.cloud_column: web_edit[member.cloud_column]}, local=False)[member.name]):
+            sides.add('cloud')
+        else:
+            pytest.fail(f"{member.name} holds neither side's edit: {row[member.local_column]!r}")
     assert len(sides) == 1, f"{first.name} and {second.name} came from different sides"
