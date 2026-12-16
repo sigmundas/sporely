@@ -316,7 +316,6 @@ from utils.cloud_sync_impl.reconciliation.values import (  # noqa: F401  (facade
     _SNAPSHOT_IMG_FIELDS,
     _SNAPSHOT_IMG_PASSIVE_FIELDS,
     _SNAPSHOT_MEAS_FIELDS,
-    _SNAPSHOT_OBS_FIELDS,
     _normalize_image_captured_at_for_cloud,
     _normalize_observation_bool_value,
     _normalize_observation_float_value,
@@ -328,6 +327,69 @@ from utils.cloud_sync_impl.reconciliation.values import (  # noqa: F401  (facade
     _observation_field_values_match,
     _parse_sync_timestamp,
     _sharing_scope_to_cloud_visibility,
+)
+from utils.cloud_sync_impl.reconciliation.fields import (  # noqa: F401  (facade re-export)
+    APPLY_DIRECT,
+    APPLY_IDENTITY,
+    APPLY_MODEL,
+    BUNDLE_AI_SELECTION,
+    BUNDLE_ASSESSMENT,
+    BUNDLE_GEOGRAPHY,
+    BUNDLE_IDENTITY,
+    BUNDLE_INPUT_COLUMNS,
+    BUNDLE_POINT,
+    CLASSIFIED_OBSERVATION_FIELDS,
+    CLASSIFY_BUNDLE,
+    CLASSIFY_FIELD,
+    CLASSIFY_VIRTUAL,
+    CLOUD_ONLY_BUNDLE,
+    COLUMN_DISPOSITIONS,
+    CONFLICT_DIALOG_FIELDS,
+    CONFLICT_FIELD_LABELS,
+    DERIVED,
+    DESKTOP_ENFORCED_BUNDLES,
+    DISPOSITION_DERIVED,
+    DISPOSITION_GEOGRAPHY,
+    DISPOSITION_IDENTITY,
+    DISPOSITION_OUTSIDE,
+    DISPOSITION_POINT,
+    DISPOSITION_SCALAR,
+    DISPOSITION_SERVER,
+    DISPOSITIONS,
+    executor_may_write,
+    EXECUTOR_WRITABLE_FIELDS,
+    FIELDS_BY_NAME,
+    _identity_column,
+    LOCAL_ONLY,
+    LOCAL_ONLY_COLUMNS,
+    LOCATION_BUNDLE_KEYS,
+    _names,
+    observation_field,
+    OBSERVATION_FIELDS,
+    ObservationField,
+    _outside,
+    OUTSIDE_SYNC,
+    OWNERSHIPS,
+    _point,
+    PRESERVE_ONLY,
+    PRESERVE_ONLY_FIELDS,
+    PULL_DIRECT_FIELDS,
+    PULL_MODEL_FIELDS,
+    PUSH_MAPPED,
+    PUSH_NONE,
+    PUSH_PAYLOAD_COLUMNS,
+    PUSH_PRESERVE,
+    PUSH_RPC,
+    PUSH_VALUE,
+    registry_export,
+    _scalar,
+    SCALAR_INPUT_COLUMNS,
+    _server,
+    SERVER_OWNED,
+    SNAPSHOT_OBSERVATION_FIELDS,
+    SYNCED,
+    TAXON_IDENTITY_FIELD,
+    VERSIONED_COLUMNS,
 )
 from utils.cloud_sync_impl.reconciliation.location_precision import (  # noqa: F401  (facade re-export)
     _LOCATION_PRECISION_RANK,
@@ -473,7 +535,6 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (  # noqa: F401  (fac
 )
 from utils.cloud_sync_impl.push_payloads import (  # noqa: F401  (facade re-export)
     EXPLICIT_GUESS_SNAPSHOT_KEY,
-    _OBS_PUSH_COLS,
     _analyze_observation_field_changes,
     _apply_location_bundle_rules,
     _baseline_observation_compare_payload,
@@ -906,8 +967,6 @@ from utils.cloud_sync_impl.conflict_plan import (  # noqa: F401  (facade re-expo
     _mosaic_render_state_unverified,
 )
 from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-export)
-    _CONFLICT_COMPARE_FIELDS,
-    _CONFLICT_FIELD_LABELS,
     _apply_location_bundle_to_conflict_rows,
     _image_label,
     _image_kind_noun,
@@ -1030,8 +1089,8 @@ _STAGE_3B_LOCAL_ONLY_OBS_FIELDS = frozenset(
     {"sporely_taxon_id", "scientific_name_snapshot", "taxon_rank_snapshot"}
     | set(_TAXON_IDENTITY_COLUMNS)
 )
-assert not (set(_OBS_PUSH_COLS) & _STAGE_3B_LOCAL_ONLY_OBS_FIELDS), (
-    "Stage 3B taxonomy fields must never appear in _OBS_PUSH_COLS. "
+assert not (set(PUSH_PAYLOAD_COLUMNS) & _STAGE_3B_LOCAL_ONLY_OBS_FIELDS), (
+    "Stage 3B taxonomy fields must never appear in PUSH_PAYLOAD_COLUMNS. "
     "Cloud schema change is a separate migration."
 )
 
@@ -3574,7 +3633,7 @@ _OBSERVATION_SELECT_COLUMNS = _join_select_columns(
     'captured_at',
     'created_at',
     'updated_at',
-    *_SNAPSHOT_OBS_FIELDS,
+    *SNAPSHOT_OBSERVATION_FIELDS,
 )
 
 _OBSERVATION_IMAGE_SELECT_COLUMNS = _join_select_columns(
@@ -3746,9 +3805,7 @@ def _remote_snapshot_has_meaningful_changes(
     if not baseline_obs:
         return True
     remote_payload = _observation_compare_payload(remote, local=False)
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if not _observation_field_values_match(field, remote_payload.get(field), baseline_obs.get(field)):
             return True
     # Altitude, accuracy and the provenance pair are location-bundle members
@@ -3883,65 +3940,78 @@ def _set_observation_plan_image_retryable(local_id: int, raw_error: str) -> str:
     return summarize_image_too_large_for_plan_error(raw_error)
 
 
+def _pull_spore_data_visibility(value) -> str:
+    raw = str(value or 'public').strip().lower()
+    return raw if raw in {'private', 'friends', 'public'} else 'public'
+
+
+def _pull_publish_target(value):
+    raw = str(value or '').strip()
+    return normalize_publish_target(raw) if raw else None
+
+
+def _pull_json_text(value):
+    """A cloud JSON(B) value as the local TEXT column stores it.
+
+    The cloud stores ``spore_statistics`` and ``red_list_categories_json`` as
+    JSON; the local columns are TEXT. Serialize back to a JSON string so the
+    local writer stores the exact payload sporely-web shows.
+    """
+    serialized = _normalize_observation_json_value(value)
+    if serialized is not None and not isinstance(serialized, str):
+        serialized = json.dumps(serialized, ensure_ascii=False, sort_keys=True)
+    return serialized
+
+
+#: The pull's per-value conversions, named by the registry's
+#: ``ObservationField.pull_rule``. ``taxon``, ``sharing_scope`` and
+#: ``provenance`` read several cloud columns and are built below.
+_PULL_VALUE_RULES = {
+    'raw': lambda value: value,
+    'bool_or_none': lambda value: _normalize_observation_bool_value(value, default=None),
+    'bool_or_false': lambda value: _normalize_observation_bool_value(value, default=False),
+    'draft': lambda value: _normalize_observation_bool_value(value, default=True),
+    'float': _normalize_observation_float_value,
+    'int': _normalize_observation_int_value,
+    'location_precision': ObservationDB._normalize_location_precision,
+    'spore_data_visibility': _pull_spore_data_visibility,
+    'publish_target': _pull_publish_target,
+    'country_code': normalize_country_code,
+    'region_id': lambda value: _normalize_observation_field_value('region_id', value),
+    'json_text': _pull_json_text,
+}
+_PULL_JOINT_RULES = frozenset({'taxon', 'sharing_scope', 'provenance'})
+
+
 def _remote_observation_update_kwargs(remote: dict) -> dict:
-    raw_location_public = remote.get('location_public')
-    location_public = _normalize_observation_bool_value(raw_location_public, default=None)
-    raw_publish_target = str(remote.get('publish_target') or '').strip()
+    """``ObservationDB.update_observation`` keywords for the registry's model-applied fields."""
+    location_public = _normalize_observation_bool_value(remote.get('location_public'), default=None)
     genus, species, species_guess = resolve_observation_taxon_fields(
         remote.get('genus'),
         remote.get('species'),
         remote.get('species_guess'),
         remote.get('ai_selected_scientific_name'),
     )
-    return {
-        'date': remote.get('date'),
+    joint = {
         'genus': genus,
         'species': species,
-        'common_name': remote.get('common_name'),
         'species_guess': species_guess,
-        'location': remote.get('location'),
-        'habitat': remote.get('habitat'),
-        'notes': remote.get('notes'),
-        'open_comment': remote.get('open_comment'),
-        'interesting_comment': _normalize_observation_bool_value(remote.get('interesting_comment'), default=False),
-        'sharing_scope': _cloud_visibility_to_sharing_scope(
+        'visibility': _cloud_visibility_to_sharing_scope(
             remote.get('visibility') or remote.get('sharing_scope'),
             fallback='friends' if location_public else 'private',
         ),
-        'location_public': location_public,
-        'is_draft': _normalize_observation_bool_value(remote.get('is_draft'), default=True),
-        'location_precision': ObservationDB._normalize_location_precision(
-            remote.get('location_precision')
-        ),
-        'ai_selected_service': remote.get('ai_selected_service'),
-        'ai_selected_taxon_id': remote.get('ai_selected_taxon_id'),
-        'ai_selected_scientific_name': remote.get('ai_selected_scientific_name'),
-        'ai_selected_probability': _normalize_observation_float_value(remote.get('ai_selected_probability')),
-        'ai_selected_at': remote.get('ai_selected_at'),
-        'spore_data_visibility': (lambda v: v if v in {'private', 'friends', 'public'} else 'public')(
-            str(remote.get('spore_data_visibility') or 'public').strip().lower()
-        ),
-        'uncertain': _normalize_observation_bool_value(remote.get('uncertain'), default=False),
-        'unspontaneous': _normalize_observation_bool_value(remote.get('unspontaneous'), default=False),
-        'gps_latitude': _normalize_observation_float_value(remote.get('gps_latitude')),
-        'gps_longitude': _normalize_observation_float_value(remote.get('gps_longitude')),
-        'artsdata_id': _normalize_observation_int_value(remote.get('artsdata_id')),
-        'artportalen_id': _normalize_observation_int_value(remote.get('artportalen_id')),
-        'publish_target': normalize_publish_target(raw_publish_target) if raw_publish_target else None,
-        'determination_method': _normalize_observation_int_value(remote.get('determination_method')),
-        'habitat_nin2_path': remote.get('habitat_nin2_path'),
-        'habitat_substrate_path': remote.get('habitat_substrate_path'),
-        'habitat_host_genus': remote.get('habitat_host_genus'),
-        'habitat_host_species': remote.get('habitat_host_species'),
-        'habitat_host_common_name': remote.get('habitat_host_common_name'),
-        'habitat_nin2_note': remote.get('habitat_nin2_note'),
-        'habitat_substrate_note': remote.get('habitat_substrate_note'),
-        'habitat_grows_on_note': remote.get('habitat_grows_on_note'),
-        'country_code': normalize_country_code(remote.get('country_code')),
-        'region_id': _normalize_observation_field_value('region_id', remote.get('region_id')),
-        **_remote_location_provenance_kwargs(remote),
-        'allow_nulls': True,
     }
+    kwargs = {}
+    for field in PULL_MODEL_FIELDS:
+        if field.pull_rule == 'provenance':
+            continue  # the pair, below, and only when the row carries it
+        if field.pull_rule in _PULL_JOINT_RULES:
+            kwargs[field.local_column] = joint[field.name]
+        else:
+            kwargs[field.local_column] = _PULL_VALUE_RULES[field.pull_rule](remote.get(field.cloud_column))
+    kwargs.update(_remote_location_provenance_kwargs(remote))
+    kwargs['allow_nulls'] = True
+    return kwargs
 
 
 def _remote_location_provenance_kwargs(remote: dict | None) -> dict:
@@ -3957,31 +4027,10 @@ def _remote_location_provenance_kwargs(remote: dict | None) -> dict:
 
 
 def _remote_observation_extra_values(remote: dict) -> dict:
-    raw_spore_stats = remote.get('spore_statistics')
-    serialized_spore_stats = _normalize_observation_json_value(raw_spore_stats)
-    if serialized_spore_stats is not None and not isinstance(serialized_spore_stats, str):
-        serialized_spore_stats = json.dumps(serialized_spore_stats, ensure_ascii=False, sort_keys=True)
-    raw_auto_threshold = _normalize_observation_float_value(remote.get('auto_threshold'))
-    # The cloud stores red_list_categories_json as JSONB; the local column is
-    # TEXT. Serialize back to a JSON string so the local writer stores the
-    # exact same payload sporely-web shows in Taxonomy → Red list.
-    raw_red_categories = remote.get('red_list_categories_json')
-    serialized_red_categories = _normalize_observation_json_value(raw_red_categories)
-    if serialized_red_categories is not None and not isinstance(serialized_red_categories, str):
-        serialized_red_categories = json.dumps(
-            serialized_red_categories, ensure_ascii=False, sort_keys=True
-        )
+    """Column values for the registry's directly applied fields (no model keyword)."""
     return {
-        'inaturalist_id': _normalize_observation_int_value(remote.get('inaturalist_id')),
-        'mushroomobserver_id': _normalize_observation_int_value(remote.get('mushroomobserver_id')),
-        'source_type': remote.get('source_type'),
-        'citation': remote.get('citation'),
-        'data_provider': remote.get('data_provider'),
-        'author': remote.get('author'),
-        'spore_statistics': serialized_spore_stats,
-        'auto_threshold': raw_auto_threshold,
-        'red_list_category': remote.get('red_list_category'),
-        'red_list_categories_json': serialized_red_categories,
+        field.local_column: _PULL_VALUE_RULES[field.pull_rule](remote.get(field.cloud_column))
+        for field in PULL_DIRECT_FIELDS
     }
 
 
@@ -4557,7 +4606,7 @@ def _apply_remote_observation_fields(
     identity_outcome = IDENTITY_APPLY_UNCHANGED
     requested_fields = {
         str(field or '').strip()
-        for field in (fields or set(_SNAPSHOT_OBS_FIELDS))
+        for field in (fields or set(SNAPSHOT_OBSERVATION_FIELDS))
         if str(field or '').strip()
     }
     if not requested_fields:
@@ -12043,8 +12092,7 @@ def pull_all(
                         remote_payload.get(field),
                         baseline_payload.get(field),
                     )
-                    for field in _SNAPSHOT_OBS_FIELDS
-                    if field != 'id'
+                    for field in CLASSIFIED_OBSERVATION_FIELDS
                 ) and not _remote_identity_changed_since(remote, snapshot_obs)
                 # The location pair is outside the snapshot field list: a
                 # cloud pair the local row does not hold yet still needs the

@@ -24,6 +24,9 @@ from utils.cloud_sync_impl.push_payloads import (
     _analyze_observation_field_changes,
     _observation_compare_payload,
 )
+from utils.cloud_sync_impl.reconciliation.fields import (
+    LOCATION_BUNDLE_KEYS,
+)
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
     LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
     LOCATION_COORDINATE_FIELDS,
@@ -59,10 +62,9 @@ from utils.cloud_sync_impl.reconciliation.values import (
 
 
 #: The location bundle's snapshot keys: coordinates, their provenance pair
-#: and the cloud-only members. They are decided, and kept, as one unit.
-_LOCATION_BUNDLE_SNAPSHOT_KEYS = frozenset((
-    *LOCATION_COORDINATE_FIELDS, *LOCATION_PROVENANCE_FIELDS, *LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
-))
+#: and the cloud-only members (the registry's point bundle). They are
+#: decided, and kept, as one unit.
+_LOCATION_BUNDLE_SNAPSHOT_KEYS = LOCATION_BUNDLE_KEYS
 
 
 def _plan_decided_observation_fields(items: list[dict]) -> set[str]:

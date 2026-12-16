@@ -1,5 +1,8 @@
 """Pure observation value normalizers, tolerances and snapshot field sets.
 
+The observation field list lives in ``reconciliation.fields`` (the field
+registry); image and measurement field sets stay here.
+
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S4 of the cloud-sync extraction.
 """
@@ -150,34 +153,6 @@ def _normalize_observation_json_value(value):
     if data in ({}, [], ''):
         return None
     return _normalize_snapshot_value(data)
-
-
-_SNAPSHOT_OBS_FIELDS = [
-    'id', 'date', 'genus', 'species', 'common_name', 'species_guess',
-    'uncertain', 'unspontaneous', 'determination_method',
-    'location', 'gps_latitude', 'gps_longitude', 'location_public',
-    'is_draft', 'location_precision',
-    'ai_selected_service', 'ai_selected_taxon_id',
-    'ai_selected_scientific_name', 'ai_selected_probability',
-    'ai_selected_at',
-    # Red-list category picked for the observation (either directly by the
-    # user or copied from the selected AI prediction). Included in the
-    # snapshot so cloud-pulled observations show the same badge under
-    # Taxonomy → Red list as they do in sporely-web.
-    'red_list_category', 'red_list_categories_json',
-    'habitat', 'habitat_nin2_path', 'habitat_substrate_path',
-    'habitat_host_genus', 'habitat_host_species', 'habitat_host_common_name',
-    'habitat_nin2_note', 'habitat_substrate_note', 'habitat_grows_on_note',
-    'notes', 'open_comment', 'interesting_comment',
-    'publish_target', 'artsdata_id', 'artportalen_id',
-    'inaturalist_id', 'mushroomobserver_id',
-    'spore_statistics', 'auto_threshold',
-    'source_type', 'citation', 'data_provider', 'author',
-    'visibility',
-    'spore_data_visibility',
-    'country_code',
-    'region_id',
-]
 
 
 _SNAPSHOT_IMG_FIELDS = [

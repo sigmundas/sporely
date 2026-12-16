@@ -35,6 +35,7 @@ from utils.cloud_sync_impl.reconciliation.location_provenance import (
     LOCATION_PROVENANCE_FIELDS,
     row_carries_provenance,
 )
+from utils.cloud_sync_impl.reconciliation.fields import SNAPSHOT_OBSERVATION_FIELDS
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
     _normalize_snapshot_value,
@@ -42,7 +43,6 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _SNAPSHOT_IMG_FIELDS,
     _SNAPSHOT_IMG_PASSIVE_FIELDS,
     _SNAPSHOT_MEAS_FIELDS,
-    _SNAPSHOT_OBS_FIELDS,
 )
 from utils.cloud_sync_impl.push_payloads import (
     EXPLICIT_GUESS_SNAPSHOT_KEY,
@@ -125,7 +125,7 @@ def _cloud_observation_snapshot(
     """
     obs_part = {
         field: _normalize_snapshot_value((remote or {}).get(field))
-        for field in _SNAPSHOT_OBS_FIELDS
+        for field in SNAPSHOT_OBSERVATION_FIELDS
     }
     identity_claim = _remote_identity_claim(remote)
     if identity_claim is not None:

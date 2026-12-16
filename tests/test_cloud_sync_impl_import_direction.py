@@ -75,6 +75,9 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.conflict_detail": 8,
     # Ingestion/location provenance: pure vocabulary and bundle helpers.
     "utils.cloud_sync_impl.reconciliation.location_provenance": 0,
+    # Sync-integrity C1: the observation field registry, a pure leaf every
+    # owner that lists observation fields builds on.
+    "utils.cloud_sync_impl.reconciliation.fields": 0,
     # Per-record sync keys: the env-gated crash hook is a leaf; observation
     # create identity (adoption, legacy recovery) sits above the payloads.
     "utils.cloud_sync_impl.fault_injection": 0,
