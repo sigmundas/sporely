@@ -908,6 +908,176 @@ revision 4.1); the rules below are its client-visible summary.
   for 30 days, then cleared by the hourly purge. Backups keep a cleared image
   for as long as the backup itself is kept.
 
+## Observation field registry (sync-integrity C1)
+
+**Status (2026-12-16).** The desktop declares every observation field once,
+in sporely-py `utils/cloud_sync_impl/reconciliation/fields.py`. For each
+field the registry records the cloud and local column, the owner (synced,
+preserve-only, derived, cloud-only bundle member, server-owned, outside
+desktop sync, local-only), how the value is normalised, compared, applied
+locally and shown for review, its bundle, and whether a conflict plan may
+decide it. Every observation field list the desktop sync uses derives from it:
+the baseline's fields, the push serializer's columns, the pull's field
+apply, the dialog rows and the location-bundle keys. Desktop sync behaviour
+is unchanged, with one exception: the plan executor now refuses a `field`
+item for a field that is not a decision (a preserve-only, cloud-only,
+server-owned or unknown column, or a location provenance member on its own),
+before it writes anything. No released producer creates such an item.
+
+**The three column sets** of `save_observation` (D0 §1) are exported by the
+registry and printed below. sporely-web's
+`private.observation_column_dispositions()` (D1, `20261214120000`) holds the
+same 73 rows; `row_version` is the one column production does not have yet.
+The block is a contract artifact: sporely-py's
+`tests/test_observation_field_registry.py` keeps it equal to the registry,
+and a server change to a disposition changes this block, the registry and
+the migration together.
+
+- **Versioned:** every column whose change moves `row_version` (all but the
+  server-owned and outside columns).
+- **Scalar inputs:** the columns `p_changes` may set.
+- **Bundle inputs:** the columns only the identity and location operations
+  set. `species_guess` is versioned but neither: the server derives it from
+  the identity operation.
+
+<!-- field-registry-export -->
+```json
+{
+  "versioned": [
+    "ai_selected_at", "ai_selected_probability",
+    "ai_selected_scientific_name", "ai_selected_service",
+    "ai_selected_taxon_id", "artportalen_id", "artsdata_id", "author",
+    "auto_threshold", "citation", "common_name", "country_code",
+    "data_provider", "date", "determination_method", "genus",
+    "gps_accuracy", "gps_altitude", "gps_latitude", "gps_longitude",
+    "habitat", "habitat_grows_on_note", "habitat_host_common_name",
+    "habitat_host_genus", "habitat_host_species", "habitat_nin2_note",
+    "habitat_nin2_path", "habitat_substrate_note", "habitat_substrate_path",
+    "inaturalist_id", "interesting_comment", "is_draft", "location",
+    "location_precision", "location_public", "location_source",
+    "location_status", "mushroomobserver_id", "notes", "open_comment",
+    "publish_target", "red_list_categories_json", "red_list_category",
+    "region_id", "selected_sporely_taxon_id", "source_type", "species",
+    "species_guess", "spore_data_visibility", "spore_statistics",
+    "taxon_identity_external_id", "taxon_identity_namespace",
+    "taxon_identity_raw_external_id", "taxon_identity_source_system",
+    "taxon_identity_state", "uncertain", "unspontaneous", "visibility"
+  ],
+  "scalar_inputs": [
+    "ai_selected_at", "ai_selected_probability",
+    "ai_selected_scientific_name", "ai_selected_service",
+    "ai_selected_taxon_id", "artportalen_id", "artsdata_id", "author",
+    "auto_threshold", "citation", "data_provider", "date",
+    "determination_method", "habitat", "habitat_grows_on_note",
+    "habitat_host_common_name", "habitat_host_genus",
+    "habitat_host_species", "habitat_nin2_note", "habitat_nin2_path",
+    "habitat_substrate_note", "habitat_substrate_path", "inaturalist_id",
+    "interesting_comment", "is_draft", "location", "location_precision",
+    "location_public", "mushroomobserver_id", "notes", "open_comment",
+    "publish_target", "red_list_categories_json", "red_list_category",
+    "source_type", "spore_data_visibility", "spore_statistics", "uncertain",
+    "unspontaneous", "visibility"
+  ],
+  "bundle_inputs": [
+    "common_name", "country_code", "genus", "gps_accuracy", "gps_altitude",
+    "gps_latitude", "gps_longitude", "location_source", "location_status",
+    "region_id", "selected_sporely_taxon_id", "species",
+    "taxon_identity_external_id", "taxon_identity_namespace",
+    "taxon_identity_raw_external_id", "taxon_identity_source_system",
+    "taxon_identity_state"
+  ],
+  "dispositions": {
+    "ai_selected_at": ["scalar", "ai_selection"],
+    "ai_selected_probability": ["scalar", "ai_selection"],
+    "ai_selected_scientific_name": ["scalar", "ai_selection"],
+    "ai_selected_service": ["scalar", "ai_selection"],
+    "ai_selected_taxon_id": ["scalar", "ai_selection"],
+    "ai_state_json": ["outside", null],
+    "artportalen_id": ["scalar", "artportalen_id"],
+    "artsdata_id": ["scalar", "artsdata_id"],
+    "author": ["scalar", "author"],
+    "auto_threshold": ["scalar", "auto_threshold"],
+    "captured_at": ["outside", null],
+    "citation": ["scalar", "citation"],
+    "common_name": ["identity", "identity"],
+    "country_code": ["geography", "geography"],
+    "created_at": ["server", null],
+    "data_provider": ["scalar", "data_provider"],
+    "date": ["scalar", "date"],
+    "desktop_id": ["server", null],
+    "determination_method": ["scalar", "determination_method"],
+    "genus": ["identity", "identity"],
+    "gps_accuracy": ["point", "point"],
+    "gps_altitude": ["point", "point"],
+    "gps_latitude": ["point", "point"],
+    "gps_longitude": ["point", "point"],
+    "habitat": ["scalar", "habitat"],
+    "habitat_grows_on_note": ["scalar", "habitat_grows_on_note"],
+    "habitat_host_common_name": ["scalar", "habitat_host_common_name"],
+    "habitat_host_genus": ["scalar", "habitat_host_genus"],
+    "habitat_host_species": ["scalar", "habitat_host_species"],
+    "habitat_nin2_note": ["scalar", "habitat_nin2_note"],
+    "habitat_nin2_path": ["scalar", "habitat_nin2_path"],
+    "habitat_substrate_note": ["scalar", "habitat_substrate_note"],
+    "habitat_substrate_path": ["scalar", "habitat_substrate_path"],
+    "id": ["server", null],
+    "image_key": ["server", null],
+    "inaturalist_id": ["scalar", "inaturalist_id"],
+    "interesting_comment": ["scalar", "interesting_comment"],
+    "is_draft": ["scalar", "is_draft"],
+    "location": ["scalar", "location"],
+    "location_precision": ["scalar", "location_precision"],
+    "location_public": ["scalar", "location_public"],
+    "location_source": ["point", "point"],
+    "location_status": ["point", "point"],
+    "media_version": ["server", null],
+    "mushroomobserver_id": ["scalar", "mushroomobserver_id"],
+    "notes": ["scalar", "notes"],
+    "open_comment": ["scalar", "open_comment"],
+    "private_comment": ["outside", null],
+    "publish_target": ["scalar", "publish_target"],
+    "red_list_categories_json": ["scalar", "assessment"],
+    "red_list_category": ["scalar", "assessment"],
+    "region_id": ["geography", "geography"],
+    "resolved_sporely_taxon_id": ["server", null],
+    "row_version": ["server", null],
+    "selected_sporely_taxon_id": ["identity", "identity"],
+    "source_type": ["scalar", "source_type"],
+    "species": ["identity", "identity"],
+    "species_guess": ["derived", "identity"],
+    "spore_data_visibility": ["scalar", "spore_data_visibility"],
+    "spore_statistics": ["scalar", "spore_statistics"],
+    "sync_key": ["server", null],
+    "synced_at": ["outside", null],
+    "taxon_identity_external_id": ["identity", "identity"],
+    "taxon_identity_namespace": ["identity", "identity"],
+    "taxon_identity_raw_external_id": ["identity", "identity"],
+    "taxon_identity_source_system": ["identity", "identity"],
+    "taxon_identity_state": ["identity", "identity"],
+    "thumb_key": ["server", null],
+    "uncertain": ["scalar", "uncertain"],
+    "unspontaneous": ["scalar", "unspontaneous"],
+    "updated_at": ["server", null],
+    "user_id": ["server", null],
+    "visibility": ["scalar", "visibility"]
+  }
+}
+```
+
+**What today's desktop does differently from the D target** (recorded in the
+registry; D3 moves the desktop):
+- `genus`, `species`, `common_name` and `species_guess` are still PATCHed as
+  values beside the identity RPC; `country_code` is PATCHed with the
+  geography shaping rules, not with the point.
+- Only the location point is decided as one bundle on the desktop. The AI
+  selection, the assessment and the name are still decided field by field;
+  the RPC enforces them as units.
+- `species_guess` and `spore_statistics` are derived, but a conflict plan can
+  still decide them as fields (until C3 and C2). Choosing a name in a plan
+  does not re-derive the guess on either side (C3).
+- 30 synced fields block a push on a two-sided edit but have no dialog row
+  (audit D6, C2).
+
 ## Desired observation sync
 
 ### First upload
