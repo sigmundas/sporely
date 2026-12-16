@@ -30,7 +30,7 @@ baseline + remote holds a non-empty identity + local holds no identity claim
 + the committed identification differs from remote's" — block the WHOLE
 observation's push or pull-apply through the SAME existing conflict-review
 mechanism used elsewhere (`_format_review_needed_error`,
-`_set_observation_conflict_review_pending`), never a new one.
+`_record_observation_review`), never a new one.
 
 These tests drive the real `sync_all` (push, then pull) against real SQLite
 persistence, following the harness in tests/test_cloud_sync_identity_clear.py.
@@ -42,6 +42,7 @@ import pytest
 from database import models, schema
 from database.models import SettingsDB
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 from utils.taxon_identity import TaxonIdentity
 
 from tests.test_cloud_sync_identity_clear import (  # noqa: F401  reuse the harness
@@ -106,7 +107,7 @@ def _seed_contradictory_observation(cloud, *, notes="notes A"):
     cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
     cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
     # No usable baseline: wipe the stored snapshot.
-    SettingsDB.set_setting(cloud_sync._cloud_observation_snapshot_key(cloud_id), '')
+    cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     # Local's own committed identification is B, contradicting A, with no
     # local identity claim at all.
     _edit_locally(local_id, genus="Something", species="different")
@@ -126,7 +127,7 @@ def _seed_partial_local_identification(cloud, *, local_genus, local_species):
     cloud_id = obs["cloud_id"]
     cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
     cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
-    SettingsDB.set_setting(cloud_sync._cloud_observation_snapshot_key(cloud_id), '')
+    cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     _edit_locally(local_id, genus=local_genus, species=local_species)
     return local_id, cloud_id
 
@@ -202,7 +203,7 @@ def test_genus_differs_is_still_a_true_contradiction_and_blocks(env):
     local = _local(local_id)
     assert local["genus"] == "Amanita"
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
 
 
@@ -219,7 +220,7 @@ def test_genus_matches_species_differs_is_still_a_true_contradiction_and_blocks(
     local = _local(local_id)
     assert (local["genus"], local["species"]) == ("Conocybe", "albipes")
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
 
 
@@ -246,7 +247,7 @@ def test_contradiction_blocks_the_push_before_any_cloud_mutation(env):
 
     # Kept dirty, surfaced through the existing conflict-review mechanism.
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
 
 
@@ -306,7 +307,7 @@ def test_picker_resolution_to_the_cloud_concept_clears_the_conflict(env):
     cloud = env
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     _sync(cloud)  # establish the blocked state
-    assert _local(local_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_local(local_id))
 
     # Explicit picker resolution: the owner accepts the cloud's own concept
     # (83668 / Conocybe rugosa) as the correct identification.
@@ -400,7 +401,7 @@ def test_manual_free_text_rename_does_not_clear_a_no_baseline_contradiction(env)
     local = _local(local_id)
     assert (local["genus"], local["species"]) == ("Yet", "another name")
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
 
 
@@ -421,7 +422,7 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     cloud.rows[cloud_id]["visibility"] = "public"
     result = _sync(cloud)  # establishes the blocked state
     assert cloud.rows[cloud_id]["visibility"] == "public"
-    assert _local(local_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_local(local_id))
 
     patches_before = len(cloud.patches)
     _edit_locally(local_id, sharing_scope="private")
@@ -444,7 +445,7 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     # cleared and no baseline is falsely stored by the visibility PATCH.
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert cloud_sync._load_cloud_observation_snapshot(cloud_id) == "", (
         "no baseline may be stored while the observation is still blocked"
     )
@@ -467,5 +468,5 @@ def test_private_to_public_widening_stays_blocked(env):
     assert cloud.patches[patches_before:] == [], "no PATCH at all for a widening change"
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])

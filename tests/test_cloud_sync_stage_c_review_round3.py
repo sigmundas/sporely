@@ -46,6 +46,7 @@ import pytest
 from database import models, schema
 from database.models import SettingsDB
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 
 from tests.test_cloud_sync_identity_clear import (  # noqa: F401  reuse the harness
     _FakeCloud,
@@ -166,7 +167,7 @@ def test_rejected_privacy_narrowing_while_blocked_fails_closed(env):
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
     _sync(cloud)  # establishes the Case F blocked state
-    assert _local(local_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_local(local_id))
 
     _edit_locally(local_id, sharing_scope="private")
     result = _sync(cloud)
@@ -176,7 +177,7 @@ def test_rejected_privacy_narrowing_while_blocked_fails_closed(env):
 
     local = _local(local_id)
     assert local["sync_status"] == "dirty", "must stay dirty, never look synced"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER, (
+    assert under_review(local), (
         "the Case F identity block must stay authoritative, not be overwritten"
     )
     # The rejection must be visible via the existing sync-error machinery,
@@ -224,7 +225,7 @@ def test_privacy_narrowing_lost_race_never_overwrites_concurrent_state(env):
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
     _sync(cloud)  # establishes the Case F blocked state
-    assert _local(local_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_local(local_id))
 
     _edit_locally(local_id, sharing_scope="private")
     cloud.arm_race()
@@ -237,7 +238,7 @@ def test_privacy_narrowing_lost_race_never_overwrites_concurrent_state(env):
 
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert local.get("sync_error_code") == "privacy_narrowing_lost_race"
     assert any("did not reach the cloud" in str(e).lower() for e in result.get("errors") or []), result["errors"]
 
@@ -261,7 +262,7 @@ def test_privacy_narrowing_succeeds_when_state_is_fresh(env):
 
     assert cloud.rows[cloud_id]["visibility"] == "private"
     local = _local(local_id)
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     assert local.get("sync_error_code") != "privacy_narrowing_failed"
     assert local.get("sync_error_code") != "privacy_narrowing_lost_race"
 

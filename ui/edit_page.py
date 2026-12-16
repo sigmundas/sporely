@@ -75,6 +75,7 @@ def _key_groups() -> tuple[tuple[frozenset, frozenset], ...]:
 _BOOKKEEPING_COLUMNS = frozenset({
     "updated_at", "sync_status", "synced_at", "sync_error_code", "sync_error_message",
     "sync_blocked_reason", "sync_blocked_at", "mosaic_signature",
+    "sync_edit_seq", "sync_link_generation", "sync_held", "sync_child_pending",
 })
 
 

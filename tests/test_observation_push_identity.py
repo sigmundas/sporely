@@ -501,7 +501,9 @@ def test_pull_only_import_then_media_dirty_reuses_original_row(tmp_path, monkeyp
 
     assert result["errors"] == []
     assert calls["post"] == [], "media-dirty push must reuse the existing cloud row"
-    assert _observation_row(db_path, 762) == ("1100", "synced")
+    # B2 (S4): a refresh push sends no media, so the media change stays
+    # pending (child-pending) for the next sync that sends media.
+    assert _observation_row(db_path, 762) == ("1100", "dirty")
 
 
 def test_identity_conflict_in_push_all_stays_dirty_without_snapshot(tmp_path, monkeypatch):

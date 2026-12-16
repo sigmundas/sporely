@@ -132,6 +132,8 @@ def test_create_local_from_remote_forwards_red_list_category(monkeypatch):
     monkeypatch.setattr(cloud_sync.ObservationDB, "create_observation", _fake_create)
     monkeypatch.setattr(cloud_sync, "update_observation_sync_state", _fake_update_state)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
+    # B2: the link install is guarded on a real row; this test fakes the row.
+    monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
     monkeypatch.setattr(
         cloud_sync,
         "_import_remote_images",
@@ -169,6 +171,8 @@ def test_create_local_from_remote_handles_missing_red_list(monkeypatch):
     )
     monkeypatch.setattr(cloud_sync, "update_observation_sync_state", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
+    # B2: the link install is guarded on a real row; this test fakes the row.
+    monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
     monkeypatch.setattr(
         cloud_sync,
         "_import_remote_images",
@@ -190,6 +194,9 @@ class _StubConnection:
         return self
 
     def commit(self):
+        pass
+
+    def rollback(self):
         pass
 
     def close(self):

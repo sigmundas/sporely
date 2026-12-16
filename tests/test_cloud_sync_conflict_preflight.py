@@ -35,6 +35,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 
 
 # ---------------------------------------------------------------------------
@@ -316,8 +317,9 @@ def _load_obs_sync_state(db_path, observation_id: int = 1) -> dict:
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            "SELECT sync_status, sync_blocked_reason, sync_blocked_at, synced_at, cloud_id "
-            "FROM observations WHERE id = ?",
+            "SELECT id, sync_status, sync_blocked_reason, sync_blocked_at, synced_at, cloud_id, "
+            "EXISTS(SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = observations.id) "
+            "AS under_review FROM observations WHERE id = ?",
             (int(observation_id),),
         ).fetchone()
     finally:
@@ -745,8 +747,7 @@ def test_push_all_blocks_on_observation_metadata_conflict(monkeypatch, tmp_path)
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "dirty"
-    assert state["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
-    assert state["sync_blocked_at"]
+    assert under_review(state)
 
 
 def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
@@ -806,7 +807,7 @@ def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "dirty"
-    assert state["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(state)
 
 
 def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
@@ -865,7 +866,7 @@ def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "dirty"
-    assert state["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(state)
 
 
 def test_push_all_blocks_on_mixed_metadata_and_measurement_conflict(monkeypatch, tmp_path):
@@ -1022,7 +1023,7 @@ def test_review_later_leaves_observation_blocked_second_sync_reevaluates(monkeyp
     )
     first_state = _load_obs_sync_state(db_path)
     assert first_state["sync_status"] == "dirty"
-    assert first_state["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(first_state)
 
     # Simulate user closing the dialog with "Review later": no snapshot advance,
     # no local writes. Second sync must repeat the block.
@@ -1043,7 +1044,7 @@ def test_review_later_leaves_observation_blocked_second_sync_reevaluates(monkeyp
 
     second_state = _load_obs_sync_state(db_path)
     assert second_state["sync_status"] == "dirty"
-    assert second_state["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(second_state)
 
 
 # ---------------------------------------------------------------------------
@@ -1059,7 +1060,7 @@ def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeyp
     image_path.write_bytes(b"bytes")
     _seed_observation(db_path, image_path, obs_notes="local edit")
     # Precondition: observation is already conflict-blocked from a prior sync.
-    cloud_sync._set_observation_conflict_review_pending(1)
+    cloud_sync._record_observation_review(1)
 
     remote_obs = _baseline_remote_obs(notes="cloud edit")
     remote_image = _remote_image_row(notes="baseline image note")
@@ -1109,7 +1110,7 @@ def test_resolutions_adopt_cloud_only_image_edits_before_baseline(monkeypatch, t
     image_path = tmp_path / "image.jpg"
     image_path.write_bytes(b"bytes")
     _seed_observation(db_path, image_path, obs_notes="local edit")
-    cloud_sync._set_observation_conflict_review_pending(1)
+    cloud_sync._record_observation_review(1)
     baseline_image = _remote_image_row(notes="baseline image note")
     cloud_sync._store_cloud_observation_snapshot(
         "cloud-obs-1", _snapshot(_baseline_remote_obs(), [baseline_image]),
@@ -1146,7 +1147,7 @@ def test_resolve_keep_cloud_clears_conflict_marker_without_local_overwrite(monke
     image_path = tmp_path / "image.jpg"
     image_path.write_bytes(b"bytes")
     _seed_observation(db_path, image_path, obs_notes="local edit")
-    cloud_sync._set_observation_conflict_review_pending(1)
+    cloud_sync._record_observation_review(1)
 
     remote_obs = _baseline_remote_obs(notes="cloud edit")
     remote_image = _remote_image_row(notes="baseline image note")
@@ -1155,7 +1156,7 @@ def test_resolve_keep_cloud_clears_conflict_marker_without_local_overwrite(monke
     monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", lambda *args, **kwargs: [])
     applied_fields: dict[str, dict] = {}
 
-    def fake_apply(local_id, remote_row, fields=None):
+    def fake_apply(local_id, remote_row, fields=None, cursor=None):
         applied_fields["applied"] = dict(remote_row)
 
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", fake_apply)
@@ -1289,7 +1290,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     state_a = _load_obs_sync_state(db_path, 1)
     state_b = _load_obs_sync_state(db_path, 2)
     assert state_a["sync_status"] == "dirty"
-    assert state_a["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(state_a)
     assert state_b["sync_status"] == "synced"
     assert state_b["cloud_id"] == "cloud-obs-2"
 
@@ -1309,7 +1310,7 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
     _seed_observation(db_path, image_path, obs_notes="local edit")
     _mark_observation_dirty(db_path)
     # Simulate a prior conflict marker.
-    cloud_sync._set_observation_conflict_review_pending(1)
+    cloud_sync._record_observation_review(1)
 
     baseline_remote_obs = _baseline_remote_obs(notes="baseline note")
     baseline_remote_image = _remote_image_row()

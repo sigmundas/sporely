@@ -1490,6 +1490,70 @@ fast path would otherwise miss. Detection works as follows:
 - Hard DELETEs leave no cursor trace; they are covered by the periodic full
   child safety scan, not by the probe.
 
+### Local sync state and the guarded commit (desktop, sync-integrity B2)
+
+The desktop keeps what still has to reach the cloud as its own local state,
+not as a stamped flag (sporely-py `database/observation_sync_state.py`,
+`utils/cloud_sync_impl/sync_commit.py`). B2 changes no cloud request; the
+web is unaffected.
+
+- **User edits are recorded where they are made.** The model writers record,
+  in the edit's own transaction, one intent per changed unit (the unit's new
+  local value and the dependency values it was decided for: the identity for
+  the assessment, the point for the country), and increment the observation's
+  local revision. A child edit increments the revision and marks the
+  observation child-pending. A time-of-day-only date edit and a value-identical
+  write record nothing; `region_id` is preserve-only and never an intent.
+- **Sync-owned writes are never user edits.** The pull's field apply, media
+  materialization, adoptions, link repair and baselines record no intent and
+  move no revision.
+- **One guarded commit per sync result.** Every local commit a push, pull,
+  resolution or materialization derives from what it read goes through
+  `commit_sync_result`: the sync-owned field apply, the baseline, the retired
+  intents, the review and the derived status, in one SQLite transaction,
+  conditional on the revision, `cloud_id` and link generation it read. A user
+  edit made after the read refuses it and holds the row, so the edit is never
+  stamped synced (audit D3, S1). Before D3 such a push is not acknowledged at
+  all (owner decision a): the baseline keeps its old value, and a later edit
+  of the same unit can show a spurious conflict, never a lost edit. The
+  guard also carries the baseline revision it read, so two sync results from
+  one read (a resolution beside a background pull) never both commit. A
+  settle retires only the intents of units the sync sent or saw converge;
+  a pull keeps the intents of local-only units, and with no baseline it never
+  overwrites a unit that has a live intent.
+- **Child writes a sync makes** (materialized media, image and measurement
+  link stamps, adopted cloud image edits) are checked against the
+  observation's guard in their own transaction and skipped once the user
+  edited, unlinked or reset it; the next sync reads it again.
+- **Separately selectable states.** Pending (intents, a hold, a review or
+  child-pending), review, child-pending and the quota block are distinct;
+  `sync_status` is derived from them in the same transaction. A review is its
+  own state: an ordinary edit never clears it (audit D7). It ends with a
+  resolution, or when a classification finds the sides converged. Media work
+  is settled only by a push that sent media: a refresh push or Download from
+  Cloud leaves it pending (audit S4). Cloud media still missing locally is
+  pull work: its synced time is cleared so the next pull retries it.
+- **Links.** Installing a link (after a POST, an adoption or an import) is
+  guarded by the link generation, the local `sync_key` and an expected
+  unlinked row, and commits with the judged baseline (audit S6). Unlinking
+  and an account reset increment the link generation and clear the link, the
+  intents, the reviews and the baseline in one transaction, so a request
+  still running for the old binding cannot put a link back. An account reset
+  also moves a database-wide binding generation: a sync that started before
+  it commits nothing afterwards, and a row its pull created for the old
+  account is removed again.
+- **Baselines** live in the `observation_sync_baselines` table, bound to the
+  observation, `cloud_id` and link generation they were stored for. They
+  replaced the `settings` snapshots; the migration (one transaction, with a
+  completion marker) moves them once, holds every row that was `dirty` (held
+  and child-pending, so it is classified again) and turns each pending
+  conflict-review marker into a whole-row review. The one-time repair script
+  (`tools/sync_b2_repair.py`) reports, without writing, and with `--apply`
+  records the units of held rows and of clean rows whose local value differs
+  from the baseline.
+- **Not in B2:** the attempt record, receipts and acknowledgement by unit
+  (D3), the field registry (C1) and the classifier's use of intents (C2).
+
 ## Retry-safe sequencing
 
 Image upload should proceed as:

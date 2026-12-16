@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 
 from database.models import ImageDB
+from database.observation_sync_state import child_write_allowed
 from database.schema import get_connection
 from utils.original_sync_policy import (
     FULL_RESOLUTION_ORIGINAL_UPLOAD_MAX_BYTES,
@@ -103,7 +104,7 @@ from utils.cloud_sync_impl.sample_source import (
 )
 from utils.cloud_sync_impl.status_messages import _format_cloud_sync_observation_status
 from utils.cloud_sync_impl.sync_state import (
-    mark_observation_media_dirty,
+    mark_observation_child_pending,
     _clear_pending_image_promotion_key,
     _load_cloud_image_file_signature,
     _load_local_cloud_media_signature,
@@ -616,6 +617,10 @@ def _adopt_remote_image_edits_before_baseline(
             values[i] = _local_calibration_id_for_image({'calibration_uuid': values[i]})
         conn = get_connection()
         try:
+            conn.execute('BEGIN IMMEDIATE')
+            if not child_write_allowed(conn.cursor(), obs_local_id):
+                conn.rollback()
+                continue     # the observation moved since this push read it (B2)
             conn.execute(
                 f"UPDATE images SET {', '.join(f'{f} = ?' for f in columns)} WHERE id = ?",
                 values + [_safe_int(img.get('id'))],
@@ -1336,7 +1341,7 @@ def _push_images_for_observation(
                             )
                             # A transient error aborts the push after the
                             # observation was stamped synced: keep it dirty.
-                            mark_observation_media_dirty(_safe_int(obs.get('id')))
+                            mark_observation_child_pending(_safe_int(obs.get('id')))
                         elif reserved_image_row and img_cloud_id:
                             try:
                                 client._storage_remove([
@@ -1362,7 +1367,7 @@ def _push_images_for_observation(
                                 f'reserved key {promotion_reserved_key} on cloud image '
                                 f'{img_cloud_id}'
                             )
-                            mark_observation_media_dirty(_safe_int(obs.get('id')))
+                            mark_observation_child_pending(_safe_int(obs.get('id')))
                         elif promotion_reserved_key and img_cloud_id:
                             # Definite failure: restore the clean metadata
                             # anchor (conditional NULL rollback + partial
@@ -1434,6 +1439,14 @@ def _push_images_for_observation(
                     # before this repeats the same create, which adopts.
                     conn = get_connection()
                     try:
+                        conn.execute('BEGIN IMMEDIATE')
+                        if not child_write_allowed(conn.cursor(), _safe_int(obs.get('id'))):
+                            # Unlinked, reset or edited since this push read the
+                            # observation (B2): no link for the old binding.
+                            conn.rollback()
+                            raise CloudSyncError(
+                                f"obs {obs.get('id')}: changed during the image upload; left pending"
+                            )
                         conn.execute(
                             'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
                             (img_cloud_id, datetime.now(timezone.utc).isoformat(), image_id),
@@ -1460,7 +1473,7 @@ def _push_images_for_observation(
                         # Giving the linked row its bytes is an ordinary
                         # linked-row change for the next push, never a write
                         # during adoption.
-                        mark_observation_media_dirty(_safe_int(obs.get('id')))
+                        mark_observation_child_pending(_safe_int(obs.get('id')))
                     # The adoption step never writes the row: no original
                     # upload binding either.
                     continue

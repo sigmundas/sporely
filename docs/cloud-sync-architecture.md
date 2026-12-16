@@ -331,7 +331,7 @@ writers; it calls the read-only detail and plan-model owners downward.
 | Bulk PostgREST pagination | `SporelyCloudClient._get_paginated` (L14703) | Exhaustively page past the server `db-max-rows` cap | Any bulk `_get` without paging | Callers MUST pass a deterministic `order=` with `id.asc` tie-breaker; page failure propagates; **partial results are never returned** |
 | Bulk readers (must stay on `_get_paginated`) | `list_remote_observations`, `list_remote_calibrations`, `pull_web_observations` (L15749; every client's rows — the cloud inbox drops those held locally via `remote_observations_not_on_this_desktop`), `pull_measurements_for_images` (L15812), `pull_bulk_image_metadata` (L15865) | Complete remote collections | Single-shot `_get` for unbounded sets | See section F |
 | Metadata-only microscope anchors | `_is_metadata_only_microscope_cloud_image` (`utils/cloud_sync_impl/image_policy.py`), `_is_local_metadata_only_microscope_anchor` (`utils/cloud_sync_impl/image_policy.py`), `_ensure_metadata_only_microscope_image_for_public_spores` (`utils/cloud_sync_impl/anchors.py`), `_metadata_only_microscope_image_payload` (`utils/cloud_sync_impl/anchors.py`), `_set_cloud_image_metadata_only_state` (`utils/cloud_sync_impl/sync_state.py`) | Anchor lifecycle, separate from byte storage | Byte predicate; publication logic | `storage_path IS NULL` + `image_type='microscope'` = deliberate anchor, not breakage |
-| sync_status transitions | `_stamp_observation_synced` (L9143), `mark_observation_dirty` (`utils/cloud_sync_impl/sync_state.py`), `mark_observation_media_dirty` (`utils/cloud_sync_impl/sync_state.py`), `_clear_observation_dirty_if_no_real_changes` (L4360) | Common helpers that flip dirty/synced. They are **not** the only writers: see the inventory in `docs/cloud-sync-orchestration-design.md` section 1 | Direct SQL updates on `sync_status` | Current code stamps `synced` **before** the snapshot on push, pull and keep-local/keep-cloud/merge, and before child work on push (compensated by `mark_observation_dirty`). Only `resolve_conflict_plan` stores the snapshot first. The target (required work, then snapshot, then `synced`) is in the design document |
+| sync_status (derived) | `commit_sync_result` and `install_link` (`utils/cloud_sync_impl/sync_commit.py`); `database/observation_sync_state.py` (`record_local_*`, `hold_for_sync`, `mark_child_pending`, `record_review`, `forget_cloud_binding`, `refresh_sync_status`, `select_observation_ids`) | Sync-integrity B2: `sync_status` is derived from intents, hold, review and child-pending in the same transaction as every change to them; sync results commit once, guarded by the revision, `cloud_id` and link generation they read | Direct SQL updates on `sync_status`; unconditional stamps | Push and pull settle a row only in the final guarded commit, after media and baseline; a user edit made meanwhile stays pending. The quota block (`blocked`) stays separately selectable |
 | Cloud deletion (soft) | `SporelyCloudClient.soft_delete_image` (L15952) | PATCH `deleted_at` on one image row; **no storage removal** | Hard delete during routine sync | Contract rule 5 |
 | Cloud deletion (hard) | `delete_cloud_observation` (L16067), `delete_cloud_measurements_for_image` (L16063) | Full observation teardown: Worker storage remove first (abort-on-partial keeps it retryable), then DELETE image rows, then observation row | Routine sync loops | Only explicit user deletion flows |
 | Media deletion | `_storage_remove` (L14796) | Worker-owned dual-bucket delete + quota accounting | Direct S3 deletion (legacy-only, never lifecycle cleanup) | |
@@ -466,14 +466,21 @@ added to the allowlist only as an explicit, reviewed choice.
 
 ### Normal (reversible / bookkeeping) local mutations
 
-- Dirty/synced stamps: `_stamp_observation_synced` (L9143, delegates to
-  `_set_observation_sync_state`), `mark_observation_dirty` (`utils/cloud_sync_impl/sync_state.py`),
-  `mark_observation_media_dirty` (`utils/cloud_sync_impl/sync_state.py`),
-  `_clear_observation_dirty_if_no_real_changes` (L4360), dirty-scan markers
-  (L8465/L8477/L8845).
-- Snapshot persistence: `_store_cloud_observation_snapshot` (`utils/cloud_sync_impl/baseline.py`),
-  `_store_remote_snapshot` (`utils/cloud_sync_impl/baseline.py`), `_clear_cloud_observation_snapshot`
-  (`utils/cloud_sync_impl/baseline.py`).
+- Local sync state (sync-integrity B2, `database/observation_sync_state.py`):
+  user writers record intents and the revision (`record_local_edit`,
+  `record_local_child_edit`, `record_local_unit_edit`); sync-owned markers
+  never do (`hold_for_sync` via `mark_observation_dirty`, `mark_child_pending`
+  via `mark_observation_child_pending`; `mark_observation_media_dirty` is the
+  user's checkbox edit). `sync_status` is derived (`refresh_sync_status`);
+  nothing stamps it.
+- Every read-derived sync commit: `commit_sync_result`
+  (`utils/cloud_sync_impl/sync_commit.py`), guarded by `SyncGuard` (revision,
+  `cloud_id`, link generation); links through `install_link`.
+- Snapshot persistence: `observation_sync_baselines`, written by
+  `commit_sync_result` (the `commit=` of `_store_remote_snapshot`,
+  `_store_snapshot_then_commit`); `_store_cloud_observation_snapshot` and
+  `_clear_cloud_observation_snapshot` are seeding helpers for tests and the
+  repair script only.
 - Identity: `_reconcile_local_image_cloud_id` (`utils/cloud_sync_impl/image_identity.py`) sets a local
   `cloud_id`; `unlink_local_observation_from_cloud` (L7322) clears
   observation-level linkage (explicit user action).
@@ -585,23 +592,26 @@ creation), `utils/cloud_media_recovery.py` (broken → repaired).
 ## H. Snapshots and conflict detection
 
 **A sync snapshot is the last state both sides agreed on** for one
-observation (plus its images and measurements), stored in local settings
-under a key from `_cloud_observation_snapshot_key` (`utils/cloud_sync_impl/baseline.py`).
+observation (plus its images and measurements), stored in the
+`observation_sync_baselines` table, bound to the observation, `cloud_id` and
+link generation it was stored for (sync-integrity B2; it replaced the
+`settings` keys).
 
 - **Read**: `_load_cloud_observation_snapshot` (`utils/cloud_sync_impl/baseline.py`), parsed by
   `_parse_cloud_observation_snapshot` (`utils/cloud_sync_impl/baseline.py`); consumed by the pull
   candidate loop (L22327) and push preflight.
-- **Written**: `_store_cloud_observation_snapshot` (`utils/cloud_sync_impl/baseline.py`) via
-  `_store_remote_snapshot` (`utils/cloud_sync_impl/baseline.py`). On push and pull it is written after
-  the observation is stamped, and on push even after a required child failed.
-  On pull, a snapshot failure leaves the row `synced`. Conflict-plan
-  execution (`resolve_conflict_plan`) stores the snapshot **before** stamping
-  synced, so a snapshot failure leaves the conflict unsealed (see
-  `test_cloud_conflict_plan_execution.py`). `finalize_sync_candidates`
+- **Written**: only by `commit_sync_result`, in the same guarded transaction
+  as the row's settled state: `_store_remote_snapshot` builds the snapshot
+  and hands it to the caller's `commit`. On push the commit runs after the
+  media and the post-push read; failed child work keeps the row held. A user
+  edit made since the sync read refuses the whole commit (no baseline, no
+  settle). Conflict-plan execution commits its baseline and review together
+  (see `test_cloud_conflict_plan_execution.py`). `finalize_sync_candidates`
   stores nothing itself. See `docs/cloud-sync-orchestration-design.md`
   section 1.
-- **Cleared**: `_clear_cloud_observation_snapshot` (`utils/cloud_sync_impl/baseline.py`),
-  `unlink_local_observation_from_cloud`.
+- **Cleared**: `unlink_local_observation_from_cloud` and
+  `reset_cloud_sync_state` (`forget_cloud_binding`: a new link generation,
+  and no link, intents, reviews or baseline).
 
 **Three-way comparison** (local vs cloud vs snapshot):
 `_analyze_observation_push_conflicts` (`utils/cloud_sync_impl/preflight.py`) producing
@@ -628,11 +638,12 @@ and `_remote_snapshot_has_meaningful_changes` (L9111).
   absence of the row).
 
 **Both changed** → conflict: automatic push and pull for that observation
-are blocked, `_set_observation_conflict_review_pending` (L4273) marks it
-**"needs review"**, and the UI offers keep-local / keep-cloud / merge via
-the `resolve_conflict_*` family. "Needs review" means: no writes in either
-direction for that observation until the user chooses; the marker clears on
-the next clean sync after resolution, when `_set_observation_sync_state` stamps the row.
+are blocked, `_record_observation_review` opens its review (the
+`observation_sync_reviews` rows, a state of its own), and the UI offers
+keep-local / keep-cloud / merge via the `resolve_conflict_*` family. "Needs
+review" means: no writes in either direction for that observation until the
+user chooses. An ordinary edit never ends a review (audit D7); a resolution
+does, and so does a classification that finds the sides converged.
 
 ---
 
@@ -839,7 +850,8 @@ Owners never import the facade. Layers (enforced by
 | `common.py` [0] | Pure shared helpers | `_safe_int`, `_normalize_cloud_media_key` |
 | `capabilities.py` [0] | Remote capability probes | `_owner_sync_parents_supported`, `_remote_metadata_purpose`, `METADATA_PURPOSE_*` |
 | `errors.py` [1] | Error classes; issue classification and formatting | `CloudSyncError` and subclasses, `CloudImageBytesNotDesiredError`, `is_identity_clear_verification_failed_error`, `_collect_sync_error_details`, image-too-large and privacy-slot helpers |
-| `sync_state.py` [1] | Local sync-state settings keys and stores; dirty markers | metadata-only ids, pending promotion keys, explicit restore source, file/media signature stores (`_load_`/`_store_`/`_clear_cloud_image_file_signature`, `_load_`/`_store_`/`_clear_local_cloud_media_signature`), `mark_observation_dirty`, `mark_observation_media_dirty` |
+| `sync_state.py` [1] | Local sync-state settings keys and stores; pending markers | metadata-only ids, pending promotion keys, explicit restore source, file/media signature stores (`_load_`/`_store_`/`_clear_cloud_image_file_signature`, `_load_`/`_store_`/`_clear_local_cloud_media_signature`), `mark_observation_dirty` (sync-owned hold), `mark_observation_child_pending`, `mark_observation_media_dirty` (the user's media edit) |
+| `sync_commit.py` [1] | Sync-integrity B2: the one guarded, transactional commit of a sync result and guarded link installation, over `database/observation_sync_state.py` | `SyncGuard`, `guard_from_row`, `read_guard`, `commit_sync_result`, `install_link`, `CommitResult` |
 | `remote_reads.py` [1] | Shared remote reads | `_pull_remote_images_for_sync`, `_pull_remote_measurements_for_images`, `_group_remote_measurements_by_observation` |
 | `progress.py` [2] | Profiling, progress, sync summary | `CloudSyncProfiler`, summary/profiler `ContextVar` accessors, `_emit_progress`, `summarize_sync_issues`, `partition_download_from_cloud_issues`, `format_sync_summary`, `summarize_sync_change_activity`, `sync_result_requires_observation_refresh` |
 | `pull_only.py` [2] | Pull-only boundary | `_PULL_ONLY_BLOCKED_CLIENT_METHODS`, `_PULL_ONLY_ALLOWED_READ_METHODS`, `PullOnlyCloudClient` |

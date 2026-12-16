@@ -37,8 +37,8 @@ def _revert_after_a_lost_answer():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §3.3: no attempt record; the revert reads "
-                                       "as no local change and the pull applies the lost write")
+@pytest.mark.xfail(strict=True, reason="intent spec §3.3, §9 decision 2: before D3 no attempt is "
+                                       "settled (no deadline); D3's receipts settle the lost write")
 def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_desktops):
     """Before D3 the outcome is unknown: the revert is kept and reviewed (B2).
 
@@ -93,8 +93,8 @@ def test_a_notes_only_sync_keeps_the_local_time_of_day(two_desktops):
     _converged(cloud, obs_id, obs_cloud_id, notes="desktop note")   # the acknowledgement happened
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §5: the pull applies the cloud day over the "
-                                       "local date and time")
+@pytest.mark.xfail(strict=True, reason="intent spec §5: lossless date apply is C1's (field "
+                                       "registry); the pull still applies the cloud day over the time")
 def test_a_cloud_day_change_keeps_the_local_time_of_day(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(date="2026-12-14 15:20:00")
     client = cloud.client()
@@ -119,8 +119,8 @@ def _assessment_edit_beside_a_web_reidentification():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §4.1: the assessment carries no identity "
-                                       "context and is pushed beside the web's new taxon")
+@pytest.mark.xfail(strict=True, reason="intent spec §4.1: B2 records the identity context; the "
+                                       "classifier that uses it is C1/C2's, the push D3's")
 def test_an_assessment_for_a_replaced_taxon_never_lands_beside_the_new_taxon(two_desktops):
     """Its final assertions also hold if no sync runs at all: today's code has
     no review store to observe. When B2/C1 removes this marker, it must also

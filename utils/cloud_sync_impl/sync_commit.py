@@ -1,0 +1,352 @@
+"""One guarded, transactional commit of a sync result (sync-integrity B2).
+
+Every local commit a sync derives from what it read goes through
+``commit_sync_result``: the sync-owned field apply, the baseline row, the
+review state, the retirement of the intents it settled and the derived
+status, in **one** SQLite transaction. The transaction is conditional on the
+row the sync read (``SyncGuard``):
+
+- the local revision (``sync_edit_seq``): a user edit since the read makes
+  the result stale. Nothing read-derived is committed; the row is held, so
+  the next sync reads it again. Before D3 that can show a spurious conflict
+  but never loses an edit (audit §9 B2, D0 §7.0, intent spec §2 "Revision");
+- the ``cloud_id`` and the link generation: an unlink or account reset since
+  the read refuses everything, holds included, so work for an old binding
+  can never come back.
+
+Link installation (``install_link``) is guarded by the link generation, the
+row's ``sync_key`` and an expected unlinked state; a concurrent content edit
+still lets the link install, and the newer edit then stays pending.
+
+B2 changes no cloud write: these are the local halves of today's push, pull
+and resolutions. D3 adds the attempt record and receipts on top.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import functools
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable
+
+from database import observation_sync_state as state
+from database.schema import get_connection
+
+
+# The account binding generation a running sync started under (B2). Every
+# sync commit made while it is set is refused once an account reset moved it.
+_SYNC_BINDING_GENERATION: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "sync_binding_generation", default=None,
+)
+
+
+def within_sync_binding(function):
+    """Run a sync entry point under the binding generation current at its
+    start (the outermost entry point decides; nested ones reuse it)."""
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        if _SYNC_BINDING_GENERATION.get() is not None:
+            return function(*args, **kwargs)
+        conn = get_connection()
+        try:
+            generation = state.binding_generation(conn.cursor())
+            conn.commit()
+        except sqlite3.OperationalError:
+            generation = None
+        finally:
+            conn.close()
+        token = _SYNC_BINDING_GENERATION.set(generation)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _SYNC_BINDING_GENERATION.reset(token)
+    return wrapper
+
+
+@dataclass(frozen=True)
+class SyncGuard:
+    """What a sync read of one local observation saw."""
+
+    observation_id: int
+    edit_seq: int
+    cloud_id: str | None
+    link_generation: int
+    child_pending: int | None = None    # the child-pending count read (None: unknown)
+    baseline_revision: int | None = None  # the baseline revision read (None: not checked)
+
+
+class _Unset:
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _Unset()
+
+
+def _guard_values(row) -> tuple[int, str | None, int]:
+    cloud_id = str(row["cloud_id"] or "").strip() or None
+    return int(row["sync_edit_seq"] or 0), cloud_id, int(row["sync_link_generation"] or 0)
+
+
+def guard_from_row(row: dict | sqlite3.Row) -> SyncGuard:
+    """The guard of a local row the caller already read (``SELECT *``).
+
+    A row without the state columns (a partial read) is guarded by the row
+    as it is now, which is never newer than the caller's read.
+    """
+    data = dict(row)
+    if "sync_edit_seq" not in data or "sync_link_generation" not in data:
+        current = read_guard(int(data["id"]))
+        if current is not None:
+            return current
+        cloud_id = str(data.get("cloud_id") or "").strip() or None
+        return SyncGuard(int(data["id"]), 0, cloud_id, 0)
+    edit_seq, cloud_id, generation = _guard_values(data)
+    child_pending = data.get("sync_child_pending")
+    return SyncGuard(
+        int(data["id"]), edit_seq, cloud_id, generation,
+        int(child_pending) if child_pending is not None else None,
+        _current_baseline_revision(int(data["id"])),
+    )
+
+
+def _current_baseline_revision(observation_id: int) -> int | None:
+    conn = get_connection()
+    try:
+        revision = state.baseline_revision(conn.cursor(), int(observation_id))
+        conn.commit()
+        return revision
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+
+
+def read_guard(observation_id: int) -> SyncGuard | None:
+    """The guard of a local row as it is now: for a sync step that reads it."""
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        row = _read_state_row(conn.cursor(), int(observation_id))
+        conn.commit()
+    except sqlite3.OperationalError:
+        row = None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    edit_seq, cloud_id, generation = _guard_values(row)
+    return SyncGuard(
+        int(row["id"]), edit_seq, cloud_id, generation, int(row["sync_child_pending"] or 0),
+        _current_baseline_revision(int(row["id"])),
+    )
+
+
+@state._self_healing
+def _read_state_row(cursor, observation_id: int):
+    return cursor.execute(
+        "SELECT id, cloud_id, sync_status, sync_edit_seq, sync_link_generation, sync_child_pending "
+        "FROM observations WHERE id = ?",
+        (int(observation_id),),
+    ).fetchone()
+
+
+@dataclass
+class CommitResult:
+    committed: bool
+    reason: str = ""
+    applied: object = None
+    status: str | None = None       # sync_status after the commit
+
+    def __bool__(self) -> bool:
+        return self.committed
+
+
+def commit_sync_result(
+    guard: SyncGuard,
+    *,
+    apply: Callable[[sqlite3.Cursor], object] | None = None,
+    baseline: str | None | _Unset = UNSET,
+    settle: bool = False,
+    settle_children: bool = False,
+    review: set[str] | frozenset[str] | None | _Unset = UNSET,
+    review_reasons=None,
+    hold: bool = False,
+    child_pending: bool = False,
+    install_cloud_id: str | None = None,
+    expected_baseline_revision: int | None = None,
+    retry_remote_media: bool = False,
+    keep_intent_units: frozenset[str] | set[str] = frozenset(),
+) -> CommitResult:
+    """Commit one sync result for ``guard.observation_id``, or nothing.
+
+    - ``apply(cursor)``: the sync-owned local writes (never an intent);
+    - ``baseline``: the snapshot to store for the row's link (``None`` or
+      ``''`` deletes it);
+    - ``settle``: the row's observation state is settled up to the revision
+      read: its intents are retired, the hold and errors are cleared and
+      ``synced_at`` is stamped;
+    - ``settle_children``: the media work it read was sent;
+    - ``review``: the units under review afterwards (an empty set ends the
+      review: the classification found the sides converged); ``UNSET``
+      leaves the review as it is;
+    - ``hold`` / ``child_pending``: the row stays pending;
+    - ``install_cloud_id``: install this link (see ``install_link``);
+    - ``keep_intent_units``: units whose intents a settle keeps (work the
+      sync read but did not send or see converge); the row stays pending;
+    - ``retry_remote_media``: cloud media is still missing locally; the
+      synced time is cleared so the next pull reads the row again and
+      retries the download (pull work, never push work);
+    - ``expected_baseline_revision``: also refuse when another writer stored
+      a baseline since this one read it (a slow media materializer must not
+      restore an older baseline, D0 §13.7).
+
+    Returns a falsy result when the guard refused the commit.
+    """
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        row = _read_state_row(cursor, int(guard.observation_id))
+        if row is None:
+            conn.rollback()
+            return CommitResult(False, "missing")
+        edit_seq, cloud_id, generation = _guard_values(row)
+        expected_binding = _SYNC_BINDING_GENERATION.get()
+        if expected_binding is not None and state.binding_generation(cursor) != expected_binding:
+            # The account was reset after this sync started: nothing of it
+            # may land in the new binding.
+            conn.rollback()
+            return CommitResult(False, "binding")
+        if generation != guard.link_generation:
+            conn.rollback()
+            return CommitResult(False, "link_generation")
+        if install_cloud_id is not None:
+            if cloud_id not in (None, str(install_cloud_id)) or guard.cloud_id is not None:
+                conn.rollback()
+                return CommitResult(False, "link")
+            cursor.execute(
+                "UPDATE observations SET cloud_id = ? WHERE id = ?",
+                (str(install_cloud_id), int(guard.observation_id)),
+            )
+            cloud_id = str(install_cloud_id)
+        elif cloud_id != guard.cloud_id:
+            conn.rollback()
+            return CommitResult(False, "cloud_id")
+        obs_id = int(guard.observation_id)
+        expected_revision = (
+            expected_baseline_revision if expected_baseline_revision is not None
+            else guard.baseline_revision
+        )
+        if expected_revision is not None and state.baseline_revision(cursor, obs_id) != int(expected_revision):
+            # Another sync result was committed since this one read the row
+            # (a resolution beside a background pull): never restore an
+            # older baseline or review over it (D0 §13.7).
+            conn.rollback()
+            return CommitResult(False, "baseline_revision")
+        if edit_seq != guard.edit_seq:
+            # A user edit landed after the read: commit only what does not
+            # depend on the read (the link, and for a link the judged
+            # baseline, which the edit is then a local change against).
+            if install_cloud_id is not None and isinstance(baseline, str) and baseline.strip():
+                state.write_baseline(cursor, obs_id, cloud_id, baseline, generation)
+            state.hold_for_sync(cursor, obs_id)
+            conn.commit()
+            return CommitResult(install_cloud_id is not None, "edit_seq")
+        applied = apply(cursor) if apply is not None else None
+        if not isinstance(baseline, _Unset):
+            if cloud_id:
+                state.write_baseline(cursor, obs_id, cloud_id, baseline or "", generation)
+        if settle:
+            kept = sorted({str(unit) for unit in (keep_intent_units or ())})
+            exclusion = (" AND unit NOT IN (" + ",".join("?" for _ in kept) + ")") if kept else ""
+            cursor.execute(
+                "DELETE FROM observation_sync_intents WHERE observation_id = ? AND intent_id <= ?" + exclusion,
+                (obs_id, int(guard.edit_seq), *kept),
+            )
+            columns = state._columns(cursor, "observations")
+            clears = "".join(f", {name} = NULL" for name in state._ERROR_COLUMNS if name in columns)
+            stamp = ", synced_at = ?" if "synced_at" in columns else ""
+            cursor.execute(
+                "UPDATE observations SET sync_held = 0, "
+                "sync_status = CASE WHEN sync_status = 'blocked' THEN 'dirty' ELSE sync_status END"
+                f"{clears}{stamp} WHERE id = ?",
+                ((datetime.now(timezone.utc).isoformat(),) if stamp else ()) + (obs_id,),
+            )
+        if settle_children:
+            # Only the child work this sync read: a mark made since survives.
+            if guard.child_pending is None:
+                cursor.execute("UPDATE observations SET sync_child_pending = 0 WHERE id = ?", (obs_id,))
+            else:
+                cursor.execute(
+                    "UPDATE observations SET sync_child_pending = 0 "
+                    "WHERE id = ? AND sync_child_pending <= ?",
+                    (obs_id, int(guard.child_pending)),
+                )
+        if retry_remote_media and "synced_at" in state._columns(cursor, "observations"):
+            cursor.execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
+        if not isinstance(review, _Unset):
+            if review:
+                state.record_review(cursor, obs_id, review, reasons=review_reasons)
+            else:
+                cursor.execute("DELETE FROM observation_sync_reviews WHERE observation_id = ?", (obs_id,))
+        if hold:
+            cursor.execute("UPDATE observations SET sync_held = 1 WHERE id = ?", (obs_id,))
+        if child_pending:
+            cursor.execute(
+                "UPDATE observations SET sync_child_pending = sync_child_pending + 1 WHERE id = ?", (obs_id,),
+            )
+        state.refresh_sync_status(cursor, obs_id)
+        status_row = cursor.execute("SELECT sync_status FROM observations WHERE id = ?", (obs_id,)).fetchone()
+        conn.commit()
+        return CommitResult(True, "", applied, str(status_row[0]) if status_row and status_row[0] else None)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def install_link(
+    observation_id: int,
+    cloud_id: str,
+    *,
+    link_generation: int,
+    sync_key: str | None,
+    edit_seq: int,
+    baseline: str | None = None,
+    settle: bool = False,
+    hold: bool = True,
+) -> CommitResult:
+    """Install the link a POST or an adoption produced, guarded.
+
+    Refused when the row was unlinked or reset since the sync read it (link
+    generation), is linked to another row, or no longer has the ``sync_key``
+    the cloud row was created with. ``baseline`` is the judged remote row's
+    snapshot: link and baseline commit together (S6). By default the row
+    stays held until the push's final commit settles it.
+    """
+    if sync_key is not None:
+        conn = get_connection()
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT sync_key FROM observations WHERE id = ?", (int(observation_id),),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return CommitResult(False, "missing")
+        if str(row["sync_key"] or "") != str(sync_key):
+            return CommitResult(False, "sync_key")
+    guard = SyncGuard(int(observation_id), int(edit_seq), None, int(link_generation))  # no baseline check
+    return commit_sync_result(
+        guard,
+        install_cloud_id=str(cloud_id),
+        baseline=baseline if baseline is not None else UNSET,
+        settle=settle,
+        hold=hold and not settle,
+    )

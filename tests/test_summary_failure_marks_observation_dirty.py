@@ -1,9 +1,8 @@
-"""D8: summary-failure dirty marking uses the real two-argument
-``mark_observation_sync_dirty(cursor, id)`` signature.
+"""D8: a summary failure leaves the observation pending for retry.
 
 Before D8, ``_push_summary_for_current_observation`` and
 ``_reconcile_missing_spore_measurements`` called
-``mark_observation_sync_dirty(local_id)`` with one argument. That raised
+the old dirty marker with one argument. That raised
 ``TypeError`` which ``except Exception: pass`` swallowed, so a failed
 per-observation summary push left the observation looking synced. These
 tests use the real DB helpers against a temp SQLite file (no one-arg fakes).
@@ -14,8 +13,8 @@ import sqlite3
 
 import pytest
 
-from database.models import mark_observation_sync_dirty
 from utils import cloud_sync as cs
+from utils.cloud_sync_impl import sync_state
 
 
 def _make_db(path, obs_ids=(17,)):
@@ -52,16 +51,12 @@ def _raise_summary(*a, **kw):
     raise RuntimeError("boom: RLS denied")
 
 
-def test_one_argument_call_raises_type_error():
-    """Mechanism: the old call shape cannot work with the real signature."""
-    with pytest.raises(TypeError):
-        mark_observation_sync_dirty(17)  # type: ignore[call-arg]
-
-
 def test_per_observation_summary_failure_marks_observation_dirty(tmp_path, monkeypatch):
     db_path = tmp_path / "d8.sqlite"
     _make_db(db_path)
     monkeypatch.setattr(cs, "get_connection", lambda: sqlite3.connect(db_path))
+    # B2: the sync-owned hold is written by the sync-state owner.
+    monkeypatch.setattr(sync_state, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cs, "sync_observation_spore_summaries", _raise_summary)
 
     errors: list[str] = []
@@ -78,6 +73,8 @@ def test_backfill_summary_failure_reports_without_dirtying(tmp_path, monkeypatch
     db_path = tmp_path / "d8.sqlite"
     _make_db(db_path)
     monkeypatch.setattr(cs, "get_connection", lambda: sqlite3.connect(db_path))
+    # B2: the sync-owned hold is written by the sync-state owner.
+    monkeypatch.setattr(sync_state, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cs, "sync_observation_spore_summaries", _raise_summary)
 
     errors: list[str] = []

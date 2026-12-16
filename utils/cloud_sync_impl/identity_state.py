@@ -195,10 +195,13 @@ def _apply_remote_identity_to_local(
     remote: dict,
     *,
     local_before: dict | None = None,
+    cursor=None,
     fail_closed_on_local_claim: bool = False,
     absence_is_evidence: bool = False,
 ) -> str:
     """Write the cloud row's identity onto a local observation.
+
+    A sync-owned write (B2), on the guarded transaction's ``cursor``.
 
     Returns ``'unchanged'`` without writing when the row carries no identity
     information or nothing would change, ``'applied'`` after a write, and
@@ -214,6 +217,22 @@ def _apply_remote_identity_to_local(
     that the cloud CLEARED its identity since the baseline; otherwise a cloud
     row without identity clears local identity only when genus/species changed.
     """
+    if cursor is None:
+        from database.schema import get_connection
+        import sqlite3
+
+        conn = get_connection()
+        conn.row_factory = sqlite3.Row
+        try:
+            outcome = _apply_remote_identity_to_local(
+                local_id, remote, local_before=local_before, cursor=conn.cursor(),
+                fail_closed_on_local_claim=fail_closed_on_local_claim,
+                absence_is_evidence=absence_is_evidence,
+            )
+            conn.commit()
+            return outcome
+        finally:
+            conn.close()
     claim = _remote_identity_claim(remote)
     if claim is None:
         return IDENTITY_APPLY_UNCHANGED
@@ -227,7 +246,7 @@ def _apply_remote_identity_to_local(
         if claim.kind == 'sporely' and TaxonIdentity.from_row(local_row).is_cloud_selected_unverified:
             columns = _local_identity_columns_for_remote_claim(claim, remote)
             if TaxonIdentity.from_row(columns).is_proven_sporely:
-                ObservationDB.update_observation(int(local_id), allow_nulls=True, **columns)
+                ObservationDB.apply_sync_owned_observation_values(cursor, int(local_id), allow_nulls=True, **columns)
                 return IDENTITY_APPLY_APPLIED
         return IDENTITY_APPLY_UNCHANGED
     if (
@@ -252,7 +271,7 @@ def _apply_remote_identity_to_local(
     ):
         return IDENTITY_APPLY_UNCHANGED
     columns = _local_identity_columns_for_remote_claim(claim, remote)
-    ObservationDB.update_observation(int(local_id), allow_nulls=True, **columns)
+    ObservationDB.apply_sync_owned_observation_values(cursor, int(local_id), allow_nulls=True, **columns)
     if claim.kind == 'sporely' and columns.get('sporely_taxon_id') is None:
         print(
             f'[cloud_sync] identity pull: obs {local_id} cloud Sporely '

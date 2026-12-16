@@ -19,6 +19,7 @@ import json
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 from tests.test_cloud_sync_stage_c_review_round3 import (  # noqa: F401  (harness)
     _FakeCloud,
     _edit_locally,
@@ -58,7 +59,7 @@ def test_case_f_narrowing_lands_beside_a_concurrent_web_edit_without_touching_it
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
     _sync(cloud)
-    assert _local(local_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_local(local_id))
 
     _edit_locally(local_id, sharing_scope="private")
     cloud.armed = True
@@ -68,7 +69,7 @@ def test_case_f_narrowing_lands_beside_a_concurrent_web_edit_without_touching_it
     assert cloud.rows[cloud_id]["notes"] == "web note", "the scoped PATCH left the web edit alone"
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
-    assert local["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(local)
     stored = cloud_sync._load_cloud_observation_snapshot(cloud_id)
     if stored:
         assert json.loads(stored)["observation"].get("notes") != "web note", (
@@ -102,7 +103,7 @@ def test_narrowing_reaches_the_cloud_while_a_field_conflict_waits_for_review(two
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], "the notes conflict is reviewed"
     assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note", "the conflict is not pushed over"
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
     assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private", (
         "the owner made the observation private, but it stays public until the review"
     )

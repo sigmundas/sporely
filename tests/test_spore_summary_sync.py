@@ -1891,10 +1891,7 @@ def test_measurement_reconcile_records_per_observation_errors(monkeypatch):
     def _fake_dirty(local_id: int) -> None:
         dirty_calls.append(int(local_id))
 
-    def _fake_sync_dirty(cursor, observation_id) -> None:
-        dirty_calls.append(int(observation_id))
     monkeypatch.setattr(cs, "mark_observation_dirty", _fake_dirty)
-    monkeypatch.setattr(cs, "mark_observation_sync_dirty", _fake_sync_dirty)
 
     class _FakeClient:
         user_id = "user-x"

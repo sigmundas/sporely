@@ -328,7 +328,6 @@ def test_a_web_edit_between_the_patch_and_the_snapshot_converges(two_desktops):
 
 # ── B. Concurrent desktop edit during a push ─────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="audit D3: the synced stamp has no edit generation")
 def test_a_desktop_edit_made_while_the_push_runs_is_still_pushed(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
@@ -349,7 +348,6 @@ def test_a_desktop_edit_made_while_the_push_runs_is_still_pushed(two_desktops):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="audit D3: the synced stamp has no edit generation")
 def test_a_desktop_edit_made_while_the_push_runs_converges(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
@@ -363,20 +361,30 @@ def test_a_desktop_edit_made_while_the_push_runs_converges(two_desktops):
 
 
 def test_a_desktop_edit_made_while_the_push_runs_is_not_overwritten_by_a_later_pull(two_desktops):
-    """Self-healing half of D3: the pull's three-way check still protects it."""
+    """Bound: nothing is overwritten by a later pull.
+
+    B2 settles a push only when the row's revision did not move during it
+    (audit §9 B2, D0 §7.0): this push's result is not committed, so the
+    baseline keeps the first note and the web's later note is a two-sided
+    change until D3 acknowledges by unit. The owner accepted that pre-D3
+    spurious review; no edit is lost.
+    """
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     _desktop_edit(obs_id, notes="desktop note")
     cloud.at("after", "PATCH", "observations", lambda: _desktop_edit(obs_id, habitat="desktop habitat"))
     _push(client, images=False)
+    assert _baseline(obs_cloud_id).get("notes") == "first note", "the stale result was not committed"
 
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     _pull(client)
 
     row = _row("observations", obs_id)
     assert row["habitat"] == "desktop habitat"
-    assert row["notes"] == "web note"
-    assert row["sync_status"] == "dirty", "the pull found the unpushed local habitat"
+    assert row["notes"] == "desktop note", "the web note never overwrites the desktop note"
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "web note"
+    assert row["sync_status"] == "dirty", "the unpushed local habitat and the review keep it pending"
+    assert cloud_sync._observation_under_review(obs_id)
 
 
 # ── C. Location bundle: altitude/accuracy on the pull's change check ──────────
@@ -420,7 +428,7 @@ def test_an_unreviewable_conflict_is_never_pushed_over_after_finalize(two_deskto
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
     )
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
 
     result = _push(cloud.client(), images=False)
@@ -467,7 +475,7 @@ def _linked_image_conflict(tmp_path) -> tuple[ChildCloud, int, int, str]:
     cloud.edit_elsewhere("observation_images", int(_row("images", image_id)["cloud_id"]), notes="web image note")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
     assert cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)["has_manual_conflicts"]
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     return cloud, obs_id, image_id, obs_cloud_id
 
 
