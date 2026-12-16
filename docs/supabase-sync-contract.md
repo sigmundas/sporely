@@ -1029,8 +1029,10 @@ describes the released web app.
   version 1 as phase 1 left it, and is otherwise a sync conflict. A phase 2
   sent by an earlier pass has an unknown outcome and is settled, never
   sent again. A `refused` phase 2 (a concept outside the active release
-  with no provider tuple to fall back on) writes nothing: the find is
-  uploaded without a name and the user is told. A `save_budget` 429 pauses
+  with no provider tuple to fall back on) writes nothing; the chosen name
+  is then kept by one more save, a new attempt that writes it as a plain
+  name (`clear` with the name, no concept, and the Red List pair NULL) at
+  version 1, and the user is told to choose the taxon again. A `save_budget` 429 pauses
   every save of the owner, persisted, until `Retry-After`; a `taxon_rate`
   429 pauses only that item. Input errors block the item visibly.
 
