@@ -824,6 +824,60 @@ B4's fake-cloud hooks come first, so B2 is written against its races.
   link, `synced_edit_seq` and the baseline row in one transaction.
 - Deletes items 1 to 4.
 
+**B2 status (2026-12-16, sporely-py, PR pending; desktop only).**
+Implemented to the later owner-decided text: the intent specification
+(rev 5.2, its §9) and D0 §7.0 and §11, not this table's `edit_seq` /
+`synced_edit_seq` columns. Differences from the table above:
+- **Per-unit intents instead of `synced_edit_seq`.** `observations` gains
+  `sync_edit_seq` (the revision every user edit increments), `sync_held`,
+  `sync_child_pending` and `sync_link_generation`; new tables
+  `observation_sync_intents`, `observation_sync_reviews` and
+  `observation_sync_baselines`. Pending is a live intent, a hold, a review
+  or child-pending; `sync_status` stays as a column the UI and selection
+  read, but it is derived in the same transaction as its inputs and no
+  longer stamped.
+- **No pre-send record.** The owner's later decision (§9 "Order", intent
+  spec §9 decisions 1 and 2) leaves today's push unchanged before D3 and
+  builds no settlement deadline, so D0 §7.0's pre-send record would have
+  nothing to settle it. The lost-answer races stay strict xfails for D3.
+- **Stale push results are not committed at all** (intent spec §2
+  "Revision"): a user edit during a push refuses the push's baseline and
+  settle, so a later edit of the same unit can show the accepted spurious
+  conflict until D3. Today's re-read baselines (D2) stay until D3.
+- **Migration candidates are not put under review.** The classifier does
+  not read intents until C2, so a review without a classifier conflict
+  could not be resolved in the dialog (I4). Legacy dirty rows are held and
+  child-pending (the next sync classifies them three-way); the repair script
+  records their candidate intents. Clean rows whose local value differs from
+  the baseline are found and fixed by the repair script, not the migration.
+- **`shown` values.** The user writer accepts what the editor showed and
+  applies the stale-editor rule (a unit written from a value the row no
+  longer holds goes to review, not read). No editor passes `shown` yet; the
+  editors' wiring is C1/C2's UI.
+
+What landed: `database/observation_sync_state.py` (schema, migration,
+intents, reviews, baselines, derived status, shared selectors);
+`utils/cloud_sync_impl/sync_commit.py` (`commit_sync_result`,
+`install_link`, `SyncGuard`); the push, pull, fast converge,
+create-from-remote, materializer, keep-local, keep-cloud, merge, plan and
+import-dialog commits through it; sync-owned writes off the user path
+(`apply_sync_owned_observation_values`, `sync_owned=` image writes,
+child-pending markers); the raw child writers counted as user edits;
+unlink and reset through `forget_cloud_binding`; the UI selectors;
+deletion items 1–4 (inventory entries `removed`); the repair script
+`tools/sync_b2_repair.py`. Fixed races (strict xfails removed): D3 (push),
+S1 (pull, both forms), S4 (refresh push and media-skipping pull), the failed
+image write after the PATCH, the reset and unlink during a POST, and D7
+(`test_an_ordinary_edit_never_dismisses_a_review`). S5 and S6 are fixed
+structurally (the cheap stamp only for clean rows, guarded; link and
+baseline in one commit) and covered by the B2 state tests. Still strict
+xfails, for D3: D1, D2, the lost answer and revert, the transport retry, the
+acknowledgement example (§7.3), and the plan's final read; for C1/C2: D6, D8,
+the lossless date and the assessment context.
+
+Verification and review: see the PR. The owner runs the repair script once
+(dry run first) after installing the build.
+
 ### C. Unified field reconciliation
 
 The RPC outcomes and the three registry sets are fixed in D0, before C1.
