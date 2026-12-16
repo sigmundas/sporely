@@ -71,11 +71,11 @@ from utils.cloud_sync_impl.reconciliation.report import (
     _format_observation_metadata_field_label,
     ObservationPushConflictReport,
 )
+from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
     _normalize_snapshot_value,
     _observation_field_values_match,
-    _SNAPSHOT_OBS_FIELDS,
 )
 from utils.cloud_sync_impl.sync_state import _load_local_cloud_media_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
@@ -86,9 +86,7 @@ def _observation_push_diff_fields(local_obs: dict | None, remote_obs: dict | Non
     local_payload = _observation_compare_payload(local_obs, local=True)
     remote_payload = _observation_compare_payload(remote_obs, local=False)
     diff_fields: list[str] = []
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
             diff_fields.append(field)
     return diff_fields
@@ -377,9 +375,7 @@ def _local_has_real_changes_since_snapshot(
         return True
     local_obs = _guard_local_location_precision(local_obs, baseline_obs)
     local_payload = _observation_compare_payload(local_obs, local=True)
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if not _observation_field_values_match(field, local_payload.get(field), baseline_obs.get(field)):
             return True
     # A proven identity is the one local identity push can assert (through

@@ -234,7 +234,7 @@ def test_ingest_method_is_adopted_locally_as_received_without_dirtying(env):
 
 
 def test_ordinary_write_payloads_exclude_provenance():
-    assert not set(_PAIR) & set(cloud_sync._OBS_PUSH_COLS)
+    assert not set(_PAIR) & set(cloud_sync.PUSH_PAYLOAD_COLUMNS)
     assert "ingest_method" not in cloud_sync._IMG_PUSH_COLS
     assert "ingest_method" not in anchors._METADATA_ONLY_IMG_FIELDS
     local_row = {"id": 7, "image_type": "microscope", "sort_order": 1, "ingest_method": "web_camera"}

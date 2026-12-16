@@ -822,10 +822,10 @@ def test_child_safety_pull_selects_deep_metadata_reconciliation_without_media(mo
 
 def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
     """Seed a stored snapshot whose observation part matches the given remote."""
-    from utils.cloud_sync import _SNAPSHOT_OBS_FIELDS, _normalize_snapshot_value
+    from utils.cloud_sync import SNAPSHOT_OBSERVATION_FIELDS, _normalize_snapshot_value
     obs_part = {
         field: _normalize_snapshot_value(remote.get(field))
-        for field in _SNAPSHOT_OBS_FIELDS
+        for field in SNAPSHOT_OBSERVATION_FIELDS
     }
     snapshot = '{"observation": %s, "images": [], "measurements": []}' % (
         __import__("json").dumps(obs_part, sort_keys=True)
