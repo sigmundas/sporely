@@ -21,13 +21,17 @@ until they are quiet and checks that both sides hold both edits.
 """
 from __future__ import annotations
 
+import copy
 import json
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
+import requests
 
 from database.models import ObservationDB
 from utils import cloud_sync
 from tests.test_sync_key_child_identity import (
+    _FakeResponse,
     ChildCloud,
     _create_full,
     _observation,
@@ -38,22 +42,70 @@ from tests.test_sync_key_child_identity import (
 )
 
 
+EVERY_ATTEMPT = cloud_sync._SUPABASE_REQUEST_MAX_ATTEMPTS
+"""``times=`` for a fault that outlasts the client's transient retries, so
+the sync itself sees it (``CloudTemporarilyUnavailableError``)."""
+
+
 class InterleavingCloud(ChildCloud):
     """The shared fake cloud with one-shot hooks at request boundaries.
 
     ``at(when, method, table, hook)`` runs ``hook()`` once, ``when`` is
     ``"before"`` (the request has not reached the table) or ``"after"`` (the
-    request is applied, its answer not yet returned), for the first request
-    with that method on that table.
+    request is processed, its answer not yet returned; a filter that matched
+    no row applied nothing), for the first request with that method on that
+    table.
+
+    Faults (package B4) answer the next ``times`` requests with that method
+    on that table, and ``match`` narrows them by URL substring. Each counts
+    the client's transient retries as separate requests, so ``times=1`` is
+    absorbed by the client and ``times=EVERY_ATTEMPT`` reaches the sync:
+
+    - ``lose_response``: the request is processed, then the client gets a
+      transport error instead of the answer (a lost response);
+    - ``answer``: the request is not applied and gets the given answer
+      (a refusal or an outage partway through a sync);
+    - ``rate_limit``: ``answer`` with HTTP 429 and ``Retry-After``.
+
+    ``fired`` lists hooks and faults in the order they happened.
     """
 
     def __init__(self):
         super().__init__()
         self._hooks: list[tuple[str, str, str, object]] = []
+        self._faults: list[dict] = []
         self.fired: list[str] = []
 
     def at(self, when: str, method: str, table: str, hook) -> None:
         self._hooks.append((when, method.upper(), table, hook))
+
+    def lose_response(self, method: str, table: str, *, times: int = 1, match: str = "",
+                      error: Exception | None = None) -> None:
+        self._faults.append({
+            "kind": "lost", "method": method.upper(), "table": table, "times": times,
+            "match": match, "error": error or requests.ConnectionError("answer lost after the request landed"),
+        })
+
+    def answer(self, method: str, table: str, status: int, body=None, *, headers: dict | None = None,
+               times: int = 1, match: str = "") -> None:
+        self._faults.append({
+            "kind": "answer", "method": method.upper(), "table": table, "times": times,
+            "match": match, "status": status, "body": body, "headers": dict(headers or {}),
+        })
+
+    def rate_limit(self, method: str, table: str, *, retry_after: str = "7", times: int = 1,
+                   match: str = "") -> None:
+        self.answer(method, table, 429, {"code": "429", "message": "rate limit exceeded"},
+                    headers={"Retry-After": retry_after}, times=times, match=match)
+
+    def _take_fault(self, method: str, table: str, url: str) -> dict | None:
+        for fault in self._faults:
+            if (fault["method"], fault["table"]) == (method.upper(), table) and fault["match"] in url:
+                fault["times"] -= 1
+                if fault["times"] <= 0:
+                    self._faults.remove(fault)
+                return fault
+        return None
 
     def _fire(self, when: str, method: str, table: str) -> None:
         for entry in list(self._hooks):
@@ -65,9 +117,23 @@ class InterleavingCloud(ChildCloud):
 
     def handle(self, method: str, url: str, *, headers: dict, payload):
         table = url.split("/rest/v1/", 1)[-1].split("?", 1)[0].split("/", 1)[0]
+        fault = self._take_fault(method, table, url)
         self._fire("before", method, table)
+        if fault is not None and fault["kind"] == "answer":
+            self.fired.append(f"{fault['status']} {method.upper()} {table}")
+            parts = urlsplit(url)
+            self.requests.append({
+                "method": method.upper(), "table": table,
+                "path": unquote(parts.path.split("/rest/v1/", 1)[-1]),
+                "params": parse_qsl(parts.query, keep_blank_values=True),
+                "headers": dict(headers), "payload": copy.deepcopy(payload), "answered": fault["status"],
+            })
+            return _FakeResponse(fault["status"], fault["body"], fault["headers"])
         response = super().handle(method, url, headers=headers, payload=payload)
         self._fire("after", method, table)
+        if fault is not None:
+            self.fired.append(f"lost {method.upper()} {table}")
+            raise fault["error"]
         return response
 
 
@@ -138,9 +204,12 @@ def _sync_until_quiet(client, *, rounds: int = 3) -> None:
 def _converged(cloud, obs_id: int, obs_cloud_id: str, **expected) -> None:
     row = _row("observations", obs_id)
     remote = _cloud(cloud, obs_cloud_id)
+    baseline = _baseline(obs_cloud_id)
     for field, value in expected.items():
         assert remote[field] == value, f"cloud {field}: {remote[field]!r}"
         assert row[field] == value, f"desktop {field}: {row[field]!r}"
+        # A stale baseline would read the next one-sided edit as two-sided.
+        assert baseline.get(field) == value, f"baseline {field}: {baseline.get(field)!r}"
     assert row["sync_status"] == "synced", "both sides agree, so nothing is left to send"
 
 
