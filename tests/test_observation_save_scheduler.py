@@ -260,3 +260,45 @@ def test_a_receipt_without_its_image_agrees_the_sent_unit_and_keeps_the_later_ed
     assert row["notes"] == "C"
     assert row["habitat"] == "web habitat", "the unseen web edit is still pulled"
     assert row["sync_status"] == "synced"
+
+
+def test_a_receipt_without_its_image_still_takes_the_region_a_country_change_cleared(two_desktops, monkeypatch):
+    """Codex RC P3: a country change clears the region on the server; after
+    a lost answer whose receipt lost its image, the agreed geography takes
+    the cloud's (cleared) region instead of keeping the old country's."""
+    from tests.test_cloud_sync_interleavings import _pull
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, [obs_id] = _linked_observations(1)
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    client = cloud.client()
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=59.3, gps_longitude=18.1,
+                         country_code="SE", region_id="region-se")
+    _pull(client)
+    assert _row("observations", obs_id)["region_id"] == "region-se"
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a: None)
+    _desktop_edit(obs_id, country_code="NO")
+    real = client.save_observation_rpc
+
+    def lost(request):
+        real(request)
+        raise wire.SaveTransportError("save_observation: no answer (simulated)")
+
+    monkeypatch.setattr(client, "save_observation_rpc", lost)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    for receipt in cloud.saves.receipts.values():
+        receipt["acknowledged_image"] = None
+    assert _cloud(cloud, obs_cloud_id)["region_id"] is None
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
+
+    client = cloud.client()
+    for _round in range(3):
+        _push(client, images=False)
+        _pull(client, full=False)
+
+    row = _row("observations", obs_id)
+    assert (row["country_code"], row["region_id"]) == ("NO", None)
+    assert row["habitat"] == "web habitat" and row["sync_status"] == "synced"

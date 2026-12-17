@@ -1107,7 +1107,12 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
         unknown_version['row_version'] = None
         partial = dict(attempt)
         partial['decisions'] = {unit: DECISION_SEND for unit in agreed}
-        partial['defaults'] = []
+        # An agreed geography holds the sent country, so the cloud's region
+        # beside it is the one the server left (cleared by a country
+        # change): taken locally, unless the user edited the geography
+        # since. No other server default is applied without ``A``.
+        partial['defaults'] = [unit for unit in attempt.get('defaults') or ()
+                               if unit == BUNDLE_GEOGRAPHY and unit in agreed]
         partial['review_after'] = sorted(review)
         partial['baseline_units'] = sorted(agreed)
         if acknowledge(client, observation_id, partial, unknown_version, replay=True):
