@@ -59,21 +59,21 @@ INVENTORY: tuple[Entry, ...] = (
     Entry(7, "_SNAPSHOT_OBS_FIELDS", "C1", "removed"),
     # C3: species_guess as derived text
     Entry(10, "EXPLICIT_GUESS_SNAPSHOT_KEY", "C3", "pending"),
-    # D3: one save per observation
-    Entry(8, "resolve_conflict_keep_local", "D3", "pending"),
-    Entry(8, "resolve_conflict_keep_cloud", "D3", "pending"),
-    Entry(8, "resolve_conflict_merge", "D3", "pending"),
-    Entry(9, "withhold_observation_fields", "D3", "pending"),
-    Entry(9, "_unsettled_observation_fields_after_plan", "D3", "pending"),
-    Entry(11, "_merge_cloud_selected_ai_fields", "D3", "pending"),
-    Entry(11, "_adopt_merge_filled_ai_fields_locally", "D3", "pending"),
-    # D3 stage 1 (push and pull on save_observation) landed; these stay
-    # reachable only through the three resolution executors, which the D3
-    # executor stage replaces (items 8, 14, 15, 16).
-    Entry(14, "_sync_observation_selected_taxon", "D3", "pending"),
-    Entry(14, "_maybe_clear_stale_cloud_identity", "D3", "pending"),
-    Entry(14, "_verify_identity_clear_landed", "D3", "pending"),
-    Entry(15, "_push_attributed_location", "D3", "pending"),
+    # D3: one save per observation (stage 2: the conflict-resolution executor)
+    Entry(8, "resolve_conflict_keep_local", "D3", "removed"),
+    Entry(8, "resolve_conflict_keep_cloud", "D3", "removed"),
+    Entry(8, "resolve_conflict_merge", "D3", "removed"),
+    Entry(9, "withhold_observation_fields", "D3", "removed"),
+    Entry(9, "_unsettled_observation_fields_after_plan", "D3", "removed"),
+    Entry(11, "_merge_cloud_selected_ai_fields", "D3", "removed"),
+    Entry(11, "_adopt_merge_filled_ai_fields_locally", "D3", "removed"),
+    Entry(14, "_sync_observation_selected_taxon", "D3", "removed"),
+    Entry(14, "_maybe_clear_stale_cloud_identity", "D3", "removed"),
+    Entry(14, "_verify_identity_clear_landed", "D3", "removed"),
+    Entry(14, "clear_observation_selected_taxon", "D3", "removed"),
+    Entry(14, "CloudSyncTaxonIdentityMixin", "D3", "removed"),
+    Entry(15, "_push_attributed_location", "D3", "removed"),
+    Entry(15, "set_observation_location", "D3", "removed"),
 )
 
 

@@ -303,20 +303,29 @@ def test_a_push_without_a_proven_local_identity_drops_the_refusal(
     two_desktops, installed_release_maps_the_tuple,
 ):
     """Codex 2026-12-13: a cleared local identity leaves no refusal behind, so
-    a later pick of the same ID is a new attempt, not a settled difference."""
+    a later pick of the same ID is a new attempt, not a settled difference.
+
+    D3: driven through the real push. The deleted selected-taxon push used to
+    drop the record when the local identity was not proven; the behaviour
+    that matters is that the later pick reaches the server again."""
     from utils.taxon_identity import IDENTITY_COLUMNS
 
     cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
     obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
     assert _push(cloud.client())["errors"] == []
-    cloud_row = copy.deepcopy(cloud.rows("observations")[0])
-    assert _refusal_record(cloud_row["id"])
+    cloud_id = cloud.rows("observations")[0]["id"]
+    assert _refusal_record(cloud_id)
 
-    cleared = dict(_row("observations", obs_id), sporely_taxon_id=None)
-    cleared.update({column: None for column in IDENTITY_COLUMNS})
-    writes_before = len(cloud.cloud_writes())
-    cloud.client()._sync_observation_selected_taxon(
-        str(cloud_row["id"]), cleared, remote_obs=cloud_row, baseline_obs={},
-    )
-    assert _refusal_record(cloud_row["id"]) == ""
-    assert len(cloud.cloud_writes()) == writes_before
+    # The owner clears the identity (names kept) and syncs.
+    cleared = {column: None for column in IDENTITY_COLUMNS}
+    _set("observations", obs_id, sporely_taxon_id=None, notes="cleared", sync_status="dirty", **cleared)
+    assert _push(cloud.client())["errors"] == []
+
+    # Then picks the same concept again: a new attempt, sent to the server.
+    repick = TaxonIdentity.from_prefixed_external_id(
+        "NBIC:52330", scientific_name="Panaeolina foenisecii",
+    ).resolved_to(_DESKTOP_ONLY_ID)
+    _set("observations", obs_id, notes="picked again", sync_status="dirty", **repick.to_row())
+    sent_before = len(cloud.identity_rpcs())
+    assert _push(cloud.client())["errors"] == []
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()[sent_before:]] == [_DESKTOP_ONLY_ID]

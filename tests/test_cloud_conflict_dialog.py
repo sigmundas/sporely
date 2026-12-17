@@ -126,9 +126,7 @@ def test_review_later_escape_and_close_perform_no_writes_when_idle(dialog, monke
     currently-pending (unfired) plan for the visible conflict is discarded.
     """
     calls = []
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_keep_local", lambda *args, **kwargs: calls.append("local"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_keep_cloud", lambda *args, **kwargs: calls.append("cloud"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_merge", lambda *args, **kwargs: calls.append("merge"))
+    monkeypatch.setattr(conflict_ui, "resolve_conflict", lambda *args, **kwargs: calls.append("preset"))
     monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", lambda *a, **k: calls.append("plan"))
     dialog._list.setCurrentRow(1)
     dialog.reject()
@@ -249,9 +247,8 @@ def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
 
 def test_refresh_and_detail_loading_do_not_call_write_apis(dialog, monkeypatch):
     writes = []
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_keep_local", lambda *args, **kwargs: writes.append("local"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_keep_cloud", lambda *args, **kwargs: writes.append("cloud"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_merge", lambda *args, **kwargs: writes.append("merge"))
+    monkeypatch.setattr(conflict_ui, "resolve_conflict", lambda *args, **kwargs: writes.append("preset"))
+    monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", lambda *args, **kwargs: writes.append("plan"))
     dialog._refresh_current_detail()
     assert writes == []
 
@@ -774,6 +771,15 @@ def test_every_displayed_coordinate_difference_is_visible():
     assert conflict_ui._format_compare_value("gps_latitude", local) != conflict_ui._format_compare_value("gps_latitude", cloud)
 
 
+def _recording_save(saves):
+    """A stand-in for the executor's one save (``save_resolution``): records
+    the unit choices and acknowledges the read, for these mocked tests."""
+    def save(client, local_id, cloud_id, remote, choices, **kwargs):
+        saves.append({"choices": dict(choices), **kwargs})
+        return cloud_sync.SaveOutcome("acknowledged", acknowledged_row=dict(remote or {}))
+    return save
+
+
 def test_keep_cloud_disables_deletion_preserves_local_file_and_overwrites_remote_measurements(monkeypatch, tmp_path):
     source = tmp_path / "local-only.jpg"
     source.write_bytes(b"local source")
@@ -803,11 +809,14 @@ def test_keep_cloud_disables_deletion_preserves_local_file_and_overwrites_remote
     class Client:
         def get_observation(self, _id): return dict(remote_obs)
 
-    result = cloud_sync.resolve_conflict_keep_cloud(Client(), 1, allow_delete=False)
+    saves = []
+    monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
+    result = cloud_sync.resolve_conflict(Client(), 1, "keep_cloud", allow_delete=False)
+    assert saves and set(saves[0]["choices"].values()) <= {"cloud"}
     assert result["cloud_id"] == "obs-cloud"
     assert calls["allow_delete"] is False
     assert calls["overwrite_conflicts"] is True
-    assert calls["stamped"] and calls["signature"]
+    assert calls["signature"]  # the settle is the save's acknowledgement (D3)
     assert source.read_bytes() == b"local source"
 
 
@@ -845,6 +854,8 @@ def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recompu
         local_images=[], remote_images=[],
         local_measurements=local_meas, remote_measurements=remote_meas,
     )
+    saves = []
+    monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
     result = cloud_sync.resolve_conflict_plan(Client(), 1, plan={
         "allow_media_deletion": False,
         "derived_statistics": "recompute_from_measurements",
@@ -855,10 +866,12 @@ def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recompu
              "cloud_id": "m31", "choice": "local"},
         ],
     })
-    assert ("cloud_fields", {"common_name"}) in calls
+    # D3: the field choice and the recomputed statistics travel in one save
+    # after the media step (the name chooses the whole identity unit).
+    assert [save["choices"] for save in saves] == [{"identity": "cloud", "spore_statistics": "local"}]
     assert ("push_measurements", {31}) in calls
     assert ("statistics_local", "recomputed") in calls
-    assert any(call[0] == "patch" and call[2] == {"spore_statistics": "recomputed"} for call in calls)
+    assert not any(call[0] == "patch" for call in calls), "no direct PATCH beside the save"
     assert result["media_deleted"] is False
 
 

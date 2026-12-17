@@ -10,7 +10,8 @@ found nothing and a later normal push POSTed a duplicate cloud observation.
 The canonical resolver under test is
 ``SporelyCloudClient._resolve_existing_observation_for_push``:
 
-* verified local ``cloud_id`` is the only push target (PATCH, never POST);
+* verified local ``cloud_id`` is the only push target (never POST; since D3
+  its fields are written by ``save_observation``, never by a PATCH);
 * ``desktop_id`` is retired as an identity: never looked up, never sent
   (per-record sync keys, plan 2026-10-14; the create path and its
   ``sync_key`` adoption are covered by tests/test_sync_key_observation_identity.py);
@@ -124,34 +125,45 @@ def _local_obs(local_id: int, cloud_id: str | None = None, **overrides) -> dict:
 
 
 def test_verified_local_cloud_id_is_primary_identity(monkeypatch):
-    """Rule A: a verified direct link wins even with remote desktop_id NULL."""
+    """Rule A: a verified direct link wins even with remote desktop_id NULL.
+
+    D3: the resolver names row 1100 as the target, and ``push_observation``
+    (which only creates) refuses the linked row instead of POSTing a
+    replacement; its fields go through ``save_observation``."""
     client, calls = _make_client(
         monkeypatch,
         [{"id": "1100", "desktop_id": None, "user_id": "user-123"}],
     )
 
-    cloud_id = client.push_observation(_local_obs(762, cloud_id="1100"))
+    assert client._resolve_existing_observation_for_push(_local_obs(762, cloud_id="1100")) == "1100"
+    with pytest.raises(cloud_sync.CloudSyncError, match="saved with save_observation"):
+        client.push_observation(_local_obs(762, cloud_id="1100"))
 
-    assert cloud_id == "1100"
-    assert [path for path, _ in calls["patch"]] == ["observations?id=eq.1100"]
+    assert calls["patch"] == []
     assert calls["post"] == [], "verified direct identity must never POST a replacement"
 
 
 def test_patch_never_sends_an_identity_column(monkeypatch):
-    """Rule 21: no client writes an identity onto an existing cloud row."""
-    client, calls = _make_client(
-        monkeypatch,
-        [{"id": "1100", "desktop_id": None, "user_id": "user-123"}],
-    )
+    """Rule 21: no client writes an identity onto an existing cloud row.
 
-    client.push_observation(_local_obs(762, cloud_id="1100", sync_key=_KEY))
+    D3: the save of a linked row carrying both a sync key and a desktop id,
+    with every unit sent, never names either column in ``p_changes``."""
+    from utils.cloud_sync_impl.observation_save_push import build_save_request
+    from utils.cloud_sync_impl.reconciliation.fields import OBSERVATION_FIELDS
 
-    assert len(calls["patch"]) == 1
-    path, payload = calls["patch"][0]
-    assert path == "observations?id=eq.1100"
-    assert "desktop_id" not in payload
-    assert "sync_key" not in payload
-    assert calls["post"] == []
+    every_unit = {entry.unit for entry in OBSERVATION_FIELDS if entry.unit}
+    local = _local_obs(762, cloud_id="1100", sync_key=_KEY, desktop_id=762, notes="edited")
+    remote = {"id": "1100", "row_version": 2, "user_id": "user-123", "desktop_id": None}
+
+    request, _carried = build_save_request(local, remote, every_unit)
+
+    params = request.params()
+    assert str(params["p_observation_id"]) == "1100"
+    assert params["p_changes"]["notes"] == "edited"
+    assert "desktop_id" not in params["p_changes"]
+    assert "sync_key" not in params["p_changes"]
+    assert "desktop_id" not in (params.get("p_identity") or {})
+    assert "sync_key" not in (params.get("p_identity") or {})
 
 
 def test_missing_local_cloud_id_creates_with_its_key_and_ignores_desktop_id(monkeypatch):
@@ -221,9 +233,12 @@ def test_verified_direct_link_ignores_a_row_carrying_this_desktop_id(monkeypatch
         ],
     )
 
-    assert client.push_observation(_local_obs(762, cloud_id="1100")) == "1100"
+    assert client._resolve_existing_observation_for_push(_local_obs(762, cloud_id="1100")) == "1100"
+    # D3: the linked row is refused by the create-only push (no write at all).
+    with pytest.raises(cloud_sync.CloudSyncError, match="linked to cloud 1100"):
+        client.push_observation(_local_obs(762, cloud_id="1100"))
 
-    assert [path for path, _ in calls["patch"]] == ["observations?id=eq.1100"]
+    assert calls["patch"] == []
     assert calls["post"] == []
     assert not any("desktop_id=" in path for path in calls["cloud"].get_paths)
 

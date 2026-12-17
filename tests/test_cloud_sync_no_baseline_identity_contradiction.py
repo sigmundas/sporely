@@ -378,8 +378,8 @@ def test_manual_free_text_rename_does_not_clear_a_no_baseline_contradiction(env)
     `_on_taxon_identity_field_edited`, the same path Stage C's explicit-clear
     fix targets for a KNOWN baseline) — does NOT clear this conflict. Stage
     C's explicit-clear condition requires a stored baseline proving a
-    previously-synced identity (`_maybe_clear_stale_cloud_identity` returns
-    False immediately when `baseline_obs is None`), which Case F lacks by
+    previously-synced identity (since D3 `identity_clear_allowed` in
+    `observation_save_push` refuses when there is no baseline), which Case F lacks by
     definition. Renaming to yet another committed name (C) still contradicts
     the cloud's A and is still not a local identity claim, so the SAME guard
     keeps blocking it. There is no local UI action other than a picker
@@ -425,6 +425,7 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     assert under_review(_local(local_id))
 
     patches_before = len(cloud.patches)
+    rpcs_before = len(cloud.rpcs)
     _edit_locally(local_id, sharing_scope="private")
     result = _sync(cloud)
 
@@ -434,12 +435,16 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     # were before the privacy change.
     assert (row["genus"], row["species"]) == ("Conocybe", "rugosa")
     assert row["selected_sporely_taxon_id"] == 83668
-    new_patches = cloud.patches[patches_before:]
-    assert new_patches, "the visibility PATCH must have been issued"
-    assert all(set(p.keys()) <= {"visibility"} for p in new_patches), (
+    assert cloud.patches[patches_before:] == [], "no PATCH: the narrowing is a versioned save (D0 §8)"
+    saves = cloud.rpcs[rpcs_before:]
+    assert [name for name, _params in saves] == ["save_observation"], saves
+    [(_name, params)] = saves
+    assert params["p_changes"] == {"visibility": "private"}, (
         "the privacy exception must carry ONLY the visibility column, nothing else"
     )
-    assert cloud.rpcs == [], "no identity RPC piggybacks on the privacy exception"
+    assert params.get("p_identity") is None and params.get("p_location") is None, (
+        "no identity or location operation piggybacks on the privacy exception"
+    )
 
     # The observation stays under review: the conflict marker is not
     # cleared and no baseline is falsely stored by the visibility PATCH.

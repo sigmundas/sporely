@@ -7,8 +7,8 @@ Verified defect: an observation can carry a proven cloud identity (picker ->
 Sporely concept A, agreed by local, cloud and the sync baseline). When the
 owner then changes the identification through a non-picker path (manual
 free-text rename, or a genus/species dropdown change), the local identity
-correctly becomes ``no_identity_evidence`` — but the push gate
-(``_sync_observation_selected_taxon``) only ever asserts a *proven* identity;
+correctly becomes ``no_identity_evidence`` — but the old push gate (the
+pre-D3 selected-taxon push) only ever asserted a *proven* identity;
 an unproven/absent one was unconditionally a skip, never a clear. The desktop
 still pushes the new genus/species/name as ordinary fields, so the cloud ends
 up with the new name next to the stale old ``selected_sporely_taxon_id``. A
@@ -18,9 +18,10 @@ fresh device can then download and preserve that stale identity as
 These tests drive the real `sync_all` (push, then pull) against the real
 SQLite schema and real snapshot bookkeeping, exactly like
 ``tests/test_cloud_sync_remote_only_adoption.py`` (Stage B). Only the network
-is replaced: a `SporelyCloudClient` subclass whose PATCH/POST/RPC mutate one
-in-memory cloud row, including applying `set_observation_identification_v2`
-so the fake cloud behaves like the real atomic RPC.
+is replaced: a `SporelyCloudClient` subclass whose PATCH/POST mutate one
+in-memory cloud row, with `save_observation` from
+``tests/save_observation_server.py`` (D0 semantics) so an identity operation
+in ``p_identity`` changes the row the way the real RPC does.
 """
 from __future__ import annotations
 
@@ -50,9 +51,9 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
     """One user's `observations` table, held in memory.
 
     Unlike the Stage B fake (which only records RPC calls), this one applies
-    `set_observation_selected_taxon_v2` and `set_observation_identification_v2`
-    to the in-memory row, the way the real atomic RPCs mutate the server row —
-    otherwise a test could not tell an issued clear from a no-op one.
+    `save_observation` (``install_save_rpc``) to the in-memory row, the way
+    the real RPC mutates the server row — otherwise a test could not tell an
+    issued clear from a no-op one.
     """
 
     def __init__(self):  # noqa: D401 - no network session
@@ -152,27 +153,9 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
 
     def _rpc(self, function_name, payload=None):
         payload = dict(payload or {})
+        # D3: no observation-identity RPC exists besides save_observation
+        # (served by ``install_save_rpc``); any other RPC is only recorded.
         self.rpcs.append((function_name, dict(payload)))
-        cloud_id = str(payload.get("p_observation_id") or "").strip()
-        row = self.rows.get(cloud_id)
-        if row is None:
-            return None
-        if function_name == "set_observation_selected_taxon_v2":
-            row["selected_sporely_taxon_id"] = payload.get("p_sporely_taxon_id")
-            row["taxon_identity_state"] = "sporely_v2"
-            row["updated_at"] = _now_text()
-        elif function_name == "set_observation_identification_v2":
-            row["selected_sporely_taxon_id"] = payload.get("p_sporely_taxon_id")
-            row["taxon_identity_state"] = payload.get("p_identity_state")
-            row["taxon_identity_source_system"] = payload.get("p_source_system")
-            row["taxon_identity_namespace"] = payload.get("p_namespace")
-            row["taxon_identity_external_id"] = payload.get("p_external_id")
-            row["taxon_identity_raw_external_id"] = payload.get("p_raw_external_id")
-            if payload.get("p_write_name"):
-                row["genus"] = payload.get("p_genus")
-                row["species"] = payload.get("p_species")
-                row["common_name"] = payload.get("p_common_name")
-            row["updated_at"] = _now_text()
         return None
 
     def set_desktop_id(self, cloud_id, desktop_id):
@@ -422,9 +405,9 @@ def test_identity_cleared_without_a_name_change_is_never_pushed(env):
 # withdraw ITS shared-reference contributions. This is normally intercepted
 # earlier (a genuine local identification change together with a remote
 # identity change classifies as a push conflict and blocks the whole
-# observation push before `push_observation` runs), but
-# `_maybe_clear_stale_cloud_identity` also fails closed on its own so the
-# same guarantee holds even if reached some other way.
+# observation push before any save is sent). Since D3 the save is also
+# version-checked against the row the desktop read, so a concurrent move is
+# a conflict answer, never a clear.
 
 
 def test_cloud_identity_moved_to_a_different_concept_is_never_cleared(env):
@@ -650,11 +633,10 @@ def test_second_sync_after_clear_issues_no_repeated_clear(env):
 # UPDATE while the RPC call itself keeps running. In practice PostgREST
 # correctly surfaces this as HTTP 429 and the client's transient-retry layer
 # either succeeds for real after backoff or raises
-# CloudTemporarilyUnavailableError (never a false success) — but that
-# depends on the HTTP layer behaving exactly as observed. This test proves
-# the DESKTOP's own independent defence: `clear_observation_selected_taxon`
-# reads the row back after the RPC and fails closed if the identity is still
-# there, regardless of what the RPC call itself reported.
+# CloudTemporarilyUnavailableError (never a false success). Since D3 the
+# server answers a suppressed save `rate_limited` (D0 §3.1 step 11.1); this
+# test proves the desktop treats that as pending: nothing is recorded as
+# applied, the observation stays dirty and no cleared baseline is stored.
 
 
 class _SilentlySuppressedCloud(_FakeCloud):

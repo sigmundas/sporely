@@ -1122,7 +1122,11 @@ def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeyp
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", lambda *args, **kwargs: True)
     monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: snapshot_writes.append("keep_local"))
+    def store_snapshot(*args, **kwargs):
+        snapshot_writes.append("keep_local")
+        return kwargs["commit"]("{}")
+
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", store_snapshot)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: "")
 
@@ -1131,11 +1135,12 @@ def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeyp
     def prepare_images_cb(obs, progress_cb):
         return ([], None, [])
 
-    result = cloud_sync.resolve_conflict_keep_local(
-        client, local_id=1, prepare_images_cb=prepare_images_cb
+    result = cloud_sync.resolve_conflict(
+        client, 1, "keep_local", prepare_images_cb=prepare_images_cb
     )
     assert result.get("cloud_id") == "cloud-obs-1"
-    assert client.push_observation_calls  # local wrote through
+    assert client.push_observation_calls  # local wrote through (one save_observation)
+    assert client.remote_obs["notes"] == "local edit"
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "synced"
@@ -1146,7 +1151,7 @@ def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeyp
     assert snapshot_writes
 
 
-@pytest.mark.parametrize("resolver", ["resolve_conflict_keep_local", "resolve_conflict_merge"])
+@pytest.mark.parametrize("resolver", ["keep_local", "merge"])
 def test_resolutions_adopt_cloud_only_image_edits_before_baseline(monkeypatch, tmp_path, resolver):
     """'Use this device' and merge run their real post-push baseline: an image
     note only the web changed reaches the local row, and the stored baseline
@@ -1177,7 +1182,7 @@ def test_resolutions_adopt_cloud_only_image_edits_before_baseline(monkeypatch, t
     client = _StubClient(_baseline_remote_obs(notes="cloud edit", row_version=2), [remote_image])
     client._observation_images_support_ai_crop = lambda: True
 
-    getattr(cloud_sync, resolver)(client, local_id=1, prepare_images_cb=lambda obs, progress_cb: ([], None, []))
+    cloud_sync.resolve_conflict(client, 1, resolver, prepare_images_cb=lambda obs, progress_cb: ([], None, []))
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1209,11 +1214,11 @@ def test_resolve_keep_cloud_clears_conflict_marker_without_local_overwrite(monke
         applied_fields["applied"] = dict(remote_row)
 
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", fake_apply)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: kwargs["commit"]("{}"))
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
 
     client = _StubClient(remote_obs, [remote_image])
-    result = cloud_sync.resolve_conflict_keep_cloud(client, local_id=1)
+    result = cloud_sync.resolve_conflict(client, 1, "keep_cloud")
     assert result.get("cloud_id") == "cloud-obs-1"
     # Remote applied locally; NO push_observation call to overwrite cloud.
     assert client.push_observation_calls == []

@@ -157,7 +157,35 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _committing(_snapshot))
     monkeypatch.setattr(cloud_sync.ImageDB, "update_image",
                         lambda _id, **k: image_update_calls.append((_id, k)))
+    save_calls: list = []
+
+    def _fake_save_resolution(client, local_id, cloud_id, remote, choices, *, review_after=frozenset(),
+                              resolution=None, automatic=frozenset()):
+        """The plan's one save (D3), recorded: the units it chose for each
+        side. Cloud choices are applied (recorded as the apply's fields) and
+        the baseline is stored in the commit that ends the review, as the
+        real ``save_resolution`` does over its acknowledged row."""
+        save_calls.append({'choices': dict(choices), 'review_after': set(review_after),
+                           'cloud_id': cloud_id, 'automatic': set(automatic)})
+        cloud_fields = {name for unit, side in choices.items() if side == cloud_sync.CHOICE_CLOUD
+                        for name in cloud_sync.unit_fields(unit)}
+        if cloud_fields:
+            apply_remote_fields_calls.append(cloud_fields)
+        guard = cloud_sync.SyncGuard(int(local_id), 0, str(cloud_id), 0, None, None)
+        snapshot = dict((resolution or {}).get('snapshot') or {})
+        cloud_sync._store_remote_snapshot(
+            client, str(cloud_id), remote=remote,
+            commit=lambda snap: cloud_sync.commit_sync_result(
+                guard, baseline=snap, settle=True,
+                review=set(review_after) or frozenset(),
+            ),
+            **snapshot,
+        )
+        return cloud_sync.SaveOutcome('acknowledged' if choices else 'nothing_to_send',
+                                      acknowledged_row=dict(remote or {}))
+    monkeypatch.setattr(cloud_sync, "save_resolution", _fake_save_resolution)
     return {
+        'saves': save_calls,
         'patches_client': None,  # placeholder — tests build their own client
         'patches': None,
         'push_measurements': push_measurements_calls,
@@ -333,7 +361,8 @@ def test_dialog_generated_baseline_is_accepted(monkeypatch):
         'baseline': baseline,
         'items': [{'kind': 'field', 'field': 'common_name', 'choice': 'cloud'}],
     })
-    assert tracker['apply_remote_fields'] == [{'common_name'}]
+    # The name is a member of the identity unit, chosen whole in the save (D3).
+    assert [save['choices'] for save in tracker['saves']] == [{'identity': 'cloud'}]
 
 
 # ── Exact choice-to-operation mapping ────────────────────────────────────────
@@ -528,7 +557,7 @@ def test_mosaic_auth_error_blocks_finalization_then_retry_reattempts_without_rep
 def test_ordinary_mosaic_error_does_not_block_finalization(monkeypatch):
     """A non-auth/non-temporary mosaic failure is best-effort: it is logged,
     does not raise, and finalization still runs — matching the existing
-    mosaic error policy used by push_all/resolve_conflict_keep_local.
+    mosaic error policy used by push_all and the keep_local preset.
     """
     local_obs = {"id": 1, "cloud_id": "obs-cloud"}
     remote_obs = {"id": "obs-cloud"}
@@ -1580,16 +1609,18 @@ def test_partial_error_carries_operations_and_retry_skips_completed(monkeypatch)
     with pytest.raises(cloud_sync.PartialConflictPlanError) as exc_info:
         resolve_conflict_plan(client, 1, plan=plan)
     partial = exc_info.value.partial_result
-    completed_ops = [op for op in partial['operations'] if op.get('status') == 'completed']
-    assert any(op['op'] == 'pull_field' and op.get('field') == 'notes' for op in completed_ops)
+    # D3: a field choice is a decision of the plan's one final save, never a
+    # completed operation: the failed media step left no field written.
+    assert not any(op['op'] in {'pull_field', 'push_field'} for op in partial['operations'])
+    assert tracker['saves'] == []
     # On retry, provide prior_result and let the push succeed.
     monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation",
                         lambda *a, **k: push_calls.append(('retry', k.get('measurement_ids'))))
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
                         lambda _id: list(local_meas))
     result = resolve_conflict_plan(client, 1, plan=plan, prior_result=partial)
-    # pull_field was NOT re-dispatched (already completed).
-    assert tracker['apply_remote_fields'] == []
+    # The field choice travels once, in the retry's save.
+    assert [save['choices'] for save in tracker['saves']] == [{'notes': 'cloud'}]
     assert result['plan_applied']
 
 
@@ -1707,75 +1738,13 @@ def test_lifecycle_relink_prunes_acceptance():
 
 # ── Retry rebasing (Turn-B Fix 1) ─────────────────────────────────────────────
 
-def test_retry_rebase_after_completed_push_field_succeeds(monkeypatch):
-    """Immediate retry: push_field completed, then measurement push failed.
-
-    The retry must not require the user to hit Refresh; expected-effect
-    verification treats the changed remote field as valid.
-    """
-    local_obs = {"id": 1, "cloud_id": "obs-cloud", "notes": "local-value"}
-    remote_obs_reviewed = {"id": "obs-cloud", "notes": "cloud-value"}
-    local_meas = [{"id": 42, "image_id": 5, "length_um": 5.0}]
-    baseline = _baseline_from_state(local_obs, remote_obs_reviewed, [], [],
-                                    local_meas, [])
-    # First attempt: push_field succeeds, push_measurement fails.
-    push_count = {'n': 0}
-
-    def _fake_push_measurements(*a, **k):
-        push_count['n'] += 1
-        if push_count['n'] == 1:
-            raise RuntimeError('transient network')
-        # retry succeeds
-        return None
-
-    # live_remote starts as the reviewed cloud state; the push mutates it.
-    live_remote = {'notes': 'cloud-value'}
-
-    def _client_get_obs(_cid):
-        return dict({'id': 'obs-cloud'}, **live_remote)
-
-    class _Client:
-        def get_observation(self, cid): return _client_get_obs(cid)
-        def _patch(self, path, payload):
-            live_remote.update(payload)
-    client = _Client()
-    _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs_reviewed,
-                  local_measurements=local_meas)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation",
-                        _fake_push_measurements)
-    plan = {
-        'baseline': baseline,
-        'items': [
-            {'kind': 'field', 'field': 'notes', 'choice': 'local'},
-            {'kind': 'measurement', 'side': 'local_only',
-             'local_id': 42, 'choice': 'upload'},
-        ],
-    }
-    with pytest.raises(cloud_sync.PartialConflictPlanError) as excinfo:
-        resolve_conflict_plan(client, 1, plan=plan)
-    partial = excinfo.value.partial_result
-    completed = [op for op in partial['operations'] if op.get('status') == 'completed']
-    assert any(op['op'] == 'push_field' and op.get('field') == 'notes'
-               for op in completed)
-    assert any(op.get('expected_after', {}).get('value') == 'local-value'
-               for op in completed if op['op'] == 'push_field')
-
-    # Retry — same plan + prior_result.  Client now has the pushed value.
-    result = resolve_conflict_plan(client, 1, plan=plan, prior_result=partial)
-    assert result['plan_applied']
-    # push_field was NOT re-dispatched.
-    already = [op for op in result['operations']
-               if op.get('status') == 'already_complete'
-               and op.get('op') == 'push_field']
-    assert already, f"expected already_complete for push_field, got {result['operations']}"
-
-
-def test_retry_rejects_unrelated_drift(monkeypatch):
-    """Fix 1: retry aborts when unrelated data changed between attempts."""
+def test_retry_refuses_a_completed_field_op_from_an_older_build(monkeypatch):
+    """D3 (deletion item 16): observation fields are written only by the
+    plan's one save, so a prior result claiming a completed field write is
+    not a verifiable effect and the retry refuses it before any write."""
     local_obs = {"id": 1, "cloud_id": "obs-cloud", "notes": "local"}
-    remote_obs_reviewed = {"id": "obs-cloud", "notes": "cloud", "common_name": "orig"}
-    baseline = _baseline_from_state(local_obs, remote_obs_reviewed, [], [], [], [])
-    # First attempt completes push_field(notes) then fails on snapshot.
+    remote_obs = {"id": "obs-cloud", "notes": "local"}
+    baseline = _baseline_from_state(local_obs, remote_obs, [], [], [], [])
     partial = {
         'local_id': 1, 'cloud_id': 'obs-cloud', 'plan_applied': False,
         'operations': [{
@@ -1784,8 +1753,29 @@ def test_retry_rejects_unrelated_drift(monkeypatch):
             'expected_after': {'side': 'cloud', 'field': 'notes', 'value': 'local'},
         }],
     }
+    tracker = _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs)
+    client = _RecordingClient(remote_obs=remote_obs)
+    with pytest.raises(cloud_sync.CloudSyncError, match="not a completed media operation"):
+        resolve_conflict_plan(client, 1, plan={
+            'baseline': baseline,
+            'items': [{'kind': 'field', 'field': 'notes', 'choice': 'local'}],
+        }, prior_result=partial)
+    assert tracker['saves'] == [] and tracker['stamp'] == []
+
+
+def test_retry_rejects_unrelated_drift(monkeypatch):
+    """Fix 1: retry aborts when unrelated data changed between attempts."""
+    local_obs = {"id": 1, "cloud_id": "obs-cloud", "notes": "local"}
+    remote_obs_reviewed = {"id": "obs-cloud", "notes": "cloud", "common_name": "orig"}
+    baseline = _baseline_from_state(local_obs, remote_obs_reviewed, [], [], [], [])
+    # The first attempt failed in its save (D3: no field op is ever
+    # completed; the prior result carries only the failed save).
+    partial = {
+        'local_id': 1, 'cloud_id': 'obs-cloud', 'plan_applied': False,
+        'operations': [{'op': 'save_observation', 'status': 'failed', 'units': ['notes']}],
+    }
     # BUT between attempts, an unrelated cloud field (common_name) changed.
-    drifted_remote = {"id": "obs-cloud", "notes": "local", "common_name": "CHANGED"}
+    drifted_remote = {"id": "obs-cloud", "notes": "cloud", "common_name": "CHANGED"}
     _patch_common(monkeypatch, local_obs=local_obs, remote_obs=drifted_remote)
     client = _RecordingClient(remote_obs=drifted_remote)
     with pytest.raises(cloud_sync.CloudSyncError, match="changed after this comparison"):
@@ -3021,6 +3011,32 @@ class _GateEnv:
                             lambda _cid: int(env.local_obs.get('id') or 0))
         monkeypatch.setattr(cloud_sync, "get_conflict_detail",
                             cloud_sync.get_conflict_detail)  # ensure identity
+        monkeypatch.setattr(cloud_sync, "save_resolution",
+                            lambda *a, **k: env._save_resolution(*a, **k))
+        self.calls['saves'] = []
+
+    def _save_resolution(self, client, local_id, cloud_id, remote, choices, *,
+                         review_after=frozenset(), resolution=None, automatic=frozenset()):
+        """The plan's one save (D3) over the fake rows: local choices land in
+        the cloud row, cloud choices in the local row; the baseline is the
+        acknowledged row, stored in the commit that ends the review."""
+        self.calls['saves'].append(dict(choices))
+        for unit, side in choices.items():
+            for name in cloud_sync.unit_fields(unit):
+                if side == cloud_sync.CHOICE_LOCAL and name in self.local_obs:
+                    self.remote_obs[name] = self.local_obs[name]
+                elif side == cloud_sync.CHOICE_CLOUD and name in self.remote_obs:
+                    self.local_obs[name] = self.remote_obs[name]
+        guard = cloud_sync.SyncGuard(int(local_id), 0, str(cloud_id), 0, None, None)
+        snapshot = dict((resolution or {}).get('snapshot') or {})
+        cloud_sync._store_remote_snapshot(
+            client, str(cloud_id), remote=dict(self.remote_obs),
+            commit=lambda snap: cloud_sync.commit_sync_result(
+                guard, baseline=snap, settle=True, review=set(review_after) or frozenset(),
+            ),
+            **snapshot,
+        )
+        return cloud_sync.SaveOutcome('acknowledged', acknowledged_row=dict(self.remote_obs))
 
     def _measurement_lookup(self):
         by_cloud = {}
@@ -3351,8 +3367,8 @@ def test_operation_log_records_every_dispatch(monkeypatch):
     local_meas = [{"id": 31, "cloud_id": "m31", "image_id": 5, "length_um": 5.0}]
     remote_meas = [{"id": "m31", "desktop_id": 31, "image_id": "img-cloud-5", "length_um": 6.0}]
     baseline = _baseline_from_state(local_obs, remote_obs, [], [], local_meas, remote_meas)
-    _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs,
-                  local_measurements=local_meas, remote_measurements=remote_meas)
+    tracker = _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs,
+                            local_measurements=local_meas, remote_measurements=remote_meas)
     client = _RecordingClient(remote_obs=remote_obs)
     result = resolve_conflict_plan(client, 1, plan={
         'baseline': baseline,
@@ -3364,7 +3380,10 @@ def test_operation_log_records_every_dispatch(monkeypatch):
         ],
     })
     ops = [op['op'] for op in result['operations']]
-    assert 'pull_field' in ops
+    # D3: the field choice is a decision of the one save, not an operation.
+    assert [save['choices'] for save in tracker['saves']] == [
+        {'identity': 'cloud', 'spore_statistics': 'local'}]
+    assert 'pull_field' not in ops
     assert 'push_measurement' in ops
     assert 'recompute_spore_statistics' in ops
     # Never any bogus operations for unselected kinds.
@@ -3402,74 +3421,3 @@ def test_local_image_choice_finalizes_through_the_adoption_hook(monkeypatch):
     assert adopted == [("obs-cloud", 1, remote_images)]
 
 
-def test_keep_local_identity_missing_from_cloud_release_records_what_landed(monkeypatch):
-    """"Keep this device's identity" for a concept the cloud release lacks:
-    the guarded RPC refuses it and the push preserves the NorTaxa tuple
-    instead (identity_push). The completed step must record the identity the
-    cloud actually holds, so a retry after a later failure verifies against
-    it rather than reporting drift."""
-    from utils.cloud_sync_impl.errors import CloudWriteRejectedError
-    from utils.cloud_sync_impl.identity_push import CloudSyncTaxonIdentityMixin
-    from utils.taxon_identity import TaxonIdentity
-
-    resolved = TaxonIdentity.from_prefixed_external_id(
-        "NBIC:52330", scientific_name="Panaeolina foenisecii", rank="species",
-    ).resolved_to(624659, provenance="taxonomy_v2:tax-2026.10.07-01:taxon_min.canonical_source_usage")
-    local_obs = {"id": 1, "cloud_id": "917", **resolved.to_row()}
-    remote_obs_reviewed = {"id": 917, "selected_sporely_taxon_id": None,
-                           "taxon_identity_state": None}
-    local_meas = [{"id": 42, "image_id": 5, "length_um": 5.0}]
-    baseline = _baseline_from_state(local_obs, remote_obs_reviewed, [], [], local_meas, [])
-    live_remote = dict(remote_obs_reviewed)
-
-    class _Client(CloudSyncTaxonIdentityMixin):
-        def get_observation(self, cid): return dict(live_remote)
-        def _patch(self, path, payload): live_remote.update(payload)
-        def set_observation_selected_taxon(self, cloud_id, taxon_id):
-            raise CloudWriteRejectedError(
-                "RPC set_observation_selected_taxon_v2 failed", status_code=400, code="22023",
-                message=f"sporely_taxon_id {taxon_id} is missing from the active taxonomy-v2 release")
-        def _rpc(self, name, payload):
-            assert name == "set_observation_identification_v2"
-            if payload["p_sporely_taxon_id"] is not None:
-                raise CloudWriteRejectedError(
-                    f"RPC {name} failed", status_code=400, code="22023",
-                    message=f"sporely_taxon_id {payload['p_sporely_taxon_id']} is missing from "
-                            "the active taxonomy-v2 release")
-            live_remote.update({
-                "selected_sporely_taxon_id": None,
-                "taxon_identity_state": payload["p_identity_state"],
-                "taxon_identity_source_system": payload["p_source_system"],
-                "taxon_identity_namespace": payload["p_namespace"],
-                "taxon_identity_external_id": payload["p_external_id"],
-                "taxon_identity_raw_external_id": payload["p_raw_external_id"],
-            })
-
-    push_count = {"n": 0}
-
-    def _fake_push_measurements(*a, **k):
-        push_count["n"] += 1
-        if push_count["n"] == 1:
-            raise RuntimeError("transient network")
-
-    _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs_reviewed,
-                  local_measurements=local_meas)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", _fake_push_measurements)
-    plan = {
-        "baseline": baseline,
-        "items": [
-            {"kind": "field", "field": cloud_sync.TAXON_IDENTITY_SYNC_FIELD, "choice": "local"},
-            {"kind": "measurement", "side": "local_only", "local_id": 42, "choice": "upload"},
-        ],
-    }
-    client = _Client()
-    with pytest.raises(cloud_sync.PartialConflictPlanError) as excinfo:
-        resolve_conflict_plan(client, 1, plan=plan)
-    partial = excinfo.value.partial_result
-    pushed = [op for op in partial["operations"]
-              if op.get("op") == "push_field" and op.get("status") == "completed"]
-    assert [op["expected_after"]["value"] for op in pushed] == [
-        "external:nortaxa:nortaxa_taxon_id:52330"]
-
-    result = resolve_conflict_plan(client, 1, plan=plan, prior_result=partial)
-    assert result["plan_applied"]

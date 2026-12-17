@@ -4,8 +4,9 @@ Target rule (sync-integrity plan §7.1.6, owner requirement 2026-12-14): a
 strictly narrower visibility is never held back by a pending review, and
 never overwrites a concurrent cloud edit. Today the exception exists only on
 the no-baseline identity-contradiction path ("Case F",
-``_push_narrower_visibility_while_blocked``); its quota refusal and
-lost-race cases are covered in ``test_cloud_sync_stage_c_review_round3``.
+``save_visibility_narrowing``: a versioned save of the visibility alone,
+D0 §8); its quota refusal and lost-race cases are covered in
+``test_cloud_sync_stage_c_review_round3``.
 
 This file adds a concurrent edit to another field during the Case F
 narrowing, and the ordinary field-conflict review, where narrowing does not
@@ -42,19 +43,33 @@ from tests.test_sync_key_child_identity import (
 
 class _ConcurrentNotesCloud(_FakeCloud):
     """The web saves the notes after the sync's read, right before the
-    desktop's scoped narrowing PATCH."""
+    desktop's narrowing save (the version moves with it)."""
 
     armed = False
 
-    def _patch_with_precondition(self, path, payload):
-        if self.armed and "visibility=eq." in path:
-            self.armed = False
-            cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
-            self.edit_from_other_device(cloud_id, notes="web note")
-        return super()._patch_with_precondition(path, payload)
+    def __init__(self):
+        super().__init__()
+        self.narrowing_saves = 0
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._save_after_web_edit
+
+    def _save_after_web_edit(self, request):
+        params = request.params()
+        if params.get("p_changes") == {"visibility": "private"}:
+            self.narrowing_saves += 1
+            if self.armed:
+                self.armed = False
+                row = self.rows[str(params["p_observation_id"])]
+                row["notes"] = "web note"
+                row["row_version"] = int(row.get("row_version") or 1) + 1
+        return self._save(request)
 
 
-def test_case_f_narrowing_lands_beside_a_concurrent_web_edit_without_touching_it(env):
+def test_case_f_narrowing_beside_a_concurrent_web_edit_stops_and_shows_the_audience(env):
+    """D0 §8 under D3: the web edit moved the row's version, so the
+    narrowing save conflicts. It stops instead of landing: the web edit and
+    the still-public audience stay, the review reports the audience found,
+    and the same edit is not sent again automatically."""
     cloud = _ConcurrentNotesCloud()
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
@@ -63,18 +78,22 @@ def test_case_f_narrowing_lands_beside_a_concurrent_web_edit_without_touching_it
 
     _edit_locally(local_id, sharing_scope="private")
     cloud.armed = True
-    _sync(cloud)
+    result = _sync(cloud)
 
-    assert cloud.rows[cloud_id]["visibility"] == "private", "the narrowing reached the cloud"
-    assert cloud.rows[cloud_id]["notes"] == "web note", "the scoped PATCH left the web edit alone"
+    assert cloud.rows[cloud_id]["visibility"] == "public", "the stopped narrowing wrote nothing"
+    assert cloud.rows[cloud_id]["notes"] == "web note", "the web edit is untouched"
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
     assert under_review(local)
+    assert local.get("sync_error_code") == "privacy_narrowing_stopped"
+    assert any("cloud visibility is public" in str(e) for e in result.get("errors") or []), result["errors"]
     stored = cloud_sync._load_cloud_observation_snapshot(cloud_id)
     if stored:
         assert json.loads(stored)["observation"].get("notes") != "web note", (
             "the unseen web note was not baselined by the narrowing"
         )
+    _sync(cloud)
+    assert cloud.narrowing_saves == 1, "a stopped narrowing is not restarted for the same edit"
 
 
 # ── Ordinary field-conflict review (finding P1) ─────────────────────────────

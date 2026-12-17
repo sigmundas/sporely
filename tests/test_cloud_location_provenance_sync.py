@@ -7,8 +7,8 @@ provenance" (desktop requirements 1-9), against sporely-web migration
 The sync scenarios drive the real ``sync_all`` (push, then pull) against the
 real SQLite schema and snapshot bookkeeping. Only the network is replaced: the
 in-memory cloud of ``test_cloud_sync_remote_only_adoption`` extended with the
-server's provenance rules (the coordinate-change invalidation trigger and the
-``set_observation_location`` RPC). These are unit-level checks of the desktop
+server's provenance rules (the coordinate-change invalidation trigger; the
+point and its pair are written through ``save_observation``'s ``p_location``). These are unit-level checks of the desktop
 logic; the live server behavior is verified separately (manual gate G4).
 """
 from __future__ import annotations
@@ -63,27 +63,14 @@ class _ProvenanceCloud(_FakeCloud):
             row["location_source"] = None
             row["location_status"] = None
 
-    def _rpc(self, function_name, payload=None):
-        if function_name != "set_observation_location":
-            return super()._rpc(function_name, payload)
-        args = dict(payload or {})
-        assert set(args) == {
-            "p_observation_id", "p_gps_latitude", "p_gps_longitude",
-            "p_gps_altitude", "p_gps_accuracy", "p_location_source", "p_location_status",
-        }, "all seven arguments are sent"
-        self.rpcs.append((function_name, args))
-        row = self.rows[str(args["p_observation_id"])]
-        wanted = (args["p_gps_latitude"], args["p_gps_longitude"], args["p_gps_altitude"], args["p_gps_accuracy"])
-        if tuple(row.get(field) for field in _BUNDLE) != wanted:
-            row.update(dict(zip(_BUNDLE, wanted)))
-            row["location_source"] = row["location_status"] = None
-        row["location_source"] = args["p_location_source"]
-        row["location_status"] = args["p_location_status"]
-        row["updated_at"] = _now_text()
-        return args["p_observation_id"]
-
-    def location_rpcs(self) -> list[dict]:
-        return [args for name, args in self.rpcs if name == "set_observation_location"]
+    def location_writes(self) -> list:
+        """Location writes outside ``save_observation``: any other RPC, or a
+        PATCH touching the bundle or the pair. D3 (deletion item 15): the
+        point travels only as the save's ``p_location``."""
+        others = [(name, args) for name, args in self.rpcs
+                  if name not in {"save_observation", "settle_save_attempt"}]
+        patches = [patch for patch in self.patches if set(patch) & set(_BUNDLE + _PAIR)]
+        return others + patches
 
     def save_calls(self) -> list[dict]:
         """D3: the save_observation calls (the location is its p_location)."""
@@ -255,10 +242,20 @@ def test_ordinary_write_payloads_exclude_provenance():
 
 
 def test_download_only_blocks_the_location_writer():
-    assert "set_observation_location" in _PULL_ONLY_BLOCKED_CLIENT_METHODS
-    wrapped = cloud_sync.PullOnlyCloudClient(_ProvenanceCloud())
+    """D3: the location writer is ``save_observation`` (its ``p_location``)."""
+    from utils.cloud_sync_impl import observation_save as wire
+
+    assert {"save_observation_rpc", "settle_save_attempt_rpc"} <= _PULL_ONLY_BLOCKED_CLIENT_METHODS
+    cloud = _ProvenanceCloud()
+    wrapped = cloud_sync.PullOnlyCloudClient(cloud)
+    request = wire.SaveRequest(
+        cloud_id="1", expected_row_version=1, mutation_id=wire.new_mutation_id(), changes={},
+        location={"op": "set_point", "latitude": 1.0, "longitude": 2.0, "altitude": None,
+                  "accuracy": None, "source": "manual", "status": "acquired"},
+    )
     with pytest.raises(cloud_sync.PullOnlyModeError):
-        wrapped.set_observation_location("1", 1.0, 2.0, "manual", "acquired")
+        wrapped.save_observation_rpc(request)
+    assert cloud.saves.calls == []
 
 
 # ── Optional columns on reads ───────────────────────────────────────────────
@@ -383,7 +380,7 @@ def test_cloud_pair_reaches_desktop_and_survives_an_unrelated_desktop_edit(penv)
     patch = save["p_changes"]
     assert patch == {"notes": "desktop edit"}
     assert "p_location" not in save, "an ordinary save never sends provenance or unchanged coordinates"
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
     assert _pair(cloud.rows[cloud_id]) == ("device_gps", "acquired")
 
     writes = cloud.writes
@@ -400,7 +397,7 @@ def test_legacy_coordinate_change_patches_and_records_the_invalidated_pair(penv)
     models.ObservationDB.update_observation(local_id, gps_latitude=60.0, gps_longitude=10.0, allow_nulls=True)
     assert _pair(_local(local_id)) == (None, None)
     assert _sync(cloud)["errors"] == []
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
     # D3: one set_point with no pair (coordinates of unknown origin).
     assert cloud.save_calls()[-1]["p_location"] == {
         "op": "set_point", "latitude": 60.0, "longitude": 10.0, "altitude": None, "accuracy": None,
@@ -432,7 +429,7 @@ def test_attributed_coordinate_change_uses_the_aware_operation(penv, lat, lon, p
     assert _sync(cloud)["errors"] == []
     # D3: the point travels as the save's location operation (deletion
     # item 15), with its pair; never a separate location RPC.
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
     [save] = cloud.save_calls()
     assert save["p_location"] == {
         "op": "set_point", "latitude": lat, "longitude": lon, "altitude": None, "accuracy": None,
@@ -467,7 +464,7 @@ def test_a_server_without_save_observation_fails_closed(penv, monkeypatch):
     )
     result = _sync(cloud)
     assert any("save_observation is not available" in str(error) for error in result["errors"])
-    assert cloud.patches == [] and cloud.location_rpcs() == []
+    assert cloud.patches == [] and cloud.location_writes() == []
     assert cloud.rows[cloud_id]["gps_latitude"] == 63.4
     assert _is_dirty(local_id)
 
@@ -545,7 +542,7 @@ def test_new_observation_insert_carries_a_known_pair_and_omits_an_unknown_one(pe
     unknown_key = models.ObservationDB.get_observation(unknown)["sync_key"]
     assert _pair(posts[attributed_key]) == ("image_exif", "acquired")
     assert not set(_PAIR) & set(posts[unknown_key])
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
 
     writes = cloud.writes
     assert _sync(cloud)["errors"] == []
@@ -628,7 +625,7 @@ def test_concurrent_cloud_accuracy_change_blocks_an_attributed_local_push(penv):
     )
     result = _sync(cloud)
     assert any("review" in str(error).lower() for error in result["errors"]), result["errors"]
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
     assert cloud.rows[cloud_id]["gps_accuracy"] == 3.0, "the cloud change is not overwritten"
     assert cloud.rows[cloud_id]["gps_latitude"] == 63.4
 
@@ -749,19 +746,27 @@ def test_provenance_only_cloud_change_is_a_location_conflict_in_review(penv):
 
 
 def test_keeping_an_attributed_local_location_uses_the_aware_operation(penv):
+    """D3: the coordinate choice travels as one ``set_point`` with its pair
+    in the plan's one save; never a coordinate PATCH or a location RPC."""
     cloud, local_id, cloud_id = penv
     detail = _conflicting_location(cloud, local_id, cloud_id, gps_longitude=11.0)
     cloud.patches.clear()
+    saves_before = len(cloud.save_calls())
     cloud_sync.resolve_conflict_plan(cloud, local_id, plan={
         "items": [{"kind": "field", "field": "gps_latitude", "choice": "local"}],
         "baseline": detail["plan_baseline"],
     })
-    assert [(args["p_gps_latitude"], args["p_gps_longitude"], args["p_location_source"])
-            for args in cloud.location_rpcs()] == [(60.0, 10.0, "manual")]
-    for patch in cloud.patches:
-        assert not {"gps_latitude", "gps_longitude"} & set(patch)
+    [save] = cloud.save_calls()[saves_before:]
+    assert save["p_location"] == {
+        "op": "set_point", "latitude": 60.0, "longitude": 10.0, "altitude": None, "accuracy": None,
+        "source": "manual", "status": "acquired",
+    }
+    assert not set(_BUNDLE + _PAIR) & set(save["p_changes"])
+    assert cloud.location_writes() == []
     row = cloud.rows[cloud_id]
     assert (row["gps_latitude"], row["gps_longitude"], *_pair(row)) == (60.0, 10.0, "manual", "acquired")
+    assert _pair(_baseline(cloud_id)) == ("manual", "acquired")
+    assert not _is_dirty(local_id)
 
 
 def test_taking_the_cloud_location_brings_both_coordinates_and_the_pair(penv):
@@ -777,7 +782,7 @@ def test_taking_the_cloud_location_brings_both_coordinates_and_the_pair(penv):
     local = _local(local_id)
     assert (local["gps_latitude"], local["gps_longitude"]) == (63.4, 11.0)
     assert _pair(local) == ("device_gps", "acquired")
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
 
 
 # ── Review round 3: conflict-plan drift and retry cover the whole bundle ────
@@ -808,7 +813,7 @@ def test_bundle_member_drift_after_review_is_refused_before_any_write(penv, drif
     cloud.patches.clear()
     with pytest.raises(cloud_sync.CloudSyncError):
         cloud_sync.resolve_conflict_plan(cloud, local_id, plan=_keep_local_plan(detail))
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
     assert cloud.patches == []
 
 
@@ -818,37 +823,14 @@ def test_local_pair_drift_after_review_is_refused(penv):
     models.ObservationDB.update_observation(local_id, location_source="image_exif", location_status="acquired")
     with pytest.raises(cloud_sync.CloudSyncError):
         cloud_sync.resolve_conflict_plan(cloud, local_id, plan=_keep_local_plan(detail))
-    assert cloud.location_rpcs() == []
+    assert cloud.location_writes() == []
 
 
-def _completed_location_ops(result):
-    return [
-        op for op in result["operations"]
-        if op.get("op") == "push_field" and op.get("field") in {"gps_latitude", "gps_longitude"}
-    ]
-
-
-def test_retry_accepts_the_aware_push_effects_and_detects_altered_members(penv):
-    cloud, local_id, cloud_id = penv
-    cloud.rows[cloud_id].update(gps_altitude=120.0, gps_accuracy=10.0)
-    detail = _conflicting_location(cloud, local_id, cloud_id, gps_longitude=11.0)
-    plan = _keep_local_plan(detail)
-    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan)
-    ops = _completed_location_ops(result)
-    assert {op["expected_after"]["location_bundle"]["location_source"] for op in ops} == {"manual"}
-    assert {op["expected_after"]["location_bundle"]["gps_accuracy"] for op in ops} == {None}
-    rpcs = len(cloud.location_rpcs())
-
-    retried = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)
-    assert retried["plan_applied"]
-    assert len(cloud.location_rpcs()) == rpcs, "completed coordinate ops are not re-dispatched"
-
-    cloud.edit_from_other_device(cloud_id, location_source="unknown")
-    with pytest.raises(cloud_sync.CloudSyncError):
-        cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)
-
-
-def test_retry_accepts_the_servers_legacy_invalidation_and_detects_altered_members(penv):
+def test_keeping_an_unattributed_local_location_sends_set_point_without_a_pair(penv):
+    """D3 (deletion item 15 replaces the retry acceptance of the server's
+    legacy invalidation): an unattributed local point kept in a plan travels
+    as one ``set_point`` with no pair; the cloud pair ends empty and the
+    altitude and accuracy are the desktop's NULLs."""
     cloud, local_id, cloud_id = penv
     cloud.rows[cloud_id].update(gps_altitude=120.0, gps_accuracy=10.0)
     # Unattributed local coordinate change versus a cloud pair-only change.
@@ -856,50 +838,16 @@ def test_retry_accepts_the_servers_legacy_invalidation_and_detects_altered_membe
     models.ObservationDB.update_observation(local_id, gps_latitude=60.0, gps_longitude=10.0)
     assert any("review" in str(e).lower() for e in _sync(cloud)["errors"])
     detail = cloud_sync.get_conflict_detail(cloud, local_id)
-    plan = _keep_local_plan(detail)
-    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan)
-    assert cloud.location_rpcs() == []
-    assert _pair(cloud.rows[cloud_id]) == (None, None), "server invalidation"
-    bundles = [op["expected_after"]["location_bundle"] for op in _completed_location_ops(result)]
-    assert bundles and all(b["location_source"] is None and b["gps_accuracy"] == 10.0 for b in bundles)
-
-    assert cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)["plan_applied"]
-    cloud.edit_from_other_device(cloud_id, gps_accuracy=2.0)
-    with pytest.raises(cloud_sync.CloudSyncError):
-        cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)
-
-
-# ── Review round 4: a completed op explains only the side it wrote ──────────
-
-
-def test_retry_after_a_cloud_push_still_detects_local_pair_drift(penv):
-    cloud, local_id, cloud_id = penv
-    detail = _conflicting_location(cloud, local_id, cloud_id, gps_longitude=11.0)
-    plan = _keep_local_plan(detail)
-    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan)
-    assert cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)["plan_applied"]
-
-    models.ObservationDB.update_observation(local_id, location_source="image_exif", location_status="acquired")
-    with pytest.raises(cloud_sync.CloudSyncError):
-        cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)
-
-
-def test_retry_after_a_local_pull_accepts_its_effects_and_detects_cloud_pair_drift(penv):
-    cloud, local_id, cloud_id = penv
-    detail = _conflicting_location(
-        cloud, local_id, cloud_id, gps_longitude=11.0,
-        location_source="device_gps", location_status="acquired",
-    )
-    plan = {
-        "items": [{"kind": "field", "field": "gps_latitude", "choice": "cloud"}],
-        "baseline": detail["plan_baseline"],
+    saves_before = len(cloud.save_calls())
+    cloud_sync.resolve_conflict_plan(cloud, local_id, plan=_keep_local_plan(detail))
+    [save] = cloud.save_calls()[saves_before:]
+    assert save["p_location"] == {
+        "op": "set_point", "latitude": 60.0, "longitude": 10.0, "altitude": None, "accuracy": None,
+        "source": None, "status": None,
     }
-    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan)
-    pulled = [op for op in result["operations"] if op.get("op") == "pull_field"
-              and op.get("field") in {"gps_latitude", "gps_longitude"}]
-    assert {op["expected_after"]["location_bundle"]["location_source"] for op in pulled} == {"device_gps"}
-    assert cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)["plan_applied"]
-
-    cloud.edit_from_other_device(cloud_id, location_source="unknown")
-    with pytest.raises(cloud_sync.CloudSyncError):
-        cloud_sync.resolve_conflict_plan(cloud, local_id, plan=plan, prior_result=result)
+    assert cloud.location_writes() == []
+    row = cloud.rows[cloud_id]
+    assert (row["gps_latitude"], row["gps_longitude"]) == (60.0, 10.0)
+    assert (row["gps_altitude"], row["gps_accuracy"]) == (None, None)
+    assert _pair(row) == (None, None)
+    assert not _is_dirty(local_id)

@@ -3,29 +3,23 @@
 Sync-integrity follow-ups (docs/plans/active/2026-09-25-sync-integrity-follow-ups.md).
 
 1. **Rejected narrowing-while-blocked must fail closed.** The Case F
-   privacy-while-blocked exception (`_push_narrower_visibility_while_blocked`,
-   round 2 item 2) issued its scoped visibility-only PATCH and, on any
-   failure, only logged a warning — nothing recorded the failure anywhere a
-   caller or a later sync could see, and nothing distinguished "the PATCH
-   never even ran" from "the cloud actively rejected it" (e.g. a
-   privacy-slot-limit quota check). The observation already stays
-   dirty/under-review for the Case F reason regardless, but the specific
-   narrowing failure must be visible via the same sync-error machinery
-   every other push failure uses, not just a log line, and must never
-   leave a baseline recording the narrowing as if it had landed.
+   privacy-while-blocked exception (round 2 item 2) must make a refused
+   narrowing visible through the same sync-error machinery every other push
+   failure uses, not just a log line, and must never leave a baseline
+   recording the narrowing as if it had landed. Under D3 the narrowing is a
+   versioned save of the visibility alone (``save_visibility_narrowing``,
+   D0 §8), and a quota refusal *stops* it: the review shows the audience
+   found and the same edit is never resent automatically.
 
-2. **Narrowing must use fresh state.** The decision (and, before this fix,
-   the blind PATCH) is based on `remote`, a snapshot fetched once, early
-   in the sync cycle (`push_all`'s bulk `remote_lookup`), not immediately
-   before the write. A concurrent write to the SAME `visibility` column
-   between that fetch and the PATCH could be silently overwritten. Fixed
-   with a PostgREST equality precondition (`visibility=eq.<expected>`,
-   `Prefer: return=representation`): a lost race reports success with an
-   empty body, never an error, so the caller must inspect the returned
-   rows.
+2. **Narrowing must use fresh state.** The decision is based on `remote`, a
+   snapshot fetched once, early in the sync cycle (`push_all`'s bulk
+   `remote_lookup`). A concurrent write to the SAME `visibility` column
+   between that fetch and the write must never be overwritten. Before D3 a
+   PostgREST equality precondition guarded it; under D3 the save's expected
+   `row_version` does, and its ``conflict`` answer stops the narrowing.
 
 3. **Failed identity-clear read-back must fail closed for every failure
-   shape.** `_verify_identity_clear_landed` (round 2 item 3) already failed
+   shape.** The identity-clear read-back (round 2 item 3) already failed
    closed when the read-back explicitly showed the identity still
    attached. It did NOT fail closed when the read-back call itself raised
    (transport failure), nor when it returned a malformed/incomplete row
@@ -152,21 +146,49 @@ def make_identity_env(tmp_path, monkeypatch):
 
 
 class _RejectingNarrowCloud(_FakeCloud):
-    """Simulates the cloud rejecting the scoped visibility-only PATCH (e.g.
-    a privacy-slot-limit quota check) while the observation is otherwise
-    blocked for Case F review."""
+    """Simulates the cloud refusing the visibility-only save with the privacy
+    quota (``23514`` / ``sporely_privacy_quota``) while the observation is
+    otherwise blocked for Case F review."""
 
-    def _patch_with_precondition(self, path, payload):
-        if "visibility=eq." in path:
-            raise cloud_sync.CloudSyncError(
-                'PATCH observations: {"code":"23514","message":"Free Sporely '
-                'accounts can keep up to 20 privacy slot observations. Publish '
-                'or use exact public location to continue."}'
+    def __init__(self):
+        super().__init__()
+        self.narrowing_saves = 0
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._quota_save
+
+    def _quota_save(self, request):
+        from utils.cloud_sync_impl.errors import CloudWriteRejectedError
+
+        if request.params().get("p_changes") == {"visibility": "private"}:
+            self.narrowing_saves += 1
+            raise CloudWriteRejectedError(
+                'RPC save_observation: {"code":"23514","message":"Free Sporely accounts can keep up '
+                'to 20 privacy slot observations."}',
+                status_code=400, code="23514",
+                message="Free Sporely accounts can keep up to 20 privacy slot observations.",
+                hint="sporely_privacy_quota",
             )
-        return super()._patch_with_precondition(path, payload)
+        return self._save(request)
 
 
-def test_rejected_privacy_narrowing_while_blocked_fails_closed(env):
+def _narrowing_review_reasons(local_id) -> list[str]:
+    import json
+
+    conn = schema.get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT reasons FROM observation_sync_reviews WHERE observation_id = ? AND unit = 'visibility'",
+            (int(local_id),),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [reason for (text,) in rows for reason in (json.loads(text) if text else [])]
+
+
+def test_rejected_privacy_narrowing_while_blocked_stops(env):
+    """A quota refusal stops the narrowing (D0 §8): visible through the
+    sync-error machinery and the review, never a baseline, never resent for
+    the same edit."""
     cloud = _RejectingNarrowCloud()
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
@@ -184,10 +206,12 @@ def test_rejected_privacy_narrowing_while_blocked_fails_closed(env):
     assert under_review(local), (
         "the Case F identity block must stay authoritative, not be overwritten"
     )
-    # The rejection must be visible via the existing sync-error machinery,
+    # The refusal must be visible via the existing sync-error machinery,
     # not only a log line.
-    assert local.get("sync_error_code") == "privacy_narrowing_failed"
+    assert local.get("sync_error_code") == "privacy_narrowing_stopped"
     assert any("did not reach the cloud" in str(e).lower() for e in result.get("errors") or []), result["errors"]
+    assert "privacy_narrowing_stopped" in _narrowing_review_reasons(local_id)
+    assert "cloud_audience:public" in _narrowing_review_reasons(local_id)
 
     # No baseline may record the narrowing as if it had landed.
     stored = cloud_sync._load_cloud_observation_snapshot(cloud_id)
@@ -195,6 +219,11 @@ def test_rejected_privacy_narrowing_while_blocked_fails_closed(env):
         import json
         baseline_obs = json.loads(stored)["observation"]
         assert baseline_obs.get("visibility") != "private"
+
+    # A stopped narrowing is terminal for this edit: the next sync does not
+    # send it again.
+    _sync(cloud)
+    assert cloud.narrowing_saves == 1
 
 
 # ── Finding 2: narrowing must use fresh state (deterministic race) ──────────
@@ -204,27 +233,34 @@ class _RaceLosingNarrowCloud(_FakeCloud):
     """Deterministically simulates a concurrent write landing on the SAME
     `visibility` column between this sync cycle's earlier remote fetch
     (`push_all`'s `remote_lookup`, captured as `public`) and the desktop's
-    own scoped narrowing PATCH: the "other client's" write is applied
-    synchronously, right before the precondition is evaluated, so the
-    precondition (`visibility=eq.public`) no longer matches."""
+    own narrowing save: the "other client's" write (with its version bump)
+    is applied synchronously, right before the save runs, so the save's
+    expected row_version no longer matches."""
 
     def __init__(self, concurrent_visibility="friends"):
         super().__init__()
         self._concurrent_visibility = concurrent_visibility
         self._race_armed = False
+        self.narrowing_saves = 0
+        self._save = self.save_observation_rpc
+        self.save_observation_rpc = self._racing_save
 
     def arm_race(self):
         self._race_armed = True
 
-    def _patch_with_precondition(self, path, payload):
-        if self._race_armed and "visibility=eq." in path:
-            self._race_armed = False
-            cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
-            self.rows[cloud_id]["visibility"] = self._concurrent_visibility
-        return super()._patch_with_precondition(path, payload)
+    def _racing_save(self, request):
+        params = request.params()
+        if params.get("p_changes") == {"visibility": "private"}:
+            self.narrowing_saves += 1
+            if self._race_armed:
+                self._race_armed = False
+                row = self.rows[str(params["p_observation_id"])]
+                row["visibility"] = self._concurrent_visibility
+                row["row_version"] = int(row.get("row_version") or 1) + 1
+        return self._save(request)
 
 
-def test_privacy_narrowing_lost_race_never_overwrites_concurrent_state(env):
+def test_privacy_narrowing_conflict_never_overwrites_concurrent_state(env):
     cloud = _RaceLosingNarrowCloud(concurrent_visibility="friends")
     local_id, cloud_id = _seed_contradictory_observation(cloud)
     cloud.rows[cloud_id]["visibility"] = "public"
@@ -235,16 +271,17 @@ def test_privacy_narrowing_lost_race_never_overwrites_concurrent_state(env):
     cloud.arm_race()
     result = _sync(cloud)
 
-    # The "other client's" concurrent write must survive untouched — the
-    # desktop's stale-state PATCH must never have overwritten it, and must
-    # never have widened it back to public either.
+    # The "other client's" concurrent write must survive untouched: the
+    # versioned save conflicts instead of overwriting it.
     assert cloud.rows[cloud_id]["visibility"] == "friends"
 
     local = _local(local_id)
     assert local["sync_status"] == "dirty"
     assert under_review(local)
-    assert local.get("sync_error_code") == "privacy_narrowing_lost_race"
+    assert local.get("sync_error_code") == "privacy_narrowing_stopped"
     assert any("did not reach the cloud" in str(e).lower() for e in result.get("errors") or []), result["errors"]
+    # The review shows the audience the cloud holds now (D0 §8: stopped).
+    assert "cloud_audience:friends" in _narrowing_review_reasons(local_id)
 
     stored = cloud_sync._load_cloud_observation_snapshot(cloud_id)
     if stored:
@@ -252,9 +289,14 @@ def test_privacy_narrowing_lost_race_never_overwrites_concurrent_state(env):
         baseline_obs = json.loads(stored)["observation"]
         assert baseline_obs.get("visibility") != "private"
 
+    # Stopped, not retried automatically for the same edit.
+    _sync(cloud)
+    assert cloud.narrowing_saves == 1
+    assert cloud.rows[cloud_id]["visibility"] == "friends"
+
 
 def test_privacy_narrowing_succeeds_when_state_is_fresh(env):
-    """Control: the precondition PATCH must still succeed on the ordinary,
+    """Control: the versioned narrowing save still lands on the ordinary,
     non-racing path — the round-2 regression test's own contract."""
     cloud = _RaceLosingNarrowCloud(concurrent_visibility="friends")
     local_id, cloud_id = _seed_contradictory_observation(cloud)
@@ -267,8 +309,7 @@ def test_privacy_narrowing_succeeds_when_state_is_fresh(env):
     assert cloud.rows[cloud_id]["visibility"] == "private"
     local = _local(local_id)
     assert under_review(local)
-    assert local.get("sync_error_code") != "privacy_narrowing_failed"
-    assert local.get("sync_error_code") != "privacy_narrowing_lost_race"
+    assert not str(local.get("sync_error_code") or "").startswith("privacy_narrowing_")
 
 
 # ── Finding 3: failed identity-clear read-back fails closed ─────────────────

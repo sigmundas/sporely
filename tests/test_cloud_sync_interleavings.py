@@ -505,8 +505,9 @@ def test_an_undecided_image_conflict_is_still_not_pushed_over_after_finalize(two
 
 # ── E. Explicit conflict resolution ──────────────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="audit D2: the plan's final read is unconditional")
 def test_a_web_edit_to_the_chosen_field_after_the_plan_patch_is_not_overwritten_later(two_desktops):
+    """Audit D2, fixed in D3 stage 2: the plan's baseline is the save's own
+    acknowledged row, never a read after the write (deletion item 12)."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first note")
     client = cloud.client()
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")

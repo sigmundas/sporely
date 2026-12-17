@@ -13,6 +13,11 @@ import pytest
 
 from database import schema as db_schema
 from database.models import ObservationDB
+from tests.test_cloud_sync_remote_only_adoption import (
+    _baseline,
+    _sync,
+    env,  # noqa: F401  (fixture)
+)
 from utils import cloud_sync
 
 CLOUD_ID = "obs-cloud-precision"
@@ -106,58 +111,80 @@ def test_repair_ignores_fuzzed_baseline(db):
     assert cloud_sync.repair_legacy_location_precision() == 0
 
 
-# --- b/c) push guard incl. full-row push after a real edit ----------------------------
-
-class _PushClient(cloud_sync.SporelyCloudClient):
-    def __init__(self):
-        super().__init__("token", "user-1")
-        self.patches: list[dict] = []
-
-    def _resolve_existing_observation_for_push(self, obs, remote_obs=None):
-        return CLOUD_ID
-
-    def _patch(self, path, payload):
-        self.patches.append(dict(payload))
-        return [{"id": CLOUD_ID}]
-
-    def _sync_observation_selected_taxon(self, *args, **kwargs):
-        return None
+# --- b/c) push guard incl. the save after a real edit ---------------------------------
+#
+# D3: a linked observation's fields are written only by ``save_observation``.
+# These tests drive the real ``push_all`` against the real schema with the
+# shared in-memory cloud and its save double; ``sync_all`` is not used
+# because it runs the one-time repair first, which would hide the guard.
 
 
-@pytest.fixture
-def no_geography(monkeypatch):
-    monkeypatch.setattr(cloud_sync, "_shape_geography_patch_payload", lambda *a, **k: None)
+def _write_local_raw(local_id, **fields):
+    conn = db_schema.get_connection()
+    try:
+        sets = ", ".join(f"{column} = ?" for column in fields)
+        conn.execute(f"UPDATE observations SET {sets} WHERE id = ?", (*fields.values(), local_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 
-def test_full_row_push_after_notes_edit_keeps_cloud_precision(db, no_geography):
-    local = dict(_seed(db), notes="edited")
-    client = _PushClient()
-    client.push_observation(local, _remote())
-    assert client.patches and client.patches[0]["notes"] == "edited"
-    assert client.patches[0]["location_precision"] == "hidden"
+def _saves(cloud) -> list[dict]:
+    return [params for name, params in cloud.rpcs if name == "save_observation"]
 
 
-def test_push_without_remote_uses_snapshot_baseline(db, no_geography):
-    local = dict(_seed(db, baseline_precision="region"), notes="edited")
-    client = _PushClient()
-    client.push_observation(local)
-    assert client.patches[0]["location_precision"] == "region"
+def _push(cloud) -> dict:
+    result = cloud_sync.push_all(
+        cloud, sync_images=False, sync_calibrations=False, full_pull=False,
+        remote_obs=cloud.list_remote_observations(),
+    )
+    assert result["errors"] == []
+    return result
 
 
-def test_confirmed_increase_is_pushed_and_consumed(db, no_geography):
-    local = dict(_seed(db), notes="edited")
-    cloud_sync.record_confirmed_location_precision(1, "exact")
-    client = _PushClient()
-    client.push_observation(local, _remote())
-    assert client.patches[0]["location_precision"] == "exact"
-    assert cloud_sync._confirmed_location_precision(1) is None
+def _linked_with_precision(env, precision):
+    """``env``'s synced observation with the cloud precision pulled locally
+    and in the baseline; the RPC log is cleared."""
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(cloud_id, location_precision=precision)
+    assert _sync(cloud)["errors"] == []
+    assert ObservationDB.get_observation(local_id)["location_precision"] == precision
+    assert _baseline(cloud_id)["location_precision"] == precision
+    cloud.rpcs.clear()
+    return cloud, local_id, cloud_id
 
 
-def test_decrease_is_always_pushed(db, no_geography):
-    local = dict(_seed(db, local_precision="hidden", baseline_precision="exact"))
-    client = _PushClient()
-    client.push_observation(local, _remote("exact"))
-    assert client.patches[0]["location_precision"] == "hidden"
+def test_full_row_push_after_notes_edit_keeps_cloud_precision(env):
+    cloud, local_id, cloud_id = _linked_with_precision(env, "hidden")
+    ObservationDB.update_observation(local_id, notes="edited")
+    _write_local_raw(local_id, location_precision="exact")  # as an old build left it
+    _push(cloud)
+    [save] = _saves(cloud)
+    assert save["p_changes"]["notes"] == "edited"
+    assert save["p_changes"].get("location_precision", "hidden") == "hidden"
+    assert cloud.rows[cloud_id]["location_precision"] == "hidden"
+    assert cloud.rows[cloud_id]["notes"] == "edited"
+
+
+def test_confirmed_increase_is_pushed_and_consumed(env):
+    cloud, local_id, cloud_id = _linked_with_precision(env, "hidden")
+    ObservationDB.update_observation(local_id, notes="edited")
+    _write_local_raw(local_id, location_precision="exact")
+    cloud_sync.record_confirmed_location_precision(local_id, "exact")
+    _push(cloud)
+    [save] = _saves(cloud)
+    assert save["p_changes"]["location_precision"] == "exact"
+    assert cloud.rows[cloud_id]["location_precision"] == "exact"
+    assert cloud_sync._confirmed_location_precision(local_id) is None
+
+
+def test_decrease_is_always_pushed(env):
+    cloud, local_id, cloud_id = _linked_with_precision(env, "exact")
+    ObservationDB.update_observation(local_id, location_precision="hidden")
+    _push(cloud)
+    [save] = _saves(cloud)
+    assert save["p_changes"]["location_precision"] == "hidden"
+    assert cloud.rows[cloud_id]["location_precision"] == "hidden"
 
 
 def test_confirmation_for_a_different_level_does_not_count(db):
@@ -222,31 +249,38 @@ def test_repair_sets_marker_even_when_nothing_to_repair(db):
     assert SettingsDB.get_setting(cloud_sync._LOCATION_PRECISION_REPAIR_DONE_KEY) == "1"
 
 
-def test_confirmation_consumed_after_post(db, no_geography):
+class _PostClient(cloud_sync.SporelyCloudClient):
+    """The real create step, with the INSERT captured."""
+
+    def __init__(self):
+        super().__init__("token", "user-1")
+        self.posts: list[dict] = []
+
+    def _resolve_existing_observation_for_push(self, obs, remote_obs=None):
+        return None
+
+    def _post(self, path, payload):
+        self.posts.append(dict(payload))
+        return [{"id": CLOUD_ID}]
+
+
+def test_confirmation_consumed_after_post(db):
     # A create always carries the row's committed sync key.
     local = dict(_seed(db), notes="edited", sync_key="5e1d2c3b-4a59-4687-8796-a5b4c3d2e1f0")
-
-    class PostClient(_PushClient):
-        def _resolve_existing_observation_for_push(self, obs, remote_obs=None):
-            return None
-
-        def _post(self, path, payload):
-            self.patches.append(dict(payload))
-            return [{"id": CLOUD_ID}]
-
     cloud_sync.record_confirmed_location_precision(1, "exact")
-    client = PostClient()
+    client = _PostClient()
     client.push_observation(local)
-    assert client.patches[0]["location_precision"] == "exact"
+    assert client.posts[0]["location_precision"] == "exact"
     assert cloud_sync._confirmed_location_precision(1) is None
 
 
-def test_confirmation_consumed_when_no_patch_is_needed(db, no_geography):
-    local = _seed(db, baseline_precision="exact")
-    cloud_sync.record_confirmed_location_precision(1, "exact")
-    client = _PushClient()
-    remote = _remote("exact")
-    assert cloud_sync._observation_push_diff_fields(local, remote) == []
-    client.push_observation(local, remote)
-    assert client.patches == []
-    assert cloud_sync._confirmed_location_precision(1) is None
+def test_confirmation_consumed_when_no_save_is_needed(env):
+    """A dirty row whose classification sends nothing is acknowledged with
+    its read; the acknowledgement consumes the confirmation."""
+    cloud, local_id, cloud_id = _linked_with_precision(env, "exact")
+    cloud_sync.record_confirmed_location_precision(local_id, "exact")
+    ObservationDB.update_observation(local_id, notes="tmp")
+    ObservationDB.update_observation(local_id, notes="notes A")  # back to the baseline value
+    _push(cloud)
+    assert _saves(cloud) == []
+    assert cloud_sync._confirmed_location_precision(local_id) is None

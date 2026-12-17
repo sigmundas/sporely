@@ -171,7 +171,6 @@ class FakePostgrest:
 
     _WRITE_RPCS = frozenset({
         "set_observation_selected_taxon_v2", "set_observation_identification_v2",
-        "set_observation_location",
     })
 
     def _rpc(self, name: str, payload: dict, headers: dict) -> _FakeResponse:
@@ -546,7 +545,7 @@ def test_copied_database_edited_elsewhere_raises_a_conflict_and_never_patches(tw
         assert under_review(local)
 
     # The owner keeps the cloud copy: the row links to its own keyed cloud row.
-    cloud_sync.resolve_conflict_keep_cloud(cloud.client(), local_id, cloud_id=str(cloud_row["id"]))
+    cloud_sync.resolve_conflict(cloud.client(), local_id, "keep_cloud", cloud_id=str(cloud_row["id"]))
     local = _local(local_id)
     assert str(local["cloud_id"]) == str(cloud_row["id"])
     assert local["notes"] == "edited on the web"
@@ -564,12 +563,15 @@ def test_keep_local_on_an_adoption_conflict_patches_the_keyed_row_by_id(two_desk
     two_desktops["B"].activate(monkeypatch)
     _push(cloud.client())
     cloud.requests.clear()
-    cloud_sync.resolve_conflict_keep_local(cloud.client(), local_id)
+    cloud_sync.resolve_conflict(cloud.client(), local_id, "keep_local")
     assert str(_local(local_id)["cloud_id"]) == str(cloud_row["id"])
     assert cloud.rows_for()[0]["notes"] == "original"
-    patches = [w for w in cloud.observation_writes() if w["method"] == "PATCH"]
-    assert patches and all(p["params"] == [("id", f"eq.{cloud_row['id']}")] for p in patches)
-    _no_identity_columns_sent(cloud)
+    # D3: the keyed row is written by its verified id, through one save.
+    assert cloud.observation_writes() == []
+    saves = [r for r in cloud.requests if r["table"] == "rpc" and r["path"].endswith("save_observation")]
+    assert len(saves) == 1
+    assert str(saves[0]["payload"]["p_observation_id"]) == str(cloud_row["id"])
+    assert set(saves[0]["payload"]["p_changes"]) == {"notes"}
 
 
 def test_purged_cloud_copy_of_a_linked_row_is_never_recreated(two_desktops, monkeypatch):
@@ -991,8 +993,8 @@ def test_refusal_stops_writing_rpcs_but_not_read_rpcs(two_desktops):
     client._latch_upload_refusal("sporely_upgrade_required", "blocked")
     sent = len(cloud.requests)
     for call in (
-        lambda: client.set_observation_selected_taxon("1001", 7),
-        lambda: client._rpc("set_observation_location", {}),
+        lambda: client._rpc("set_observation_selected_taxon_v2", {}),
+        lambda: client._rpc("set_observation_identification_v2", {}),
         lambda: client._rpc("sync_reference_work", {}),
         lambda: client._rpc("an_rpc_added_later", {}),
     ):
@@ -1317,8 +1319,14 @@ def test_keep_local_adoption_keeps_the_judged_baseline_against_a_competing_selec
 
     cloud.after_get = select_elsewhere_after_adoption_read
     cloud.requests.clear()
-    cloud_sync.resolve_conflict_keep_local(cloud.client(), local_id)
-    assert _rpcs(cloud) == [], "keep-local adoption never writes the selection"
+    # D3: keep-local decides on the judged row it linked; the selection made
+    # since moved the row's version, so the save conflicts: nothing is written
+    # and the review stays open.
+    with pytest.raises(cloud_sync.ResolutionConflictError):
+        cloud_sync.resolve_conflict(cloud.client(), local_id, "keep_local")
+    assert [path for path in _rpcs(cloud) if not path.endswith("save_observation")] == [], (
+        "keep-local adoption never writes the selection"
+    )
     assert cloud.rows_for()[0]["selected_sporely_taxon_id"] == 77
     local = _local(local_id)
     assert str(local["cloud_id"]) == str(cloud_id) and local["sync_status"] == "dirty"
