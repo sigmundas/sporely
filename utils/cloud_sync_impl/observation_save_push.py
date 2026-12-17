@@ -418,7 +418,8 @@ def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict
     accuracy and its pair when the pair is writable for the new coordinates
     (else no pair: the server's invalidation result). A country sent without
     its point is bound to the cloud's exact point (``annotate_point``), or
-    sent with a no-point ``set_point`` when the cloud has none.
+    sent with a no-point ``set_point`` when the cloud has none, carrying the
+    cloud's recorded no-location pair.
     """
     from utils.cloud_sync_impl.reconciliation.location_provenance import location_pair_is_writable
     from database.reverse_location_lookup import normalize_country_code
@@ -441,9 +442,16 @@ def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict
         country = normalize_country_code(local.get('country_code'))
         latitude, longitude = _number(remote.get('gps_latitude')), _number(remote.get('gps_longitude'))
         if latitude is None or longitude is None:
+            # A no-point ``set_point`` writes the pair it carries: it restates
+            # the cloud's recorded no-location outcome (``none``/``denied``,
+            # ``none``/``skipped``), which a country edit never changes. The
+            # version check keeps it the pair the classification read.
+            source, status = remote.get('location_source'), remote.get('location_status')
+            if not (source and status and location_pair_is_writable(source, status, None, None)):
+                source = status = None
             return {
                 'op': 'set_point', 'latitude': None, 'longitude': None, 'altitude': None,
-                'accuracy': None, 'source': None, 'status': None, 'country_code': country,
+                'accuracy': None, 'source': source, 'status': status, 'country_code': country,
             }
         return {'op': 'annotate_point', 'at': {'latitude': latitude, 'longitude': longitude},
                 'country_code': country}
