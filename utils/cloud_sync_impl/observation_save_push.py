@@ -1432,6 +1432,15 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             DECISION_APPLY_REMOTE, DECISION_CONFLICT, DECISION_WITHHELD,
         }:
             decisions[dependent] = DECISION_CONFLICT
+        # Conversely, a sent dependency replaces its dependent on the server
+        # (an assessment cleared with a new taxon, a country cleared by a
+        # move): a dependent this device changed is never dropped that way
+        # while the resolution leaves it undecided. The pair stays in review.
+        if decisions.get(dependency) == DECISION_SEND \
+                and classified.decisions.get(dependent) in {DECISION_SEND, DECISION_CONFLICT} \
+                and decisions.get(dependent) in {DECISION_CONFLICT, DECISION_WITHHELD}:
+            decisions[dependency] = DECISION_CONFLICT
+            decisions[dependent] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
             and GUESS_CHOICE not in choices \

@@ -370,3 +370,29 @@ def test_an_assessment_edit_with_its_identity_unchanged_still_travels_alone():
     )
 
     assert chosen.decisions[assessment] == cloud_sync.DECISION_SEND
+
+
+def test_a_taxon_chosen_without_its_changed_assessment_keeps_both_in_review():
+    """Codex challenge, second round: a sent identity replaces the
+    assessment on the server, so a local assessment change the resolution
+    leaves undecided would be cleared on both sides. The pair stays in
+    review instead."""
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "LC", "notes": "base"}
+    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "base"}
+    remote = {**baseline, "row_version": 2}
+    identity = cloud_sync.field_unit("genus")
+    assessment = cloud_sync.field_unit("red_list_category")
+
+    automatic, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL}, automatic={identity},
+    )
+    assert automatic.decisions[identity] == cloud_sync.DECISION_CONFLICT
+    assert {identity, assessment} <= review
+
+    both, review = cloud_sync.resolution_classification(
+        local, remote, baseline,
+        {identity: cloud_sync.CHOICE_LOCAL, assessment: cloud_sync.CHOICE_LOCAL},
+    )
+    assert both.decisions[identity] == both.decisions[assessment] == cloud_sync.DECISION_SEND
+    assert review == set()
