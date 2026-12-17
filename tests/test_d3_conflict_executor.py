@@ -262,3 +262,76 @@ def test_a_resolution_finished_by_a_later_settle_keeps_its_review_and_media_deci
     assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
     assert stored and stored[0] == {"accepted_asymmetry": asymmetry, "withhold_image_ids": {"c9"}}
     assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note"
+
+
+
+def _proven_linked_rename_beside_a_notes_conflict():
+    """A proven, linked observation whose stored baseline predates identity
+    change detection (its identity unknown), renamed by hand on this device
+    (the local concept dropped) beside a notes conflict."""
+    import json
+
+    from tests.test_cloud_sync_interleavings import InterleavingCloud
+    from tests.test_sync_key_child_identity import _observation
+
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first note")
+    _set("observations", obs_id, sporely_taxon_id=4242, taxon_identity_state="sporely_v2",
+         taxon_identity_proof="taxonomy_v2_artifact")
+    assert _push(cloud.client(), images=False)["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))
+    snapshot["observation"].pop("taxon_identity")
+    cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, json.dumps(snapshot))
+    _set("observations", obs_id, genus="Mycena", species="pura", species_guess=None,
+         sporely_taxon_id=None, taxon_identity_state=None, taxon_identity_proof=None,
+         notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"], "the notes conflict is reviewed"
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+    return cloud, client, obs_id, obs_cloud_id
+
+
+def _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, *, automatic: bool):
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.requests.clear()
+    flag = {"automatic": True} if automatic else {}
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [
+            {"kind": "field", "field": "genus", "choice": "local", **flag},
+            {"kind": "field", "field": "species", "choice": "local", **flag},
+            {"kind": "field", "field": "notes", "choice": "local"},
+        ],
+    })
+    return _saves(cloud)
+
+
+def test_an_automatic_identity_choice_keeps_the_explicit_clear_rule(two_desktops):
+    """Codex contract review (rule 28): only a user's choice of this device's
+    identity sets the explicit-clear rule aside. A choice of the gate's
+    automatic plan (no user saw it) carries a one-sided local identity
+    change the way the ordinary push does: a concept the cloud holds is
+    never dropped unless the rule allows it (here the baseline is unknown)."""
+    cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
+
+    saves = _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, automatic=True)
+
+    assert saves and all("p_identity" not in save for save in saves), saves
+    assert all("red_list_category" not in save["p_changes"] for save in saves), (
+        "the assessment never travels without its identity"
+    )
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+
+
+def test_a_users_identity_choice_still_sets_the_explicit_clear_rule_aside(two_desktops):
+    cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
+
+    saves = _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, automatic=False)
+
+    [save] = saves
+    assert save["p_identity"]["action"] == "clear" and save["p_identity"]["genus"] == "Mycena"
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["selected_sporely_taxon_id"] is None and row["genus"] == "Mycena"

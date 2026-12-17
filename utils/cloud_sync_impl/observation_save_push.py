@@ -1534,7 +1534,8 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     is acknowledged.
 
     The user chose: the explicit-clear identity rule and the unread-review
-    block do not apply. A ``conflict`` answer raises
+    block do not apply (the clear rule still binds an identity choice of the
+    gate's automatic plan, ``automatic``). A ``conflict`` answer raises
     ``ResolutionConflictError`` (nothing more written, the review open); a
     refused identity is recorded and the rest is saved as in the push.
     """
@@ -1566,11 +1567,15 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         persisted['withhold_image_ids'] = sorted(str(i) for i in snapshot['withhold_image_ids'])
     if snapshot:
         extra['resolution_snapshot'] = persisted
+    # Only a user's choice of this device's identity sets the explicit-clear
+    # rule aside; a choice of the gate's automatic plan (no user saw it) is
+    # bound by it like the ordinary push.
+    explicit = BUNDLE_IDENTITY not in automatic
     withhold_identity = False
     for _round in range(2):
         outcome = send_save(client, guard, guarded, remote, classification,
                             withhold_identity=withhold_identity, baseline_obs=baseline_obs,
-                            explicit=True, review_after=review, resolution=resolution,
+                            explicit=explicit, review_after=review, resolution=resolution,
                             attempt_extra=extra)
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
