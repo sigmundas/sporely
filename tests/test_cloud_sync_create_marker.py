@@ -697,3 +697,60 @@ def test_an_incomplete_marker_never_authorizes_adoption():
     assert cloud_sync.classify_found_row(
         {"version": 99, "sync_key": "k", "phase1": {"sync_key": "k", "visibility": "public"}, "phase2": None}, row,
     )[0] == "review"
+
+
+def _make_unresolved(local_id: int, external_id: str) -> None:
+    with sqlite3.connect(schema.get_database_path()) as connection:
+        connection.execute(
+            "UPDATE observations SET sporely_taxon_id = NULL, taxon_identity_state = 'external_unresolved', "
+            "taxon_identity_proof = NULL, taxon_identity_source_system = 'nortaxa', "
+            "taxon_identity_namespace = 'nortaxa_taxon_id', taxon_identity_external_id = ?, "
+            "taxon_identity_raw_external_id = ? WHERE id = ?",
+            (external_id, external_id, local_id),
+        )
+
+
+def test_converged_names_with_another_unresolved_identity_are_not_converged(two_desktops):
+    """Codex contract review: the convergence fallback compares the whole
+    identity unit, never only the selected id (D0 §10 point 3)."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    cloud.timeout_after_next_insert = True
+    # Someone else writes a different unresolved identity with the same name.
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], genus="Cortinarius", species="violaceus", species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id", taxon_identity_external_id="222",
+        taxon_identity_raw_external_id="222",
+    )
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    cloud.requests.clear()
+    result = _push(cloud.client())
+    local = _local(local_id)
+    assert local["cloud_id"] is None and under_review(local), (
+        "two different unresolved identities are not a convergence"
+    )
+    assert cloud.rows_for()[0]["taxon_identity_external_id"] == "222"
+    assert _saves(cloud) == [] and len(_posts(cloud)) == 0
+
+
+def test_the_same_unresolved_identity_on_both_sides_still_converges(two_desktops):
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], notes="B", genus="Cortinarius", species="violaceus",
+        species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id", taxon_identity_external_id="111",
+        taxon_identity_raw_external_id="111",
+    )
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    ObservationDB.update_observation(local_id, notes="B")
+    assert _push(cloud.client())["errors"] == []
+    local = _local(local_id)
+    assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)

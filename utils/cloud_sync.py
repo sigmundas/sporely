@@ -829,6 +829,7 @@ from utils.cloud_sync_impl.observation_identity import (  # noqa: F401  (facade 
     _CREATE_COMPARE_EXCLUDED_FIELDS,
     _ADOPTED_BASES_ATTR,
     _clear_legacy_recovery_marker,
+    _identity_unit_matches,
     _timestamp,
     create_location_pair,
     interrupted_identity_step,

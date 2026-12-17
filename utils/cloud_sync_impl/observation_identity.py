@@ -42,6 +42,10 @@ from utils.cloud_sync_impl.push_payloads import (
     _observation_push_payload,
 )
 from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
+from utils.cloud_sync_impl.reconciliation.identity import (
+    _local_identity_sync_key,
+    _remote_identity_claim,
+)
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
     _observation_field_values_match,
@@ -180,6 +184,24 @@ def interrupted_phase_one(obs: dict, remote: dict) -> bool:
     return True
 
 
+def _identity_unit_matches(obs: dict, remote: dict) -> bool:
+    """Whether ``remote`` holds the identity a create of ``obs`` writes,
+    under the classifier's identity comparator (the selected ID, or for an
+    unresolved identity its state and provider tuple). Comparing only the
+    selected ID is never enough (D0 §10 point 3): two different unresolved
+    identities both carry none. A legacy-unverified local integer is never
+    sent, so it expects no identity. A row read without its identity
+    columns proves nothing and fails closed. The name is compared with the
+    other create fields."""
+    claim = _remote_identity_claim(remote)
+    if claim is None:
+        return False
+    local_key = _local_identity_sync_key(obs)
+    if local_key.startswith('legacy:'):
+        local_key = ''
+    return local_key == claim.key
+
+
 def observation_create_content_matches(
     obs: dict,
     remote: dict,
@@ -203,9 +225,10 @@ def observation_create_content_matches(
     phase_one = bool(allow_interrupted_identity and interrupted_phase_one(obs, remote))
     expected_taxon_id = identity.sporely_taxon_id if identity.is_proven_sporely else None
     remote_taxon_id = _normalize_observation_int_value(remote.get('selected_sporely_taxon_id'))
-    if remote_taxon_id != expected_taxon_id and not phase_one and not (
-        allow_interrupted_identity and interrupted_identity_step(obs, remote)
-    ):
+    interrupted = phase_one or bool(allow_interrupted_identity and interrupted_identity_step(obs, remote))
+    if remote_taxon_id != expected_taxon_id and not interrupted:
+        return False
+    if not interrupted and not _identity_unit_matches(obs, remote):
         return False
     if location_pair is not None:
         remote_pair = (remote.get(LOCATION_SOURCE_FIELD), remote.get(LOCATION_STATUS_FIELD))
