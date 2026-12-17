@@ -433,7 +433,6 @@ def test_an_unreviewable_conflict_is_never_pushed_over_after_finalize(two_deskto
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
 
 
-@pytest.mark.xfail(strict=True, reason="audit D6: no resolution mechanism outside the dialog list")
 def test_every_blocking_field_conflict_can_be_resolved_in_the_dialog(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(habitat_host_genus="Betula")
     _set("observations", obs_id, habitat_host_genus="Alnus", sync_status="dirty")

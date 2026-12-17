@@ -97,10 +97,10 @@ def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desk
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
 
 
-def test_automatic_work_beside_an_unreviewable_conflict_keeps_it_flagged(two_desktops):
-    """``habitat_host_genus`` blocks the push when both sides change it, but the
-    dialog cannot show it. Finalize must not clear the marker the plan set for
-    it (audit D5, PR #114): the row stays flagged and the gate reports it."""
+def test_automatic_work_beside_a_secondary_field_conflict_keeps_it_for_the_dialog(two_desktops):
+    """``habitat_host_genus`` blocks the push when both sides change it. The
+    dialog shows it now (a row outside the per-field list, D6); finalize
+    runs the automatic part and keeps the row flagged for that choice."""
     cloud, obs_id, obs_cloud_id = _linked_observation(
         habitat="first habitat", habitat_host_genus="Betula",
     )
@@ -115,12 +115,12 @@ def test_automatic_work_beside_an_unreviewable_conflict_keeps_it_flagged(two_des
     )
 
     assert _row("observations", obs_id)["habitat"] == "web habitat", "the automatic part ran"
-    assert manual == [], "habitat_host_genus is not a dialog field"
+    assert [m["local_id"] for m in manual] == [obs_id] and errors == []
+    assert "habitat_host_genus" in [r["field"] for r in manual[0]["detail"]["field_rows"]]
     assert _baseline_observation(obs_cloud_id)["habitat_host_genus"] == "Betula"
     row = _row("observations", obs_id)
     assert row["sync_status"] == "dirty"
     assert under_review(row)
-    assert [e["local_id"] for e in errors] == [obs_id], "the unresolved conflict is reported"
 
 
 def test_automatic_work_that_settles_everything_clears_the_review_flag(two_desktops):

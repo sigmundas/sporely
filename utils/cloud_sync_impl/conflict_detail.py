@@ -72,6 +72,7 @@ from utils.cloud_sync_impl.reconciliation.measurements import (
     _remote_measurement_snapshot_payload,
 )
 from utils.cloud_sync_impl.reconciliation.fields import (
+    CLASSIFIED_OBSERVATION_FIELDS,
     CONFLICT_DIALOG_FIELDS,
     CONFLICT_FIELD_LABELS,
 )
@@ -358,6 +359,89 @@ def _apply_location_bundle_to_conflict_rows(
             automatic_field_decisions.append({'field': field, 'action': 'pull_cloud', **values})
 
 
+#: A dependent unit and the unit it depends on (D0 §4.4, §5.3).
+_DEPENDENCY_OF = {'assessment': 'identity', 'geography': 'point'}
+
+
+def _add_secondary_field_rows(
+    local_obs: dict,
+    remote_obs: dict | None,
+    baseline_obs: dict,
+    *,
+    local_payload: dict,
+    remote_payload: dict,
+    field_rows: list[dict],
+    adoption_review: bool,
+) -> None:
+    """Rows for the classified fields outside the per-field dialog list (the
+    assessment, the country, the AI selection, citation and the rest), so
+    nothing the user must decide is held without a chooser.
+
+    A unit gets rows when it changed on both sides, when its dependency (the
+    taxon, the point) has a row and the two sides hold different values (it
+    travels with the side chosen there, and may be chosen apart), or, for an
+    adoption review, whenever it differs. Every row names its D0 ``unit``;
+    a unit of several fields is one ``bundle`` whose ``bundle_leader`` row
+    carries the choice. ``region_id`` follows the country (never chosen).
+    """
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+
+    if not remote_obs:
+        return
+    for row in field_rows:
+        row.setdefault('unit', field_unit(str(row.get('field') or '')))
+    shown_fields = {str(row.get('field') or '') for row in field_rows}
+    dialog_fields = set(CONFLICT_DIALOG_FIELDS) | set(LOCATION_COORDINATE_FIELDS)
+    changes = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
+    conflict_fields = set(changes.get('conflict_fields') or ())
+    local_only = set(changes.get('local_only_fields') or ())
+    remote_only = set(changes.get('remote_only_fields') or ())
+    shown_units = {row.get('unit') for row in field_rows if row.get('unit')}
+    units: dict[str, list[str]] = {}
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
+        unit = field_unit(field)
+        if unit is None or field in dialog_fields or field in shown_fields:
+            continue
+        units.setdefault(unit, []).append(field)
+    for unit, fields in units.items():
+        differing = [
+            field for field in fields
+            if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field))
+        ]
+        if not differing:
+            continue
+        two_sided = bool(set(fields) & conflict_fields) or (
+            bool(set(fields) & local_only) and bool(set(fields) & remote_only)
+        )
+        with_dependency = _DEPENDENCY_OF.get(unit) in shown_units
+        if not (adoption_review or two_sided or with_dependency):
+            continue
+        for index, field in enumerate(fields):
+            row = {
+                'field': field,
+                'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+                'baseline': baseline_obs.get(field),
+                'local': local_payload.get(field), 'remote': remote_payload.get(field),
+                'local_changed': adoption_review or field in local_only or field in conflict_fields,
+                'remote_changed': adoption_review or field in remote_only or field in conflict_fields,
+                'unit': unit,
+            }
+            if len(fields) > 1:
+                row['bundle'] = unit
+                row['bundle_leader'] = index == 0
+            if with_dependency:
+                row['dependent_of'] = _DEPENDENCY_OF[unit]
+                if not any(f in local_only or f in conflict_fields or f in set(changes.get('shared_same_fields') or ())
+                           for f in fields) and any(
+                        r.get('unit') == _DEPENDENCY_OF[unit] and r.get('local_changed') for r in field_rows):
+                    # This device never changed it: beside this device's new
+                    # taxon or point it is the old one's, which the
+                    # replacement clears (D0 §4.4, §5.1).
+                    row['local'] = None
+                    row['cleared_with_dependency'] = True
+            field_rows.append(row)
+
+
 def _adoption_link_under_review(observation_id: int) -> bool:
     """Whether an adoption link's review is still open (its resolution was
     interrupted before its acknowledgement)."""
@@ -601,7 +685,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         local_obs, remote_obs, snapshot.get('observation') or None,
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
-    if not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id)):
+    adoption_review = not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id))
+    if adoption_review:
         # An unlinked row beside its keyed copy (a create-adoption review),
         # or one a resolution linked to it and did not finish: no baseline
         # says which side changed what (a local clear reads as unchanged
@@ -622,6 +707,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if field in LOCATION_COORDINATE_FIELDS:
                 row['bundle'] = 'location'
             field_rows.append(row)
+    _add_secondary_field_rows(
+        local_obs, remote_obs, baseline_obs, local_payload=local_payload, remote_payload=remote_payload,
+        field_rows=field_rows, adoption_review=adoption_review,
+    )
 
     # 2. Detailed Image Differences
     local_images_raw = ImageDB.get_images_for_observation(int(local_id))

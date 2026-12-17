@@ -755,7 +755,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _apply_dependent_rules,
     _replacing_fields,
     _bucket_decision,
-    _own_unit_decision,
     _open_review_units,
     field_unit,
     handle_answer,
@@ -1194,6 +1193,8 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     _MEASUREMENT_PRESENTATION_FIELDS,
     _surface_automatically_held_units,
     _adoption_link_under_review,
+    _add_secondary_field_rows,
+    _DEPENDENCY_OF,
     get_conflict_detail,
 )
 
@@ -5782,6 +5783,14 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             for item in items if item.get('kind') == 'field' and item.get('automatic')
         ) if unit
     }
+    # Units the user chose on their own dialog row (an assessment or country
+    # chosen apart from its taxon or point is the user's, never overridden).
+    shown_units = {
+        unit for unit in (
+            field_unit(str(item.get('field') or '').strip())
+            for item in items if item.get('kind') == 'field' and not item.get('automatic')
+        ) if unit
+    }
     # A narrower visibility lands first, alone, before any media operation
     # (owner decision 2026-12-17); the final save is versioned at the row it
     # returned.
@@ -6416,6 +6425,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             client, int(local_id), resolved_cloud_id, dict(remote_obs or {}), field_choices,
             start=plan_start,
             automatic=automatic_units,
+            shown=shown_units,
             review_after={'images'} if undecided_image_cloud_ids else set(),
             resolution={'snapshot': {
                 'remote_images': reconciled_remote_images,

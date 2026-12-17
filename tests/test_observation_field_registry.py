@@ -306,15 +306,9 @@ def test_the_classifier_sees_a_two_sided_edit_of_every_synced_field(two_desktops
     assert field.name in changes[expected], changes
 
 
-_NOT_IN_DIALOG = pytest.mark.xfail(
-    strict=True, reason="audit D6: the push blocks on a field the dialog cannot show (C2)",
-)
-
-
 @pytest.mark.parametrize("field", [
     pytest.param(
         f, id=f.name,
-        marks=() if f.dialog_order is not None and f.name != 'is_draft' else _NOT_IN_DIALOG,
     )
     for f in SYNCED_FIELDS if f.name != 'is_draft'
 ])
