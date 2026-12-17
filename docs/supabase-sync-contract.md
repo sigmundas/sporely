@@ -973,9 +973,19 @@ direct writes and their own baselines until D6.
   `spore_statistics` is a local choice of the same save. With nothing to
   send, the read itself is acknowledged.
 - **The user chose:** the explicit-clear identity rule and the unread-review
-  block do not apply to a resolution; an unknown base still needs the read.
+  block do not apply to a resolution; an unknown base still needs the read,
+  and with one every difference is a conflict only a user choice decides.
   A resolution that links an unlinked row to its own keyed copy decides on
   the linked (judged) row, so a cloud change since makes the save conflict.
+  The local state is captured before the media step: a local edit during
+  the resolution refuses it (nothing decided, reopen), a child edit stays
+  pending, and a row with an outstanding save is refused before any media
+  write. An assessment is never sent for an identity, nor a country for a
+  point, the save does not send (that pair stays in review). The same
+  concept keeps the cloud's provider tuple and assessment. What a later
+  settle needs to finish the resolution (the review it leaves, the plan's
+  media decisions, the guess choice, the child work read) is persisted with
+  the attempt.
 - **A `conflict` answer during a resolution** means the cloud changed after
   the resolution read it: nothing more is written, the review stays open,
   and the user is told to reopen the conflict. A save failure after the
@@ -984,14 +994,21 @@ direct writes and their own baselines until D6.
   refusal blocks the row as before.
 - **Visibility narrowing under review** (the no-baseline identity
   contradiction, "Case F"): a versioned save of `visibility` alone at the
-  classified version (D0 §8). It writes no baseline and never ends the
-  review. `conflict` or a privacy quota refusal stops it: the visibility
-  unit is reviewed with the audience found, and the same edit is never sent
-  again automatically (a new visibility edit is a new attempt).
+  classified version (D0 §8), only for a recorded visibility edit of the
+  user. It writes no baseline and never ends the review. Landing ends it
+  for that edit (a later web widening is not narrowed again); `conflict` or
+  a privacy quota refusal stops it, recorded in the transaction that ends
+  the attempt (also after a resend or settle): the visibility unit is
+  reviewed with the audience found, and the same edit is never sent again
+  automatically (a new visibility edit is a new attempt).
 - **Guesses and refusals.** `species_guess` is never sent; a guess the
   desktop changed is not overwritten when the cloud's identity is applied,
-  and a guess both sides changed keeps the identity review open (C3 derives
-  the guess). A local identity that asserts no concept drops the refusal
+  and a guess both sides changed keeps the identity review open until a
+  choice for the identity or the guess itself (a cloud guess choice is
+  applied locally through the pull's guess rule; C3 derives the guess).
+  The gate's automatic plan leaves out a unit whose fields moved on
+  different sides (it stays in review). The dialog keeps a conflict whose
+  save is still pending or was refused. A local identity that asserts no concept drops the refusal
   record, so a later pick is a new attempt. A desktop-resolved provider
   tuple is sent once to a same-concept row that lacks one (with the cloud's
   own assessment restated); an `enrichment_refused` answer is recorded and

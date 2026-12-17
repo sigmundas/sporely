@@ -1060,7 +1060,7 @@ strict xfails until D3. Decision 3 (comparing the base by value) remains open;
 the recommendation is to accept it.
 
 **D3 status (2026-12-16, sporely-py #125; desktop only, unreleased).**
-D3 is staged; stage 1 is in #125, the executor stage follows.
+D3 is staged; stage 1 and stage 2 (the executor) are both in #125.
 **Owner decision (2026-12-17): keep #125 open; do not merge D3 to `main`
 before D4.** Stage 1 and stage 2 land together just before D4, so `main`
 stays releasable for the desktop meanwhile. Stage 2 is built on the same
@@ -1100,12 +1100,74 @@ branch as new commits on #125.
     (both), the §7.3 acknowledgement example (8), the plan-patch
     convergence; the B2 bounds that pinned the pre-D3 spurious review now
     assert the D3 result.
-- **Stage 2 (the executor), not started:** Keep local, Keep cloud, Merge and
-  the conflict plan become presets of one executor on `save_observation`
-  (deletion items 8, 9, 11, 14, 15, 16 and item 12's plan read stay
-  `pending` until then: they are reachable only through the resolutions),
-  the narrowing under review becomes a versioned save (D0 §8), the plan's
-  final-read xfails flip.
+- **Stage 2 (the executor), landed in the PR (2026-12-17):**
+  - one executor, `resolve_conflict(client, local_id, preset)` (`keep_local`,
+    `keep_cloud`, `merge`, `plan`; `resolve_conflict_plan` is the plan
+    preset): media first, then one `save_observation` (`save_resolution`)
+    with every field choice; cloud choices applied from the acknowledged row
+    in the transaction that consumes the attempt and ends the review;
+    `conflict` → `ResolutionConflictError` (nothing more written, review
+    open); explicit-clear rule and unread-review block bypassed; a plan unit
+    chosen from both sides refused before any write; an automatic choice
+    never decides a unit changed on both sides; a recomputed
+    `spore_statistics` is a local choice of the same save;
+  - the narrowing under review is `save_visibility_narrowing`, a versioned
+    save of `visibility` alone (D0 §8);
+  - deletion items 8, 9 (code; the unit acknowledgement keeps a unit's
+    previous baseline through `keep_previous_observation_keys`), 11, 12 (the
+    plan's final read, the materializer's live observation read), 14
+    (`identity_push.py` deleted), 15 and 16 (observation fields) removed;
+    `push_observation` only creates. The B2-era inventory symbols and the
+    identity/location client methods are flipped to `removed`;
+  - strict xfails flipped: the plan's final read (D2), the split-unit
+    bundles (D0 §14.1 item 1: identity, AI selection, assessment), the
+    local-name guess (the server derives it), the Case F narrowing beside a
+    concurrent edit (now stops, D0 §8). C2/C3 xfails untouched (P1, the
+    cloud-name guess, D6, D8);
+  - found by the test migration (three subagents) and fixed: a locally
+    edited guess overwritten by the cloud identity; a cleared local
+    identity keeping its refusal record; the provider-tuple enrichment of a
+    same-concept row never sent; an unknown local country at an unmoved
+    point clearing the cloud country (a stage-1 regression of the old PATCH
+    rule); a case-only name edit clearing the Red List.
+- **Stage 2 Codex challenge (`gpt-6.2-astra`, 2026-12-17): 15 findings,**
+  each checked against the code. Fixed with regression tests:
+  - (1) an automatic choice deciding a unit on an unknown base (a stale
+    `public` published): with an unknown base every difference is now a
+    conflict only a user choice decides;
+  - (3) the resolution's guard read after the media step: the start state is
+    captured before it, a local edit during the resolution refuses it, and
+    an outstanding save refuses before any media write;
+  - (4) acknowledgement settling child work recorded after the read: the
+    child counter read before the media step is persisted and used;
+  - (5) a preset sending an assessment for the cloud's taxon (or a country
+    for the cloud's point): the dependency rule is re-applied after choices;
+  - (6) a same-concept web provider tuple replaced and the Red List cleared
+    by a desktop name edit: the cloud tuple and assessment are restated;
+  - (7) narrowing without a recorded visibility edit, and again after a
+    later web widening: an intent is required, and a landed narrowing ends
+    its edit;
+  - (8) a narrowing resumed after a 429 bypassing its stop, and the crash
+    window: the stop is recorded in the transaction that ends the attempt,
+    on every answer path;
+  - (10) a resolution finished by a later settle losing its media decisions:
+    the review, accepted asymmetry, undecided images, guess choice and child
+    counter are persisted with the attempt;
+  - (11) the dialog removing a pending or refused resolution as "Applied";
+  - (12) the gate's automatic plan failing on a unit whose fields moved on
+    different sides: such a unit is left out and stays in review;
+  - (13) a guess-only choice discarded: it is applied (cloud) or kept
+    (local) and ends the review;
+  - (14) the refusal record kept when nothing was sent: cleared in the
+    acknowledgement itself;
+  - (15) a receipt without its image reviewing a unit the cloud holds as
+    sent: agreed units take the sent value as base (version left unknown so
+    the next pull reads the whole row), later local edits stay pending.
+  - Not changed: (2) media-first can upload a photo under the old audience
+    when the resolution narrows the visibility and the save then fails;
+    audit §7.3 orders media first, so ordering uploads after a narrowing
+    is an owner decision (follow-up); (9) narrowing behind an ordinary
+    field review is P1, the C2 rule (strict xfail kept).
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
