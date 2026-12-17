@@ -457,3 +457,183 @@ def test_r7_p2_2_the_identical_acknowledgement_refuses_observation_drift(two_des
     error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
 
     assert error is not None and "notes" in _reviews(obs_id)
+
+
+# ── Codex re-challenge round 8 ──────────────────────────────────────────────
+
+
+def test_r8_1_the_no_baseline_identity_adoption_keeps_a_pending_edit(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(genus="Cortinarius", species="violaceus", notes="base")
+    _wipe_baseline(obs_cloud_id)
+    _desktop_edit(obs_id, notes="unsent")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), selected_sporely_taxon_id=4242,
+                         taxon_identity_state="sporely_v2")
+
+    _push(cloud.client(), images=False)
+
+    assert _row("observations", obs_id)["notes"] == "unsent"
+
+
+def test_r8_2_a_waiting_resolution_never_sends_a_unit_reviewed_since(two_desktops, monkeypatch):
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, obs_id, obs_cloud_id = _linked(notes="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web")
+    client = cloud.client()
+    _push(client, images=False)
+    real = client.save_observation_rpc
+    monkeypatch.setattr(client, "save_observation_rpc", lambda request: wire.SaveAnswer.parse(
+        {"status": "rate_limited", "retry_after_seconds": 1, "reason": "taxon_rate"}))
+    try:
+        cloud_sync.resolve_conflict(client, obs_id, "keep_local", cloud_id=obs_cloud_id)
+    except Exception:
+        pass
+    monkeypatch.setattr(client, "save_observation_rpc", real)
+    attempt = cloud_sync.load_outstanding_save_attempt(obs_id)
+    assert attempt is not None
+    cloud_sync.update_save_attempt(obs_id, attempt["mutation_id"], not_before=None)
+    _record(obs_id, ["*"], unread=True)
+
+    _push(client, images=False)
+
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "web"
+
+
+def test_r8_3_reviewed_measurements_are_no_automatic_write(two_desktops, monkeypatch):
+    from utils.cloud_sync_impl import measurements
+
+    _cloud_, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["measurements"])
+
+    class NoWrites:
+        def __getattr__(self, name):
+            raise AssertionError(f"a reviewed measurement reached the cloud ({name})")
+
+    measurements._push_measurements_for_observation(NoWrites(), obs_id)
+
+
+def test_r8_4_a_resolution_save_that_does_not_replace_keeps_other_reviews(two_desktops):
+    from utils.cloud_sync_impl.sync_commit import commit_sync_result, read_guard, resolution_scope
+
+    _cloud_, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["notes"])
+    with resolution_scope():
+        assert commit_sync_result(read_guard(obs_id), review={"visibility"})
+    assert {"notes", "visibility"} <= set(_reviews(obs_id))
+
+
+def test_r8_5_a_review_opened_after_the_detail_stays_open(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    _record(obs_id, ["images"])
+
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": "notes", "choice": "local"}],
+    })
+
+    assert "images" in _reviews(obs_id)
+
+
+def test_r8_7_the_materializer_leaves_reviewed_children(two_desktops):
+    cloud, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["images"])
+    summary = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+    assert summary["reason"] == "children_under_review"
+
+
+def test_r8_9_a_cloud_photo_deletion_waits_for_the_review(two_desktops):
+    from utils.cloud_sync_impl.tombstones import _record_remote_image_tombstones
+
+    _cloud_, obs_id, obs_cloud_id = _linked(notes="first")
+    _record(obs_id, ["images"])
+    recorded = _record_remote_image_tombstones(
+        [{"id": "photo-9", "deleted_at": "2026-12-17T10:00:00+00:00", "observation_id": obs_cloud_id}],
+        cloud_observation_id=obs_cloud_id,
+    )
+    assert recorded == set()
+
+
+def test_r8_10_a_review_stored_by_field_name_before_the_upgrade_protects_its_unit(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(red_list_category="LC")
+    with sqlite3.connect(schema.get_database_path()) as connection:
+        connection.execute(
+            "INSERT INTO observation_sync_reviews (observation_id, unit, cloud_read, reasons, recorded_at) "
+            "VALUES (?, 'red_list_category', 1, '[]', '2026-12-01T00:00:00+00:00')", (obs_id,))
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="VU")
+
+    _pull(cloud.client())
+
+    assert _row("observations", obs_id)["red_list_category"] == "LC"
+
+
+def test_r8_12_the_identical_acknowledgement_refuses_a_photo_added_during_it(two_desktops, tmp_path, monkeypatch):
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full
+
+    cloud = ChildCloud()
+    obs_id, _image_id, _measurement_id = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    _record(obs_id, ["notes"])
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    real = cloud_sync._pull_remote_images_for_sync
+    calls = []
+
+    def a_photo_on_the_second_read(*args, **kwargs):
+        rows = list(real(*args, **kwargs) or [])
+        calls.append(1)
+        if len(calls) > 1 and rows:
+            rows.append({**rows[0], "id": "photo-added", "sync_key": "photo-added-key", "notes": "new"})
+        return rows
+
+    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", a_photo_on_the_second_read)
+    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
+
+    assert error is not None and "notes" in _reviews(obs_id)
+
+
+def test_r8_13_a_protected_guess_keeps_its_meaning():
+    new = json.dumps({"observation": {"genus": "Foo", "species": "bar", "species_guess": "Foo bar"}})
+    old = json.dumps({"observation": {"genus": "Foo", "species": "bar", "species_guess": "Foo bar",
+                                      "species_guess_explicit": True}})
+    kept = json.loads(state.protected_baseline(new, old, {"species_guess"}))
+    assert kept["observation"].get("species_guess_explicit") is True
+
+
+def test_r8_14_a_difference_no_row_shows_is_not_identical(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="same", gps_latitude=60.1, gps_longitude=10.2,
+                                          location_source="manual")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), location_source="device_gps")
+    _record(obs_id, ["*"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert not cloud_sync._copies_identical(detail, False, False)
+
+
+def test_r8_15_a_precision_changed_after_the_detail_is_drift(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="base", gps_latitude=60.1, gps_longitude=10.2)
+    _record(obs_id, ["notes"])
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    _set("observations", obs_id, location_precision="exact" if (
+        _row("observations", obs_id).get("location_precision") or "exact") != "exact" else "hidden")
+
+    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
+
+    assert error is not None and "notes" in _reviews(obs_id)
+
+
+def test_r8_17_a_push_refused_by_a_review_reports_it(two_desktops):
+    cloud, obs_id, _cid = _linked(notes="first")
+    _desktop_edit(obs_id, notes="desktop")
+    _record(obs_id, ["notes"])
+
+    result = _push(cloud.client(), images=False)
+
+    issues = cloud_sync.summarize_sync_issues(result["errors"])
+    assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]

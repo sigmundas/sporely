@@ -17,6 +17,7 @@ from database.models import (
     mark_image_tombstone_synced,
     reconcile_legacy_publish_exclusion_tombstones,
 )
+from database import observation_sync_state as _sync_state
 from database.schema import get_connection
 from datetime import (
     datetime,
@@ -37,6 +38,7 @@ from utils.cloud_sync_impl.progress import (
     _increment_sync_summary,
 )
 from utils.cloud_sync_impl.reconciliation.values import _normalize_sync_key_value
+from utils.cloud_sync_impl.sync_commit import in_resolution_scope
 
 
 def _local_tombstoned_cloud_image_ids(cloud_image_ids: list[str] | tuple[str, ...] | set[str] | None = None) -> set[str]:
@@ -139,6 +141,21 @@ def _record_remote_image_tombstones(
                 image_type = str(local_image_data.get("image_type") or "").strip() or None
                 filepath = str(local_image_data.get("filepath") or "").strip() or None
                 original_filepath = str(local_image_data.get("original_filepath") or "").strip() or None
+
+            # The review rule: a cloud deletion of a photo whose observation
+            # is under review is no automatic decision; it waits (and is read
+            # again by the next pull) until the user's resolution ends it.
+            parent_id = resolved_local_observation_id
+            if parent_id is None:
+                parent_cloud_id = str(cloud_observation_id or remote_image.get("observation_id") or "").strip()
+                if parent_cloud_id:
+                    parent_row = cursor.execute(
+                        "SELECT id FROM observations WHERE cloud_id = ?", (parent_cloud_id,),
+                    ).fetchone()
+                    parent_id = int(parent_row[0]) if parent_row else None
+            if parent_id and not in_resolution_scope() \
+                    and _sync_state.child_writes_reviewed(cursor, int(parent_id)):
+                continue
 
             _upsert_image_tombstone(
                 cursor,

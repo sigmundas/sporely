@@ -1113,6 +1113,16 @@ def backfill_public_spore_mosaics(
             f'[cloud_sync] Mosaic backfill: candidate local={local_id} cloud={cloud_id}',
             flush=True,
         )
+        from utils.cloud_sync_impl.sync_commit import children_locked
+        if children_locked(local_id):
+            # A review holds this observation's children (the review rule):
+            # no anchor, measurement or mosaic is written until it ends.
+            print(
+                f'[cloud_sync] Mosaic backfill: skipped local={local_id} cloud={cloud_id} '
+                f'reason=children_under_review',
+                flush=True,
+            )
+            continue
 
         # Anchor every local microscope image that has public-eligible spore
         # measurements to a metadata-only cloud row (storage_path = NULL).

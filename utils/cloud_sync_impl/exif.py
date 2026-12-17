@@ -284,6 +284,15 @@ def _backfill_missing_exif_on_cloud_images() -> dict:
         if not rows:
             return counters
 
+        def _children_reviewed(observation_id: int) -> bool:
+            # (The backfill runs in no user's resolution.)
+            from database import observation_sync_state as sync_state
+            conn = get_connection()
+            try:
+                return bool(sync_state.child_writes_reviewed(conn.cursor(), int(observation_id)))
+            finally:
+                conn.close()
+
         prev_state = _load_exif_backfill_state()
         new_state: dict[str, str] = {}
         for row in rows:
@@ -329,6 +338,10 @@ def _backfill_missing_exif_on_cloud_images() -> dict:
 
             obs_id = int(row[2] or 0)
             if obs_id <= 0:
+                continue
+            if _children_reviewed(obs_id):
+                # The review rule: a reviewed photo's file is not rewritten
+                # (and is not cached, so it is backfilled once the review ends).
                 continue
             lat, lon, altitude, gps_acc, date_str = _load_obs_exif_fallback(obs_id)
             _inject_obs_exif_into_field_image(

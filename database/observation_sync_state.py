@@ -523,7 +523,8 @@ def record_local_edit(
             "cloud_read = 0 WHERE observation_id = ? AND unit = ?",
             (obs_id, unit),
         )
-        if shown and _shown_is_stale(unit, shown, before) and str(before.get("cloud_id") or "").strip():
+        if shown and _shown_is_stale(unit, shown, before) and (
+                str(before.get("cloud_id") or "").strip() or _has_create_marker(cursor, obs_id)):
             # (Only a row with a cloud copy: a never-uploaded row has no
             # cloud value for an editor to have been stale against.)
             # Written from a value the row no longer holds (an editor left
@@ -605,11 +606,14 @@ def hold_for_sync(cursor, observation_id: int) -> None:
 
 @_self_healing
 def review_units(cursor, observation_id: int) -> set[str]:
+    """The row's review units, by unit name (a review stored by a field
+    name before the review rule, such as ``red_list_category``, reads as
+    its unit, ``assessment``)."""
     cursor.execute(
         "SELECT unit FROM observation_sync_reviews WHERE observation_id = ?",
         (int(observation_id),),
     )
-    return {str(row[0]) for row in cursor.fetchall()}
+    return {_review_unit_name(row[0]) for row in cursor.fetchall()}
 
 
 #: Review reasons that record a visibility narrowing's terminal state for
@@ -740,10 +744,18 @@ def load_baseline(cursor, cloud_id: str) -> str:
 _FIELD_REVIEW_UNIT = {
     "visibility": "visibility", "taxon_identity": "identity", "selected_sporely_taxon_id": "identity",
     "region_id": "geography", "gps_altitude": "point", "gps_accuracy": "point",
-    # The guess is no unit (D0 §1.4): a conflict of it is reviewed alone.
-    "species_guess": "species_guess",
+    # The guess is no unit (D0 §1.4): a conflict of it is reviewed alone,
+    # with the marker of an explicit guess.
+    "species_guess": "species_guess", "species_guess_explicit": "species_guess",
 }
 _NOT_A_REVIEWED_FIELD = frozenset({"id", "row_version", "updated_at", "created_at", "user_id", "sync_key"})
+
+
+def _has_create_marker(cursor, observation_id: int) -> bool:
+    if not _table_exists(cursor, "observation_sync_create_markers"):
+        return False
+    cursor.execute("SELECT 1 FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),))
+    return cursor.fetchone() is not None
 
 
 def review_unit_of_field(name: str) -> str | None:
@@ -812,6 +824,16 @@ def protected_baseline(snapshot: str, previous: str, review_units) -> str | None
                 new_obs[field] = old_obs[field]
             else:
                 new_obs.pop(field, None)
+    if review_protects(units, "species_guess"):
+        # The kept guess keeps its meaning: one that was a guess beside its
+        # old name stays one beside the new (``species_guess_explicit``).
+        old_guess = str(old_obs.get("species_guess") or "").strip()
+        old_name = " ".join(str(old_obs.get(c) or "").strip() for c in ("genus", "species")).strip() \
+            if str(old_obs.get("genus") or "").strip() and str(old_obs.get("species") or "").strip() else ""
+        if old_guess and (old_obs.get("species_guess_explicit") or old_guess != old_name):
+            new_obs["species_guess_explicit"] = True
+        else:
+            new_obs.pop("species_guess_explicit", None)
     if units & {"images", "measurements"}:
         # Reviewed media keep their baseline rows too (none, if none).
         for part in ("images", "measurements"):

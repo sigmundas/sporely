@@ -88,11 +88,23 @@ def children_locked(observation_id: int) -> bool:
 
 def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
     """Whether an automatic resend of ``attempt`` would send a reviewed unit."""
-    if in_resolution_scope() or attempt.get('explicit_resolution') or attempt.get('scope') == 'visibility_only':
+    if attempt.get('scope') == 'visibility_only':
         return False
     conn = get_connection()
     try:
-        return _sends_reviewed_unit(conn.cursor(), int(observation_id), attempt)
+        cursor = conn.cursor()
+        if attempt.get('explicit_resolution') or in_resolution_scope():
+            # A resolution's own save: only a review opened after it began
+            # stops its resend.
+            since = str(attempt.get('created_at') or '')
+            later = {str(row[0]) for row in cursor.execute(
+                "SELECT unit FROM observation_sync_reviews WHERE observation_id = ? AND recorded_at > ?",
+                (int(observation_id), since),
+            ).fetchall()}
+            if not later:
+                return False
+            return _sends_reviewed_unit(cursor, int(observation_id), attempt, only=later)
+        return _sends_reviewed_unit(cursor, int(observation_id), attempt)
     finally:
         conn.close()
 
@@ -229,6 +241,7 @@ def commit_sync_result(
     review: set[str] | frozenset[str] | None | _Unset = UNSET,
     review_reasons=None,
     review_unread: bool = False,
+    review_replaces: bool = False,
     keep_create_marker: bool = False,
     link_requires_read: bool = False,
     hold: bool = False,
@@ -350,7 +363,13 @@ def commit_sync_result(
             # depend on the read (the link, and for a link the judged
             # baseline, which the edit is then a local change against).
             if install_cloud_id is not None and isinstance(baseline, str) and baseline.strip():
-                state.write_baseline(cursor, obs_id, cloud_id, baseline, generation)
+                # (The review rule holds here too: a reviewed unit's baseline
+                # is not taken from this read.)
+                kept = automatic_review_units(cursor, obs_id)
+                text = state.protected_baseline(baseline, state.load_baseline(cursor, cloud_id), kept) \
+                    if kept else baseline
+                if text is not None:
+                    state.write_baseline(cursor, obs_id, cloud_id, text, generation)
             if install_cloud_id is not None:
                 if not keep_create_marker:
                     _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
@@ -374,6 +393,10 @@ def commit_sync_result(
         # The review rule: an automatic commit applies nothing to, and keeps
         # the baseline and intents of, a reviewed unit, and ends no review.
         protected = automatic_review_units(cursor, obs_id)
+        if in_resolution_scope() and review_replaces and not isinstance(review, _Unset) and review:
+            # A resolution that leaves reviews open keeps their units'
+            # baselines too (only what it decided moves on).
+            protected = {state._review_unit_name(unit) for unit in review}
         applied = apply(cursor) if apply is not None else None
         if not isinstance(baseline, _Unset):
             if cloud_id:
@@ -417,7 +440,7 @@ def commit_sync_result(
             cursor.execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
         if not isinstance(review, _Unset):
             if review:
-                if in_resolution_scope():
+                if in_resolution_scope() and review_replaces:
                     # The resolution's acknowledgement: the reviews it leaves
                     # replace the row's (the units it decided end).
                     names = sorted({state._review_unit_name(unit) for unit in review})
@@ -526,8 +549,8 @@ def install_link(
 
 # ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
 
-def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict) -> bool:
-    reviews = set(state.review_units(cursor, int(obs_id)))
+def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict, only=None) -> bool:
+    reviews = set(state.review_units(cursor, int(obs_id))) if only is None else set(only)
     if not reviews:
         return False
     sent = {str(unit) for unit in attempt.get('sent_units') or ()}

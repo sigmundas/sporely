@@ -28,7 +28,10 @@ from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
 )
-from utils.cloud_sync_impl.conflict_plan import build_conflict_plan_baseline
+from utils.cloud_sync_impl.conflict_plan import (
+    _conflict_plan_local_observation_fingerprint,
+    build_conflict_plan_baseline,
+)
 from utils.cloud_sync_impl.errors import CloudSyncError
 from utils.cloud_sync_impl.image_payloads import (
     _deleted_remote_image_identity_keys,
@@ -458,7 +461,11 @@ def _review_read_states(observation_id: int) -> dict[str, bool]:
         ).fetchall()
     finally:
         conn.close()
-    return {str(unit): bool(read) for unit, read in rows}
+    states: dict[str, bool] = {}
+    for unit, read in rows:
+        name = observation_sync_state._review_unit_name(unit)
+        states[name] = states.get(name, True) and bool(read)
+    return states
 
 
 def _unit_under(field, review_units: set[str]) -> bool:
@@ -607,7 +614,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     # ``is_draft`` field never opens the dialog; if both sides changed
     # differently it resolves automatically to Draft (the safer state) and is
     # also reported in ``automatic_decisions``.
-    local_obs = _guard_local_location_precision(local_obs, baseline_obs, remote_obs)
+    raw_local_obs = local_obs
+    if not set(_review_read_states(int(local_id))) & {observation_sync_state.WHOLE_ROW_REVIEW, 'location_precision'}:
+        # (A reviewed precision is shown as stored: the user decides it.)
+        local_obs = _guard_local_location_precision(local_obs, baseline_obs, remote_obs)
     local_payload = _observation_compare_payload(local_obs, local=True)
     remote_payload = _observation_compare_payload(remote_obs, local=False)
     field_rows: list[dict] = []
@@ -1487,7 +1497,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         # Matched measurement conflicts: check change_origin.  Only 'both'
         # requires manual review; 'local' / 'cloud' auto-sync.
         change_origin = str(pair.get('change_origin') or '').strip()
-        if status == 'values_differ' and change_origin in {'local', 'cloud'}:
+        if status == 'values_differ' and change_origin in {'local', 'cloud'} and not children_reviewed:
             automatic_media_decisions.append({
                 'kind': 'measurement', 'side': 'matched',
                 'action': f'auto_apply_{change_origin}',
@@ -1568,5 +1578,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             remote_images=list(remote_images),
             local_measurements=local_meas_all_raw,
             remote_measurements=list(remote_measurements or []),
-        ),
+        ) | {'review_units': sorted(reviews),
+             'local_observation_raw': _conflict_plan_local_observation_fingerprint(raw_local_obs)},
     }

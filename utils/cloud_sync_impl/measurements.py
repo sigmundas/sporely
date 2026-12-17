@@ -123,6 +123,12 @@ def _push_measurements_for_observation(
     re-created. Per-row failures leave those rows untouched and are raised
     together after the loop, so the caller keeps the observation dirty.
     """
+    from utils.cloud_sync_impl.sync_commit import children_locked
+
+    if children_locked(int(obs_local_id)):
+        # A review holds the children (the review rule): only the user's
+        # resolution writes them.
+        return
     push_start = _cloud_sync_perf_counter()
     # Keyed rows whose cloud copy differs (anchors, measurements): owner
     # decisions, raised typed after the other rows are pushed so the caller

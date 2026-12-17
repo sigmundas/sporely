@@ -765,6 +765,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _field_unit,
     decisions_of,
     _bucket_decision,
+    _not_recorded,
     _open_review_units,
     _reviews_recorded_since,
     _adoption_review_is_open,
@@ -4961,6 +4962,23 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
     if str(stored.get('location_precision') or '').strip() != str(remote.get('location_precision') or '').strip() \
             and remote.get('location_precision') is not None:
         return False
+    # Every field this desktop sends, compared directly (a difference no
+    # dialog row shows, such as a citation or the point's provenance, is
+    # never acknowledged as identical).
+    from utils.cloud_sync_impl.observation_create import differing_columns
+
+    expected = _observation_push_payload(stored, local=True) if stored else {}
+    for column in ('region_id', 'user_id', 'sync_key', 'location_precision'):
+        expected.pop(column, None)
+    # (A cloud read carries every column; one it lacks is not compared.)
+    expected = {column: value for column, value in expected.items() if column in remote}
+    if not stored or differing_columns(expected, remote):
+        return False
+    # The point's provenance pair (no push payload column), each column the
+    # cloud read carries.
+    for index, column in enumerate(LOCATION_PROVENANCE_FIELDS):
+        if column in remote and provenance_pair(stored)[index] != provenance_pair(remote)[index]:
+            return False
     return True
 
 
@@ -5866,6 +5884,9 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     # presets of resolve_conflict take none).
     _validate_plan_baseline_shape(baseline)
     baseline = dict(baseline)
+    # The reviews the user saw when the comparison was read: a review opened
+    # after it is no part of this resolution and stays open (review rule).
+    known_reviews = baseline.get('review_units')
 
     # ── B2: partial-retry — carry forward completed operations ─────────────
     completed_prior_ops: list[dict] = []
@@ -5984,9 +6005,14 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             _conflict_plan_local_observation_fingerprint as _local_obs_fp,
             _conflict_plan_remote_observation_fingerprint as _remote_obs_fp,
         )
-        if _remote_obs_fp(remote_obs) != baseline.get('remote_observation') or _local_obs_fp(
-                _guard_local_location_precision(local_obs, remote_obs)) != baseline.get('local_observation') \
-                and _local_obs_fp(local_obs) != baseline.get('local_observation'):
+        raw_expected = baseline.get('local_observation_raw')
+        if _remote_obs_fp(remote_obs) != baseline.get('remote_observation') or (
+                _local_obs_fp(local_obs) != raw_expected if raw_expected is not None
+                else (_local_obs_fp(_guard_local_location_precision(local_obs, remote_obs))
+                      != baseline.get('local_observation')
+                      and _local_obs_fp(local_obs) != baseline.get('local_observation'))):
+            # (The stored row, not only its precision-guarded view: a
+            # precision changed since the detail is drift.)
             raise CloudSyncError(_plan_drift_message())
         if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp)
                 and _same(remote_images, baseline.get('remote_images'), _remote_image_fp)
@@ -6603,6 +6629,14 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         [str(row.get('id') or '').strip()
          for row in reconciled_remote_images if str(row.get('id') or '').strip()],
     )
+    if selected_plan.get('require_identical'):
+        # The acknowledgement baselines what it read here: that must still be
+        # what the detail showed (a child added since is never baselined unseen).
+        # (Local children are held by the edit guards of the save.)
+        if not (_same(reconciled_remote_images, baseline.get('remote_images'), _remote_image_fp)
+                and _same(reconciled_remote_measurements, baseline.get('remote_measurements'),
+                          _remote_measurement_fp)):
+            raise CloudSyncError(_plan_drift_message())
     # Counterparts pair by a local cloud_id link or a shared sync_key, never
     # by a cloud desktop_id.
     keyed_local_image_ids, matched_cloud_image_ids = _counterpart_ids(
@@ -6732,7 +6766,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             automatic=automatic_units,
             shown=shown_units,
             review_after={'images'} if undecided_image_cloud_ids else set(),
-            resolution={'snapshot': {
+            resolution={'known_reviews': known_reviews, 'snapshot': {
                 'remote_images': reconciled_remote_images,
                 'remote_measurements': reconciled_remote_measurements,
                 'accepted_asymmetry': merged_asymmetry,
@@ -11232,9 +11266,19 @@ def _push_all_once(
                     # would be lost (Codex finding 5, 2026-12-17). A
                     # difference stays for the no-baseline review below, with
                     # the privacy exception.
-                    if not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
+                    # A unit with a pending local edit (its live intent) is the
+                    # user's, never adopted over (a reviewed one is dropped by
+                    # the review rule). The identity this path adopts was
+                    # judged compatible with the local claim just above.
+                    pending_units = _live_intent_units(int(obs['id'])) - {'identity'}
+                    adopt_fields = {
+                        field for field in (set(SNAPSHOT_OBSERVATION_FIELDS) - {'visibility'})
+                        | {TAXON_IDENTITY_SYNC_FIELD}
+                        if not (_units_for_sync_fields([field]) & pending_units)
+                    }
+                    if adopt_fields and not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
                         int(obs['id']), remote, identity_fail_closed=True, cursor=cursor,
-                        fields=(set(SNAPSHOT_OBSERVATION_FIELDS) - {'visibility'}) | {TAXON_IDENTITY_SYNC_FIELD},
+                        fields=adopt_fields,
                     )):
                         raise _ObservationEditedDuringSync(int(obs['id']))
                     adopted_obs = ObservationDB.get_observation(int(obs['id'])) or {}
@@ -13928,6 +13972,16 @@ def materialize_cloud_media_for_observation(
     local_obs = ObservationDB.get_observation(local_id)
     if not local_obs:
         summary['reason'] = 'local_observation_not_found'
+        if profile_token is not None:
+            try:
+                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
+            except Exception:
+                pass
+        return _finish(summary)
+    if children_locked(local_id):
+        # The review rule: a review holds the children; no cloud photo,
+        # caption or measurement is materialized until the user ends it.
+        summary['reason'] = 'children_under_review'
         if profile_token is not None:
             try:
                 _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
