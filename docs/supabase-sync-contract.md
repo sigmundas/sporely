@@ -1161,9 +1161,20 @@ direct writes and their own baselines until D6.
   apply). Reviews name their units (the push preflight records the
   conflicting units, the guess on its own, media as images or
   measurements); every reviewed unit is a dialog choice; an unread
-  review stays unread. A row under review whose copies hold the same in
-  every field, child, statistic and the region is acknowledged by the
-  gate through a resolution that refuses if anything changed since.
+  review stays unread. A resend of a waiting save never sends a unit
+  reviewed since (it is settled instead), and the send check counts the
+  server's side effects (a sent identity replaces the assessment and
+  derives the guess; a move clears the country). The child lock covers
+  the pull's image apply, the post-push image adoption, the measurement
+  import, the spore summary and the tombstones. Only the user's preset or
+  plan runs as a resolution; the gate's plans do not and recompute no
+  reviewed statistics. A resolution ends only the reviews it decided (a
+  review opened while it ran, and a reviewed unit it left undecided,
+  stay). A row under review whose copies hold the same in every field,
+  child, statistic and stored precision (the region follows the country
+  and is taken) is acknowledged by the gate through a resolution that
+  refuses if anything changed since; a row linked to identical copies by
+  an automatic step keeps its review until then.
 - **Conflict resolution: one executor** (`resolve_conflict`; presets
   `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). A strictly
   narrower visibility is saved first (see "Privacy narrowing comes first"
