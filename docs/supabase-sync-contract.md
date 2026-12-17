@@ -961,7 +961,10 @@ direct writes and their own baselines until D6.
   never with the current local row: one phase found as sent is adopted as
   settled; two phases at version 1 as phase 1 left them are adopted and
   phase 2 is delivered with the frozen id; the phase-2 values present settle
-  the frozen id first (`settle_save_attempt`); anything else is a review.
+  the frozen id first (`settle_save_attempt`) and the row it returns is
+  rechecked and adopted; anything else is a review (unless the local row now
+  equals the found row: converged). A marker frozen under another account is
+  never judged under this one.
   The row is never PATCHed. Nothing found makes the create **uncertain**: the
   row stays unlinked and blocked (`sync_error_code = create_uncertain`) until
   the user chooses Upload again in the Sync log (a new INSERT with the same
@@ -969,7 +972,8 @@ direct writes and their own baselines until D6.
   link ends the marker and hands phase 2 over as the row's attempt in one
   transaction; phase 2 runs automatically only against version 1, and a
   phase 2 never delivered is dropped unsent when the row moved or the user
-  changed its units. A `23505` answer proves the marker's own INSERT did not
+  changed its units (with its units empty above version 1: an identity
+  review no automatic save decides). A `23505` answer proves the marker's own INSERT did not
   run, so it keeps the pre-marker adoption against the local row, as do rows
   created by older builds (they have no marker).
   <!-- D3 create marker (D0 §10), desktop: end -->

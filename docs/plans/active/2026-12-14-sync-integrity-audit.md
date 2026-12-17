@@ -1087,8 +1087,8 @@ branch as new commits on #125.
   - creation: the INSERT's returned row is the first baseline; phase 1
     omits identity and assessment when phase 2 runs; phase 2 is a versioned
     save at version 1; adoption recognises an interrupted phase 1. The
-    frozen create marker of D0 §10 is not built (the ordinary three-way
-    push sends the identity after an adoption);
+    frozen create marker of D0 §10 was not built in stage 1 (see
+    "Creation marker" below);
   - pull: candidates by `row_version` (deletion item 13 done: the
     `updated_at > synced_at` prune, the cheap convergence and the
     observation part of `_remote_snapshot_has_meaningful_changes`);
@@ -1168,6 +1168,48 @@ branch as new commits on #125.
     audit §7.3 orders media first, so ordering uploads after a narrowing
     is an owner decision (follow-up); (9) narrowing behind an ordinary
     field review is P1, the C2 rule (strict xfail kept).
+- **Creation marker (D0 §10), branch `claude/d3-create-marker` (2026-12-17,
+  on top of #125; desktop only, unreleased):** the frozen create marker
+  (`observation_sync_create_markers`, its own table: it exists before the
+  cloud row) holds the exact INSERT payload and, for a two-phase create, the
+  phase-2 request with its mutation id, persisted before the INSERT. The
+  INSERT is sent once (`_post('observations')` bypasses the shared helper's
+  transport retry; redirects are not followed). An ambiguous answer, or a
+  restart with the marker outstanding, looks the row up by `sync_key` and
+  judges it against the marker (`classify_found_row`): one phase as sent is
+  adopted settled; two phases at version 1 are adopted and phase 2 runs with
+  the frozen id; phase-2 values present settle the id and the row settle
+  returns is rechecked and adopted; anything else is review (a local row that
+  now equals the found row converges). Nothing found is **create uncertain**
+  (blocked, `create_uncertain`; Sync log "Upload again"); a failed lookup
+  decides nothing. `install_link` ends the marker and stores phase 2 as the
+  row's attempt in one transaction; an unsent phase 2 is dropped when its
+  units changed locally, or when the row moved (an unread identity review if
+  the units are empty above version 1). A `23505` and rows from older builds
+  keep the pre-marker adoption. Tests: `tests/test_cloud_sync_create_marker.py`
+  (34); the stage-1 tests that pinned the POST retry now pin one POST. No
+  strict xfail covered this. **Codex challenge (`gpt-6.2-astra`): 14
+  findings**, each checked against the code. Fixed with regression tests: (1)
+  phase-1 units changed and changed back above version 1 sent the identity
+  automatically (now an unread identity review); (2) two senders could both
+  freeze a marker (insert-if-absent, replace only by its sender); (3) a
+  phase-2 receipt under a newer adopted baseline looped forever (the settled
+  row is rechecked and adopted); (4) a marker frozen under another account
+  was judged and recreatable (refused); (9) adoption consumed a later
+  location-precision confirmation; (10) the unsent-phase-2 discard did not
+  recheck in its transaction; (11) both sides making the same edit stayed in
+  a review the dialog could not show (converges); (12) redirects; (13) an
+  incomplete marker could authorize adoption. Not changed: (5) a failed
+  keep-cloud resolution that reverts its link loses the marker (pre-existing
+  revert path; the next create meets `23505` unless the cloud copy was
+  deleted meanwhile; follow-up); (6) deleting an unlinked row whose INSERT
+  landed leaves the cloud copy (pre-existing, deletion design D0 §9); (7)
+  identity outcome attribution and the refusal record's release id
+  (pre-existing, already deferred above); (8) downgrade (owner: no
+  compatibility); (14) Upload again acts on every uncertain row listed in
+  the Sync log (a bulk decision on the listed set; per-row choice is a
+  follow-up if wanted). The wire check on the isolated stack belongs to the
+  release-candidate step.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
