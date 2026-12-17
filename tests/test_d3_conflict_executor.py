@@ -335,3 +335,38 @@ def test_a_users_identity_choice_still_sets_the_explicit_clear_rule_aside(two_de
     assert save["p_identity"]["action"] == "clear" and save["p_identity"]["genus"] == "Mycena"
     row = _cloud(cloud, obs_cloud_id)
     assert row["selected_sporely_taxon_id"] is None and row["genus"] == "Mycena"
+
+
+def test_an_assessment_is_never_chosen_for_an_identity_left_undecided():
+    """Codex challenge of the contract fixes: a dependent travels alone only
+    when its dependency is unchanged; a one-sided identity change the plan
+    leaves undecided (withheld) holds the assessment chosen for it."""
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "VU", "notes": "base"}
+    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "desktop"}
+    remote = {**baseline, "notes": "web", "row_version": 2}
+    assessment = cloud_sync.field_unit("red_list_category")
+    notes = cloud_sync.field_unit("notes")
+    identity = cloud_sync.field_unit("genus")
+
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL, notes: cloud_sync.CHOICE_LOCAL},
+    )
+
+    assert chosen.decisions[identity] == cloud_sync.DECISION_WITHHELD
+    assert chosen.decisions[assessment] == cloud_sync.DECISION_CONFLICT and assessment in review
+    assert chosen.decisions[notes] == cloud_sync.DECISION_SEND
+
+
+def test_an_assessment_edit_with_its_identity_unchanged_still_travels_alone():
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "VU", "notes": "base"}
+    local = {**baseline, "id": 1, "red_list_category": "EN", "notes": "desktop"}
+    remote = {**baseline, "notes": "web", "row_version": 2}
+    assessment = cloud_sync.field_unit("red_list_category")
+
+    chosen, _review = cloud_sync.resolution_classification(
+        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL},
+    )
+
+    assert chosen.decisions[assessment] == cloud_sync.DECISION_SEND

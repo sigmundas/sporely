@@ -1407,10 +1407,11 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[unit] = DECISION_WITHHELD
     # A dependent is never sent for a dependency the save does not send: an
     # assessment for another taxon, a country for another point (D0 §14.1
-    # items 1 and 2). Such a pair stays in review, whatever was chosen.
+    # items 1 and 2). Such a pair stays in review, whatever was chosen. A
+    # dependency left undecided (withheld) differs between the sides too.
     for dependent, dependency in ((BUNDLE_GEOGRAPHY, BUNDLE_POINT), (BUNDLE_ASSESSMENT, BUNDLE_IDENTITY)):
         if decisions.get(dependent) == DECISION_SEND and decisions.get(dependency) in {
-            DECISION_APPLY_REMOTE, DECISION_CONFLICT,
+            DECISION_APPLY_REMOTE, DECISION_CONFLICT, DECISION_WITHHELD,
         }:
             decisions[dependent] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
