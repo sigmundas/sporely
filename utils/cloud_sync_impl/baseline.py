@@ -405,7 +405,7 @@ def _store_remote_snapshot(
     accepted_asymmetry: dict | None = None,
     before_store_images=None,
     withhold_image_ids: set[str] | frozenset[str] = frozenset(),
-    withhold_observation_fields: set[str] | frozenset[str] = frozenset(),
+    keep_previous_observation_keys: set[str] | frozenset[str] = frozenset(),
     keep_observation_section: bool = False,
     commit=None,
 ):
@@ -421,9 +421,10 @@ def _store_remote_snapshot(
     baseline row, so every later push and pull still treats them as
     unreviewed instead of reading the cloud copy as the agreed state.
 
-    ``withhold_observation_fields`` names snapshot observation keys whose
-    difference is still undecided the same way: they keep the previous
-    baseline's value, or stay unrecorded when it had none.
+    ``keep_previous_observation_keys`` names snapshot observation keys of
+    units an acknowledgement did not settle (D0 §7.3: a unit kept at its
+    previous value): they keep the previous baseline's value, or stay
+    unrecorded when it had none. Only ``acknowledge`` passes it, unit whole.
 
     ``keep_observation_section`` stores the previous baseline's observation
     section verbatim: for a caller whose ``remote`` is that section itself
@@ -571,7 +572,7 @@ def _store_remote_snapshot(
         data = json.loads(snapshot)
         data['observation'] = dict(previous_observation)
         snapshot = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
-    withheld_fields = {str(field or '').strip() for field in (withhold_observation_fields or ())} - {''}
+    withheld_fields = {str(field or '').strip() for field in (keep_previous_observation_keys or ())} - {''}
     if withheld_fields and not kept_section:
         snapshot = _with_previous_observation_fields(snapshot, previous, withheld_fields)
     if partial_snapshot:

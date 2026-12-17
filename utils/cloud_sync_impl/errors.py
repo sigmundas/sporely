@@ -647,21 +647,6 @@ def format_cloud_sync_error_details(error) -> str:
     return " | ".join(parts)
 
 
-#: Distinguishing marker in the CloudSyncError message raised by
-#: `_verify_identity_clear_landed` — see `is_identity_clear_verification_failed_error`.
-_IDENTITY_CLEAR_VERIFICATION_FAILED_MARKER = 'identity clear did not take effect'
-
-
-def is_identity_clear_verification_failed_error(error) -> bool:
-    """Whether *error* is the read-back verification failure raised when a
-    rate-limit (or similar) row-suppression trigger cancelled an identity
-    clear while the RPC call itself did not raise (Stage C review round 2,
-    item 3)."""
-    _code, texts = _collect_sync_error_details(error)
-    haystack = ' '.join(dict.fromkeys(texts)).lower()
-    return _IDENTITY_CLEAR_VERIFICATION_FAILED_MARKER in haystack
-
-
 def is_privacy_slot_limit_error(error) -> bool:
     code, texts = _collect_sync_error_details(error)
     haystack = ' '.join(dict.fromkeys(texts)).lower()

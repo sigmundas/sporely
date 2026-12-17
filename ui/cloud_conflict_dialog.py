@@ -40,9 +40,7 @@ from utils.cloud_sync import (
     SporelyReadOnlyCloudClient,
     _resolve_existing_local_image_asset_path,
     get_conflict_detail,
-    resolve_conflict_keep_cloud,
-    resolve_conflict_keep_local,
-    resolve_conflict_merge,
+    resolve_conflict,
     resolve_conflict_plan,
 )
 from database.models import ObservationDB
@@ -76,9 +74,10 @@ class ConflictResolutionWorker(QThread):
                 self.progress.emit(f"Resolving conflict {i+1} of {total}...", i, total)
                 
                 result = None
-                if action == 'keep_local':
-                    result = resolve_conflict_keep_local(client, local_id, prepare_images_cb=self.prepare_images_cb)
-                elif action == 'keep_cloud':
+                # Every action is a preset of the one resolution executor
+                # (resolve_conflict): media first, then one version-checked
+                # save of the observation's fields.
+                if action == 'keep_cloud':
                     allow_delete = dec.get('allow_delete', False)
                     def _retryable_cloud_error(exc: Exception) -> bool:
                         message = str(exc or '').lower()
@@ -95,16 +94,16 @@ class ConflictResolutionWorker(QThread):
                             )
                         )
                     try:
-                        result = resolve_conflict_keep_cloud(client, local_id, cloud_id=cloud_id or None, allow_delete=allow_delete)
+                        result = resolve_conflict(client, local_id, 'keep_cloud', cloud_id=cloud_id or None, allow_delete=allow_delete)
                     except Exception as exc:
                         if not _retryable_cloud_error(exc):
                             raise
                         client_retry = SporelyCloudClient.from_stored_credentials()
                         if client_retry is None:
                             raise CloudSyncError('Not logged in to Sporely Cloud')
-                        result = resolve_conflict_keep_cloud(client_retry, local_id, cloud_id=cloud_id or None, allow_delete=allow_delete)
-                elif action == 'merge':
-                    result = resolve_conflict_merge(client, local_id, cloud_id=cloud_id or None, prepare_images_cb=self.prepare_images_cb)
+                        result = resolve_conflict(client_retry, local_id, 'keep_cloud', cloud_id=cloud_id or None, allow_delete=allow_delete)
+                elif action in {'keep_local', 'merge'}:
+                    result = resolve_conflict(client, local_id, action, cloud_id=cloud_id or None, prepare_images_cb=self.prepare_images_cb)
                 elif action == 'plan':
                     result = resolve_conflict_plan(
                         client,
