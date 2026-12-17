@@ -605,6 +605,10 @@ class SaveOutcome:
     acknowledged_row: dict | None = None
     error: Exception | None = None
     review_units: set[str] = field(default_factory=set)
+    # A review decided by the classification alone (nothing was sent): the
+    # cloud row it read, the version a narrowing under that review is
+    # versioned at (D0 §8).
+    classified_row: dict | None = None
 
     @property
     def settled(self) -> bool:
@@ -1301,7 +1305,7 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             differing.add(BUNDLE_IDENTITY)
         if differing:
             _open_review(observation_id, differing, ['push_blocked', 'no_baseline'])
-            return SaveOutcome('review', 'no_baseline', review_units=differing)
+            return SaveOutcome('review', 'no_baseline', review_units=differing, classified_row=dict(remote))
         field_changes = changes
     conn = get_connection()
     try:
@@ -1337,10 +1341,11 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             if state.WHOLE_ROW_REVIEW in unread_reviews or _b2_units({unit}) & unread_reviews
         }
         if blocked:
-            return SaveOutcome('review', 'unread_review', review_units=blocked)
+            return SaveOutcome('review', 'unread_review', review_units=blocked, classified_row=dict(remote))
         if classification.conflicts:
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
-            return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts)
+            return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
+                               classified_row=dict(remote))
         outcome = send_save(client, guard, guarded, remote, classification, withhold_identity=withhold_identity,
                             baseline_obs=baseline_obs)
         if outcome.status == 'refused' and not withhold_identity:
@@ -1438,30 +1443,17 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
     return Classification(decisions, classified.field_changes), review
 
 
-def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices: dict[str, str], *,
-                    review_after: set[str] = frozenset(), resolution: dict | None = None,
-                    automatic: set[str] | frozenset[str] = frozenset(),
-                    start: SyncGuard | None = None) -> SaveOutcome:
-    """The field step of every conflict resolution: one ``save_observation``.
-
-    ``remote`` is the resolution's read of the cloud row (with
-    ``row_version``; an explicit resolution never decides on an unknown base
-    without a read). ``choices`` maps D0 units to ``local`` / ``cloud``.
-    Every local choice travels in one save at that version; every cloud
-    choice is applied locally from the acknowledged row, in the transaction
-    that consumes the attempt and ends the review (or leaves ``review_after``
-    and the unchosen conflicts open). With nothing to send, the read itself
-    is acknowledged.
-
-    The user chose: the explicit-clear identity rule and the unread-review
-    block do not apply. A ``conflict`` answer raises
-    ``ResolutionConflictError`` (nothing more written, the review open); a
-    refused identity is recorded and the rest is saved as in the push.
-    """
+def _resolution_state(observation_id: int, cloud_id: str, remote: dict,
+                      start: SyncGuard | None) -> tuple[SyncGuard, dict, dict | None]:
+    """The checks every write of a resolution starts with, and what it
+    decides on: the guard, the local row (location precision guarded) and
+    the stored baseline. Refused when the read has no ``row_version``, an
+    earlier save is outstanding, the link changed, or the user edited the
+    row since the resolution began (``start``)."""
+    from utils.cloud_sync_impl.baseline import _load_cloud_observation_snapshot, _parse_cloud_observation_snapshot
     from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
     from utils.cloud_sync_impl.sync_commit import read_guard
 
-    observation_id = int(local_id)
     if not isinstance(remote, dict) or remote.get('row_version') is None or remote.get('id') is None:
         raise CloudSyncError(
             f'Observation {observation_id}: the cloud row was not read with its row_version; '
@@ -1487,12 +1479,36 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
             f'Observation {observation_id} was edited on this device while the conflict was being '
             f'resolved; reopen the conflict'
         )
-    from utils.cloud_sync_impl.baseline import _load_cloud_observation_snapshot, _parse_cloud_observation_snapshot
-
     baseline_obs = _parse_cloud_observation_snapshot(
         _load_cloud_observation_snapshot(str(cloud_id))
     ).get('observation') or None
-    guarded = _guard_local_location_precision(local, remote, baseline_obs)
+    return guard, _guard_local_location_precision(local, remote, baseline_obs), baseline_obs
+
+
+def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices: dict[str, str], *,
+                    review_after: set[str] = frozenset(), resolution: dict | None = None,
+                    automatic: set[str] | frozenset[str] = frozenset(),
+                    start: SyncGuard | None = None) -> SaveOutcome:
+    """The field step of every conflict resolution: one ``save_observation``.
+
+    ``remote`` is the resolution's read of the cloud row (with
+    ``row_version``; an explicit resolution never decides on an unknown base
+    without a read). ``choices`` maps D0 units to ``local`` / ``cloud``.
+    Every local choice travels in one save at that version; every cloud
+    choice is applied locally from the acknowledged row, in the transaction
+    that consumes the attempt and ends the review (or leaves ``review_after``
+    and the unchosen conflicts open). With nothing to send, the read itself
+    is acknowledged.
+
+    The user chose: the explicit-clear identity rule and the unread-review
+    block do not apply. A ``conflict`` answer raises
+    ``ResolutionConflictError`` (nothing more written, the review open); a
+    refused identity is recorded and the rest is saved as in the push.
+    """
+    from utils.cloud_sync_impl.sync_commit import read_guard
+
+    observation_id = int(local_id)
+    guard, guarded, baseline_obs = _resolution_state(observation_id, cloud_id, remote, start)
     classification, conflicts = resolution_classification(guarded, remote, baseline_obs, choices,
                                                           automatic=automatic)
     review = set(review_after) | conflicts
@@ -1626,22 +1642,59 @@ class NarrowingOutcome:
     audience: str | None = None      # the cloud audience last observed
 
 
-def save_visibility_narrowing(client, guard: SyncGuard, local: dict, remote: dict) -> NarrowingOutcome | None:
-    """A strictly narrower local visibility, saved alone while the rest of
-    the row waits for review (D0 §8): ``save_observation(p_changes =>
-    {visibility})`` at the classified version, sent once.
-
-    ``None`` when there is nothing to narrow (the cloud is already at or
-    below the local audience). ``conflict`` (the cloud changed since the
-    read) and a quota refusal stop the narrowing: the review shows the
-    audience found and the same edit never restarts it automatically.
-    """
+def _narrowing_target(local: dict, remote: dict) -> tuple[str | None, str | None]:
+    """``(target, observed)``: the local audience when it is strictly
+    narrower than the cloud audience read, else ``(None, observed)``."""
     from utils.cloud_sync_impl.push_payloads import _observation_push_payload
 
-    observation_id = int(guard.observation_id)
     target = _cloud_visibility(_observation_push_payload(local, local=True).get('visibility'))
     observed = _cloud_visibility(remote.get('visibility'))
     if target is None or observed is None or _VISIBILITY_RANK[target] >= _VISIBILITY_RANK[observed]:
+        return None, observed
+    return target, observed
+
+
+def _send_visibility_only(client, guard: SyncGuard, local: dict, remote: dict, target: str,
+                          marker: str) -> SaveOutcome:
+    """Record and send ``save_observation(p_changes => {visibility})`` at the
+    read version, once (D0 §8). Its answer is acknowledged for the
+    visibility unit alone (``_acknowledge_visibility_only``); a conflict or
+    a quota refusal stops it for ``marker``'s edit."""
+    request = wire.SaveRequest(
+        cloud_id=wire.wire_id(remote['id']), expected_row_version=int(remote['row_version']),
+        mutation_id=wire.new_mutation_id(), changes={'visibility': target},
+    )
+    classification = Classification({_VISIBILITY_UNIT: DECISION_SEND}, {})
+    attempt = new_attempt(guard, request, classification, local, remote, {_VISIBILITY_UNIT})
+    attempt['scope'] = SCOPE_VISIBILITY_ONLY
+    attempt['narrowing_marker'] = marker
+    recorded = record_save_attempt(guard, attempt)
+    if not recorded:
+        return SaveOutcome('pending', f'not recorded ({recorded.reason})')
+    answer = _dispatch(client, int(guard.observation_id), attempt)
+    return handle_answer(client, int(guard.observation_id), attempt, answer, local=local)
+
+
+def save_visibility_narrowing(client, guard: SyncGuard, local: dict, remote: dict) -> NarrowingOutcome | None:
+    """A strictly narrower local visibility, saved alone while the rest of
+    the row waits for review (D0 §8, audit §7.1.6): ``save_observation(
+    p_changes => {visibility})`` at the classified version, sent once.
+
+    Used in every review state of the push (a field or bundle conflict, an
+    unread review, a row without a baseline, the identity contradiction);
+    no other unit is decided or baselined. The caller has already let an
+    outstanding attempt of the row go first; a persisted save-budget pause
+    holds the narrowing too.
+
+    ``None`` when there is nothing to narrow (the cloud is already at or
+    below the local audience) or no recorded visibility edit authorizes it.
+    ``conflict`` (the cloud changed since the read) and a quota refusal stop
+    the narrowing: the review shows the audience found and the same edit
+    never restarts it automatically.
+    """
+    observation_id = int(guard.observation_id)
+    target, observed = _narrowing_target(local, remote)
+    if target is None:
         return None
     if remote.get('row_version') is None or remote.get('id') is None:
         return NarrowingOutcome('failed', 'no_row_version', observed)
@@ -1654,19 +1707,7 @@ def save_visibility_narrowing(client, guard: SyncGuard, local: dict, remote: dic
         return NarrowingOutcome('stopped', 'ended_earlier', observed)
     if save_pause_until() is not None:
         return NarrowingOutcome('pending', 'save_budget_paused', observed)
-    request = wire.SaveRequest(
-        cloud_id=wire.wire_id(remote['id']), expected_row_version=int(remote['row_version']),
-        mutation_id=wire.new_mutation_id(), changes={'visibility': target},
-    )
-    classification = Classification({_VISIBILITY_UNIT: DECISION_SEND}, {})
-    attempt = new_attempt(guard, request, classification, local, remote, {_VISIBILITY_UNIT})
-    attempt['scope'] = SCOPE_VISIBILITY_ONLY
-    attempt['narrowing_marker'] = marker
-    recorded = record_save_attempt(guard, attempt)
-    if not recorded:
-        return NarrowingOutcome('pending', f'not recorded ({recorded.reason})', observed)
-    answer = _dispatch(client, observation_id, attempt)
-    outcome = handle_answer(client, observation_id, attempt, answer, local=local)
+    outcome = _send_visibility_only(client, guard, local, remote, target, marker)
     if outcome.detail == 'conflict':
         found = _cloud_visibility((outcome.acknowledged_row or {}).get('visibility'))
         return NarrowingOutcome('stopped', 'conflict', found)
@@ -1677,6 +1718,59 @@ def save_visibility_narrowing(client, guard: SyncGuard, local: dict, remote: dic
     if outcome.status == 'failed':
         return NarrowingOutcome('failed', outcome.detail, observed)
     return NarrowingOutcome('pending', outcome.detail, observed)
+
+
+@dataclass
+class ResolutionNarrowing:
+    """The narrowing step of a resolution (``narrow_resolution_visibility``)."""
+
+    remote: dict                     # the cloud row the rest of the resolution is saved against
+    outcome: SaveOutcome | None = None   # None: the resolution narrows nothing
+
+    @property
+    def landed(self) -> bool:
+        return self.outcome is None or self.outcome.settled
+
+
+def narrow_resolution_visibility(client, local_id: int, cloud_id: str, remote: dict, choices: dict[str, str], *,
+                                 automatic: set[str] | frozenset[str] = frozenset(),
+                                 start: SyncGuard | None = None) -> ResolutionNarrowing:
+    """The first write of a resolution that narrows the audience (owner
+    decision 2026-12-17, the contract's "Resolution order" paragraph).
+
+    When the resolution's choices send a visibility strictly narrower than
+    the cloud audience read, that visibility is saved alone, versioned at
+    the resolution's read, before any media operation: a photo, its
+    metadata, a measurement or the public spore mosaic is never written
+    while the cloud row still has the wider audience. Only a landed
+    narrowing (``updated``/``no_change``, acknowledged for the visibility
+    unit alone) lets the resolution go on; the rest of its fields are then
+    saved against the row it returned. Any other answer stops the
+    resolution before its media step: ``conflict`` (the caller raises
+    ``ResolutionConflictError``), a quota refusal, a 429 (the attempt waits
+    or the owner's saves pause) or an unknown outcome (settled by a later
+    sync). The user chose this visibility, so no recorded edit is required
+    and an earlier stopped narrowing does not hold it back.
+
+    A widening, or a visibility the resolution does not send, keeps the
+    order media → save.
+    """
+    observation_id = int(local_id)
+    guard, guarded, baseline_obs = _resolution_state(observation_id, cloud_id, remote, start)
+    classification, _review = resolution_classification(guarded, remote, baseline_obs, choices,
+                                                         automatic=automatic)
+    if classification.decisions.get(_VISIBILITY_UNIT) != DECISION_SEND:
+        return ResolutionNarrowing(dict(remote))
+    target, _observed = _narrowing_target(guarded, remote)
+    if target is None:
+        return ResolutionNarrowing(dict(remote))
+    if save_pause_until() is not None:
+        return ResolutionNarrowing(dict(remote), SaveOutcome('paused', 'save_budget_paused'))
+    outcome = _send_visibility_only(client, guard, guarded, remote, target,
+                                    _narrowing_intent_marker(observation_id))
+    if outcome.settled and outcome.acknowledged_row:
+        return ResolutionNarrowing(dict(outcome.acknowledged_row), outcome)
+    return ResolutionNarrowing(dict(remote), outcome)
 
 
 def needs_identity_phase(local: dict) -> bool:

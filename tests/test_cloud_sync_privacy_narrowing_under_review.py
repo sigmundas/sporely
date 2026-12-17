@@ -16,10 +16,15 @@ reach the cloud today (finding P1, strict xfail). The real client,
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from database import observation_sync_state, schema
+from database.models import ObservationDB
 from utils import cloud_sync
+from utils.cloud_sync_impl import observation_save_push
+from tests.test_cloud_sync_interleavings import InterleavingCloud
 from tests.sync_state_helpers import under_review
 from tests.test_cloud_sync_stage_c_review_round3 import (  # noqa: F401  (harness)
     _FakeCloud,
@@ -34,7 +39,6 @@ from tests.test_sync_key_child_identity import (
     _observation,
     _push,
     _row,
-    _set,
     two_desktops,  # noqa: F401  (fixture)
 )
 
@@ -96,14 +100,22 @@ def test_case_f_narrowing_beside_a_concurrent_web_edit_stops_and_shows_the_audie
     assert cloud.narrowing_saves == 1, "a stopped narrowing is not restarted for the same edit"
 
 
-# ── Ordinary field-conflict review (finding P1) ─────────────────────────────
+# ── Ordinary field-conflict review (finding P1, fixed 2026-12-17) ──────────
+#
+# Owner approval 2026-12-17: a narrowing reaches the cloud in every review
+# state, as a versioned save of ``visibility`` alone, never deciding or
+# baselining another unit and never passing an outstanding attempt or a 429
+# stop.
 
-def _public_with_a_notes_conflict() -> tuple[ChildCloud, int, str]:
-    cloud = ChildCloud()
+def _public_with_a_notes_conflict() -> tuple[InterleavingCloud, int, str]:
+    cloud = InterleavingCloud()
     obs_id = _observation(notes="first note", sharing_scope="public")
     assert _push(cloud.client())["errors"] == []
     obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    _set("observations", obs_id, notes="desktop note", sharing_scope="private", sync_status="dirty")
+    # The user's own edits (B2 records their intents; D0 §8 needs the
+    # visibility one).
+    ObservationDB.update_observation(obs_id, notes="desktop note", sharing_scope="private")
+    assert _row("observations", obs_id)["sync_status"] == "dirty"
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     return cloud, obs_id, obs_cloud_id
 
@@ -113,9 +125,23 @@ def _cloud_row(cloud: ChildCloud, obs_cloud_id: str) -> dict:
     return row
 
 
-@pytest.mark.xfail(strict=True, reason="finding P1: narrowing waits behind an ordinary field-conflict review")
+def _save_changes(cloud) -> list[dict]:
+    return [c["params"].get("p_changes") for c in cloud.saves.calls if c["rpc"] == "save_observation"]
+
+
+def _baseline(obs_cloud_id: str) -> dict:
+    raw = cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) or "{}"
+    return json.loads(raw).get("observation") or {}
+
+
+def _later(monkeypatch, seconds: float) -> None:
+    moment = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    monkeypatch.setattr(observation_save_push, "_now", lambda: moment)
+
+
 def test_narrowing_reaches_the_cloud_while_a_field_conflict_waits_for_review(two_desktops):
     cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    baseline_before = _baseline(obs_cloud_id)
 
     result = _push(cloud.client(), images=False)
 
@@ -124,8 +150,145 @@ def test_narrowing_reaches_the_cloud_while_a_field_conflict_waits_for_review(two
     assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note", "the conflict is not pushed over"
     assert under_review(_row("observations", obs_id))
     assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private", (
-        "the owner made the observation private, but it stays public until the review"
+        "the owner made the observation private, and the review does not hold that back"
     )
+    assert _save_changes(cloud) == [{"visibility": "private"}], "the visibility alone, nothing else"
+    assert _baseline(obs_cloud_id) == baseline_before, "no unit is baselined by the narrowing"
+    local = _row("observations", obs_id)
+    assert (local["notes"], local["sharing_scope"]) == ("desktop note", "private")
+    assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
+
+    # The next sync finds nothing to narrow and keeps the notes undecided.
+    _push(cloud.client(), images=False)
+    assert _save_changes(cloud) == [{"visibility": "private"}]
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
+    assert under_review(_row("observations", obs_id))
+
+
+def test_narrowing_reaches_the_cloud_beside_an_unread_review_of_the_save_classifier(two_desktops):
+    """The cloud row is unchanged, so no preflight runs; the save's own
+    classifier holds the notes, written from a stale editor, for the user
+    (``unread_review``). The narrowing still lands, versioned at that
+    classification's read; the notes are neither sent nor decided."""
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first note", sharing_scope="public")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    conn = schema.get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM observations WHERE id = ?", (obs_id,))
+        before = dict(zip([d[0] for d in cursor.description], cursor.fetchone()))
+        cursor.execute("UPDATE observations SET notes = ? WHERE id = ?", ("stale editor note", obs_id))
+        observation_sync_state.record_local_edit(
+            cursor, obs_id, before, dict(before, notes="stale editor note"), shown={"notes": "an older note"},
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    ObservationDB.update_observation(obs_id, sharing_scope="private")
+    baseline_before = _baseline(obs_cloud_id)
+
+    result = _push(cloud.client(), images=False)
+
+    assert cloud_sync.summarize_sync_issues(result["errors"])["conflicts"], result["errors"]
+    assert _save_changes(cloud) == [{"visibility": "private"}]
+    row = _cloud_row(cloud, obs_cloud_id)
+    assert (row["visibility"], row["notes"]) == ("private", "first note")
+    assert _baseline(obs_cloud_id) == baseline_before
+    assert under_review(_row("observations", obs_id))
+
+
+def test_a_web_widening_after_the_narrowing_is_not_narrowed_again(two_desktops):
+    """D0 §8: a landed narrowing ends its edit. A later web widening is a
+    new cloud change: the push does not narrow it again automatically, and
+    the user is told the cloud audience."""
+    cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    client = cloud.client()
+    _push(client, images=False)
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private"
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), visibility="public")
+
+    result = _push(client, images=False)
+
+    assert _save_changes(cloud) == [{"visibility": "private"}], "no second narrowing for the same edit"
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "public", "the web edit is not overwritten"
+    assert any("cloud visibility is public" in str(e) for e in result["errors"]), result["errors"]
+    assert under_review(_row("observations", obs_id))
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
+
+
+def test_a_lost_narrowing_answer_is_settled_by_the_next_sync_never_resent(two_desktops, monkeypatch):
+    """Restart window: the narrowing landed, its answer was lost. The next
+    sync settles the attempt (the receipt) instead of resending it; the
+    review stays open and nothing else is decided."""
+    monkeypatch.setattr(observation_save_push, "_sleep_between_deliveries", lambda delivery: None)
+    cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    client = cloud.client()
+    cloud.lose_response("POST", "rpc/save_observation", times=observation_save_push.MAX_DELIVERIES)
+
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        _push(client, images=False)
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private"
+    attempt = cloud_sync.load_outstanding_save_attempt(obs_id)
+    assert attempt is not None and attempt.get("scope") == cloud_sync.SCOPE_VISIBILITY_ONLY
+    deliveries = len(_save_changes(cloud))
+
+    _push(client, images=False)
+
+    assert len(_save_changes(cloud)) == deliveries, "the unknown-outcome narrowing is never resent"
+    settles = [c for c in cloud.saves.calls if c["rpc"] == "settle_save_attempt"]
+    assert [c["params"]["p_mutation_id"] for c in settles] == [attempt["mutation_id"]]
+    assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
+    assert under_review(_row("observations", obs_id))
+
+    _push(client, images=False)
+    assert len(_save_changes(cloud)) == deliveries, "the landed narrowing is not sent again"
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
+    assert under_review(_row("observations", obs_id))
+
+
+def test_a_rate_limited_narrowing_waits_for_its_retry_time(two_desktops, monkeypatch):
+    """A ``taxon_rate`` 429 stops the narrowing until ``Retry-After``: the
+    next sync sends nothing before it, then resends the same request once."""
+    cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    client = cloud.client()
+    cloud.answer("POST", "rpc/save_observation", 429,
+                 {"status": "rate_limited", "reason": "taxon_rate", "retry_after_seconds": 30},
+                 headers={"Retry-After": "30"})
+
+    _push(client, images=False)
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "public"
+    attempt = cloud_sync.load_outstanding_save_attempt(obs_id)
+    assert attempt is not None and attempt["state"] == cloud_sync.STATE_WAITING
+
+    _push(client, images=False)
+    assert len(_save_changes(cloud)) == 0, "nothing reached the server before the retry time"
+
+    _later(monkeypatch, 31)
+    _push(client, images=False)
+    calls = [c["params"] for c in cloud.saves.calls if c["rpc"] == "save_observation"]
+    assert [c["p_mutation_id"] for c in calls] == [attempt["mutation_id"]], "the same request, once"
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private"
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
+    assert under_review(_row("observations", obs_id))
+
+
+def test_the_owner_save_pause_holds_the_narrowing(two_desktops, monkeypatch):
+    """A persisted ``save_budget`` pause stops every save of the owner, the
+    narrowing under review included; it goes out once the pause ends."""
+    cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    client = cloud.client()
+    cloud_sync._set_save_pause(60)
+
+    _push(client, images=False)
+    assert _save_changes(cloud) == []
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "public"
+
+    _later(monkeypatch, 61)
+    _push(client, images=False)
+    assert _save_changes(cloud) == [{"visibility": "private"}]
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "private"
 
 
 def test_a_concurrent_cloud_visibility_change_is_never_overwritten_by_a_pending_narrowing(two_desktops):
