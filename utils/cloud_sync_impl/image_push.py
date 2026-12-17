@@ -10,6 +10,7 @@ in Stage S6 of the cloud-sync extraction.
 
 from __future__ import annotations
 
+import contextvars
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -534,6 +535,28 @@ def _image_fields_to_keep_at_cloud(
     return _image_patch_three_way(client, img, obs_cloud_id, cloud_image_id, remote_row)[0]
 
 
+# Local image ids whose metadata the running conflict plan chose from this
+# device (``local_metadata_chosen``).
+_LOCAL_METADATA_CHOSEN: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
+    'local_metadata_chosen', default=frozenset(),
+)
+
+
+class local_metadata_chosen:
+    """Run a conflict plan whose user chose these photos' device metadata."""
+
+    def __init__(self, image_ids):
+        self._ids = frozenset(int(i) for i in image_ids or () if int(i or 0) > 0)
+
+    def __enter__(self):
+        self._token = _LOCAL_METADATA_CHOSEN.set(self._ids)
+        return self
+
+    def __exit__(self, *exc):
+        _LOCAL_METADATA_CHOSEN.reset(self._token)
+        return False
+
+
 def _remote_only_image_edits(
     local_payload: dict, img: dict | None, baseline_row: dict | None, remote_payload: dict, **include,
 ) -> set[str]:
@@ -547,6 +570,10 @@ def _remote_only_image_edits(
     these fields at the cloud value.
     """
     if not baseline_row:
+        return set()
+    if _safe_int((img or {}).get('id')) in _LOCAL_METADATA_CHOSEN.get():
+        # The user chose this device's metadata for the photo (a conflict
+        # plan): nothing of the cloud's is kept or adopted.
         return set()
     baseline_payload = _remote_image_compare_payload(baseline_row, **include)
     local = dict(local_payload)

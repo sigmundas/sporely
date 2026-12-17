@@ -130,7 +130,10 @@ def post_observation_once(client, payload: dict) -> list[dict]:
     except Exception:
         body = None
     code = str(body.get('code') or '') if isinstance(body, dict) else ''
-    sqlstate = re.fullmatch(r'[0-9A-Z]{5}', code) is not None
+    # A SQLSTATE (five characters, with digits: ``23505``, ``P0001``,
+    # ``XX000``) proves the statement ran and was refused; a gateway's word
+    # (``ERROR``) proves nothing.
+    sqlstate = re.fullmatch(r'[0-9A-Z]{5}', code) is not None and any(ch.isdigit() for ch in code)
     if _unknown_completion(code) or code.startswith('PGRST0') or (status >= 500 and not sqlstate):
         raise CreateTransportError(f'observation INSERT: HTTP {status} without a definite answer ({code or "-"})')
     if status == 429:

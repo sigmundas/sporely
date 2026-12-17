@@ -1547,6 +1547,11 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             if decision in {DECISION_SEND, DECISION_APPLY_REMOTE}
             and (state.WHOLE_ROW_REVIEW in all_reviews or _b2_review_units({unit}) & all_reviews)
         }
+        if 'species_guess' in all_reviews and str(guarded.get('species_guess') or '').strip() \
+                != str(remote.get('species_guess') or '').strip():
+            # The guess is no unit (D0 §1.4): a reviewed one that differs is
+            # the review too.
+            blocked.add('species_guess')
         if blocked:
             unread = state.WHOLE_ROW_REVIEW in unread_reviews or bool(_b2_review_units(blocked) & unread_reviews)
             return SaveOutcome('review', 'unread_review' if unread else 'reviewed_unit',

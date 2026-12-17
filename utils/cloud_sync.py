@@ -1097,6 +1097,8 @@ from utils.cloud_sync_impl.observation_delete import (  # noqa: F401  (facade re
     retry_pending_observation_deletes,
 )
 from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
+    _LOCAL_METADATA_CHOSEN,
+    local_metadata_chosen,
     _ADOPTABLE_IMAGE_FIELDS,
     _adopt_remote_image_edits_before_baseline,
     _baseline_images_by_cloud_id,
@@ -4974,7 +4976,11 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
         return False
     # The precision as stored (the detail compares a guarded one).
     stored = ObservationDB.get_observation(int(detail.get('local_id') or 0)) or {}
-    if str(stored.get('location_precision') or '').strip() != str(remote.get('location_precision') or '').strip() \
+    # (Guarded as the detail shows it, unless the precision itself is
+    # reviewed: an unconfirmed older 'exact' is no difference.)
+    precision_row = stored if not stored or _precision_under_review(stored.get('id')) \
+        else _guard_local_location_precision(stored, remote)
+    if str(precision_row.get('location_precision') or '').strip() != str(remote.get('location_precision') or '').strip() \
             and remote.get('location_precision') is not None:
         return False
     # Every field this desktop sends, compared directly (a difference no
@@ -5860,12 +5866,21 @@ def _resolve_conflict_plan(
         if isinstance(selected_plan.get('baseline'), dict) else None
     scope = outside_resolution_scope() if selected_plan.get('automatic_plan') \
         else resolution_scope(local_id, known_units=shown_units)
+    # (The photos whose device metadata the user chose: nothing of the
+    # cloud's is kept or adopted for them.)
+    chosen_local = local_metadata_chosen(
+        _safe_int(item.get('local_id')) for item in (selected_plan.get('items') or [])
+        if isinstance(item, dict) and item.get('kind') == 'image_metadata' and item.get('choice') == 'local'
+    )
+    # One scope for the adoption link and the plan: the link too decides
+    # only what the comparison showed.
+    scope.__enter__()
     try:
         adoption_status = _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
         if adoption_status is not None:
             _plan_adoption_links[int(local_id)] = adoption_status.cloud_id
         try:
-            with scope:
+            with chosen_local:
                 return _resolve_conflict_plan_linked(
                     client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
                 )
@@ -5876,6 +5891,7 @@ def _resolve_conflict_plan(
                 _revert_sync_key_adoption_link(int(local_id), adoption_status)
             raise
     finally:
+        scope.__exit__(None, None, None)
         _plan_wrote_anything.pop(int(local_id), None)
         _plan_adoption_links.pop(int(local_id), None)
         with _plans_in_progress_lock:
@@ -5892,6 +5908,15 @@ _plan_adoption_links: dict[int, str] = {}
 # reads or links anything (its per-observation state is not shared).
 _plans_in_progress: set[int] = set()
 _plans_in_progress_lock = threading.Lock()
+
+
+def _statistics_reviewed_now(local_id: int) -> bool:
+    conn = get_connection()
+    try:
+        units = automatic_review_units(conn.cursor(), int(local_id))
+    finally:
+        conn.close()
+    return bool(units & {'spore_statistics', 'measurements', observation_sync_state.WHOLE_ROW_REVIEW})
 
 
 def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb):
@@ -6052,6 +6077,11 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     # Review pairs an unlinked child with the cloud row carrying its own key.
     # The owner's choice for that pair runs on the verified cloud_id path, so
     # the reviewed pair is linked locally first (parent-checked, no cloud write).
+    if any(item.get('kind') in {'image', 'image_metadata', 'measurement'} for item in items) \
+            and children_locked(int(local_id)):
+        # The review rule before the first child write: a review of the
+        # children opened since the comparison stops the plan.
+        raise CloudSyncError(_plan_drift_message())
     reviewed_pairs = {
         (
             'images' if item.get('kind') in {'image', 'image_metadata'} else 'spore_measurements',
@@ -6624,6 +6654,14 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         and not split_measurement_sets
     ):
         try:
+            if _statistics_reviewed_now(int(local_id)):
+                # The review rule: a statistics review this plan may not
+                # decide (any, for the gate's plan; a fresh one for the
+                # user's) leaves the stored text alone.
+                raise _partial_error(
+                    'The spore statistics came under review; reopen the conflict',
+                    failing={'op': 'recompute_spore_statistics'},
+                )
             recomputed = _format_recomputed_spore_statistics(int(local_id))
         except Exception as exc:
             raise _partial_error(
@@ -11321,15 +11359,18 @@ def _push_all_once(
                     # the review rule). The identity this path adopts was
                     # judged compatible with the local claim just above.
                     pending_units = set(_live_intent_units(int(obs['id'])))
+                    def _differs(column):
+                        local_value = str(obs.get(column) or '').strip()
+                        remote_value = str(remote.get(column) or '').strip()
+                        if column in ('genus', 'species') and not local_value:
+                            return False        # a blank name is unknown, not a claim
+                        return local_value != remote_value
                     if 'identity' in pending_units and not any(
-                            str(obs.get(column) or '').strip()
-                            and str(obs.get(column) or '').strip().casefold()
-                            != str(remote.get(column) or '').strip().casefold()
-                            for column in ('genus', 'species', 'common_name')):
+                            _differs(column) for column in ('genus', 'species', 'common_name')):
                         # Only blank (unknown) local names beside the cloud's:
                         # the compatible identity is adopted. A pending name
-                        # the cloud does not hold (a common name, say) stays
-                        # the user's.
+                        # the cloud does not hold (a common name cleared or
+                        # recased, say) stays the user's.
                         pending_units.discard('identity')
                     adopt_fields = {
                         field for field in (set(SNAPSHOT_OBSERVATION_FIELDS) - {'visibility'})

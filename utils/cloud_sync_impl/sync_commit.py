@@ -162,8 +162,9 @@ def _shown_for(observation_id: int, cursor=None) -> dict[str, int] | None:
         return None
     obs_id = int(observation_id)
     if obs_id not in scope.shown:
-        # (A row the resolution did not name: its reviews as first seen.)
-        scope.shown[obs_id] = review_stamps(cursor, obs_id) if cursor is not None else _reviews_at(obs_id)
+        # A row the resolution did not name (a global queue it drains, a
+        # repair): it showed none of its reviews, so all of them hold.
+        scope.shown[obs_id] = {}
     return scope.shown[obs_id]
 
 

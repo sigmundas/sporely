@@ -237,7 +237,7 @@ def test_a_resolution_finished_by_a_later_settle_keeps_its_review_and_media_deci
                  "local_only_measurements": [{"local_id": 7}], "cloud_only_measurements": []}
     start = cloud_sync.read_guard(obs_id)
     remote = client.get_observation(obs_cloud_id)
-    with cloud_sync.resolution_scope():       # the user's resolution
+    with cloud_sync.resolution_scope(obs_id):       # the user's resolution
         outcome = cloud_sync.save_resolution(
         client, obs_id, obs_cloud_id, remote, {"notes": cloud_sync.CHOICE_LOCAL},
         review_after={"images"}, start=start,
@@ -1003,7 +1003,7 @@ def test_a_resolution_that_leaves_a_review_is_not_resolved(two_desktops):
     start = cloud_sync.read_guard(obs_id)
     remote = client.get_observation(obs_cloud_id)
 
-    with cloud_sync.resolution_scope():       # the user's resolution
+    with cloud_sync.resolution_scope(obs_id):       # the user's resolution
         outcome = cloud_sync.save_resolution(
         client, obs_id, obs_cloud_id, remote, {"notes": cloud_sync.CHOICE_LOCAL},
         review_after={"images"}, start=start,
