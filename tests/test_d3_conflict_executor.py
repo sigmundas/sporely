@@ -685,3 +685,190 @@ def test_ordinary_sync_never_moves_a_local_country_onto_the_clouds_new_point(two
     assert (local["gps_latitude"], local["country_code"]) == expected
     assert (row["gps_latitude"], row["country_code"]) == expected
     assert not under_review(local) and local["sync_status"] == "synced"
+
+
+# ── Codex re-challenge, round 1 ─────────────────────────────────────────
+
+def test_ordinary_push_carries_an_assessment_both_sides_agree_on(two_desktops):
+    """Round 1, finding 1: the push's taxon replacement never clears an
+    assessment both sides changed alike."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    row, local = _cloud(cloud, obs_cloud_id), _row("observations", obs_id)
+    assert (row["genus"], row["red_list_category"]) == ("Mycena", "EN")
+    assert (local["genus"], local["red_list_category"]) == ("Mycena", "EN")
+
+
+def test_ordinary_push_never_clears_a_cloud_assessment_under_a_new_local_taxon(two_desktops):
+    """Round 1, finding 1: a cloud-only assessment correction beside a local
+    taxon replacement is reviewed (the taxon row), never cleared unseen."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="VU")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "VU"
+    assert _cloud(cloud, obs_cloud_id)["genus"] == "Amanita"
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+    assert errors == [] and "genus" in {r["field"] for r in manual[0]["detail"]["field_rows"]}
+
+
+def test_ordinary_push_carries_a_country_both_sides_agree_on_with_a_move(two_desktops):
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _desktop_edit(obs_id, gps_latitude=59.30, gps_longitude=18.10, country_code="SE")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), country_code="SE")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["gps_latitude"], row["country_code"]) == (59.30, "SE")
+    assert _row("observations", obs_id)["country_code"] == "SE"
+
+
+def test_an_explicit_dependent_choice_against_its_dependency_is_held():
+    """Round 1, finding 2: a cloud country chosen beside the local point
+    (which clears it), or a local country beside the cloud's point (which
+    would land on the other point), keeps the pair in review."""
+    baseline = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
+    point, geography = cloud_sync.field_unit("gps_latitude"), "geography"
+
+    local = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "NO"}
+    remote = {**baseline, "country_code": "FI", "row_version": 2}
+    merged, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {point: cloud_sync.CHOICE_LOCAL, geography: cloud_sync.CHOICE_CLOUD},
+    )
+    assert merged.decisions[point] == merged.decisions[geography] == cloud_sync.DECISION_CONFLICT
+    assert {point, geography} <= review
+
+    remote = {**baseline, "gps_latitude": 52.37, "gps_longitude": 4.9, "country_code": "FI", "row_version": 2}
+    crossed, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {point: cloud_sync.CHOICE_CLOUD, geography: cloud_sync.CHOICE_LOCAL},
+    )
+    assert crossed.decisions[geography] == cloud_sync.DECISION_CONFLICT and geography in review
+
+
+def test_merge_reports_a_held_pair_as_unsettled(two_desktops):
+    """Round 1, findings 2 and 12: Merge (local fields, cloud-only changes
+    taken) on a local taxon beside a cloud assessment correction holds the
+    pair and says so."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
+                                          notes="first")
+    _set("observations", obs_id, genus="Mycena", notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="VU", notes="web")
+    client = cloud.client()
+    _push(client, images=False)
+
+    result = cloud_sync.resolve_conflict(client, obs_id, "merge", cloud_id=obs_cloud_id)
+
+    assert not result["settled"], result
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "VU"
+    assert under_review(_row("observations", obs_id))
+
+
+def test_the_pull_never_makes_the_clouds_assessment_look_local(two_desktops):
+    """Round 1, finding 3: the pull does not apply the cloud's assessment
+    under this device's new taxon, so a later choice of the local taxon
+    never carries it as if this device had assessed it."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Boletus")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius", red_list_category="VU")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+    assert _row("observations", obs_id)["red_list_category"] == "LC"
+    _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local")
+
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["genus"] == "Boletus" and row["red_list_category"] is None
+
+
+def test_a_same_taxon_name_edit_never_overwrites_a_pending_local_assessment():
+    """Round 1, finding 4: restating the cloud's assessment beside a name
+    edit of the same concept is no server default."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "genus": "Flammulina", "species": "fennae", "common_name": "ny",
+             "red_list_category": "EN", "sporely_taxon_id": 100, "taxon_identity_state": "sporely_v2",
+             "taxon_identity_proof": "taxonomy_v2_artifact"}
+    remote = {"id": "5", "row_version": 3, "genus": "Flammulina", "species": "fennae", "common_name": None,
+              "selected_sporely_taxon_id": 100, "taxon_identity_state": "sporely_v2",
+              "red_list_category": "VU", "red_list_categories_json": None}
+    defaults: set[str] = set()
+    request, _carried = push.build_save_request(local, remote, {"identity"}, defaults=defaults)
+    assert request.changes["red_list_category"] == "VU"
+    assert "assessment" not in defaults
+
+
+def test_a_refused_identity_keeps_the_pending_local_assessment():
+    """Round 1, finding 6: the name-only follow-up clears the cloud's
+    assessment (a replacement by name), but this device's own assessment of
+    the refused taxon stays local and pending."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "genus": "Mycena", "species": "pura", "common_name": None, "red_list_category": "EN"}
+    remote = {"id": "5", "row_version": 3, "genus": "Amanita", "species": "muscaria", "common_name": None,
+              "selected_sporely_taxon_id": None, "taxon_identity_state": None, "red_list_category": "LC"}
+    defaults: set[str] = set()
+    request, _carried = push.build_save_request(local, remote, {"identity", "assessment"},
+                                                withhold_identity=True, defaults=defaults)
+    assert request.identity["action"] == "clear" and request.changes["red_list_category"] is None
+    assert "assessment" not in defaults
+
+
+def test_a_provenance_change_at_the_same_point_never_holds_a_local_country(two_desktops):
+    """Round 1, finding 13: the cloud's provenance pair at the same point
+    replaces no country, so the pull does not hold it."""
+    from utils.cloud_sync_impl.observation_save_push import hold_dependencies_of_local_dependents
+
+    changes = {"local_only_fields": ["country_code"],
+               "remote_only_fields": ["location_source", "location_status"], "conflict_fields": []}
+    assert hold_dependencies_of_local_dependents(changes) == set()
+    moved = {"local_only_fields": ["country_code"],
+             "remote_only_fields": ["gps_latitude", "location_source"], "conflict_fields": []}
+    assert hold_dependencies_of_local_dependents(moved) == {"gps_latitude", "location_source"}
+
+
+def test_a_country_edit_during_a_save_keeps_the_point_it_was_made_for(two_desktops, monkeypatch):
+    """Round 1, finding 5: a notes save carries the cloud's move A->B for
+    acknowledgement; a country correction made for A during the save keeps
+    B from being applied under it."""
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO",
+                                          notes="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=60.50, gps_longitude=10.60)
+    client = cloud.client()
+    real = client.save_observation_rpc
+
+    def edit_during(request):
+        from tests.test_cloud_sync_interleavings import _desktop_edit
+        _desktop_edit(obs_id, country_code="SE")
+        return real(request)
+
+    monkeypatch.setattr(client, "save_observation_rpc", edit_during)
+    _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+
+    local = _row("observations", obs_id)
+    assert (local["gps_latitude"], local["country_code"]) == (60.10, "SE")
+    client = cloud.client()
+    _push(client, images=False)
+    row = _cloud(cloud, obs_cloud_id)
+    assert not (row["gps_latitude"] == 60.50 and row["country_code"] == "SE"), (
+        "the country made for A never lands on B")

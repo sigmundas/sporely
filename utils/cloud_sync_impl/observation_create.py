@@ -234,6 +234,10 @@ def load_create_marker(observation_id: int) -> dict | None:
     return _conn_call(state.load_create_marker, int(observation_id))
 
 
+def delete_stale_create_marker(observation_id: int) -> bool:
+    return bool(_conn_call(state.delete_stale_create_marker, int(observation_id)))
+
+
 def delete_create_marker(observation_id: int) -> None:
     _conn_call(state.delete_create_marker, int(observation_id))
 

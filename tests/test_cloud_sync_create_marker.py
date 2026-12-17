@@ -1012,3 +1012,119 @@ def test_a_provider_tuple_mismatch_the_comparator_finds_is_reviewable(two_deskto
     assert result["settled"], result
     local = _local(local_id)
     assert (local["taxon_identity_namespace"], local["taxon_identity_external_id"]) == ("taxon", "id:123")
+
+
+def test_an_adoption_review_shows_a_local_clear_as_a_choice(two_desktops):
+    """Codex RC round 1, finding 10: without a baseline a local clear read
+    as unchanged and the copy's notes as an automatic cloud change. Every
+    difference of an unlinked row beside its keyed copy is a choice."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(row["id"], notes="B")
+    _push(cloud.client())
+    ObservationDB.update_observation(local_id, notes=None, allow_nulls=True)
+    [row] = cloud.rows_for()
+    client = cloud.client()
+
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        client, [{"local_id": local_id, "cloud_id": str(row["id"])}])
+
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    assert [r["field"] for r in manual[0]["detail"]["field_rows"]] == ["notes"]
+    assert _local(local_id)["notes"] in (None, "") and _local(local_id)["cloud_id"] is None
+    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
+        "baseline": manual[0]["detail"]["plan_baseline"],
+        "items": [{"kind": "field", "field": "notes", "choice": "local"}],
+    })
+    assert result["settled"], result
+    assert cloud.rows_for()[0]["notes"] in (None, "")
+
+
+def test_the_plan_check_accepts_only_its_own_adoption_link():
+    from utils.cloud_sync_impl.conflict_plan import (
+        _conflict_plan_local_observation_fingerprint as local_fp,
+        _conflict_plan_remote_observation_fingerprint as remote_fp,
+        _verify_plan_baseline,
+    )
+
+    remote = {"id": "7", "notes": "B"}
+    items = [{"kind": "field", "field": "notes", "choice": "local"}]
+
+    def verify(reviewed_cloud_id, current_cloud_id):
+        baseline = {"local_observation": local_fp({"cloud_id": reviewed_cloud_id, "notes": "A"}),
+                    "remote_observation": remote_fp(remote)}
+        _verify_plan_baseline(baseline, items, local_obs={"cloud_id": current_cloud_id, "notes": "A"},
+                              remote_obs=remote, local_images=[], remote_images=[],
+                              local_measurements=[], remote_measurements=[])
+
+    verify(None, "7")                       # the resolution's own link
+    for reviewed, current in ((None, "8"), ("7", "8")):
+        with pytest.raises(cloud_sync.CloudSyncError):
+            verify(reviewed, current)       # another link, or a relink
+
+
+def test_a_push_that_read_the_row_before_a_marker_was_restored_never_deletes_it(two_desktops, monkeypatch):
+    """Codex RC round 1, finding 8: a push holding the row as read before a
+    resolution's undone link (generation 0) must not delete the marker the
+    undo restored (generation 1), nor INSERT."""
+    cloud, local_id, cloud_id = _unresolved_mismatch_review()
+    client = cloud.client()
+    stale = dict(ObservationDB.get_observation(local_id))
+    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
+
+    def refuse(*_args, **_kwargs):
+        raise cloud_sync.CloudSyncError("refused before any write")
+
+    with monkeypatch.context() as patched, pytest.raises(cloud_sync.CloudSyncError):
+        patched.setattr(cloud_sync, "_resolve_conflict_plan_linked", refuse)
+        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
+            "baseline": detail["plan_baseline"], "items": [],
+        })
+    restored = _marker(local_id)
+    assert restored is not None and restored["link_generation"] != int(stale["sync_link_generation"] or 0)
+    cloud.requests.clear()
+    cloud.rows.clear()          # deleted elsewhere
+
+    with pytest.raises(cloud_sync.CloudSyncError):
+        client.push_observation(stale)
+
+    assert _marker(local_id) == restored
+    assert _posts(cloud) == []
+
+
+def test_a_sync_key_conflict_with_a_differing_copy_keeps_the_marker(two_desktops):
+    """Codex RC round 1, finding 9: a 23505 whose keyed copy differs is an
+    adoption review; the marker stays, so a copy deleted elsewhere is never
+    recreated by a second INSERT."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    key = _local(local_id)["sync_key"]
+    payload = cloud_sync._observation_push_payload(ObservationDB.get_observation(local_id), local=True)
+    payload.pop("region_id", None)
+    other = cloud._new_row({**payload, "user_id": USER_ID, "sync_key": key, "notes": "B"})
+    __import__("tests.test_sync_key_observation_identity", fromlist=["_bump"])._bump(None, other)
+    cloud.rows.append(other)
+    _push(cloud.client())
+    local = _local(local_id)
+    assert local["cloud_id"] is None and under_review(local)
+    assert _marker(local_id) is not None
+    cloud.rows.clear()          # deleted elsewhere
+    cloud.requests.clear()
+
+    _push(cloud.client())
+    _push(cloud.client())
+
+    assert _posts(cloud) == [], "an observation INSERT is never repeated automatically"
+    assert _local(local_id)["cloud_id"] is None
+
+
+def test_the_escaped_identity_key_never_equals_a_key_of_the_original_form():
+    """Codex re-challenge round 1, finding 11: an escaped key is never equal
+    to a stored key of the original form."""
+    key = cloud_sync._identity_sync_key
+    assert key("external", None, "nortaxa", "nortaxa_taxon_id", "502") == "external:nortaxa:nortaxa_taxon_id:502"
+    assert key("external", None, "s", "taxon:id", "123") != key("external", None, "s", "taxon", "id:123")
+    old_form = "external:s:n:x%3Ay"           # a stored key of a literal "x%3Ay"
+    assert key("external", None, "s", "n", "x:y") != old_form
+    assert key("external", None, "s", "n", "x%3Ay") != key("external", None, "s", "n", "x:y")

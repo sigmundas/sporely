@@ -90,19 +90,26 @@ class _RemoteIdentityClaim:
 
 
 def _key_component(value) -> str:
-    """One provider column in the identity key, escaped so the joined key is
-    unambiguous (``taxon:id``/``123`` never equals ``taxon``/``id:123``). A
-    value without ``%`` or ``:`` is unchanged, so stored baseline keys keep
-    their meaning."""
+    """One provider column of an escaped identity key: ``%`` and ``:`` are
+    escaped, so the joined key is unambiguous."""
     return str(value).replace('%', '%25').replace(':', '%3A')
 
 
 def _identity_sync_key(kind, sporely_taxon_id, source_system, namespace, external_id) -> str:
-    """Canonical comparison value shared by local, remote and baseline sides."""
+    """Canonical comparison value shared by local, remote and baseline sides.
+
+    An external tuple whose columns hold no ``:`` or ``%`` keeps the
+    original form ``external:<source>:<namespace>:<id>`` (stored baseline
+    keys keep their meaning). Any other is ``external2:`` with each column
+    escaped: unambiguous (``taxon:id``/``123`` never equals
+    ``taxon``/``id:123``), and never equal to a key of the original form."""
     if kind == 'sporely' and sporely_taxon_id:
         return f'sporely:{int(sporely_taxon_id)}'
     if kind == 'external' and source_system and namespace and external_id:
-        return 'external:' + ':'.join(_key_component(part) for part in (source_system, namespace, external_id))
+        parts = tuple(str(part) for part in (source_system, namespace, external_id))
+        if any(':' in part or '%' in part for part in parts):
+            return 'external2:' + ':'.join(_key_component(part) for part in parts)
+        return 'external:' + ':'.join(parts)
     return ''
 
 

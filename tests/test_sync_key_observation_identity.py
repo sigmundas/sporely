@@ -540,7 +540,9 @@ def test_copied_database_edited_elsewhere_raises_a_conflict_and_never_patches(tw
         cloud.requests.clear()
         result = _push(cloud.client())
         assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
-        assert [w["method"] for w in cloud.observation_writes()] == ["POST"]
+        # The 23505 keeps the create marker for the review: the next sync
+        # judges the copy by its key and never sends the INSERT again.
+        assert [w["method"] for w in cloud.observation_writes()] == (["POST"] if _attempt == 0 else [])
         assert cloud.rows_for() == expected, "the adopted row must not change"
         local = _local(local_id)
         assert local["cloud_id"] is None, "a differing copy is never linked automatically"
@@ -837,6 +839,28 @@ def test_legacy_recovery_links_a_v0925_upload_of_an_unresolved_observation(two_d
          "taxon_identity_namespace": "nortaxa_taxon_id", "taxon_identity_external_id": "222"},
         legacy=True,
     )
+
+
+def test_legacy_recovery_links_a_v0925_upload_whose_identity_step_never_ran(two_desktops):
+    """Codex RC round 1, finding 15: v0.9.25 INSERTed the row and then set
+    the selected taxon in a separate RPC. A crash between them left a
+    never-updated keyless row without identity: that is this desktop's
+    upload, linked (the identity is sent afterwards), never duplicated."""
+    cloud = FakePostgrest()
+    local_id = _create(notes="uploaded by v0.9.25 before it crashed")
+    _make_proven(local_id)
+    _mark_legacy(local_id)
+    sent = _legacy_copy(local_id)
+    for column in ("selected_sporely_taxon_id", "taxon_identity_state", "taxon_identity_source_system",
+                   "taxon_identity_namespace", "taxon_identity_external_id", "taxon_identity_raw_external_id"):
+        sent[column] = None
+    legacy = cloud.insert_legacy_row(**sent)
+
+    assert _push(cloud.client())["errors"] == []
+    assert len(cloud.rows_for()) == 1, "no duplicate"
+    assert str(_local(local_id)["cloud_id"]) == str(legacy["id"])
+    _push(cloud.client())
+    assert cloud.rows_for()[0]["selected_sporely_taxon_id"] == 4242
 
 
 def test_legacy_recovery_with_different_content_posts_a_new_row_and_reports_a_duplicate(two_desktops):

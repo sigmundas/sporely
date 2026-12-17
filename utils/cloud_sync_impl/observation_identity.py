@@ -418,7 +418,12 @@ def recover_legacy_observation(client, obs: dict) -> tuple[dict | None, bool]:
     rows = _read_observations(
         client, f'sync_key=is.null&desktop_id=eq.{local_id}', limit=2,
     )
-    if len(rows) == 1 and observation_create_content_matches(obs, dict(rows[0] or {}), legacy=True):
+    if len(rows) == 1 and observation_create_content_matches(
+        obs, dict(rows[0] or {}), legacy=True,
+        # v0.9.25 set the selected taxon in a separate RPC after the INSERT:
+        # a crash between the two left a never-updated row without one.
+        allow_interrupted_identity=True,
+    ):
         if str(rows[0].get('id') or '').strip():
             return dict(rows[0]), False
     # No match, several matches or different content: an earlier upload may

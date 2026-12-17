@@ -155,10 +155,6 @@ def _conflict_plan_local_observation_fingerprint(record: dict | None) -> dict:
     """
     payload = _observation_compare_payload(record or {}, local=True)
     payload.update(zip(LOCATION_PROVENANCE_FIELDS, provenance_pair(record)))
-    # The link is no reviewed value: a resolution links an unlinked row to
-    # its keyed copy before verifying (the remote fingerprint binds the
-    # plan to that copy's id).
-    payload.pop('id', None)
     return payload
 
 
@@ -371,7 +367,14 @@ def _verify_plan_baseline(
     has_field_item = any(item.get('kind') == 'field' for item in items)
     if has_field_item:
         current_local = _conflict_plan_local_observation_fingerprint(local_obs)
-        if baseline.get('local_observation') != current_local:
+        reviewed_local = baseline.get('local_observation') or {}
+        if not str(reviewed_local.get('id') or '').strip() and remote_obs \
+                and str(current_local.get('id') or '') == str(remote_obs.get('id') or ''):
+            # A resolution links an unlinked row to its keyed copy (the one
+            # reviewed) before verifying: that link is no drift. Any other
+            # link, or a relink, still is.
+            current_local['id'] = reviewed_local.get('id')
+        if reviewed_local != current_local:
             raise CloudSyncError(_plan_drift_message())
         current_remote = _conflict_plan_remote_observation_fingerprint(remote_obs)
         if baseline.get('remote_observation') != current_remote:
@@ -1506,6 +1509,9 @@ def _verify_completed_ops_and_rebase(
     current_local_obs_fp = _conflict_plan_local_observation_fingerprint(local_obs)
     current_remote_obs_fp = _conflict_plan_remote_observation_fingerprint(remote_obs)
     for field, expected_value in original_local_obs.items():
+        if field == 'id' and not str(expected_value or '').strip() and remote_obs \
+                and str(current_local_obs_fp.get('id') or '') == str(remote_obs.get('id') or ''):
+            continue    # the resolution's own adoption link (``_verify_plan_baseline``)
         if not _observation_field_values_match(
             field, current_local_obs_fp.get(field), expected_value
         ):

@@ -302,3 +302,40 @@ def test_a_receipt_without_its_image_still_takes_the_region_a_country_change_cle
     row = _row("observations", obs_id)
     assert (row["country_code"], row["region_id"]) == ("NO", None)
     assert row["habitat"] == "web habitat" and row["sync_status"] == "synced"
+
+
+def test_a_receipt_without_its_image_never_takes_the_region_of_another_point(two_desktops, monkeypatch):
+    """Codex re-challenge round 1, finding 14: the cloud moved to B (same
+    country, B's region) before the receipt was recovered: B's region is
+    never attached to this device's point A."""
+    from tests.test_cloud_sync_interleavings import _pull
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, [obs_id] = _linked_observations(1)
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    client = cloud.client()
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=59.3, gps_longitude=18.1,
+                         country_code="SE", region_id="region-se")
+    _pull(client)
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a: None)
+    _desktop_edit(obs_id, country_code="NO")
+    real = client.save_observation_rpc
+
+    def lost(request):
+        real(request)
+        raise wire.SaveTransportError("save_observation: no answer (simulated)")
+
+    monkeypatch.setattr(client, "save_observation_rpc", lost)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    for receipt in cloud.saves.receipts.values():
+        receipt["acknowledged_image"] = None
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=60.4, gps_longitude=5.3,
+                         region_id="region-b")
+
+    _push(cloud.client(), images=False)
+
+    row = _row("observations", obs_id)
+    assert row["gps_latitude"] == 59.3 and row["region_id"] != "region-b"

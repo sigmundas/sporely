@@ -576,6 +576,25 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         local_obs, remote_obs, snapshot.get('observation') or None,
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
+    if not str(local_obs.get('cloud_id') or '').strip():
+        # An unlinked row beside its keyed copy (a create-adoption review):
+        # no baseline says which side changed what (a local clear reads as
+        # unchanged against the empty base), so every difference is the
+        # user's to choose; none is automatic.
+        for entry in list(automatic_field_decisions):
+            if entry.get('action') not in {'push_local', 'pull_cloud'}:
+                continue
+            automatic_field_decisions.remove(entry)
+            field = entry['field']
+            row = {
+                'field': field,
+                'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+                'baseline': entry.get('baseline'), 'local': entry.get('local'), 'remote': entry.get('remote'),
+                'local_changed': True, 'remote_changed': True,
+            }
+            if field in LOCATION_COORDINATE_FIELDS:
+                row['bundle'] = 'location'
+            field_rows.append(row)
 
     # 2. Detailed Image Differences
     local_images_raw = ImageDB.get_images_for_observation(int(local_id))

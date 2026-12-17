@@ -753,6 +753,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     hold_dependencies_of_local_dependents,
     _DEPENDENT_PAIRS,
     _apply_dependent_rules,
+    _replacing_fields,
     field_unit,
     handle_answer,
     identity_clear_allowed,
@@ -874,6 +875,7 @@ from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (faca
     persist_create_marker,
     load_create_marker,
     delete_create_marker,
+    delete_stale_create_marker,
     mark_create_uncertain,
     clear_create_uncertain,
     _clear_uncertain,
@@ -4849,14 +4851,15 @@ def _link_sync_key_adoption_conflict(
         client,
         [str(row.get('id') or '').strip() for row in images if str(row.get('id') or '').strip()],
     ))
-    # The review is about this difference: nothing says which side made the
-    # identity the copies disagree on (the create comparator found it, the
-    # classifier ignores an unproven local tuple against a known base). The
-    # baseline records no identity, so the identity is classified as from an
-    # unknown base: two claims are a conflict only a choice decides, never a
-    # difference a preset settles unseen.
+    # The review is about this difference. The identity's base is what the
+    # create wrote (D0 §10: no identity; phase 2 writes it), not the copy's
+    # identity: a claim on each side is then a conflict only a choice
+    # decides, never a difference a preset settles unseen. A known (empty)
+    # key, never an unknown one: an interrupted resolution must not let the
+    # next push adopt the copy's fields as a pre-identity snapshot.
     snapshot = json.loads(_cloud_observation_snapshot(judged, images, measurements))
-    (snapshot.get('observation') or {}).pop(TAXON_IDENTITY_SYNC_FIELD, None)
+    if isinstance(snapshot.get('observation'), dict):
+        snapshot['observation'][TAXON_IDENTITY_SYNC_FIELD] = ''
     # The link ends the frozen create marker; a resolution that fails before
     # any write restores it with the unlink (``_revert_sync_key_adoption_link``):
     # a create whose outcome was unknown is never sent again.
@@ -5222,7 +5225,7 @@ def resolve_conflict(
     _refresh_local_cloud_media_signature(int(local_id))
     return {
         'local_id': int(local_id), 'cloud_id': resolved_cloud_id, 'warnings': warnings,
-        'settled': outcome.settled, 'save_status': outcome.status,
+        'settled': outcome.resolved, 'save_status': outcome.status,
     }
 
 
@@ -6409,7 +6412,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         'plan_applied': True,
         # False when the save is still pending (an edit made during the plan,
         # an answer still to settle): the next sync reads the row again.
-        'settled': save_outcome.settled,
+        'settled': save_outcome.resolved,
         'save_status': save_outcome.status,
         'media_deleted': False,
         'operations': executed,
@@ -8224,7 +8227,11 @@ class SporelyCloudClient(
         if pending is not None:
             if marker_is_current(pending, sync_key=sync_key, link_generation=link_generation):
                 return self._recover_create(obs, pending, summary)
-            delete_create_marker(local_id)
+            if not delete_stale_create_marker(local_id):
+                # The marker belongs to the row as it is now; this push read
+                # it before (a resolution's undone link restored it): never
+                # delete it, never INSERT. The next sync judges it.
+                raise LinkInstallRefusedError(local_id, '', 'create_marker')
         recovered, possible_duplicate = recover_legacy_observation(self, obs)
         if recovered is not None:
             recovered_id = str(recovered.get('id') or '').strip()
@@ -8269,11 +8276,22 @@ class SporelyCloudClient(
             return self._recover_create(obs, load_create_marker(local_id), summary)
         except (CloudWriteRejectedError, CloudUploadRefusedError, CloudTemporarilyUnavailableError,
                 CloudReauthRequiredError) as exc:
-            # A definite answer: this INSERT did not run. Its marker ends.
-            delete_create_marker(local_id)
+            # A definite answer: this INSERT did not run. Its marker ends,
+            # except when a keyed copy exists that differs (an adoption
+            # review): the marker then stays, so no sync sends the INSERT
+            # again (a copy deleted elsewhere is never recreated); the next
+            # sync judges the copy against it, a missing copy is uncertain.
             if not is_sync_key_unique_violation(exc, 'observations'):
+                delete_create_marker(local_id)
                 raise
-            cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
+            try:
+                cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
+            except ObservationAdoptionConflictError:
+                raise
+            except Exception:
+                delete_create_marker(local_id)
+                raise
+            delete_create_marker(local_id)
             print(
                 f"[cloud_sync] obs {obs.get('id')}: create already landed; adopted "
                 f'cloud {cloud_id} by sync key (no PATCH)',

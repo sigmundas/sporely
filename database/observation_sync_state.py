@@ -876,6 +876,27 @@ def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_gene
 
 
 @_self_healing
+def delete_stale_create_marker(cursor, observation_id: int) -> bool:
+    """Delete the row's marker only when it no longer belongs to the row as
+    stored now (another ``sync_key`` or link generation). ``False`` when it
+    still does: the caller read the row before it changed, and the marker
+    stays (a restored marker is never deleted by a stale push)."""
+    cursor.execute(
+        "SELECT o.sync_key, o.sync_link_generation, m.sync_key, m.link_generation "
+        "FROM observation_sync_create_markers m JOIN observations o ON o.id = m.observation_id "
+        "WHERE m.observation_id = ?",
+        (int(observation_id),),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return True
+    if str(row[0] or "") == str(row[2] or "") and int(row[1] or 0) == int(row[3] or 0):
+        return False
+    cursor.execute("DELETE FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),))
+    return True
+
+
+@_self_healing
 def restore_create_marker(cursor, observation_id: int, record: dict) -> None:
     """Put back a marker (``load_create_marker``'s record) that a link ended,
     when that link is undone: bound to the row's current link generation,
