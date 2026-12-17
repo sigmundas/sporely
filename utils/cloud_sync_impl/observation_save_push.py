@@ -1316,9 +1316,9 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
-    baseline; ``None`` when the row has none: the local value is then sent
-    where it differs from the cloud (the desktop's rule for a row without a
-    baseline; the identity disagreement is withheld by the caller).
+    baseline; ``None`` when the row has none: nothing is then sent, and
+    every difference from the cloud opens review (an unknown base proves no
+    local change).
 
     A ``conflict`` answer (the row moved since the read) is reclassified
     once against the answer's row; a refused identity is followed by the
