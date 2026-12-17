@@ -43,17 +43,108 @@ _SYNC_BINDING_GENERATION: contextvars.ContextVar[int | None] = contextvars.Conte
 
 
 # The user's resolution being acknowledged (``resolution_scope``): only it
-# may apply, re-baseline or end a reviewed unit. Outside it every sync
-# commit is automatic and the review rule holds (owner decision 2026-12-17).
-_RESOLUTION_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar("resolution_scope", default=False)
+# may apply, re-baseline or end a reviewed unit, and only the reviews it
+# showed the user. Outside it every sync commit is automatic and the review
+# rule holds (owner decision 2026-12-17).
+#
+# The review generation (round 10): a resolution captures, per observation,
+# the reviews it shows (``ReviewStamp`` by stored unit name) when it starts.
+# Every commit compares the row's reviews with that capture inside its own
+# transaction: a review opened since, or one that turned unread (a cloud
+# value nobody has seen), is *fresh*. A fresh review is the review rule's
+# for the resolution too: its unit is not applied, re-baselined or sent,
+# and the review stays open. Reviews the resolution itself records are
+# added to its capture.
+class _Scope:
+    def __init__(self):
+        self.shown: dict[int, dict[str, int]] = {}
+
+
+_RESOLUTION_SCOPE: contextvars.ContextVar[_Scope | None] = contextvars.ContextVar("resolution_scope", default=None)
+
+
+def review_stamps(cursor, observation_id: int) -> dict[str, int]:
+    """The row's reviews by stored unit name: whether each is read (1) or
+    unread (0)."""
+    try:
+        rows = cursor.execute(
+            "SELECT unit, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
+            (int(observation_id),),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(row[0]): int(row[1] or 0) for row in rows}
+
+
+def _reviews_at(observation_id: int) -> dict[str, int]:
+    conn = get_connection()
+    try:
+        return review_stamps(conn.cursor(), int(observation_id))
+    finally:
+        conn.close()
+
+
+def _narrowing_review_units(observation_id: int) -> set[str]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT unit FROM observation_sync_reviews WHERE observation_id = ? AND reasons LIKE ?",
+            (int(observation_id), '%privacy_narrowing_saved%'),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        conn.close()
+    return {str(row[0]) for row in rows}
+
+
+def _is_fresh(shown: dict, unit: str, read: int) -> bool:
+    return unit not in shown or (int(shown[unit]) == 1 and int(read) == 0)
 
 
 class resolution_scope:
-    """Run the acknowledgement of a user's resolution (it may decide
-    reviewed units and ends their reviews)."""
+    """Run (the acknowledgement of) a user's resolution of
+    ``observation_id``: it may decide the reviewed units it showed and end
+    their reviews. ``shown``: the capture to use (a resolution finished
+    later); ``known_units``: only these units were shown (the dialog's
+    comparison). Nested scopes share the outer capture."""
+
+    def __init__(self, observation_id: int | None = None, *, shown: dict | None = None,
+                 known_units=None):
+        self._observation_id = None if observation_id is None else int(observation_id)
+        self._shown = shown
+        self._known = None if known_units is None else {state._review_unit_name(u) for u in known_units}
 
     def __enter__(self):
-        self._token = _RESOLUTION_SCOPE.set(True)
+        outer = _RESOLUTION_SCOPE.get()
+        scope = outer if outer is not None else _Scope()
+        obs_id = self._observation_id
+        if obs_id is not None and obs_id not in scope.shown:
+            if self._shown is not None:
+                capture = {str(unit): int(read) for unit, read in dict(self._shown).items()}
+            else:
+                capture = _reviews_at(obs_id)
+            if self._known is not None:
+                # (A privacy narrowing's own review is the user's edit, saved
+                # by this or an earlier pass of the resolution: not unseen.)
+                narrowed = _narrowing_review_units(obs_id)
+                capture = {unit: read for unit, read in capture.items()
+                           if state._review_unit_name(unit) in self._known or unit in narrowed}
+            scope.shown[obs_id] = capture
+        self._token = _RESOLUTION_SCOPE.set(scope)
+        return self
+
+    def __exit__(self, *exc):
+        _RESOLUTION_SCOPE.reset(self._token)
+        return False
+
+
+class outside_resolution_scope:
+    """Run an automatic step (a recovery, a retry) inside a resolution as
+    automatic: the review rule holds in full."""
+
+    def __enter__(self):
+        self._token = _RESOLUTION_SCOPE.set(None)
         return self
 
     def __exit__(self, *exc):
@@ -62,28 +153,71 @@ class resolution_scope:
 
 
 def in_resolution_scope() -> bool:
-    return bool(_RESOLUTION_SCOPE.get())
+    return _RESOLUTION_SCOPE.get() is not None
+
+
+def _shown_for(observation_id: int, cursor=None) -> dict[str, int] | None:
+    scope = _RESOLUTION_SCOPE.get()
+    if scope is None:
+        return None
+    obs_id = int(observation_id)
+    if obs_id not in scope.shown:
+        # (A row the resolution did not name: its reviews as first seen.)
+        scope.shown[obs_id] = review_stamps(cursor, obs_id) if cursor is not None else _reviews_at(obs_id)
+    return scope.shown[obs_id]
+
+
+def shown_reviews(observation_id: int) -> dict[str, int] | None:
+    """The reviews the running resolution showed for this row (``None``
+    outside a resolution)."""
+    shown = _shown_for(observation_id)
+    return None if shown is None else dict(shown)
+
+
+def fresh_review_units(cursor, observation_id: int, shown: dict | None) -> set[str]:
+    """Review units opened (or turned unread) since ``shown`` was captured."""
+    return {state._review_unit_name(unit) for unit, read in review_stamps(cursor, observation_id).items()
+            if _is_fresh(shown or {}, unit, read)}
 
 
 def automatic_review_units(cursor, observation_id: int) -> set[str]:
-    """The review units an automatic path must leave alone (empty inside a
-    user's resolution)."""
-    if in_resolution_scope():
-        return set()
-    return set(state.review_units(cursor, int(observation_id)))
+    """The review units this commit must leave alone: every reviewed unit
+    outside a user's resolution; inside one, the fresh ones."""
+    shown = _shown_for(observation_id, cursor)
+    if shown is None:
+        return set(state.review_units(cursor, int(observation_id)))
+    return fresh_review_units(cursor, observation_id, shown)
+
+
+def _note_own_reviews(cursor, observation_id: int, names, fresh: set[str]) -> None:
+    """Reviews a resolution records itself join its capture (a fresh one
+    stays fresh)."""
+    shown = _shown_for(observation_id, cursor)
+    if shown is None:
+        return
+    current = review_stamps(cursor, observation_id)
+    for name in names:
+        if name in current and state._review_unit_name(name) not in fresh:
+            shown[name] = current[name]
 
 
 def children_locked(observation_id: int) -> bool:
-    """Whether an automatic path must leave this observation's children
-    alone (a review holds them; the review rule). A user's resolution
-    (``resolution_scope``) may write them."""
-    if in_resolution_scope():
-        return False
+    """Whether a path must leave this observation's children alone (a review
+    holds them; the review rule). A user's resolution may write them unless a
+    child review is fresh."""
     conn = get_connection()
     try:
-        return bool(state.child_writes_reviewed(conn.cursor(), int(observation_id)))
+        return child_review_holds(conn.cursor(), observation_id)
     finally:
         conn.close()
+
+
+def child_review_holds(cursor, observation_id: int) -> bool:
+    """``children_locked`` on the caller's transaction."""
+    shown = _shown_for(observation_id, cursor)
+    if shown is None:
+        return bool(state.child_writes_reviewed(cursor, int(observation_id)))
+    return bool(fresh_review_units(cursor, observation_id, shown) & state.CHILD_REVIEW_UNITS)
 
 
 def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
@@ -93,20 +227,45 @@ def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
     conn = get_connection()
     try:
         cursor = conn.cursor()
-        if attempt.get('explicit_resolution') or in_resolution_scope():
-            # A resolution's own save: only a review opened after it began
-            # stops its resend.
-            since = str(attempt.get('created_at') or '')
-            later = {str(row[0]) for row in cursor.execute(
-                "SELECT unit FROM observation_sync_reviews WHERE observation_id = ? AND recorded_at > ?",
-                (int(observation_id), since),
-            ).fetchall()}
-            if not later:
-                return False
-            return _sends_reviewed_unit(cursor, int(observation_id), attempt, only=later)
+        fresh = _attempt_fresh_units(cursor, int(observation_id), attempt)
+        if fresh is not None:
+            # A resolution's own save: only a review it did not show stops it.
+            return bool(fresh) and _sends_reviewed_unit(cursor, int(observation_id), attempt, only=fresh)
         return _sends_reviewed_unit(cursor, int(observation_id), attempt)
     finally:
         conn.close()
+
+
+def attempt_shown_reviews(observation_id: int, attempt: dict) -> dict[str, int] | None:
+    """The reviews a resolution's attempt showed (for its later settle)."""
+    if attempt.get('shown_reviews') is not None:
+        return dict(attempt['shown_reviews'])
+    conn = get_connection()
+    try:
+        since = str(attempt.get('created_at') or '')
+        return {str(row[0]): int(row[1] or 0) for row in conn.execute(
+            "SELECT unit, cloud_read FROM observation_sync_reviews "
+            "WHERE observation_id = ? AND recorded_at <= ?", (int(observation_id), since)).fetchall()}
+    finally:
+        conn.close()
+
+
+def _attempt_fresh_units(cursor, observation_id: int, attempt: dict) -> set[str] | None:
+    """For a resolution's save, the reviews it did not show (``None`` for an
+    automatic save: every review counts)."""
+    shown = _shown_for(observation_id, cursor)
+    if shown is None and attempt.get('explicit_resolution'):
+        shown = attempt.get('shown_reviews')
+        if shown is None:
+            # (An attempt recorded before the capture existed: the reviews
+            # recorded up to it count as shown.)
+            since = str(attempt.get('created_at') or '')
+            shown = {str(row[0]): int(row[1] or 0) for row in cursor.execute(
+                "SELECT unit, cloud_read FROM observation_sync_reviews "
+                "WHERE observation_id = ? AND recorded_at <= ?", (int(observation_id), since)).fetchall()}
+    if shown is None:
+        return None
+    return fresh_review_units(cursor, observation_id, shown)
 
 
 def within_sync_binding(function):
@@ -392,11 +551,13 @@ def commit_sync_result(
             state.store_save_attempt(cursor, obs_id, None)
         # The review rule: an automatic commit applies nothing to, and keeps
         # the baseline and intents of, a reviewed unit, and ends no review.
+        shown = _shown_for(obs_id, cursor)
         protected = automatic_review_units(cursor, obs_id)
-        if in_resolution_scope() and review_replaces and not isinstance(review, _Unset) and review:
+        fresh = set(protected) if shown is not None else set()
+        if shown is not None and review_replaces and not isinstance(review, _Unset) and review:
             # A resolution that leaves reviews open keeps their units'
             # baselines too (only what it decided moves on).
-            protected = {state._review_unit_name(unit) for unit in review}
+            protected |= {state._review_unit_name(unit) for unit in review}
         applied = apply(cursor) if apply is not None else None
         if not isinstance(baseline, _Unset):
             if cloud_id:
@@ -439,24 +600,31 @@ def commit_sync_result(
         if retry_remote_media and "synced_at" in state._columns(cursor, "observations"):
             cursor.execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
         if not isinstance(review, _Unset):
-            if review:
-                if in_resolution_scope() and review_replaces:
-                    # The resolution's acknowledgement: the reviews it leaves
-                    # replace the row's (the units it decided end).
-                    names = sorted({state._review_unit_name(unit) for unit in review})
+            if shown is not None and (not review or review_replaces):
+                # The resolution's acknowledgement ends the reviews it showed
+                # and decided, checked here, in its own transaction: a review
+                # opened (or turned unread) since stays, whatever it decided.
+                keep = {state._review_unit_name(unit) for unit in (review or ())}
+                ending = [unit for unit, read in review_stamps(cursor, obs_id).items()
+                          if not _is_fresh(shown, unit, read) and state._review_unit_name(unit) not in keep]
+                if ending:
+                    if cloud_id and state.adoption_review_open(cursor, obs_id):
+                        adoption_before = True
+                    else:
+                        adoption_before = False
                     cursor.execute(
-                        "DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit NOT IN ("
-                        + ",".join("?" for _ in names) + ")",
-                        (obs_id, *names),
+                        "DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit IN ("
+                        + ",".join("?" for _ in ending) + ")", (obs_id, *ending),
                     )
+                    if adoption_before and not state.adoption_review_open(cursor, obs_id):
+                        # The user's resolution of an adoption review ends it:
+                        # the create marker kept through the link ends with it.
+                        state.delete_create_marker(cursor, obs_id)
+            if review:
                 state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
-            elif protected:
-                pass        # only the user's resolution ends a review
-            else:
-                if cloud_id and state.adoption_review_open(cursor, obs_id):
-                    # The user's resolution of an adoption review ends it: the
-                    # create marker kept through the link ends with it.
-                    state.delete_create_marker(cursor, obs_id)
+                _note_own_reviews(cursor, obs_id, {state._review_unit_name(u) for u in review}, fresh)
+            elif shown is None and not protected:
+                # (Automatic, with no review open: nothing to end.)
                 cursor.execute("DELETE FROM observation_sync_reviews WHERE observation_id = ?", (obs_id,))
         if hold:
             cursor.execute("UPDATE observations SET sync_held = 1 WHERE id = ?", (obs_id,))
@@ -549,6 +717,13 @@ def install_link(
 
 # ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
 
+def _attempt_sends_reviewed(cursor, obs_id: int, attempt: dict) -> bool:
+    fresh = _attempt_fresh_units(cursor, obs_id, attempt)
+    if fresh is not None:
+        return bool(fresh) and _sends_reviewed_unit(cursor, obs_id, attempt, only=fresh)
+    return _sends_reviewed_unit(cursor, obs_id, attempt)
+
+
 def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict, only=None) -> bool:
     reviews = set(state.review_units(cursor, int(obs_id))) if only is None else set(only)
     if not reviews:
@@ -600,8 +775,7 @@ def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
             reason = "attempt"
         elif edit_seq != guard.edit_seq:
             reason = "edit_seq"
-        elif not attempt.get('explicit_resolution') and attempt.get('scope') != 'visibility_only' \
-                and _sends_reviewed_unit(cursor, obs_id, attempt):
+        elif attempt.get('scope') != 'visibility_only' and _attempt_sends_reviewed(cursor, obs_id, attempt):
             # The review rule: no automatic save sends a reviewed unit (the
             # privacy narrowing, a save of its own scope, is the exception).
             reason = "review"

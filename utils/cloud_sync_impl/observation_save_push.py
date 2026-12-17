@@ -70,6 +70,10 @@ from utils.cloud_sync_impl.sync_commit import (
     discard_save_attempt,
     record_save_attempt,
     in_resolution_scope,
+    attempt_shown_reviews,
+    children_locked,
+    outside_resolution_scope,
+    shown_reviews,
     resolution_scope,
     sends_reviewed_unit,
     update_save_attempt,
@@ -870,7 +874,8 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     def _commit(snapshot):
         # Only the acknowledgement of a user's resolution decides reviewed
         # units and ends their reviews (the review rule, ``sync_commit``).
-        scope = resolution_scope() if attempt.get('explicit_resolution') else contextlib.nullcontext()
+        scope = resolution_scope(int(observation_id), shown=attempt_shown_reviews(int(observation_id), attempt)) \
+            if attempt.get('explicit_resolution') else outside_resolution_scope()
         with scope:
             return _commit_in_scope(snapshot)
 
@@ -1014,6 +1019,14 @@ def _dispatch(client, observation_id: int, attempt: dict) -> wire.SaveAnswer | E
     last_error: Exception | None = None
     while deliveries < MAX_DELIVERIES:
         deliveries += 1
+        if deliveries == 1 and attempt.get('scope') != SCOPE_VISIBILITY_ONLY \
+                and sends_reviewed_unit(observation_id, attempt):
+            # The review rule at the send itself (round 10): a review opened
+            # after the attempt was recorded stops it before anything left;
+            # never delivered, it is discarded and the next sync classifies
+            # the row again.
+            discard_save_attempt(observation_id, request.mutation_id)
+            return _AttemptStopped('review_opened')
         if deliveries > 1:
             current = _local_row(observation_id) or {}
             if not _carried_units_unchanged(attempt, current) or sends_reviewed_unit(observation_id, attempt):
@@ -1525,13 +1538,19 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
         _apply_dependent_rules(guarded, remote, classification.decisions, decisions, {}, set(decisions),
                                classification.field_changes)
         classification = Classification(decisions, classification.field_changes)
+        # (Round 10: any open review, read or not. Under the review rule the
+        # push neither sends nor applies a reviewed unit, so a difference in
+        # one is the review, reported to the user, never a quiet settle.)
+        all_reviews = _open_review_units(observation_id)
         blocked = {
             unit for unit, decision in classification.decisions.items()
             if decision in {DECISION_SEND, DECISION_APPLY_REMOTE}
-            and (state.WHOLE_ROW_REVIEW in unread_reviews or _b2_units({unit}) & unread_reviews)
+            and (state.WHOLE_ROW_REVIEW in all_reviews or _b2_review_units({unit}) & all_reviews)
         }
         if blocked:
-            return SaveOutcome('review', 'unread_review', review_units=blocked, classified_row=dict(remote))
+            unread = state.WHOLE_ROW_REVIEW in unread_reviews or bool(_b2_review_units(blocked) & unread_reviews)
+            return SaveOutcome('review', 'unread_review' if unread else 'reviewed_unit',
+                               review_units=blocked, classified_row=dict(remote))
         if classification.conflicts:
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
             return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
@@ -1933,6 +1952,9 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     # A user's resolution (not the gate's purely automatic plan, which must
     # leave every reviewed unit and its review alone).
     extra['explicit_resolution'] = in_resolution_scope()
+    if in_resolution_scope():
+        # The reviews it showed: a later settle decides only these.
+        extra['shown_reviews'] = shown_reviews(observation_id)
     if (resolution or {}).get('known_reviews') is not None:
         extra['known_reviews'] = sorted(resolution['known_reviews'])
     snapshot = resolution.get('snapshot') or {}
@@ -2303,12 +2325,7 @@ def child_writes_held_for_privacy(observation_id: int) -> bool:
     observation_id = int(observation_id)
     if load_outstanding_save_attempt(observation_id) is not None:
         return True
-    conn = get_connection()
-    try:
-        reviewed = state.child_writes_reviewed(conn.cursor(), observation_id)
-    finally:
-        conn.close()
-    if reviewed:
+    if children_locked(observation_id):
         # A review holding the children (an adoption, a media conflict, the
         # whole row): no automatic path writes any of them (the review rule).
         return True

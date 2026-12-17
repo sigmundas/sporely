@@ -72,12 +72,37 @@ def _guard_local_location_precision(local_obs: dict | None, *references: dict | 
         return obs
     if _confirmed_location_precision(obs.get('id')) == local_value:
         return obs
+    if _precision_under_review(obs.get('id')):
+        # A reviewed precision is the user's to decide, shown and compared as
+        # stored everywhere (detail, plan validation, resolution); the review
+        # rule keeps any automatic path from sending it.
+        return obs
     logger.info(
         'Keeping cloud location_precision %r for observation %s: local %r was not confirmed',
         reference, obs.get('id'), local_value,
     )
     obs['location_precision'] = ObservationDB._normalize_location_precision(reference)
     return obs
+
+
+def _precision_under_review(observation_id) -> bool:
+    try:
+        obs_id = int(observation_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if obs_id <= 0:
+        return False
+    from database import observation_sync_state as sync_state
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        units = sync_state.review_units(conn.cursor(), obs_id)
+    except Exception:
+        return False
+    finally:
+        conn.close()
+    return bool(set(units) & {sync_state.WHOLE_ROW_REVIEW, 'location_precision'})
 
 
 def _snapshot_baseline_for_cloud_id(cloud_id) -> dict:

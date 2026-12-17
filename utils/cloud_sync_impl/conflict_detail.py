@@ -769,7 +769,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if field in LOCATION_COORDINATE_FIELDS:
                 row['bundle'] = 'location'
             field_rows.append(row)
-    if adoption_review or _unit_under('gps_latitude', set(reviews)):
+    if adoption_review or observation_sync_state.WHOLE_ROW_REVIEW in reviews \
+            or _unit_under('gps_latitude', set(reviews)):
         _add_adoption_location_rows(local_obs, remote_obs, field_rows)
     _add_secondary_field_rows(
         local_obs, remote_obs, baseline_obs, local_payload=local_payload, remote_payload=remote_payload,
@@ -1475,6 +1476,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     kept_measurement_pairs: list[dict] = []
     for pair in measurement_pairs:
         status = pair.get('status')
+        if children_reviewed and status in {'local_only', 'cloud_only'}:
+            # Reviewed children: an unpaired measurement is the user's choice.
+            kept_measurement_pairs.append(pair)
+            continue
         if status == 'local_only':
             automatic_media_decisions.append({
                 'kind': 'measurement', 'side': 'local_only',

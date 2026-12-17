@@ -17,7 +17,6 @@ from database.models import (
     mark_image_tombstone_synced,
     reconcile_legacy_publish_exclusion_tombstones,
 )
-from database import observation_sync_state as _sync_state
 from database.schema import get_connection
 from datetime import (
     datetime,
@@ -38,7 +37,7 @@ from utils.cloud_sync_impl.progress import (
     _increment_sync_summary,
 )
 from utils.cloud_sync_impl.reconciliation.values import _normalize_sync_key_value
-from utils.cloud_sync_impl.sync_commit import in_resolution_scope
+from utils.cloud_sync_impl.sync_commit import child_review_holds
 
 
 def _local_tombstoned_cloud_image_ids(cloud_image_ids: list[str] | tuple[str, ...] | set[str] | None = None) -> set[str]:
@@ -153,8 +152,7 @@ def _record_remote_image_tombstones(
                         "SELECT id FROM observations WHERE cloud_id = ?", (parent_cloud_id,),
                     ).fetchone()
                     parent_id = int(parent_row[0]) if parent_row else None
-            if parent_id and not in_resolution_scope() \
-                    and _sync_state.child_writes_reviewed(cursor, int(parent_id)):
+            if parent_id and child_review_holds(cursor, int(parent_id)):
                 continue
 
             _upsert_image_tombstone(
@@ -207,7 +205,6 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
         print(f"[cloud_sync] Image tombstones pending push: {len(pending)}", flush=True)
     protected_count = 0
     soft_deleted: list[str] = []
-    from database import observation_sync_state as sync_state
     from database.schema import get_connection
 
     def _local_parent_of(observation_cloud_id) -> int:
@@ -224,7 +221,7 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
     def _adoption_review_is_open(observation_id: int) -> bool:
         conn = get_connection()
         try:
-            return bool(sync_state.child_writes_reviewed(conn.cursor(), int(observation_id)))
+            return bool(child_review_holds(conn.cursor(), int(observation_id)))
         finally:
             conn.close()
 
@@ -232,11 +229,13 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
         cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
         if not cloud_image_id:
             continue
-        parent_id = _safe_int(tombstone.get('local_observation_id')) or _local_parent_of(
-            tombstone.get('deleted_observation_cloud_id'))
-        if parent_id > 0 and _adoption_review_is_open(parent_id):
-            # An adoption review: nothing of the observation is written until
-            # the user's resolution ends it; the tombstone waits.
+        # Every row that may be the photo's parent now: the one it was
+        # queued under (which may be gone or stale) and the row linked to its
+        # cloud observation. A review of any of them holds it (the review
+        # rule); the tombstone waits.
+        parents = {_safe_int(tombstone.get('local_observation_id')),
+                   _local_parent_of(tombstone.get('deleted_observation_cloud_id'))} - {0}
+        if any(_adoption_review_is_open(parent_id) for parent_id in parents):
             continue
         local_image_id = _safe_int(tombstone.get('local_image_id'))
         if local_image_id > 0 and (
