@@ -343,3 +343,122 @@ def test_a_refused_identity_in_a_resolution_saves_the_rest_with_a_fresh_guard(tw
     )
 
     assert rounds == [False, True] and outcome.status == "acknowledged"
+
+
+# ── Regressions from the Codex challenge of this change (2026-12-17) ───────
+
+def test_a_replayed_narrowing_after_a_web_widening_writes_no_media(two_desktops, tmp_path, monkeypatch):
+    """Finding 1: the narrowing's first answer is lost and the web widens the
+    audience before the resend; the replay proves the narrowing, but the
+    current row is public again. No media follows; the user reopens."""
+    cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(tmp_path)
+    cloud.lose_response("POST", "rpc/save_observation", times=1)
+    monkeypatch.setattr(observation_save_push, "_sleep_between_deliveries", lambda delivery: cloud.edit_elsewhere(
+        "observations", int(obs_cloud_id), visibility="public",
+    ))
+
+    with pytest.raises(cloud_sync.ResolutionConflictError):
+        _keep_local(client, obs_id, obs_cloud_id)
+
+    assert _media_events(events) == []
+    assert cloud.rows("observation_images") == []
+    assert cloud_sync.load_outstanding_save_attempt(obs_id) is None, "the narrowing itself was consumed"
+    assert under_review(_row("observations", obs_id))
+
+
+def test_a_visibility_edit_during_the_resolution_read_refuses_it(two_desktops, tmp_path, monkeypatch):
+    """Finding 4: the desktop narrows the audience while Keep local reads the
+    cloud row. The resolution decided on the older row, so it is refused
+    before any write."""
+    cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(
+        tmp_path, local_scope="public",
+    )
+    real = client.get_observation
+
+    def read_while_the_user_edits(cloud_id):
+        _desktop_edit(obs_id, sharing_scope="private")
+        return real(cloud_id)
+
+    monkeypatch.setattr(client, "get_observation", read_while_the_user_edits)
+    with pytest.raises(cloud_sync.CloudSyncError, match="edited on this device"):
+        _keep_local(client, obs_id, obs_cloud_id)
+
+    assert events == [], "nothing was written"
+    assert under_review(_row("observations", obs_id))
+
+
+def _plan(client, obs_id, obs_cloud_id, *items):
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    [image] = [row for row in _local_images(obs_id) if not row.get("cloud_id")]
+    return {
+        "baseline": detail["plan_baseline"],
+        "items": [*items, {"kind": "image", "local_id": int(image["id"]), "choice": "upload"}],
+    }
+
+
+def test_an_automatic_plan_never_restarts_a_stopped_narrowing_nor_uploads_beside_it(two_desktops, tmp_path):
+    """Finding 3: the gate's automatic plan is no user decision. A narrowing
+    that stopped for this edit is not restarted by it, and its photo waits."""
+    cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(tmp_path)
+    conn = cloud_sync.get_connection()
+    try:
+        marker = cloud_sync._narrowing_intent_marker(obs_id)
+        cloud_sync.observation_sync_state.record_review(
+            conn.cursor(), obs_id, ["visibility"],
+            reasons=[cloud_sync.NARROWING_STOPPED, marker, "cloud_audience:public"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    plan = _plan(client, obs_id, obs_cloud_id,
+                 {"kind": "field", "field": "visibility", "choice": "local", "automatic": True})
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="choose the visibility"):
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan,
+                                         prepare_images_cb=_prepare_all)
+
+    assert [e for e in events if e[0] == "save"] == [] and _media_events(events) == []
+    assert _cloud(cloud, obs_cloud_id)["visibility"] == "public"
+
+
+def test_a_plan_that_leaves_a_narrower_visibility_undecided_uploads_nothing(two_desktops, tmp_path):
+    """Finding 3 (second path): the cloud's audience changed to friends while
+    this device chose private; a plan that does not decide the visibility
+    would upload its photo under friends. It is refused before any write."""
+    cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(tmp_path)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), visibility="friends")
+    plan = _plan(client, obs_id, obs_cloud_id, {"kind": "field", "field": "notes", "choice": "local"})
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="choose the visibility"):
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan,
+                                         prepare_images_cb=_prepare_all)
+
+    assert _media_events(events) == []
+    assert _cloud(cloud, obs_cloud_id)["visibility"] == "friends"
+
+
+def test_a_partial_plan_retry_accepts_its_own_narrowing(two_desktops, tmp_path):
+    """Finding 7: the plan's narrowing landed, its photo upload failed; the
+    retry with the partial result reads the narrowed audience as the plan's
+    own effect, not as drift, and finishes without narrowing again."""
+    cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(tmp_path)
+    plan = _plan(client, obs_id, obs_cloud_id,
+                 {"kind": "field", "field": "notes", "choice": "local"},
+                 {"kind": "field", "field": "visibility", "choice": "local"})
+    cloud.timeout_on_media_put = "before"
+
+    with pytest.raises(cloud_sync.PartialConflictPlanError) as failed:
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan,
+                                         prepare_images_cb=_prepare_all)
+    assert _cloud(cloud, obs_cloud_id)["visibility"] == "private"
+
+    result = cloud_sync.resolve_conflict_plan(
+        client, obs_id, cloud_id=obs_cloud_id, plan=plan, prepare_images_cb=_prepare_all,
+        prior_result=failed.value.partial_result,
+    )
+
+    assert result["plan_applied"] and result["settled"], result
+    assert [e for e in events if e[0] == "save"].count(("save", {"visibility": "private"})) == 1
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["visibility"], row["notes"]) == ("private", "desktop note")
+    assert len(cloud.rows("observation_images")) == 1

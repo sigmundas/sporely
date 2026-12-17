@@ -747,6 +747,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     identity_clear_allowed,
     install_facade_hooks,
     load_outstanding_save_attempt,
+    child_writes_held_for_privacy,
     narrow_resolution_visibility,
     needs_identity_phase,
     new_attempt,
@@ -4950,6 +4951,18 @@ def _resolution_read(client, local_id: int, cloud_id: str | None) -> tuple[dict,
     return dict(local_obs), linked, dict(remote_obs)
 
 
+def _require_unedited_since_read(local_id: int, local_obs: dict, start: SyncGuard) -> None:
+    """The local row a resolution decides on and its start guard are the
+    same edit: a user edit between the two reads (for example a visibility
+    change while the cloud row was fetched) refuses the resolution before
+    any write."""
+    if int(guard_from_row(local_obs).edit_seq) != int(start.edit_seq):
+        raise CloudSyncError(
+            f'Observation {int(local_id)} was edited on this device while the conflict was being '
+            f'resolved; reopen the conflict'
+        )
+
+
 def _narrow_resolution_first(client, local_id: int, cloud_id: str, remote_obs: dict, choices: dict[str, str], *,
                              start: SyncGuard, automatic=frozenset()) -> tuple[dict, dict | None]:
     """A resolution's narrowing, before its media step (owner decision
@@ -4962,10 +4975,25 @@ def _narrow_resolution_first(client, local_id: int, cloud_id: str, remote_obs: d
         client, int(local_id), cloud_id, remote_obs, choices, automatic=automatic, start=start,
     )
     if narrowing.landed:
+        if narrowing.outcome is not None:
+            current = read_guard(int(local_id))
+            if current is None or int(current.edit_seq) != int(start.edit_seq):
+                # Edited while the narrowing was in flight: the media and
+                # choices reviewed are no longer the user's (nothing more is
+                # written; the landed narrowing stays).
+                raise CloudSyncError(
+                    f'Observation {int(local_id)} was edited on this device while the conflict was '
+                    f'being resolved; reopen the conflict'
+                )
         return narrowing.remote, None
     outcome = narrowing.outcome
     if outcome.detail == 'conflict':
         raise ResolutionConflictError(int(local_id), outcome.acknowledged_row)
+    if outcome.detail in {'visibility_undecided', 'narrowing_not_automatic'}:
+        raise CloudSyncError(
+            f'Observation {int(local_id)}: this device keeps a narrower visibility than Sporely Cloud '
+            f'that this resolution does not decide; choose the visibility first. Nothing was written.'
+        )
     blocked = _resolution_blocked_result(int(local_id), cloud_id, outcome)
     if blocked is not None:
         return dict(remote_obs), blocked
@@ -5015,6 +5043,7 @@ def resolve_conflict(
         raise CloudSyncError(f'Unknown conflict resolution {preset!r}')
     local_obs, resolved_cloud_id, remote_obs = _resolution_read(client, int(local_id), cloud_id)
     start = _resolution_start(int(local_id))
+    _require_unedited_since_read(int(local_id), local_obs, start)
     baseline_obs = _parse_cloud_observation_snapshot(
         _load_cloud_observation_snapshot(resolved_cloud_id)
     ).get('observation') or None
@@ -5435,6 +5464,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     # local state the plan decides on is captured (D3: an edit made during
     # the media step is never decided by this plan).
     plan_start = _resolution_start(int(local_id))
+    _require_unedited_since_read(int(local_id), local_obs, plan_start)
 
     # ── Step 1: refetch current state ─────────────────────────────────────────
     remote_obs = client.get_observation(resolved_cloud_id)
@@ -5607,12 +5637,20 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     # A narrower visibility lands first, alone, before any media operation
     # (owner decision 2026-12-17); the final save is versioned at the row it
     # returned.
+    remote_before_narrowing = dict(remote_obs or {})
     remote_obs, narrowing_blocked = _narrow_resolution_first(
-        client, int(local_id), resolved_cloud_id, dict(remote_obs or {}), field_choices,
+        client, int(local_id), resolved_cloud_id, remote_before_narrowing, field_choices,
         start=plan_start, automatic=automatic_units,
     )
     if narrowing_blocked is not None:
         return narrowing_blocked
+    if remote_obs.get('row_version') != remote_before_narrowing.get('row_version'):
+        # A retry of a partial plan verifies this effect instead of reading
+        # the narrowed audience as cloud drift.
+        executed.append({
+            'op': 'narrow_visibility', 'status': 'completed',
+            'expected_after': {'kind': 'visibility', 'visibility': remote_obs.get('visibility')},
+        })
 
     # Image: import from cloud (materialize) + apply metadata from cloud
     remote_ids_to_import = {
@@ -10127,20 +10165,23 @@ def _report_save_outcome(errors: list[str], obs: dict, cloud_id, outcome) -> Non
 
 
 def _narrow_visibility_under_review(client, guard: SyncGuard, local: dict, remote: dict | None,
-                                    errors: list[str], *, held: str) -> None:
+                                    errors: list[str], *, held: str) -> bool:
     """The privacy exception of a push that stops for review (audit
     §7.1.6, D0 §8; finding P1, owner approval 2026-12-17): a strictly
     narrower visibility the user set still reaches the cloud, as a
     versioned save of ``visibility`` alone at the version the push
     classified. Nothing else is decided or baselined and the review stays
     open. A narrowing that does not land is reported with the audience
-    found; ``held`` names what stays under review."""
+    found; ``held`` names what stays under review. Returns whether the
+    owner's save pause held it (reported as the pause, not an error)."""
     if not remote:
-        return
+        return False
     local_id = int(guard.observation_id)
     narrowing = save_visibility_narrowing(client, guard, local, dict(remote))
     if narrowing is None or narrowing.status == 'saved':
-        return
+        return False
+    if narrowing.status == 'pending' and narrowing.detail == 'save_budget_paused':
+        return True
     detail = (
         f"obs {local_id}: privacy narrowing while blocked did not reach the cloud "
         f"({narrowing.status}: {narrowing.detail}); cloud visibility is "
@@ -10151,6 +10192,7 @@ def _narrow_visibility_under_review(client, guard: SyncGuard, local: dict, remot
         _set_observation_sync_error_detail_only(
             local_id, detail, error_code=f'privacy_narrowing_{narrowing.status}',
         )
+    return False
 
 
 def _push_all_once(
@@ -10420,9 +10462,10 @@ def _push_all_once(
                         # The privacy exception (audit §7.1.6, finding P1):
                         # a narrower visibility is not held back by the
                         # review.
-                        _narrow_visibility_under_review(
+                        if _narrow_visibility_under_review(
                             client, guard, dict(obs), remote, errors, held='the conflict',
-                        )
+                        ):
+                            save_paused = True
                         print(
                             f"[cloud_sync] conflict push blocked: obs={obs_local_id} "
                             f"categories={list(conflict_report.categories)} "
@@ -10506,9 +10549,10 @@ def _push_all_once(
                     # refusal stops it: the review shows the audience found,
                     # and the same edit is never resent automatically. A
                     # WIDENING change stays blocked like everything else.
-                    _narrow_visibility_under_review(
+                    if _narrow_visibility_under_review(
                         client, guard, push_payload, remote, errors, held='identification',
-                    )
+                    ):
+                        save_paused = True
                     print(
                         f"[cloud_sync] conflict push blocked: obs={obs_local_id_for_block} "
                         f"categories=['taxon_identity_no_baseline_contradiction'] "
@@ -10537,8 +10581,13 @@ def _push_all_once(
                     # down to blank/partial, which is the known production
                     # shape (a bound concept with no local genus/species)
                     # going the wrong direction.
+                    # The visibility is never adopted here: a local narrowing
+                    # would be lost (Codex finding 5, 2026-12-17). A
+                    # difference stays for the no-baseline review below, with
+                    # the privacy exception.
                     if not commit_sync_result(guard, apply=lambda cursor: _apply_remote_observation_fields(
                         int(obs['id']), remote, identity_fail_closed=True, cursor=cursor,
+                        fields=(set(SNAPSHOT_OBSERVATION_FIELDS) - {'visibility'}) | {TAXON_IDENTITY_SYNC_FIELD},
                     )):
                         raise _ObservationEditedDuringSync(int(obs['id']))
                     adopted_obs = ObservationDB.get_observation(int(obs['id'])) or {}
@@ -10583,10 +10632,11 @@ def _push_all_once(
                         # Reviewed on the classification alone (nothing was
                         # sent): the privacy exception, at the version that
                         # classification read (audit §7.1.6, finding P1).
-                        _narrow_visibility_under_review(
+                        if _narrow_visibility_under_review(
                             client, guard, push_payload, save_outcome.classified_row, errors,
                             held='the conflict',
-                        )
+                        ):
+                            save_paused = True
                     _advance_progress(progress_state, 1)
                     continue
                 if not save_outcome.settled:
@@ -11581,6 +11631,10 @@ def _reconcile_missing_spore_summaries(
     )
 
     for local_id, cloud_id in valid_candidates:
+        if child_writes_held_for_privacy(local_id):
+            # A narrower audience may not be in the cloud yet: the summary
+            # waits for it (owner decision 2026-12-17).
+            continue
         counters['attempted'] += 1
         _push_summary_for_current_observation(
             client,

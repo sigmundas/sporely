@@ -1756,21 +1756,78 @@ def narrow_resolution_visibility(client, local_id: int, cloud_id: str, remote: d
     order media → save.
     """
     observation_id = int(local_id)
+    if _narrowing_target(_local_row(observation_id) or {}, remote or {})[0] is None:
+        # Nothing narrower is pending: the resolution keeps its order.
+        return ResolutionNarrowing(dict(remote or {}))
     guard, guarded, baseline_obs = _resolution_state(observation_id, cloud_id, remote, start)
     classification, _review = resolution_classification(guarded, remote, baseline_obs, choices,
                                                          automatic=automatic)
-    if classification.decisions.get(_VISIBILITY_UNIT) != DECISION_SEND:
-        return ResolutionNarrowing(dict(remote))
     target, _observed = _narrowing_target(guarded, remote)
-    if target is None:
+    decision = classification.decisions.get(_VISIBILITY_UNIT)
+    if target is None or decision == DECISION_APPLY_REMOTE:
+        # Nothing narrower is pending, or the user chose the cloud's audience.
         return ResolutionNarrowing(dict(remote))
+    marker = _narrowing_intent_marker(observation_id)
+    if decision != DECISION_SEND:
+        # The local audience is narrower, but this resolution does not
+        # decide it (left in review, or not chosen): its media would go out
+        # under the wider cloud audience. Held until the visibility is
+        # decided or the push's narrowing lands.
+        return ResolutionNarrowing(dict(remote), SaveOutcome('pending', 'visibility_undecided'))
+    if _VISIBILITY_UNIT in automatic and (marker == 'intent:none' or _narrowing_done_for(observation_id, marker)):
+        # No user saw this choice (the gate's automatic plan): the automatic
+        # narrowing rules hold (D0 §8: a recorded edit, never restarted
+        # after it stopped or landed), and its media waits too.
+        return ResolutionNarrowing(dict(remote), SaveOutcome('pending', 'narrowing_not_automatic'))
     if save_pause_until() is not None:
         return ResolutionNarrowing(dict(remote), SaveOutcome('paused', 'save_budget_paused'))
-    outcome = _send_visibility_only(client, guard, guarded, remote, target,
-                                    _narrowing_intent_marker(observation_id))
-    if outcome.settled and outcome.acknowledged_row:
-        return ResolutionNarrowing(dict(outcome.acknowledged_row), outcome)
-    return ResolutionNarrowing(dict(remote), outcome)
+    outcome = _send_visibility_only(client, guard, guarded, remote, target, marker)
+    if not (outcome.settled and outcome.acknowledged_row):
+        return ResolutionNarrowing(dict(remote), outcome)
+    current = (outcome.answer.row if outcome.answer is not None else None) or {}
+    acknowledged = dict(outcome.acknowledged_row)
+    if current and current.get('row_version') is not None \
+            and current.get('row_version') != acknowledged.get('row_version'):
+        # A replay (the first answer was lost): the cloud moved after the
+        # narrowing, possibly widening it again. The narrowing is consumed,
+        # but no media may follow on that evidence; the user reopens.
+        return ResolutionNarrowing(dict(remote), SaveOutcome('pending', 'conflict', outcome.answer,
+                                                             acknowledged_row=dict(current)))
+    return ResolutionNarrowing(acknowledged, outcome)
+
+
+def child_writes_held_for_privacy(observation_id: int) -> bool:
+    """Whether the repair passes of a push (measurement and spore-summary
+    reconciliation) must leave this observation's children alone because a
+    narrower audience may not have reached the cloud yet (owner decision
+    2026-12-17): an outstanding save, a local visibility narrower than the
+    stored baseline's (a narrowing not yet acknowledged by a resolution or
+    a clean push), or, without a baseline, an open review. Its media then
+    waits for that save, the push's narrowing or the resolution."""
+    from utils.cloud_sync_impl.baseline import _load_cloud_observation_snapshot, _parse_cloud_observation_snapshot
+
+    observation_id = int(observation_id)
+    if load_outstanding_save_attempt(observation_id) is not None:
+        return True
+    local = _local_row(observation_id)
+    if not local:
+        return False
+    cloud_id = str(local.get('cloud_id') or '').strip()
+    baseline_obs = _parse_cloud_observation_snapshot(
+        _load_cloud_observation_snapshot(cloud_id)
+    ).get('observation') if cloud_id else None
+    if not baseline_obs:
+        conn = get_connection()
+        try:
+            reviewed = conn.execute(
+                "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1", (observation_id,),
+            ).fetchone() is not None
+            conn.commit()
+        finally:
+            conn.close()
+        return reviewed
+    target, _observed = _narrowing_target(local, baseline_obs)
+    return target is not None
 
 
 def needs_identity_phase(local: dict) -> bool:

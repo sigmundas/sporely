@@ -1094,6 +1094,13 @@ def _validate_prior_op_expected_after(op: dict) -> None:
     if opname in {'push_measurement', 'import_measurement'}:
         _require_full_material_expected(op, expected, kind='measurement')
         return
+    if opname == 'narrow_visibility':
+        # The plan's narrowing, saved before its media (owner decision
+        # 2026-12-17): its one effect is the cloud audience.
+        if not isinstance(expected, dict) or expected.get('kind') != 'visibility' \
+                or str(expected.get('visibility') or '') not in {'private', 'friends', 'public'}:
+            raise _malformed_retry_state('narrow_visibility missing expected_after.visibility')
+        return
     raise _malformed_retry_state(f'unknown completed op {opname!r}')
 
 
@@ -1501,7 +1508,15 @@ def _verify_completed_ops_and_rebase(
             raise _drift_error(
                 f'unrelated local field "{field}" changed since the baseline'
             )
+    narrowed_to = {
+        str((op.get('expected_after') or {}).get('visibility') or '')
+        for op in completed_ops
+        if op.get('op') == 'narrow_visibility' and op.get('status') == 'completed'
+    }
     for field, expected_value in original_remote_obs.items():
+        if field in {'visibility', 'sharing_scope'} and str(current_remote_obs_fp.get(field) or '') in narrowed_to:
+            # Explained by the plan's own completed narrowing.
+            continue
         if not _observation_field_values_match(
             field, current_remote_obs_fp.get(field), expected_value
         ):

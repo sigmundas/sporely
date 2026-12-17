@@ -308,3 +308,88 @@ def test_a_concurrent_cloud_visibility_change_is_never_overwritten_by_a_pending_
     assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
     assert _row("observations", obs_id)["sharing_scope"] == "private", "the local choice is kept"
     assert _row("observations", obs_id)["sync_status"] == "dirty"
+
+
+# ── Regressions from the Codex challenge of this change (2026-12-17) ───────
+
+def test_a_compatible_identity_adoption_never_takes_the_wider_cloud_audience(env):
+    """Finding 5: without a baseline, a compatible identity is adopted from
+    the cloud before the push; the adoption once copied the whole cloud row,
+    the audience included, so the user's narrowing was silently lost. Now
+    the visibility stays local, is reviewed, and the narrowing lands."""
+    from tests.test_cloud_sync_no_baseline_identity_contradiction import _seed_partial_local_identification
+
+    cloud = _FakeCloud()
+    local_id, cloud_id = _seed_partial_local_identification(cloud, local_genus="Conocybe", local_species="")
+    cloud.rows[cloud_id]["visibility"] = "public"
+    _edit_locally(local_id, sharing_scope="private")
+
+    _sync(cloud)
+
+    assert _local(local_id)["sharing_scope"] == "private", "the local choice is never overwritten"
+    assert cloud.rows[cloud_id]["visibility"] == "private"
+
+
+def test_a_stopped_narrowing_survives_a_later_review_of_the_unit(two_desktops):
+    """Finding 6 (first path): a later review recording other reasons for
+    the visibility unit no longer erases the stop, so the same edit is not
+    narrowed again."""
+    cloud, obs_id, obs_cloud_id = _public_with_a_notes_conflict()
+    client = cloud.client()
+    remote_rows = client.list_remote_observations()
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")  # the version moves
+    cloud_sync.push_all(
+        client, sync_images=False, prepare_images_cb=None, remote_obs=remote_rows,
+        sync_calibrations=False, full_pull=False, verify_stamped_measurements=False,
+    )
+    assert _save_changes(cloud) == [{"visibility": "private"}], "sent once and stopped (conflict)"
+    conn = schema.get_connection()
+    try:
+        observation_sync_state.record_review(conn.cursor(), obs_id, ["visibility"], reasons=["push_blocked", "no_baseline"])
+        conn.commit()
+    finally:
+        conn.close()
+
+    _push(client, images=False)
+
+    assert _save_changes(cloud) == [{"visibility": "private"}], "the stopped edit is not narrowed again"
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "public"
+
+
+def test_a_paused_narrowing_reports_the_pause_not_an_error(two_desktops):
+    """Finding 9: the owner's pause holding the narrowing is reported as the
+    pause (``save_paused_until``), not as a failed narrowing."""
+    cloud, obs_id, _obs_cloud_id = _public_with_a_notes_conflict()
+    cloud_sync._set_save_pause(60)
+
+    result = _push(cloud.client(), images=False)
+
+    assert result.get("save_paused_until")
+    assert not any("privacy narrowing" in str(e) for e in result["errors"]), result["errors"]
+
+
+def test_measurement_reconciliation_holds_a_reviewed_observation_whose_narrowing_did_not_land(
+        two_desktops, tmp_path):
+    """Finding 2: the post-push measurement repair pass uploaded a measurement
+    of an observation whose narrowing had just stopped (still public). It
+    now leaves such an observation's children alone."""
+    from tests.test_sync_key_child_identity import _image, _measurement
+
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first note", sharing_scope="public")
+    image_id = _image(obs_id, tmp_path, image_type="microscope")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    assert _row("images", image_id)["cloud_id"]
+    ObservationDB.update_observation(obs_id, notes="desktop note", sharing_scope="private")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    _measurement(image_id)
+    cloud.answer("POST", "rpc/save_observation", 400, {
+        "code": "23514", "message": "Free Sporely accounts can keep up to 20 privacy slot observations.",
+        "hint": "sporely_privacy_quota",
+    })
+
+    _push(cloud.client(), images=False)
+
+    assert _cloud_row(cloud, obs_cloud_id)["visibility"] == "public", "the narrowing was refused"
+    assert cloud.rows("spore_measurements") == [], "no measurement went out under the public audience"
