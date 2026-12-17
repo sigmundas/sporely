@@ -1198,7 +1198,13 @@ direct writes and their own baselines until D6.
   again on the next push, and a plan's child write stops, when a review
   opened since. (The residual window is the network call itself.) A push
   reports a difference in any reviewed unit as the review. A reviewed
-  location precision is compared and shown as stored. An unlinked row's
+  location precision is compared and shown as stored. A resolution shows
+  none of another row's reviews, and the tombstone queue it may drain
+  runs as automatic work. Every linked row under review is reported
+  after a push (``review_open``), so the gate's chooser or the
+  identical-copy acknowledgement can end it; that check also compares
+  paired photos and measurements value by value. An INSERT answer is a
+  definite refusal only with a SQLSTATE of a PostgreSQL class. An unlinked row's
   INSERT with a review older than its marker is sent: it creates the
   cloud copy and overwrites no cloud value; the review stays for the
   user.
