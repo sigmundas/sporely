@@ -4951,6 +4951,25 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
     return True
 
 
+def _unlinked_copies_identical(client, local_id: int, cloud_id: str) -> bool:
+    """An unlinked row under review links to its keyed copy only when the
+    copies hold the same in every field and child (a differing photo caption
+    keeps the review)."""
+    try:
+        detail = get_conflict_detail(client, int(local_id), str(cloud_id))
+    except Exception:
+        return False
+    automatic = detail.get('automatic_decisions') or {}
+    if detail.get('has_manual_conflicts') or automatic.get('fields') or automatic.get('media') \
+            or any(pair.get('status') != 'same' or pair.get('metadata_diff_details')
+                   or pair.get('measurement_conflicts') for pair in detail.get('image_pairs') or ()) \
+            or detail.get('derived_statistics'):
+        return False
+    local = detail.get('local_observation') or {}
+    remote = detail.get('remote_observation') or {}
+    return str(local.get('region_id') or '').strip() == str(remote.get('region_id') or '').strip()
+
+
 def _acknowledge_identical_copies(client, local_id: int, cloud_id: str, detail: dict) -> dict | None:
     """End a review whose copies are identical: an empty plan that refuses
     if any child or field changed since the detail (``require_identical``).
@@ -5902,10 +5921,18 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         completed_prior_keys |= rebased_keys
 
     # ── Step 3: drift validation against (possibly rebased) baseline ─────────
+    # The local row as the detail fingerprinted it (its location precision
+    # guarded against the cloud's and the baseline's), never the stored one.
     _verify_plan_baseline(
         baseline,
         items,
-        local_obs=local_obs,
+        local_obs=_guard_local_location_precision(
+            local_obs,
+            _baseline_observation_compare_payload(
+                _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(resolved_cloud_id))
+                .get('observation') or {}),
+            remote_obs,
+        ),
         remote_obs=remote_obs,
         local_images=reviewed_local_images,
         remote_images=remote_images,
@@ -8674,7 +8701,7 @@ class SporelyCloudClient(
             decision = CREATE_REVIEW
         if decision == CREATE_REVIEW and observation_create_content_matches(
             obs, remote, location_pair=create_location_pair(self, obs),
-        ):
+        ) and (not _observation_under_review(local_id) or _unlinked_copies_identical(self, local_id, cloud_id)):
             # The found row differs from what was sent, but the local row
             # now holds exactly the found values (both sides made the same
             # edit): the sides converged, nothing is left to decide. The
@@ -11007,7 +11034,10 @@ def _push_all_once(
                         except Exception:
                             local_measurements_by_cloud_id = {}
                     conflict_report = _analyze_observation_push_conflicts(
-                        local_obs=dict(obs),
+                        # The local precision as every other classification
+                        # sees it (never above the cloud's unconfirmed).
+                        local_obs=_guard_local_location_precision(
+                            dict(obs), remote, identity_baseline_obs or {}),
                         local_images=[dict(row or {}) for row in (local_images_for_preflight or [])],
                         local_measurements_by_cloud_id=local_measurements_by_cloud_id,
                         remote_obs=dict(remote or {}),

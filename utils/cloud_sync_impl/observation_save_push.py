@@ -736,7 +736,10 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     resolution = dict(resolution or {})
     decisions = dict(attempt.get('decisions') or {})
     sent = set(attempt.get('sent_units') or ())
-    moved = _moved_units(attempt, current)
+    # Compared as classified: the location precision guarded against the
+    # cloud's (the captured projection is of the guarded row).
+    from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
+    moved = _moved_units(attempt, _guard_local_location_precision(current, dict(attempt.get('remote') or {})))
     dependency_moved: set[str] = set()
     for dependent, dependency in _DEPENDENT_PAIRS:
         if dependent in moved and decisions.get(dependency) == DECISION_APPLY_REMOTE:
@@ -1200,6 +1203,11 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
                     for name in sent_changes.get(key) or ()} - {None}
     agreed = sent - sent_differs
     review = sent & sent_differs
+    if attempt.get('explicit_resolution'):
+        # A cloud choice the save did not carry is re-decided by the user,
+        # never dropped with the decisions this recovery replaces.
+        review |= {unit for unit, decision in decisions_of(attempt).items()
+                   if decision == DECISION_APPLY_REMOTE and unit not in sent}
     for dependent, dependency in _DEPENDENT_PAIRS:
         if dependency in review and dependent in agreed:
             # Never baselined apart from its dependency under review: the
@@ -1210,7 +1218,12 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
         unknown_version = dict(current_remote)
         unknown_version['row_version'] = None
         partial = dict(attempt)
-        partial['decisions'] = {unit: DECISION_SEND for unit in agreed}
+        original = decisions_of(attempt)
+        # The resolution's own decisions survive (a restated cloud value
+        # stays the cloud's); a cloud choice the save did not carry is
+        # re-decided by the user, never dropped.
+        partial['decisions'] = {unit: (DECISION_APPLY_REMOTE if original.get(unit) == DECISION_APPLY_REMOTE
+                                       else DECISION_SEND) for unit in agreed}
         # An agreed geography holds the sent country, so the cloud's region
         # beside it is the one the server left (cleared by a country
         # change): taken locally, unless the user edited the geography
@@ -1539,7 +1552,10 @@ def dependency_replaces_dependent(dependency: str, local: dict, remote: dict) ->
     assessment, the local one or a clear) or a horizontal move (D0 §5.1:
     the country and region are cleared unless sent)."""
     if dependency == BUNDLE_IDENTITY:
-        return not _same_taxon(_requested_identity_columns(build_identity_operation(local)), remote)
+        operation = build_identity_operation(local)
+        if _restates_cloud_concept(operation, remote):
+            return False        # the save restates the cloud's own concept
+        return not _same_taxon(_requested_identity_columns(operation), remote)
     if dependency == BUNDLE_POINT:
         return (_number(local.get('gps_latitude')), _number(local.get('gps_longitude'))) != (
             _number(remote.get('gps_latitude')), _number(remote.get('gps_longitude')))
@@ -1909,6 +1925,14 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
             refreshed = read_guard(observation_id)
             if refreshed is None:
                 return outcome
+            if int(refreshed.edit_seq) != int(guard.edit_seq):
+                # Edited while the refused save ran: the reduced save would
+                # carry the values read before the edit. Nothing more is
+                # decided; the review stays for the user to reopen.
+                raise CloudSyncError(
+                    f'Observation {observation_id} was edited on this device while the conflict was being '
+                    f'resolved; reopen the conflict'
+                )
             guard = refreshed
             continue
         if outcome.status == 'pending' and outcome.detail == 'conflict':
@@ -1923,6 +1947,14 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         after = read_guard(observation_id)
         if after is not None and int(after.edit_seq) != int(guard.edit_seq):
             outcome.review_units.add('edited_during_resolution')
+        answer = outcome.answer
+        if answer is not None and answer.status not in {wire.UPDATED, wire.NO_CHANGE}:
+            # A replay: the cloud row moved on after the acknowledged save,
+            # so the sides are not known to agree.
+            acknowledged = (answer.original or {}).get('acknowledged_row_version')
+            current = (answer.row or {}).get('row_version')
+            if acknowledged is not None and current is not None and int(current) > int(acknowledged):
+                outcome.review_units.add('cloud_changed_since')
     return outcome
 
 

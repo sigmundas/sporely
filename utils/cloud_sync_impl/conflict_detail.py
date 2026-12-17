@@ -730,7 +730,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     )
     adoption_review = not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id))
     reviews = _review_read_states(int(local_id))
-    unread_units = {name for name, read in reviews.items() if not read}
     if automatic_field_decisions:
         # An unlinked row beside its keyed copy (a create-adoption review),
         # or one a resolution linked to it and did not finish: no baseline
@@ -1400,9 +1399,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
 
     automatic_media_decisions: list[dict] = []
     kept_image_pairs: list[dict] = []
+    children_reviewed = adoption_review or bool(
+        set(reviews) & {observation_sync_state.WHOLE_ROW_REVIEW, 'images', 'measurements'})
     for pair in image_pairs:
         status = pair.get('status')
-        if adoption_review and status in {'local_only', 'cloud_only'}:
+        if children_reviewed and status in {'local_only', 'cloud_only'}:
             # An adoption review is the user's whole: unpaired media stay
             # choices of the dialog, never automatic.
             kept_image_pairs.append(pair)
@@ -1436,7 +1437,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 # 'baseline_unavailable'.  'both' is a true divergence, and
                 # without a baseline which side changed is unknown: both are
                 # manual.  Only 'local'/'cloud' auto-sync.
-                if change_origin not in {'local', 'cloud'}:
+                if change_origin not in {'local', 'cloud'} or children_reviewed:
+                    # (Children under review are the user's: the review rule.)
                     filtered_details.append(detail_row)
                 else:
                     automatic_media_decisions.append({
@@ -1545,7 +1547,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         'has_manual_conflicts': bool(
             field_rows
             # An adoption review is the user's whole: its unpaired media too.
-            or (adoption_review and any(p.get('status') in {'local_only', 'cloud_only'} for p in image_pairs))
+            or (children_reviewed and any(p.get('status') in {'local_only', 'cloud_only'} for p in image_pairs))
+            or (children_reviewed and bool(derived_statistics))
             or [
                 p for p in measurement_pairs
                 if p.get('status') in {'values_differ', 'identity_conflict'}

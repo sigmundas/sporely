@@ -671,7 +671,9 @@ def record_review(cursor, observation_id: int, units, *, reasons=None, unread: b
             # the resolution's acknowledgement deletes it: no other reader
             # marks it read or replaces its reason.
             "ON CONFLICT(observation_id, unit) DO UPDATE SET "
-            "cloud_read = CASE WHEN observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
+            # An unread review stays unread (only a resolution ends it).
+            "cloud_read = CASE WHEN observation_sync_reviews.cloud_read = 0 "
+            "OR observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
             "THEN observation_sync_reviews.cloud_read ELSE excluded.cloud_read END, "
             "reasons = CASE WHEN observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
             "THEN observation_sync_reviews.reasons "
