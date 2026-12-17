@@ -141,32 +141,46 @@ Terms.
   unit) is never partly ended: a resolution's commit **refines** it into one
   review per remaining difference, from a coherent read (below), or leaves
   it as it is.
-- A **coherent read** of an observation's children is a paginated read
-  followed by a second read of `(id, row_version)` for the same rows; the
-  two must agree (versions only increase). `Converge` and refinement need
-  one; so does any job that needs a complete input set.
+- A **coherent read** of an observation's children is bracketed by two
+  reads of the parent's `updated_at`, which the existing child-touch
+  triggers move on every child insert, update, move and delete
+  (`20260719120000_touch_observation_updated_at_from_children.sql`); the two
+  values must be equal. Per-batch `(id, row_version)` checks are not enough:
+  a measurement moving between photos read in different batches can be
+  missed by both reads. `Converge`, refinement and every job that needs a
+  complete input set require a coherent read.
 - An **authority** says why a write may happen: `Automatic` (ordinary sync
   and its jobs), `Narrowing` (a recorded user edit that narrows disclosure),
   `Resolution` (a user's dialog or preset decisions, §3.2), `Converge`
   (identical copies, proven by a coherent read), `DeleteIntent` (an
-  account-bound tombstone). An outstanding operation keeps the authority it
-  was authorized under when it is settled after a restart.
+  account-bound tombstone of a deleted observation; it is exempt from the
+  review lock only because its local row is gone, so a photo tombstone of a
+  live observation is `Automatic` and waits for its reviews, as today). An
+  outstanding operation keeps the authority it was authorized under when it
+  is settled after a restart.
 - An **operation record** is persisted in the authorization transaction for
   every cloud write: the observation attempt (D3, unchanged) and, per child
-  row, at most one child operation (expected version, sent fields, authority,
-  token reference). It is consumed only by the commit that acknowledges or
-  abandons it.
+  row, at most one child operation (expected version, sent fields, the
+  pre-write values, authority, token id). It is consumed only by the commit
+  that acknowledges or abandons it. Every writer of that row, including the
+  legacy resolver until it is replaced, refuses to start while one is
+  outstanding.
+- An **uncertain outcome** is an unknown answer that the evidence cannot
+  settle: a child INSERT whose `sync_key` lookup finds nothing (it may have
+  landed and been deleted), or an unversioned write (option A') whose row
+  shows the old value. It is never resent automatically; the row is held
+  and reported, as `create uncertain` is for observations.
 
 | # | Invariant | Enforced at (one place) | Mechanical check |
 |---|---|---|---|
-| V1 | **One cloud writer.** Every mutating request for an observation or its children (REST POST, PATCH, DELETE, the `save_observation` and `settle_save_attempt` RPCs, storage or Worker uploads) goes through one `send_once(ticket)` at the HTTP layer. A `WriteTicket` is minted only by `sync_writer` and binds the account, method, target and predicate, payload digest (or object keys), operation record and delivery number; `send_once` refuses a request that differs from its ticket. No redirects; no transport retry; the only automatic resend is after a 401 that the contract treats as definite non-execution. Account-level tables with their own contracts (profiles, calibrations, reference library, sharing) mint their own tickets and are listed by name. | `send_once` (replacing `_request_with_transient_retry` for writes and the direct session calls in `observation_create.post_observation_once` and `observation_save.py`) | runtime tests: a missing ticket and a wrong-but-valid ticket (other row, other payload) both raise; the allow-list is a reviewed constant |
-| V2 | **One local committer.** Every sync-driven local write (applied cloud values, baselines, reviews, attempts, markers, links, accepted asymmetry, location-precision confirmations, statistics written by a resolution) happens inside `commit_sync_result`, in one SQLite `IMMEDIATE` transaction that rechecks the row's guard (edit sequence, link generation, baseline revision) and the ids of the reviews on the units it touches. Recording a review takes the same write lock. A local file replacement (materialized bytes, EXIF rewrite) is a recoverable install: the commit records the pending install with the target file's current generation, the rename follows, a second commit ends it; at startup a pending install is finished only if the target still has that generation, otherwise dropped. | `sync_commit.commit_sync_result` | AST test over `utils/cloud_sync*`, `spore_summary_sync.py`, `calibrations.py`, the publish-exclusion repair and `ui/cloud_conflict_dialog.py`: no model mutator, raw `UPDATE`/`INSERT`/`DELETE` on sync tables, or settings write for sync state outside `sync_commit.py` |
+| V1 | **One cloud writer.** Every mutating request for an observation or its children (REST POST, PATCH, DELETE, the `save_observation` and `settle_save_attempt` RPCs, storage or Worker uploads) goes through one `send_once(ticket)` at the HTTP layer. A `WriteTicket` is minted only by `sync_writer` and binds the account, method, target and predicate, payload digest (for an upload, the digest of the staged bytes as well as the object key), operation record and delivery number; `send_once` refuses a request that differs from its ticket. No redirects; no transport retry; the only automatic resend is after a 401 that the contract treats as definite non-execution. Account-level tables with their own contracts (profiles, calibrations, reference library, sharing) mint their own tickets and are listed by name. | `send_once` (replacing `_request_with_transient_retry` for writes and the direct session calls in `observation_create.post_observation_once` and `observation_save.py`) | runtime tests: a missing ticket and a wrong-but-valid ticket (other row, other payload) both raise; the allow-list is a reviewed constant |
+| V2 | **One local committer.** Every sync-driven local write (applied cloud values, baselines, reviews, attempts, markers, links, accepted asymmetry, location-precision confirmations, statistics written by a resolution) happens inside `commit_sync_result`, in one SQLite `IMMEDIATE` transaction that rechecks the row's guard (edit sequence, link generation, baseline revision) and the ids of the reviews on the units it touches. Recording a review takes the same write lock. A local file replacement (materialized bytes, EXIF rewrite) is a recoverable install: the commit records the pending install with the target file's current generation (size, modification time and digest), the target's generation is checked again immediately before the rename, and a second commit ends it; at startup a pending install is finished only if the target still has that generation, otherwise dropped. | `sync_commit.commit_sync_result` | AST test over `utils/cloud_sync*`, `spore_summary_sync.py`, `calibrations.py`, the publish-exclusion repair and `ui/cloud_conflict_dialog.py`: no model mutator, raw `UPDATE`/`INSERT`/`DELETE` on sync tables, or settings write for sync state outside `sync_commit.py` |
 | V3 | **Review lock.** An `Automatic` operation never sends, applies or baselines a unit with an open review, and an automatic job never runs when any of its input or output units has one. `*` locks every unit of the row; a collective child unit locks every child of its kind. An operation authorized before a review opened may complete (its identical resends included), but its acknowledgement neither baselines the later-reviewed unit nor ends that review. | `review_lock(cursor, unit_keys, authority)`, called by the writer in the authorization transaction and by the committer in the commit transaction | property test of `review_lock` over random unit sets, review sets and authorities |
-| V4 | **A resolution writes exactly its selection, pinned twice.** Before sending, each decision group (identity with assessment, point with geography, one child row, a statistics recompute with every contributing measurement, each other unit) is authorized only if the current local and cloud values and the review ids equal what the token recorded as shown; a stale member stales its whole group, and nothing of a stale group is written. A child row is pinned by the `row_version` shown, which is also the version its write expects, so an unseen change to another field of the photo fails the write. A cloud-side choice needs no write: its commit applies the pinned read only while the row's version is still the one shown. After the answer, the commit accepts only the operation's own expected effect (the sent values in the acknowledged row) and ends only the reviews whose ids the token holds. The write set is the decisions' fields plus the dependent outcomes the token pinned; side effects (precision confirmation, keep-only asymmetry, a statistics recompute) are in the token and committed with the acknowledgement. | `review_lock` (authorization) and the committer (acknowledgement) | the planner is pure: test that a resolution plan's write set equals its decisions plus their pinned dependents, for every preset and dialog choice |
+| V4 | **A resolution writes exactly its selection, pinned twice.** Before sending, each decision group (identity with assessment, point with geography, one child row, a statistics recompute with every contributing measurement, each other unit) is authorized only if the current local and cloud values and the review ids equal what the token recorded as shown; a stale member stales its whole group, and nothing of a stale group is written. A child row is pinned by the `row_version` shown, which is also the version its write expects, so an unseen change to another field of the photo fails the write. A cloud-side choice needs no write: it takes effect at the resolution's successful read, which must show the version the token shown; the commit applies that read and baselines it at that version, and any later cloud change is classified by the next sync. After the answer, the commit accepts only the operation's own expected effect (the sent values in the acknowledged row) and ends only the reviews whose ids the token holds. The write set is the decisions' fields plus the dependent outcomes the token pinned; side effects (precision confirmation, keep-only asymmetry, a statistics recompute) are in the token and committed with the acknowledgement. | `review_lock` (authorization) and the committer (acknowledgement) | the planner is pure: test that a resolution plan's write set equals its decisions plus their pinned dependents, for every preset and dialog choice |
 | V5 | **Rows, not passes.** Children are reconciled one row at a time (`reconcile_child`). Observation-wide jobs (anchors and anchor retirement, EXIF, mosaic, statistics, spore summaries, cover keys, materializer, repairs) take no authority argument: they are `Automatic`, declare their input and output units, need a complete read of their inputs, and are called only by `executor.run_sync`. A resolution that leaves job work behind sets the persisted `sync_child_pending` so the next sync is not pruned. | `executor.py` | AST test: jobs are called only from `run_sync`; type: no job accepts a `Resolution` |
 | V6 | **One comparator; acknowledged baselines.** `compare.same(unit, field, a, b)` decides equality for the classifier, the dialog, drift and staleness checks and `Converge`. A baseline is only (a) the fields an acknowledged write sent, taken from its returned row, (b) a returned observation row as D3 acknowledges it today, or (c) a classified read of a unit with no open review. | `compare.py`, the committer | AST test: no other module defines sync field equality; table test of every registry field |
 | V7 | **Create once.** An observation INSERT is frozen in its marker before it is sent, sent once, and settled by a `sync_key` lookup judged against the marker (D0 §10, unchanged). | `sync_writer.create` | existing create-marker tests; V1 ticket |
-| V8 | **Privacy first, widening last.** A `Narrowing` (local audience or Public GPS strictly narrower than the cloud's, from a per-field recorded user edit or a decision choosing it) is sent alone before any other write of that observation, in every review state. It applies no cloud value, ends no review and leaves review ids unchanged. Until it is acknowledged the writer refuses every other content operation of the observation, children included; settling an outstanding attempt (which sends no new content) is allowed. A conflict, refusal or quota answer stops the intent; a later user decision for the cloud's audience supersedes it and ends it in that decision's commit. A save that widens is sent only when every pending removal and disclosure-relevant child operation of the observation (photo tombstones, keep-local exclusions) is acknowledged; otherwise it is held and the row stays pending. V8 orders this desktop's writes; it cannot stop another client widening in between (§6). | the writer | test: any operation of an observation with an unacknowledged narrowing raises before I/O; order tests of the existing narrowing suites |
+| V8 | **Privacy first, widening last.** A `Narrowing` (local audience, Public GPS or spore-data visibility strictly narrower than the cloud's, from a per-field recorded user edit or a decision choosing it) is sent alone before any other write of that observation, in every review state. It applies no cloud value, ends no review and leaves review ids unchanged. Until it is acknowledged the writer refuses every other content operation of the observation, children included; settling an outstanding attempt (which sends no new content) is allowed. A conflict, refusal or quota answer stops the intent; a later user decision for the cloud's value of that same field supersedes it, in a commit made before any media operation of that resolution (other fields' intents stay). A save that widens is sent only when every pending removal and disclosure-relevant child operation of the observation (photo tombstones, keep-local exclusions, a mosaic whose inputs changed) is acknowledged; otherwise it is held and the row stays pending. V8 orders this desktop's writes; it cannot stop another client widening in between (§6). | the writer | test: any operation of an observation with an unacknowledged narrowing raises before I/O; order tests of the existing narrowing suites |
 
 Left to the planner as pure rules, unchanged: the D0 unit rules, the
 dependent rules, the identity proof and explicit-clear rule, the legacy
@@ -178,7 +192,7 @@ identification clear, `sync_key` identity, and the location-precision guard.
 
 | Component | Role | Replaces |
 |---|---|---|
-| `compare.py` | `same()`; `diff(unit, local, base, cloud) -> UnitDiff(local_changed, cloud_changed, fields)` for observation units and child rows | the comparators of §1.2 item 5 |
+| `compare.py` | `project(row, context)` then `same()`; `diff(unit, local, base, cloud, context) -> UnitDiff(local_changed, cloud_changed, fields)` for observation units and child rows. The context carries what changes the right answer today: row kind, metadata-only anchor or byte-backed, storage intent, baseline present (a local `captured_at` against a cloud NULL is a fill for a no-baseline anchor and a difference for a byte-backed photo, `image_payloads.py:172`) | the comparators of §1.2 item 5 |
 | `planner.py` (pure) | `plan_sync(snapshot) -> Plan`, `plan_resolution(snapshot, token) -> Plan`. A `Plan` is a list of operations `(kind, unit keys, fields, values, expected effect, authority)` with `kind ∈ {narrow, save, child_patch, child_create, upload, download, apply, converge, review, hold, delete, job}` | `classify_units`, `hold_dependencies_of_local_dependents`, `_apply_dependent_rules`, `resolution_classification`, `_build_plan_operations`, `_build_plan_from_automatic_decisions` |
 | `sync_writer.py` | the only ticket mint (V1); `review_lock` (V3, V4); narrowing order (V8); authorization transaction, then send-once; resend decisions | the guards at W2–W4, W8–W11, W15–W17, W20, W23 |
 | `sync_commit.py` | the only local committer (V2); per-unit and per-child baselines; review ends by id | `resolution_scope`, `outside_resolution_scope`, `fresh_review_units`, `_note_own_reviews`, `children_locked` |
@@ -189,7 +203,11 @@ The byte pipeline is not redesigned: WebP preparation, the per-image
 storage intent, stable upload keys, anchor promotion's reservation and
 rollback, upload completeness and original recovery keep their phases. What
 changes is who calls them (one photo at a time) and that the metadata row
-write that attaches bytes is a writer operation like any other.
+write that attaches bytes is a writer operation like any other. One
+behaviour changes: after a definite upload failure the photo row the push
+created is no longer hard-deleted (a measurement another client attached
+meanwhile would go with it through the foreign-key cascade); it stays, held
+by its operation record, and the next sync resumes the upload.
 
 **Local state** (covered by the owner's approval of local migrations, audit
 §0 second round):
@@ -211,23 +229,27 @@ Decision(group, unit_keys, fields, side ∈ {local, cloud, upload, download,
          review_ids, shown_local, shown_cloud, pinned_dependents)
 ```
 
-The dialog builds it from the rows the user decided; its photo rows keep
+The token is persisted when the user presses Apply (before any write), in
+its own record that the observation attempt and every child operation
+reference; the commit that ends its last decision deletes it. The dialog
+builds it from the rows the user decided; its photo rows keep
 their one side selector per photo, so the selected fields of a photo are
 the differences the dialog showed for it. The presets (Keep local, Keep
-cloud, Merge) build it from the rows shown with a side filled in. The token
-is persisted with the observation's attempt, replacing `shown_reviews`,
-`explicit_resolution` and the plan dict, so a later settle judges with the
-same token. It is passed as a value; there is no ambient scope.
+cloud, Merge) build it from the rows shown with a side filled in. It replaces
+`shown_reviews`, `explicit_resolution` and the plan dict, so a later settle
+judges with the same token. It is passed as a value; there is no ambient scope.
 
-A `*` review (the adoption review) is refined, never partly ended: the
-commit of a resolution replaces it with one review per remaining difference,
-computed from the same complete read, or keeps `*` if that read was not
-complete.
+A `*` review (the adoption review) or a collective child review is
+refined, never partly ended, and only in the resolution's final commit:
+per-row commits before it record which rows of the review were decided
+without re-issuing its id (so the token's other choices stay valid); the
+final commit replaces the review with one review per remaining difference
+from a coherent read, or keeps it if the read was not coherent.
 
 ### 3.3 Data flows
 
 **(a) Ordinary sync, per observation** (`executor.run_sync`):
-1. Read the cloud row and the child rows, paginated and complete (the D3
+1. Read the cloud row and the child rows as a coherent read (§2; the D3
    candidate rules and the child-change cursor are unchanged).
 2. Settle an outstanding attempt (`resolve_outstanding`, unchanged
    contract); its commit uses the token stored with it, or `Automatic`.
@@ -244,8 +266,8 @@ complete.
    committed alone: version-conditional PATCH or create (§6), byte upload
    and attach, download (a new photo gets its noncolliding position in the
    row insert, as `_assign_downloaded_image_order` does today), apply, and
-   the photo's queued tombstone (a child operation of its row under
-   `DeleteIntent`, no longer a global queue).
+   the photo's queued tombstone (a child operation of its row, `Automatic`
+   and so held by the photo's reviews, no longer a global queue).
 6. One `save_observation` for the `save` units (unchanged D3 wire, attempt
    and unit-by-unit acknowledgement). A widening in it is held while any
    child operation of step 5 is outstanding, locked or failed (V8).
@@ -263,17 +285,18 @@ Round 10's "re-check just before the send" becomes the writer's
 `review_lock` in the transaction that marks the marker `sending`.
 
 **(c) Manual resolution** (`executor.run_resolution(token)`):
-1. Read the cloud row and the decided child rows; for a `*` review, the
-   complete child inventory.
+1. Read the cloud row and the decided child rows; for a `*` or collective
+   review, or a statistics recompute, a coherent read of the children.
 2. `plan_resolution`: authorization pin per group (V4). Stale groups are
    left in review; the dialog reports them.
 3. `narrow` first when the local side narrows, whether or not a decision
    chose it: a recorded narrowing edit is its own authority (V8), unless a
-   decision of this token chose the cloud's audience, which supersedes and
-   ends the intent. If the narrowing does not land, nothing else is written.
-4. Each decided child row: a cloud side applies the shown fields locally,
-   in a commit that checks the row's version is still the one shown (no
-   cloud write); a local side is one PATCH of the shown fields expecting the
+   decision of this token chose the cloud's value of that field, which
+   supersedes and ends that field's intent in a commit before any media
+   operation. If the narrowing does not land, nothing else is written.
+4. Each decided child row: a cloud side applies the shown fields locally
+   when step 1's read still shows the version the token shown (no cloud
+   write; the read is the point the choice takes effect); a local side is one PATCH of the shown fields expecting the
    shown version; upload, download, delete and keep-only act on that row
    only. Each is committed alone and ends that row's review, or refines the
    collective or `*` review it was part of.
@@ -292,12 +315,12 @@ review, and the dialog shows what is left. The partial-plan retry machinery
 has no work to do.
 
 **(d) Privacy narrowing.** The planner emits `narrow` whenever the local
-audience or Public GPS is strictly narrower than the cloud's and a recorded
-user edit or a decision chose it, in every review state (P1). Under a review
-of the visibility unit the narrowing lands but leaves the review and its
-baseline; the commit records the landed value as the unit's acknowledged
-cloud value (the per-unit record of §9 item 3), so a later widening reads as
-a new cloud change. Location precision keeps its guard; its confirmation
+audience, Public GPS or spore-data visibility is strictly narrower than the
+cloud's and a per-field recorded user edit or a decision chose it, in every
+review state (P1). Under a review of the visibility unit the narrowing
+lands but leaves the review and its baseline; the commit records the landed
+value as the field's acknowledged cloud value (a per-field record beside the
+intent), so a later widening reads as a new cloud change. Location precision keeps its guard; its confirmation
 moves into the token (W22).
 
 **Deletion** keeps its current design until the D0 §9 deletion design:
@@ -390,7 +413,7 @@ need multi-row atomicity.
 |---|---|---|---|---|
 | 0. Today: unconditional PATCH (transport-retried) | none | none | — | — |
 | A. Value-conditional PATCH on the written fields (desktop only) | none | written fields only; a concurrent edit of another field is merged; a revert cannot be told from "not landed"; predicate encoding fails for rounded `float8`, tolerance-compared geometry and normalized sample fields (`image_payloads.py:127`, `reconciliation/measurements.py:120`) | the photo three-way protection | unaffected |
-| A'. `updated_at=eq.<read>` plus `deleted_at=is.null` and the parent (desktop only) | none | photos: whole row, except a `now()` collision; media-worker key writes give false conflicts (safe: reread); a revert is decided by the child operation record. Measurements have no `updated_at` (only `measured_at`, which edits need not move), so measurements stay at option A | as A | unaffected; an interim protocol D6 would later replace (the owner dropped the observation equivalent, audit §7.4) |
+| A'. `updated_at=eq.<read>` plus `deleted_at=is.null` and the parent (desktop only) | none | photos: whole row, except a `now()` collision; media-worker key writes give false conflicts (safe: reread); an unknown answer whose row shows the old value is an uncertain outcome (it may be a revert). Measurements have no `updated_at` (only `measured_at`, which edits need not move), so they get no precondition | as A | unaffected; an interim protocol D6 would later replace (the owner dropped the observation equivalent, audit §7.4) |
 | **B. `row_version` on `observation_images` and `spore_measurements`**: column, `ENABLE ALWAYS` content-scoped trigger named `zzx_…` as in D1 (after the `NEW` rewriters, before `zzy_media_key_retirement_guard` and `zzz_sync_identity_guard_*`, the `AFTER` final-state guard unchanged); versioned: `deleted_at` (delete and restore), the parent, every synced scientific field, `metadata_purpose`, and for measurements `measured_at` and the geometry; not versioned: `updated_at`, `media_version` (ban cascade), storage keys, purge and retirement columns; version-conditional PATCH `id=eq.X&user_id=eq.U&row_version=eq.N` | one additive migration and pgTAP (trigger order, the versioned set, Worker key writes and retirement leaving the version alone); no web or Android change | whole row, strict; "version unchanged" proves not landed; returned row is the baseline; legacy clients still overwrite afterwards (until a D6 enforcement) | as A, plus the post-push photo read-back (`_store_post_push_snapshot` image part), the predicate encoding problem, and the photo baselines' timestamp heuristics | additive; old clients ignore the column |
 | C. `save_observation_image` RPC with receipts | migration, RPC, receipts, purge; web and Android moved before enforcement | as B, plus server receipts and an enforceable path | as B; receipts add little over B because "version unchanged" already decides the lost answer for a single-row write | additive until enforcement; enforcement needs installed-app upgrades |
 
@@ -432,8 +455,9 @@ the desktop release. Keep D6's write-path and enforcement half (an RPC or
 revocation of direct child writes, web and Android migration) after D5.
 Nothing is added to D4a. If the owner declines a server change before the
 desktop release, use A' for photos and accept the interim protocol;
-measurement edits then keep today's unconditional write, with the operation
-record deciding lost answers (§9 item 1).
+measurement edits then keep today's unconditional write, and an unknown
+answer for one is an uncertain outcome (held and reported, never resent;
+§9 item 1).
 
 **Remaining risk until enforcement** (both options): the released web,
 Android and v1.0.1 desktop write child rows unconditionally. They can
@@ -454,9 +478,9 @@ commits on this branch, a Codex review, the full suite.
 
 | Stage | Change | Acceptance |
 |---|---|---|
-| S0 (server, isolated stack only; needs the §9 item 1 decision) | child `row_version` migration and pgTAP in sporely-web; the desktop wire check against it (conditional PATCH, zero rows, lost answer, soft-deleted row, RLS zero rows) | pgTAP green; wire check recorded |
+| S0 (server, isolated stack only; needs the §9 item 1 decision) | first, a narrow Codex check of the round-3 answers (§8); then the child `row_version` migration and pgTAP in sporely-web; the desktop wire check against it (conditional PATCH, zero rows, lost answer, soft-deleted row, RLS zero rows, the parent `updated_at` bracket under a concurrent child write) | Codex check clean or answered; pgTAP green; wire check recorded |
 | S1 | `compare.py`; every comparator delegates to it; where two comparators disagreed, a test fixes the intended answer | V6 AST and table tests; round 12 items 6, 7, 15, 16 |
-| S2 | the ticket boundary (V1) with a temporary `legacy_ticket(path)` for every current path in §1.1 (the list is the measured inventory; later stages delete entries); child writes send-once | a mutating request without a ticket raises; the inventory equals §1.1 |
+| S2 | the ticket boundary (V1) with a temporary `legacy_ticket(path)` for every current path in §1.1 (the list is the measured inventory; later stages delete entries); child writes send-once; the incident recovery tool deleted (§9 item 4) | a mutating request without a ticket, or with a wrong one, raises; the inventory equals §1.1 |
 | S3 | review ids, per-row child units and link re-keying, `child_sync_baselines`; every reader migrated in the same stage (dialog, gate, publish-exclusion SQL in `database/models.py`, binding reset, portable export and import). An outstanding D3 resolution attempt from the old build is settled as `Automatic`: its reviews stay open and the user decides again (its stored unit names are never turned into authority over new review ids) | migration round trip on a copy of a real profile shape, including an outstanding resolution; `test_d3_review_rule.py` green |
 | S4 | `reconcile_child`, child operation records and `jobs.py` for ordinary sync; version-conditional child writes (B, or A'); tombstones as child operations; automatic photo merge and the observation-wide passes deleted from the push; each moved path takes its commit into the committer in the same stage, and only then loses its `children_locked` call and `legacy_ticket` entry | child CAS and lost-answer cases (revert after a crash); `test_cloud_push_preserves_remote_metadata.py` rewritten; fast-path, steady-state and media policy suites |
 | S5 | the token, `plan_resolution`, `run_resolution`, the narrowing authority and its supersession, refinement of `*` and collective reviews; dialog side effects into the token; plan executor, retry machinery, ambient scope, `local_metadata_chosen`, presentation restore and the gate's automatic plan deleted | V5 AST test (the manual executor's mosaic call goes here); round 12 items 1–5, 9–14; `test_d3_conflict_executor.py`, narrowing suites, create-marker suite; deletion inventory updated |
@@ -528,6 +552,57 @@ except item 3, which is accepted as a stated limit.
 | P2 | S4/S5 acceptance points conflict; S3 needs an outstanding-resolution upgrade case | yes (`cloud_sync.py:6871`) | V5 AST test moved to S5; paths keep their guards until their commit moves; old resolutions settle as `Automatic` |
 | P2 | New-photo ordering is still needed | yes | moved into the download's row insert |
 
+**Round 3 (the last allowed): 6 P1, 6 P2. Not clean.** Each was checked
+against the code and answered in the design above; no fourth round was run,
+so these answers have not been challenged. Codex judged the design not yet
+ready for S0/S1 because of items 1, 2 and the comparator context; all three
+are now specified. A narrow Codex check of the round-3 answers belongs at
+the start of S0/S1 (§7).
+
+| # | Finding (short) | Checked | Change |
+|---|---|---|---|
+| 1 | Two matching `(id, row_version)` inventories can both miss a measurement that moved between photos read in different batches | yes (`pull_measurements_for_images` batches by photo) | coherent read bracketed by the parent's `updated_at`, which the child-touch triggers move on every child write (`20260719120000`) |
+| 2 | Under A', and for a child INSERT that landed and was hard-deleted, the evidence cannot tell non-delivery from a revert or deletion | yes | "uncertain outcome": held and reported, never resent; the contradictory measurement fallback removed |
+| 3 | The byte pipeline's rollback hard-deletes a photo it created, cascading another client's new measurement | yes (pre-existing; `image_push.py:1386`, the measurement foreign key) | no rollback delete; the row stays held and the upload resumes |
+| 4 | V8 misses spore-data visibility; widening after a photo tombstone can serve the removed photo's tile from the old mosaic | yes (`20261012100000`, `20261011100000`) | spore-data visibility is a narrowing field; widening waits for a mosaic whose inputs changed |
+| 5 | `DeleteIntent` lets a queued photo tombstone bypass a review | yes (`tombstones.py:232`) | the exemption is only for a deleted observation; photo tombstones are `Automatic` |
+| 6 | A working file replaced between the pending-install commit and the rename; an upload ticket bound only to the object key | yes (`image_pull.py:679`, `upload_image_file`) | generation rechecked before the rename; tickets bind the staged bytes' digest |
+| P2 | A child operation can outlive the only copy of its decision | yes | the token is persisted at Apply, before any write; child records hold the pre-write values |
+| P2 | Refining a collective review mid-resolution invalidates the token's remaining choices | yes | refinement only in the final commit; per-row commits record decided rows without new ids |
+| P2 | Narrowing supersession needs a field and a commit point before media | yes | per field, committed before any media operation |
+| P2 | A cloud-side choice cannot check the remote version at SQLite commit time | yes | the choice takes effect at the successful read; later changes are the next sync's |
+| P2 | The comparator needs row and storage context (anchor fill vs byte-backed difference) | yes (`image_payloads.py:172`, `test_cloud_image_create_link.py:286`) | `project(row, context)` before `same()` |
+| P2 | S4's child operations are not honoured by the legacy resolver until S5 | yes (`cloud_sync.py:5402`, `:6391`) | every writer of a row refuses while a child operation is outstanding, from S4 |
+
 ## 9. Owner decisions
 
-(Filled in after the last round.)
+Needed before the stages they gate:
+
+1. **D6 version half now (option B), or the interim A'** (gates S0 and S4).
+   Recommendation: B, as its own additive migration on the isolated stack
+   (S0), deployed to production as a separate owner-gated operation after
+   D4a and before the desktop release. No RPC, receipts, grants, web or
+   Android change. A' needs no server work but is an interim protocol of
+   the kind the owner dropped for observations, and leaves measurements
+   without a precondition.
+2. **Jobs no longer run inside a resolution** (gates S5). The mosaic and
+   other repairs run in the next sync instead of at the end of the
+   resolution; this changes the contract section "Public spore mosaic after
+   conflict resolution". A chosen statistics recompute still runs in the
+   resolution.
+3. **Consequences of removing automatic photo merging** (confirms S4): a
+   photo changed on both sides, even in different fields, now opens a review
+   of that photo; and after a definite upload failure the created photo row
+   is kept for resume instead of being deleted.
+4. **Delete `utils/cloud_media_recovery.py`**, the one-off recovery tool for
+   the August 2026 incident (observation 704), rather than route it through
+   the writer (S2).
+
+Already covered, for awareness: the local schema changes (child baselines,
+review ids, child and token operation records, per-field narrowing intents,
+pending file installs) fall under the owner's approval of local migrations
+(audit §0, second round). A measurement written while the web soft-deletes
+its photo lands on a hidden row (§6), accepted as a limit. The released
+web, Android and v1.0.1 desktop keep writing child rows unconditionally
+until a D6 enforcement step; §6 states what the desktop can and cannot
+detect meanwhile.
