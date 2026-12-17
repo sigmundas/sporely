@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 
-from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QIODevice, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QEvent, QIODevice, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -676,6 +676,11 @@ class CloudConflictDialog(QDialog):
         self._compare_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._compare_table.setSelectionMode(QTableWidget.NoSelection)
         self._compare_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        # Row heights follow the final column widths (rows sized while the
+        # columns were still narrow kept the height of wrapped text).
+        self._compare_table.horizontalHeader().sectionResized.connect(lambda *_args: self._fit_compare_rows())
+        self._compare_table_width = -1
+        self._compare_table.installEventFilter(self)
         self._right_layout.addWidget(self._compare_table)
         self._field_choices_container = QWidget(right)
         self._field_choices_layout = QVBoxLayout(self._field_choices_container)
@@ -1107,7 +1112,9 @@ class CloudConflictDialog(QDialog):
                 remote_text = _join_present(
                     _format_compare_value(str(other.get('field') or ''), other.get('remote')) for other in members
                 )
-            chooser = QGroupBox(self._row_label(row), self._field_choices_container)
+            chooser_title = (self.tr('Location (coordinates)') if bundle == 'location'
+                             else self._row_label(row))
+            chooser = QGroupBox(chooser_title, self._field_choices_container)
             chooser_layout = QVBoxLayout(chooser)
             if row.get('dependent_of') == 'identity':
                 hint = self.tr('Follows the taxon you choose; you can choose it separately')
@@ -1128,6 +1135,18 @@ class CloudConflictDialog(QDialog):
                 chooser,
             ))
             self._field_choices_layout.addWidget(chooser)
+        self._fit_compare_rows()
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, '_compare_table', None) and event.type() == QEvent.Resize \
+                and self._compare_table.width() != self._compare_table_width:
+            # A new table width re-wraps the cells: fit the rows once the
+            # stretched columns have their final widths.
+            self._compare_table_width = self._compare_table.width()
+            QTimer.singleShot(0, self._fit_compare_rows)
+        return super().eventFilter(watched, event)
+
+    def _fit_compare_rows(self) -> None:
         self._compare_table.resizeRowsToContents()
         content_height = self._compare_table.horizontalHeader().height() + sum(
             self._compare_table.rowHeight(row)

@@ -1819,379 +1819,384 @@ Den här åtgärden kan inte ångras.</translation>
 <context>
     <name>CloudConflictDialog</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="708"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="711"/>
         <source>Apply this choice to all remaining conflicts</source>
         <translation>Tillämpa detta val på alla återstående konflikter</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="772"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="775"/>
         <source>Observation local #{local_id} · cloud {cloud_id}</source>
         <translation>Observation lokal #{local_id} · moln {cloud_id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1107"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1113"/>
+        <source>Location (coordinates)</source>
+        <translation>Plats (koordinater)</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1118"/>
         <source>Follows the taxon you choose; you can choose it separately</source>
         <translation>Följer taxonet du väljer; du kan välja den separat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1109"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1120"/>
         <source>Follows the location you choose; you can choose it separately</source>
         <translation>Följer platsen du väljer; du kan välja den separat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1111"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1122"/>
         <source>Needs your choice</source>
         <translation>Behöver ditt val</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1119"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1130"/>
         <source>This device — {value}</source>
         <translation>Denna enhet — {value}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1120"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1131"/>
         <source>Sporely Cloud — {value}</source>
         <translation>Sporely Cloud — {value}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1135"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1149"/>
         <source>Red List category</source>
         <translation>Rödlistekategori</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1136"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1150"/>
         <source>Red List categories by country</source>
         <translation>Rödlistekategorier per land</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1137"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1151"/>
         <source>Country</source>
         <translation>Land</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1138"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1152"/>
         <source>Citation</source>
         <translation>Citering</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1139"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1153"/>
         <source>Author</source>
         <translation>Författare</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1140"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1154"/>
         <source>Data provider</source>
         <translation>Dataleverantör</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1141"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1155"/>
         <source>Source type</source>
         <translation>Källtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1142"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1156"/>
         <source>Uncertain identification</source>
         <translation>Osäker bestämning</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1143"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1157"/>
         <source>Not spontaneous</source>
         <translation>Inte spontan</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1144"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1158"/>
         <source>Determination method</source>
         <translation>Bestämningsmetod</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1145"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1159"/>
         <source>Interesting comment</source>
         <translation>Intressant kommentar</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1146"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1160"/>
         <source>Spore data visibility</source>
         <translation>Synlighet för spordata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1147"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1161"/>
         <source>Automatic threshold</source>
         <translation>Automatisk tröskel</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1148"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1162"/>
         <source>AI suggestion: service</source>
         <translation>AI-förslag: tjänst</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1149"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1163"/>
         <source>AI suggestion: taxon</source>
         <translation>AI-förslag: taxon</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1150"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1164"/>
         <source>AI suggestion: name</source>
         <translation>AI-förslag: namn</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1151"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1165"/>
         <source>AI suggestion: probability</source>
         <translation>AI-förslag: sannolikhet</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1152"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1166"/>
         <source>AI suggestion: time</source>
         <translation>AI-förslag: tidpunkt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1153"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1167"/>
         <source>Habitat type (NiN)</source>
         <translation>Naturtyp (NiN)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1154"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1168"/>
         <source>Habitat type note</source>
         <translation>Anteckning om naturtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1155"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1169"/>
         <source>Substrate</source>
         <translation>Substrat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1156"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1170"/>
         <source>Substrate note</source>
         <translation>Anteckning om substrat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1157"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1171"/>
         <source>Grows on</source>
         <translation>Växer på</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1158"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1172"/>
         <source>Host genus</source>
         <translation>Värdsläkte</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1159"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1173"/>
         <source>Host species</source>
         <translation>Värdart</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1160"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1174"/>
         <source>Host common name</source>
         <translation>Värdens svenska namn</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1161"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1175"/>
         <source>Artsobservasjoner ID</source>
         <translation>Artsobservasjoner-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1162"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1176"/>
         <source>Artportalen ID</source>
         <translation>Artportalen-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1163"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1177"/>
         <source>iNaturalist ID</source>
         <translation>iNaturalist-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1164"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1178"/>
         <source>Mushroom Observer ID</source>
         <translation>Mushroom Observer-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1226"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1240"/>
         <source>Identity conflict — automatic resolution unavailable</source>
         <translation>Identitetskonflikt — automatisk lösning är inte tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1249"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1263"/>
         <source>Informational only — image order differs. Desktop order {local} will be used automatically; cloud order is {remote}.</source>
         <translation>Endast information – bildordningen skiljer sig. Desktoporder {local} kommer att användas automatiskt; molnordern är {remote}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1262"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1377"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1276"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1391"/>
         <source>Upload to Sporely Cloud</source>
         <translation>Ladda upp till Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1263"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1378"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1277"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1392"/>
         <source>Keep only on this device</source>
         <translation>Spara endast på den här enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1273"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1386"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1287"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1400"/>
         <source>Download to this device</source>
         <translation>Ladda ner till den här enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1274"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1387"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1288"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1401"/>
         <source>Keep only in Sporely Cloud</source>
         <translation>Förvara endast i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1289"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1303"/>
         <source>Photo metadata differences</source>
         <translation>Fotometadataskillnader</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1292"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1306"/>
         <source>Image order</source>
         <translation>Bildordning</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1293"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1307"/>
         <source>Image type</source>
         <translation>Bildtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1294"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1308"/>
         <source>Microscope category</source>
         <translation>Mikroskop kategori</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1295"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1309"/>
         <source>Microscope objective</source>
         <translation>Mikroskopobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1296"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1310"/>
         <source>Scale</source>
         <translation>Skala</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1297"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1311"/>
         <source>Mount medium</source>
         <translation>Montera medium</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1298"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1312"/>
         <source>Stain</source>
         <translation>Färgning</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1299"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1313"/>
         <source>Sample type</source>
         <translation>Provtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1300"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1314"/>
         <source>Sample source</source>
         <translation>Exempelkälla</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1301"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1315"/>
         <source>Contrast method</source>
         <translation>Kontrastmetod</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1302"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1316"/>
         <source>Notes</source>
         <translation>Anteckningar</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1303"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1317"/>
         <source>GPS source</source>
         <translation>GPS-källa</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1304"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1318"/>
         <source>Crop mode</source>
         <translation>Beskärningsläge</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1310"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1324"/>
         <source>Previous baseline unavailable</source>
         <translation>Tidigare baslinje är inte tillgänglig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1315"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1329"/>
         <source>• {field}: this device {local} · cloud {remote}
   {origin}</source>
         <translation>• {field}: denna enhet {local} · moln {remote}
   {origin}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1336"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1350"/>
         <source>Measurement · local {local_id} · cloud {cloud_id}</source>
         <translation>Mätning · lokal {local_id} · moln {cloud_id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1338"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1339"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1352"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1353"/>
         <source>missing</source>
         <translation>saknad</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1357"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1371"/>
         <source>Added only on this device</source>
         <translation>Tillagd endast på den här enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1358"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1372"/>
         <source>Added only on Sporely Cloud</source>
         <translation>Tillagd endast på Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1427"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1441"/>
         <source>Baseline:</source>
         <translation>Baslinje:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1429"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1443"/>
         <source>On this device:</source>
         <translation>På den här enheten:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1431"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1445"/>
         <source>On Sporely Cloud:</source>
         <translation>På Sporely Cloud:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1519"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1533"/>
         <source>Cannot resolve automatically because image or measurement identities contradict each other. Review later and repair the links first.</source>
         <translation>Kan inte lösas automatiskt eftersom bild- eller mätidentiteter motsäger varandra. Granska senare och reparera länkarna först.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1523"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1537"/>
         <source>Statistics differ without reconstructable measurements. Review the source data before applying.</source>
         <translation>Statistiken skiljer sig utan rekonstruerbara mätningar. Granska källdata innan du ansöker.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1530"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1544"/>
         <source>Per-item conflict plans cannot be applied blindly to other observations.</source>
         <translation>Konfliktplaner per punkt kan inte appliceras blint på andra observationer.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1725"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1739"/>
         <source>Applying selected changes…</source>
         <translation>Tillämpar valda ändringar...</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1757"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1771"/>
         <source>Applied. Presentation policy was not fully applied for {count} image(s); other data is correct.</source>
         <translation>Tillämpad. Presentationspolicyn tillämpades inte fullt ut för {count}-bilder; andra uppgifter är korrekta.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1762"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1776"/>
         <source>Applied.</source>
         <translation>Tillämpad.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1771"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1785"/>
         <source>Apply failed: {message}. Review the plan and try again.</source>
         <translation>Appliceringen misslyckades: {message}. Granska planen och försök igen.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="727"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="730"/>
         <source>Review later</source>
         <translation>Granska senare</translation>
     </message>
@@ -2228,9 +2233,9 @@ Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="667"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="907"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="909"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="911"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="910"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="912"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="914"/>
         <source>Loading comparison…</source>
         <translation>Laddar jämförelse...</translation>
     </message>
@@ -2241,261 +2246,261 @@ Den här åtgärden kan inte ångras.</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="672"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1406"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1420"/>
         <source>Last synced</source>
         <translation>Senast synkroniserad</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="672"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="696"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1406"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="699"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1420"/>
         <source>On this device</source>
         <translation>På den här enheten</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="673"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="697"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1407"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="700"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1421"/>
         <source>On Sporely Cloud</source>
         <translation>På Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="685"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="688"/>
         <source>Show matching photos and measurements</source>
         <translation>Visa matchande bilder och mått</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="690"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="693"/>
         <source>Photo and measurement comparison</source>
         <translation>Foto och mått jämförelse</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="711"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="714"/>
         <source>Refresh comparison</source>
         <translation>Uppdatera jämförelsen</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="715"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="718"/>
         <source>Prefer this device</source>
         <translation>Föredrar den här enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="718"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="721"/>
         <source>Prefer Sporely Cloud</source>
         <translation>Föredrar Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="721"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="724"/>
         <source>Keep safe additions</source>
         <translation>Förvara säkra tillägg</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="724"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="727"/>
         <source>Apply selected changes</source>
         <translation>Tillämpa valda ändringar</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="729"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="732"/>
         <source>Close without applying any conflict decision. The observation remains pending and will be shown again on a later sync.</source>
         <translation>Stäng utan att tillämpa något konfliktbeslut. Observationen förblir väntande och kommer att visas igen vid en senare synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="742"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="745"/>
         <source>No unresolved Sporely Cloud conflicts.</source>
         <translation>Inga olösta Sporely Cloud-konflikter.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="792"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="795"/>
         <source>{fields} fields · {local} local-only · {cloud} cloud-only · {measurements} measurements</source>
         <translation>{fields}-fält · {local} endast lokalt · {cloud} endast moln · {measurements}-mätningar</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="894"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="897"/>
         <source>Authentication expired</source>
         <translation>Autentisering har löpt ut</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="894"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="897"/>
         <source>Could not load cloud details</source>
         <translation>Det gick inte att läsa in molndetaljer</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="929"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="932"/>
         <source>Change labels use the stored last-sync snapshot. “Changed on both sides” means both current versions differ from that snapshot.</source>
         <translation>Ändringsetiketterna använder den lagrade ögonblicksbilden från den senaste synkroniseringen. ”Ändrad på båda sidor” betyder att båda aktuella versionerna skiljer sig från den ögonblicksbilden.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="934"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1359"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="937"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1373"/>
         <source>Previous synchronized state is unavailable; current versions differ.</source>
         <translation>Tidigare synkroniserat tillstånd är inte tillgängligt; nuvarande versioner skiljer sig åt.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="941"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="944"/>
         <source>Spore statistics will be recomputed automatically from the selected scientific measurements.</source>
         <translation>Sporstatistik kommer att beräknas om automatiskt från de valda vetenskapliga mätningarna.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="946"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="949"/>
         <source>Spore statistics differ, but reconstructable measurements are unavailable. Review later is required.</source>
         <translation>Sporstatistiken skiljer sig åt, men rekonstruerbara mätningar är inte tillgängliga. Granskning senare krävs.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="958"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="961"/>
         <source>No ordinary observation fields differ.</source>
         <translation>Inga vanliga observationsfält skiljer sig åt.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="960"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="963"/>
         <source>{count} observation field(s) differ.</source>
         <translation>{count} observationsfält skiljer sig.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="965"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="968"/>
         <source>{count} photo(s) exist only on this device.</source>
         <translation>{count} foto(n) finns endast på den här enheten.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="967"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="970"/>
         <source>{count} photo(s) exist only on Sporely Cloud.</source>
         <translation>{count} foto(n) finns endast på Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="972"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="975"/>
         <source>unknown</source>
         <translation>okänd</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="974"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="977"/>
         <source>{count} measurement(s) on microscope image {position} differ from the cloud copy.</source>
         <translation>{count}-mätningar på mikroskopbild {position} skiljer sig från molnkopian.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="979"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="982"/>
         <source>Possible counterparts are shown separately because their identity is not confirmed.</source>
         <translation>Möjliga motsvarigheter visas separat eftersom deras identitet inte är bekräftad.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1065"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1074"/>
         <source>No observation fields differ</source>
         <translation>Inga observationsfält skiljer sig åt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1067"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1076"/>
         <source>Observation field differences</source>
         <translation>Observationsfältskillnader</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1174"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1188"/>
         <source>(cleared if this device&apos;s location is chosen)</source>
         <translation>(rensas om den här enhetens plats väljs)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1176"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1190"/>
         <source>(cleared if this device&apos;s taxon is chosen)</source>
         <translation>(rensas om den här enhetens taxon väljs)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1221"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1235"/>
         <source>Possible counterpart — identity is not confirmed</source>
         <translation>Möjlig motsvarighet — identiteten är inte bekräftad</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1242"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1256"/>
         <source>Keep this device metadata</source>
         <translation>Behåll den här enhetens metadata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1243"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1257"/>
         <source>Keep Sporely Cloud metadata</source>
         <translation>Behåll Sporely Cloud-metadata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1328"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1342"/>
         <source>Measurement comparison</source>
         <translation>Mätningsjämförelse</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1307"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1354"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1321"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1368"/>
         <source>Changed only on this device</source>
         <translation>Ändrad endast på den här enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1308"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1355"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1322"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1369"/>
         <source>Changed only on Sporely Cloud</source>
         <translation>Ändrad endast på Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1309"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1356"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1323"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1370"/>
         <source>Changed on both sides</source>
         <translation>Ändrad på båda sidor</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1319"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1360"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1333"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1374"/>
         <source>Current versions differ</source>
         <translation>Nuvarande versioner skiljer sig åt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1368"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1382"/>
         <source>Keep this device value</source>
         <translation>Behåll detta enhetsvärde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1369"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1383"/>
         <source>Keep Sporely Cloud value</source>
         <translation>Behåll Sporely Cloud-värdet</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1392"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1406"/>
         <source>Informational only — gallery rotation differs. This device value {local}° will be used automatically; cloud value is {remote}°.</source>
         <translation>Endast information – gallerirotationen skiljer sig. Värdet på den här enheten, {local}°, används automatiskt; värdet i molnet är {remote}°.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1406"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1420"/>
         <source>Property</source>
         <translation>Egendom</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1420"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1434"/>
         <source>Measurement geometry</source>
         <translation>Mätgeometri</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1436"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1450"/>
         <source>Length</source>
         <translation>Längd</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1436"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1450"/>
         <source>Width</source>
         <translation>Bredd</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1437"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1451"/>
         <source>Gallery rotation</source>
         <translation>Gallerirotation</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1438"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1452"/>
         <source>Measurement type</source>
         <translation>Mättyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1439"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1453"/>
         <source>Measured at</source>
         <translation>Mätt vid</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1440"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1454"/>
         <source>Owning image</source>
         <translation>Ägande bild</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1441"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1455"/>
         <source>Measurement identity</source>
         <translation>Mätidentitet</translation>
     </message>
