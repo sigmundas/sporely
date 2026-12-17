@@ -959,10 +959,56 @@ direct writes and their own baselines until D6.
 - **Against a server without D1** every observation read fails (the
   `row_version` column is selected) and the RPC is reported missing; the
   desktop writes nothing and never falls back to a PATCH.
-- **Not yet in D3's first stage:** the conflict-resolution executors (Keep
-  local, Keep cloud, Merge, the conflict plan) and the visibility narrowing
-  under review still write with the pre-D3 PATCH and identity RPCs (direct
-  writes stay allowed until D5); the D3 executor stage moves them.
+- **Conflict resolution: one executor** (`resolve_conflict`; presets
+  `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). Media
+  operations run first and keep their retries. Then one save carries every
+  observation field decision at the version the resolution read: a local
+  choice is sent, a cloud choice is applied locally from the acknowledged
+  row, in the transaction that consumes the attempt and ends the review.
+  Members of one unit are never chosen from different sides (the plan is
+  refused before any write). A unit the resolution did not choose keeps its
+  baseline: a conflict leaves the review open, a one-sided change waits for
+  ordinary sync. A choice of the gate's automatic plan (no user saw it)
+  never decides a unit changed on both sides. A recomputed
+  `spore_statistics` is a local choice of the same save. With nothing to
+  send, the read itself is acknowledged.
+- **The user chose:** the explicit-clear identity rule and the unread-review
+  block do not apply to a resolution; an unknown base still needs the read.
+  A resolution that links an unlinked row to its own keyed copy decides on
+  the linked (judged) row, so a cloud change since makes the save conflict.
+- **A `conflict` answer during a resolution** means the cloud changed after
+  the resolution read it: nothing more is written, the review stays open,
+  and the user is told to reopen the conflict. A save failure after the
+  media step is a partial failure (the media operations are carried for a
+  retry; a field choice is never a completed operation). A privacy quota
+  refusal blocks the row as before.
+- **Visibility narrowing under review** (the no-baseline identity
+  contradiction, "Case F"): a versioned save of `visibility` alone at the
+  classified version (D0 §8). It writes no baseline and never ends the
+  review. `conflict` or a privacy quota refusal stops it: the visibility
+  unit is reviewed with the audience found, and the same edit is never sent
+  again automatically (a new visibility edit is a new attempt).
+- **Guesses and refusals.** `species_guess` is never sent; a guess the
+  desktop changed is not overwritten when the cloud's identity is applied,
+  and a guess both sides changed keeps the identity review open (C3 derives
+  the guess). A local identity that asserts no concept drops the refusal
+  record, so a later pick is a new attempt. A desktop-resolved provider
+  tuple is sent once to a same-concept row that lacks one (with the cloud's
+  own assessment restated); an `enrichment_refused` answer is recorded and
+  not resent for the same pair. An unknown local country at a point the
+  desktop did not move takes the cloud's country, never clears it.
+- **Removed (audit §8):** the whole-observation PATCH resolvers and their
+  read-backs (8), observation-field withholding by the plan (9), the AI and
+  Red List gap-fill (11), the plan's final read and the media
+  materializer's live observation read (12), the identity RPC pair and its
+  verification read (14), the location RPC (15) and the observation-field
+  part of the partial-plan bookkeeping (16). `push_observation` only creates;
+  a linked row is never PATCHed.
+
+The paragraphs of this document that still name `set_observation_location`,
+`set_observation_selected_taxon_v2`, `set_observation_identification_v2`, a
+desktop observation PATCH or the gap-fill describe the pre-D3 desktop (and
+the web before D2). For a D3 desktop this section takes precedence.
 
 ## Observation field registry (sync-integrity C1)
 
