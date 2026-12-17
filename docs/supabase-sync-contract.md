@@ -1182,8 +1182,26 @@ direct writes and their own baselines until D6.
   child, statistic and stored precision (the region follows the country
   and is taken) is acknowledged by the gate through a resolution that
   refuses if anything changed since, also between its two reads of the
-  cloud children; a row linked to identical copies by an automatic step
-  keeps its review until then.
+  cloud children (and the observation, read again after them); a row
+  linked to identical copies by an automatic step keeps its review until
+  then. **The review generation:** a resolution captures, per
+  observation, the reviews it shows (unit and read state) when it starts
+  (the dialog's plan: the reviews its comparison showed); every commit
+  compares the row's reviews with that capture inside its own
+  transaction. A review opened since, or one that turned unread, is
+  fresh: its unit is not applied, re-baselined or sent, and it stays
+  open; the resolution ends only the reviews it showed. A later settle of
+  a resolution's save uses the capture stored with the attempt; automatic
+  steps inside a resolution (receipt recovery) run outside its scope. The
+  send re-checks just before it leaves: the first delivery of a save is
+  discarded (never sent), a frozen INSERT ends its marker and is frozen
+  again on the next push, and a plan's child write stops, when a review
+  opened since. (The residual window is the network call itself.) A push
+  reports a difference in any reviewed unit as the review. A reviewed
+  location precision is compared and shown as stored. An unlinked row's
+  INSERT with a review older than its marker is sent: it creates the
+  cloud copy and overwrites no cloud value; the review stays for the
+  user.
 - **Conflict resolution: one executor** (`resolve_conflict`; presets
   `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). A strictly
   narrower visibility is saved first (see "Privacy narrowing comes first"
