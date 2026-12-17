@@ -1352,6 +1352,58 @@ branch as new commits on #125.
   choice holds ...`). Open (D6, C2): the dialog has no assessment row, so
   a user who chooses a local taxon cannot keep a local assessment change
   apart from it.
+- **Codex challenge of the release candidate (2026-12-17, branch
+  `claude/d4-rc-dependency-fixes` from `4d1ca09`; not merged).** Nine
+  findings and a P3, each reproduced with a failing test first. Checked
+  against `2a384f1`: 1 to 5 (dependents) and 6 (a create review's undone
+  link deleted the marker; every dialog resolution of a create review
+  failed as drift on the local link) are pre-existing; 7 and 9 became
+  reachable through the comparator fixes `92db3fe`/`8dac55d` (the parent
+  converged the two identities instead); 8 (v0.9.25 legacy duplicate) is
+  a regression of them. Fixed: a dependent travels with the side of its
+  dependency (`ba7a0cc`); the create review keeps its marker and its
+  identity choice (`4cb9b7c`); legacy recovery compares with what v0.9.25
+  sent (`d7c4ad2`); the identity key escapes its columns (`682832c`); the
+  P3 region after a receipt without its image (`b16f728`). Three Codex
+  re-challenges (`gpt-6.2-astra`) followed. Round 1 (16 findings) and
+  round 2 (17 findings) were each verified with failing tests and fixed in
+  `9d3aefa` and `1985f85` (the ordinary push and the pull follow the
+  dependent rules; the 23505 and stale-push paths keep the marker; an
+  unread adoption review; a resolution is settled only with no review
+  left; see the commit messages), except: an assessment edited after a
+  standing release refusal (D0 §4.3 semantics), the cloud `region_id` as
+  no unit member (C1), a local unresolved tuple against a cloud row
+  without identity (classifier policy, nothing lost), a refused identity
+  settled by #112's record (by design). **Round 3 was not clean; per the
+  task limit it was not fixed.** Open, verified by reading only: P1, a
+  second full pull overwrites the baseline the first kept
+  (`baseline_kept_fields` acts only in the remote-changed branch); a
+  shared-same assessment is baselined by an unrelated save while the taxa
+  conflict; the pull applies a cloud species beside a local genus (field
+  pull of one unit, pre-existing); a shared category with a cloud-only
+  per-country value reads as a cloud-only assessment
+  (`_own_unit_decision`), so a local taxon choice clears the local
+  assessment; a receipt recovery whose dependent stays in a read review
+  lets the next push reverse a later web edit; an assessment default lands
+  on a taxon edited during the save (only an `apply_remote` dependent is
+  checked); the automatic plan's cloud taxon leaves a cloud-only
+  assessment behind; an automatic media-only plan links an adoption row
+  and ends its review; preflight marks the unread adoption review read;
+  an edit during link installation skips the unread review; the unread
+  review blocks sends but not cloud applies; a marker frozen between the
+  plan's marker read and its link is not restored; the undo's binding
+  check is not in its transaction; two overlapping plans share the
+  adoption-link tracking. P2: a same-taxon rename beside an assessment
+  conflict leaves no chooser; the comparator rejects a local Sporely
+  namespace tuple the classifier reads as the cloud's concept; Keep cloud
+  reports settled after a concurrent local identity edit; a 23505 lookup
+  failure sends an older build's keyed upload through the marker
+  comparison (review instead of adoption). Owner decisions: dialog rows for
+  the assessment, the country and the other non-dialog fields (citation
+  and so on): without them a pure assessment or country conflict, and a
+  create-adoption difference in a non-dialog field, cannot be decided
+  (held unreviewable, or pushed as a local change after the resolution).
+  Fake-cloud and in-memory evidence only.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
