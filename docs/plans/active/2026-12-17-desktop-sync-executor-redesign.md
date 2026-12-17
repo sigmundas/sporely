@@ -431,7 +431,9 @@ tables (option B), as its own owner-gated migration after D4a and before
 the desktop release. Keep D6's write-path and enforcement half (an RPC or
 revocation of direct child writes, web and Android migration) after D5.
 Nothing is added to D4a. If the owner declines a server change before the
-desktop release, use A' and accept the interim protocol (§9 item 1).
+desktop release, use A' for photos and accept the interim protocol;
+measurement edits then keep today's unconditional write, with the operation
+record deciding lost answers (§9 item 1).
 
 **Remaining risk until enforcement** (both options): the released web,
 Android and v1.0.1 desktop write child rows unconditionally. They can
@@ -505,6 +507,26 @@ above is the revised one.
 | 16 | Children without a usable `sync_key` (legacy cloud-only, queued tombstones, local-only) | yes (contract §legacy keys) | unit keys by cloud id or local id; collective units kept as locks, no offline conversion; export, import and reset in S3 |
 | 17 (P2) | Download from Cloud and the measurement cursor need completion rules | partly: the `measured_at` cursor gap is pre-existing (audit §7.3) | §3.3(a) item 8; cursor left as is (out of scope) |
 | 18 | S2–S4 remove protection before the replacement owns both sides | yes | stages are vertical slices; guards stay until their path moves; S0 verifies the server option first |
+
+**Round 2: 10 P1, 4 P2** (against the revision above). All accepted
+except item 3, which is accepted as a stated limit.
+
+| # | Finding (short) | Checked | Change |
+|---|---|---|---|
+| 1 | Without a persisted child operation, a restart resends a value the web has since reverted | yes | child operation records (§2); the lost-answer rule reads the record (§6) |
+| 2 | Columns option B leaves unversioned are write targets themselves (storage-key reservation, Worker keys, retirement, purge); versioned set and trigger order unspecified | yes (`anchors.py:60/105`, `20261126120000`) | versioned set and `zzx_` ordering specified; media operations keep their own preconditions |
+| 3 | A measurement's version does not pin its parent photo's live state | yes (RLS allows owned tombstoned parents) | accepted as a limit: the write lands on a hidden row, nothing is exposed or lost (§6) |
+| 4 | The frozen INSERT and the save/settle RPCs bypass the request layer (401 resend, redirects); a ticket's presence does not bind its scope | yes (`observation_create.py:98`, `observation_save.py:214`) | V1: one `send_once`, tickets bound to target, predicate and payload; wrong-ticket test |
+| 5 | The token loses the whole-photo pin: an unseen change of another field passes | yes | V4: a child row is pinned by its shown version, which its write expects; recompute pins every contributing measurement |
+| 6 | No refinement of collective child reviews; no alias transfer when a local photo is linked | yes (`child_identity.py:524`) | refinement of `*` and collective reviews; link re-keying keeps the review id; the D3 create exception unchanged |
+| 7 | Paginated reads are not a snapshot, so `Converge` and refinement can assemble a state that never existed | yes (`transport.py:25`; today's final revalidation at `cloud_sync.py:6781`) | coherent read: a second `(id, row_version)` read must agree |
+| 8 | A stopped narrowing has no way out; it blocks the settle that frees the attempt slot; audience and Public GPS share one intent | yes (`observation_save_push.py:2286`, `:1346`) | supersession by a user decision; settle allowed; per-field intent |
+| 9 | Widening before the tombstone job publishes a photo queued for removal | yes | tombstones become child operations of their row; widening held while child work is outstanding |
+| 10 | File installs and deletion prompts end their transaction too early | yes (`image_pull.py:664`, `observations_tab.py:4081`, `observation_delete.py:124`) | recoverable file installs keyed by file generation; prompt pins edit sequence and review ids; the void rule kept |
+| P2 | A cloud-side choice has no acknowledgement | yes | V4: applied under a version check of the shown row |
+| P2 | Detection of released-client child writes is overstated (`measured_at` cursor, hard deletes) | yes (pre-existing) | §6 states the bound: cursor plus safety scan |
+| P2 | S4/S5 acceptance points conflict; S3 needs an outstanding-resolution upgrade case | yes (`cloud_sync.py:6871`) | V5 AST test moved to S5; paths keep their guards until their commit moves; old resolutions settle as `Automatic` |
+| P2 | New-photo ordering is still needed | yes | moved into the download's row insert |
 
 ## 9. Owner decisions
 
