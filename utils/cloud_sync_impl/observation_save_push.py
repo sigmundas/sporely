@@ -522,7 +522,10 @@ def build_save_request(
         carried |= units & {BUNDLE_POINT, BUNDLE_GEOGRAPHY}
         if location.get('op') == 'set_point' and BUNDLE_GEOGRAPHY not in units and defaults is not None:
             # A move clears the country and region on the server (D0 §5.1).
-            defaults.add(BUNDLE_GEOGRAPHY)
+            # At the cloud's own coordinates the server keeps both: nothing
+            # is a default, and a pending local country is never overwritten.
+            if _server_clears_region(location, remote):
+                defaults.add(BUNDLE_GEOGRAPHY)
         elif BUNDLE_GEOGRAPHY in units and defaults is not None and _server_clears_region(location, remote):
             # The region the server clears beside a sent country (D0 §5.1,
             # §5.2) is taken locally with the acknowledged country.
@@ -1382,6 +1385,107 @@ class ResolutionConflictError(CloudSyncError):
         self.row = dict(row or {})
 
 
+_DEPENDENT_PAIRS = ((BUNDLE_GEOGRAPHY, BUNDLE_POINT), (BUNDLE_ASSESSMENT, BUNDLE_IDENTITY))
+
+
+def dependency_replaces_dependent(dependency: str, local: dict, remote: dict) -> bool:
+    """Whether sending the local ``dependency`` replaces its dependent on
+    the server: a taxon replacement (D0 §4.4: the save then carries the
+    assessment, the local one or a clear) or a horizontal move (D0 §5.1:
+    the country and region are cleared unless sent)."""
+    if dependency == BUNDLE_IDENTITY:
+        return not _same_taxon(_requested_identity_columns(build_identity_operation(local)), remote)
+    if dependency == BUNDLE_POINT:
+        return (_number(local.get('gps_latitude')), _number(local.get('gps_longitude'))) != (
+            _number(remote.get('gps_latitude')), _number(remote.get('gps_longitude')))
+    return False
+
+
+def hold_dependencies_of_local_dependents(field_changes: dict) -> set[str]:
+    """Hold a cloud dependency change under a pending local dependent.
+
+    A pull that applied the cloud's taxon (or point) under an assessment (or
+    country) this device changed for the old one would leave that dependent
+    pending against the new dependency: the next push would send it alone,
+    onto a taxon or point it was never meant for. The dependency's
+    remote-only fields become conflicts instead (nothing applied, no
+    baseline advanced, the pair reviewed together; the review dialog shows
+    the dependency, ``_surface_automatically_held_units``). Mutates
+    ``field_changes``; returns the fields moved."""
+    local_fields = set(field_changes.get('local_only_fields') or ()) | set(
+        field_changes.get('conflict_fields') or ())
+    remote_only = list(field_changes.get('remote_only_fields') or ())
+    moved: set[str] = set()
+    for dependent, dependency in _DEPENDENT_PAIRS:
+        if not any(field_unit(str(name)) == dependent for name in local_fields):
+            continue
+        moved |= {name for name in remote_only if field_unit(str(name)) == dependency}
+    if moved:
+        field_changes['remote_only_fields'] = [name for name in remote_only if name not in moved]
+        field_changes['conflict_fields'] = [*(field_changes.get('conflict_fields') or ()), *sorted(moved)]
+    return moved
+
+
+def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str],
+                           decisions: dict[str, str], choices: dict[str, str],
+                           automatic) -> None:
+    """A dependent (an assessment, a country) travels with the side of its
+    dependency (the identity, the point), and nothing a side changed is ever
+    dropped without a user's choice (D0 §4.4, §5.3).
+
+    - A dependency sent from this device carries the dependent this device
+      changed (also one both sides changed alike). A dependent the cloud
+      changed is replaced by the server only on a user's choice; under the
+      gate's automatic plan (no user saw it) the pair stays in review.
+    - A dependency taken from the cloud takes the cloud's dependent over a
+      local change when a user chose it; under the automatic plan the pair
+      stays in review, so the dependency's baseline never advances under a
+      pending local dependent.
+    - A dependent sent for a dependency the save does not send (taken from
+      the cloud, in conflict or left undecided) is held in review.
+    A dependent the user chose explicitly is never overridden: a choice
+    that contradicts its dependency's side keeps the pair in review.
+    """
+    for dependent, dependency in _DEPENDENT_PAIRS:
+        dependency_decision = decisions.get(dependency)
+        dependent_classified = classified.get(dependent)
+        chosen = choices.get(dependent) is not None and dependent not in automatic
+        local_changed = dependent_classified in {DECISION_SEND, DECISION_CONFLICT, DECISION_SHARED_SAME}
+        cloud_changed = dependent_classified in {DECISION_APPLY_REMOTE, DECISION_CONFLICT}
+        by_user = dependency not in automatic
+
+        def hold() -> None:
+            decisions[dependency] = DECISION_CONFLICT
+            decisions[dependent] = DECISION_CONFLICT
+
+        if dependency_decision == DECISION_SEND:
+            replaces = dependency_replaces_dependent(dependency, local, remote)
+            if chosen:
+                if decisions.get(dependent) == DECISION_APPLY_REMOTE and replaces and local_changed:
+                    hold()
+                continue
+            if dependent_classified in {DECISION_SEND, DECISION_SHARED_SAME}:
+                decisions[dependent] = DECISION_SEND
+            elif cloud_changed and replaces:
+                if by_user:
+                    if dependent_classified == DECISION_CONFLICT:
+                        decisions[dependent] = DECISION_SEND
+                else:
+                    hold()
+        elif dependency_decision == DECISION_APPLY_REMOTE:
+            if dependent_classified not in {DECISION_SEND, DECISION_CONFLICT}:
+                continue
+            if chosen and decisions.get(dependent) == DECISION_APPLY_REMOTE:
+                continue
+            if by_user and not chosen:
+                decisions[dependent] = DECISION_APPLY_REMOTE
+            else:
+                hold()
+        elif dependency_decision in {DECISION_CONFLICT, DECISION_WITHHELD} \
+                and decisions.get(dependent) == DECISION_SEND:
+            decisions[dependent] = DECISION_CONFLICT
+
+
 def resolution_classification(local: dict, remote: dict, baseline_obs: dict | None,
                               choices: dict[str, str], *,
                               automatic: set[str] | frozenset[str] = frozenset(),
@@ -1422,26 +1526,7 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[unit] = DECISION_CONFLICT
         else:
             decisions[unit] = DECISION_WITHHELD
-    # A dependent is never sent for a dependency the save does not send: an
-    # assessment for another taxon, a country for another point (D0 §14.1
-    # items 1 and 2). Such a pair stays in review, whatever was chosen. A
-    # dependency left undecided (withheld) differs between the sides too.
-    for dependent, dependency in ((BUNDLE_GEOGRAPHY, BUNDLE_POINT), (BUNDLE_ASSESSMENT, BUNDLE_IDENTITY)):
-        if decisions.get(dependent) == DECISION_SEND and decisions.get(dependency) in {
-            DECISION_APPLY_REMOTE, DECISION_CONFLICT, DECISION_WITHHELD,
-        }:
-            decisions[dependent] = DECISION_CONFLICT
-        # Conversely, a sent dependency replaces its dependent on the server
-        # (an assessment cleared with a new taxon, a country cleared by a
-        # move). A choice of the gate's automatic plan (no user saw it) never
-        # drops that way a dependent this device changed and the resolution
-        # leaves undecided: the pair stays in review for the user. (A user's
-        # choice of the dependency decides it, as D0 §4.4 and §5.3 describe.)
-        if dependency in automatic and decisions.get(dependency) == DECISION_SEND \
-                and classified.decisions.get(dependent) in {DECISION_SEND, DECISION_CONFLICT} \
-                and decisions.get(dependent) in {DECISION_CONFLICT, DECISION_WITHHELD}:
-            decisions[dependency] = DECISION_CONFLICT
-            decisions[dependent] = DECISION_CONFLICT
+    _apply_dependent_rules(local, remote, classified.decisions, decisions, choices, automatic)
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
             and GUESS_CHOICE not in choices \

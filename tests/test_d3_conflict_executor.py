@@ -372,30 +372,35 @@ def test_an_assessment_edit_with_its_identity_unchanged_still_travels_alone():
     assert chosen.decisions[assessment] == cloud_sync.DECISION_SEND
 
 
-def test_a_taxon_chosen_without_its_changed_assessment_keeps_both_in_review():
-    """Codex challenge, second round: a sent identity replaces the
-    assessment on the server, so a local assessment change the resolution
-    leaves undecided would be cleared on both sides. The pair stays in
-    review instead."""
+def test_a_taxon_sent_automatically_carries_or_holds_its_assessment():
+    """The automatic plan's taxon carries the assessment this device changed
+    with it (the ordinary push sends them together); it never replaces an
+    assessment the cloud changed: that pair stays in review (Codex RC
+    findings 3 and 5, and the second challenge's finding 1)."""
     baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
                 "red_list_category": "LC", "notes": "base"}
     local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "base"}
-    remote = {**baseline, "row_version": 2}
     identity = cloud_sync.field_unit("genus")
     assessment = cloud_sync.field_unit("red_list_category")
 
-    automatic, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL}, automatic={identity},
-    )
-    assert automatic.decisions[identity] == cloud_sync.DECISION_CONFLICT
-    assert {identity, assessment} <= review
+    for cloud_assessment, carried in (("LC", True), ("EN", True), ("VU", False)):
+        remote = {**baseline, "red_list_category": cloud_assessment, "row_version": 2}
+        automatic, review = cloud_sync.resolution_classification(
+            local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL}, automatic={identity},
+        )
+        if carried:
+            assert automatic.decisions[identity] == automatic.decisions[assessment] == cloud_sync.DECISION_SEND
+            assert review == set()
+        else:
+            assert automatic.decisions[identity] == automatic.decisions[assessment] == cloud_sync.DECISION_CONFLICT
+            assert {identity, assessment} <= review
 
-    # A user's choice of the taxon decides it (D0 §4.4 then governs the
-    # assessment the replacement carries).
-    chosen, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
-    )
-    assert chosen.decisions[identity] == cloud_sync.DECISION_SEND and identity not in review
+        # A user's choice of the taxon decides it, with the local assessment.
+        chosen, review = cloud_sync.resolution_classification(
+            local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
+        )
+        assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_SEND
+        assert review == set()
 
 
 def test_a_chosen_taxon_with_a_locally_cleared_assessment_settles_the_review(two_desktops):
@@ -427,4 +432,256 @@ def test_a_chosen_taxon_with_a_locally_cleared_assessment_settles_the_review(two
     _push(client, images=False)
     assert len(_saves(cloud)) == 1
     local = _row("observations", obs_id)
+    assert not under_review(local) and local["sync_status"] == "synced"
+
+
+# ── Codex challenge of the release candidate: dependents travel with their
+#    dependency (resolution side) ─────────────────────────────────────────
+
+def _resolve_rows(cloud, client, obs_id, obs_cloud_id, choice: str, *, only=None):
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.requests.clear()
+    return cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": row["field"], "choice": choice}
+                  for row in detail["field_rows"] if only is None or row["field"] in only],
+    })
+
+
+def _finalize(cloud, obs_id, obs_cloud_id):
+    return cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
+    )
+
+
+def test_a_chosen_local_taxon_carries_its_changed_local_assessment(two_desktops):
+    """Codex RC finding 1: choosing the local taxon in the dialog (which has
+    no assessment row) carries the assessment the desktop changed with it."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", red_list_category="EN", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local")
+
+    assert result["settled"], result
+    [save] = _saves(cloud)
+    assert save["p_identity"]["genus"] == "Mycena"
+    assert save["p_changes"]["red_list_category"] == "EN"
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "EN"
+    assert _row("observations", obs_id)["red_list_category"] == "EN"
+    _push(client, images=False)
+    local = _row("observations", obs_id)
+    assert not under_review(local) and local["sync_status"] == "synced"
+
+
+def test_a_chosen_cloud_taxon_takes_the_cloud_assessment_with_it(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", red_list_category="EN", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius", red_list_category="VU")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, "cloud")
+
+    assert result["settled"], result
+    local = _row("observations", obs_id)
+    assert (local["genus"], local["red_list_category"]) == ("Cortinarius", "VU")
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "VU"
+    _push(client, images=False)
+    assert _saves(cloud) == [], "the old taxon's assessment is never sent onto the cloud's taxon"
+    assert not under_review(_row("observations", obs_id))
+
+
+def _moved_point_conflict():
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _set("observations", obs_id, gps_latitude=51.10, gps_longitude=10.40, country_code="DE",
+         sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=52.37, gps_longitude=4.90,
+                         country_code="NL", region_id=None)
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+    return cloud, client, obs_id, obs_cloud_id
+
+
+def test_a_chosen_local_point_carries_its_changed_local_country(two_desktops):
+    """Codex RC finding 2: the desktop's point travels with its country."""
+    cloud, client, obs_id, obs_cloud_id = _moved_point_conflict()
+
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local")
+
+    assert result["settled"], result
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["gps_latitude"], row["country_code"]) == (51.10, "DE")
+    assert _row("observations", obs_id)["country_code"] == "DE"
+
+
+def test_a_chosen_cloud_point_takes_the_cloud_country_with_it(two_desktops):
+    cloud, client, obs_id, obs_cloud_id = _moved_point_conflict()
+
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, "cloud")
+
+    assert result["settled"], result
+    local = _row("observations", obs_id)
+    assert (local["gps_latitude"], local["country_code"]) == (52.37, "NL")
+    _push(client, images=False)
+    assert _cloud(cloud, obs_cloud_id)["country_code"] == "NL"
+
+
+def test_a_point_sent_without_a_move_never_takes_the_cloud_country_by_default():
+    """Codex RC finding 2, second case: a ``set_point`` at the cloud's own
+    coordinates (a provenance choice) keeps the server's country, so the
+    acknowledgement has no server default to apply over a pending desktop
+    country correction."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "SE",
+             "location_source": "manual", "location_status": "acquired"}
+    remote = {"id": "5", "row_version": 3, "gps_latitude": 60.1, "gps_longitude": 10.2,
+              "country_code": "NO", "location_source": "image_exif", "location_status": "acquired"}
+    defaults: set[str] = set()
+
+    request, _carried = push.build_save_request(local, remote, {"point"}, explicit=True, defaults=defaults)
+
+    assert request.location["op"] == "set_point" and "country_code" not in request.location
+    assert "geography" not in defaults
+    moved: set[str] = set()
+    push.build_save_request({**local, "gps_latitude": 61.0}, remote, {"point"}, explicit=True,
+                            defaults=moved)
+    assert "geography" in moved, "a move clears the country on the server"
+
+
+def test_a_chosen_local_point_carries_a_one_sided_local_country():
+    baseline = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
+    local = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "SE"}
+    remote = {**baseline, "gps_latitude": 52.37, "gps_longitude": 4.9, "row_version": 2}
+    point, geography = cloud_sync.field_unit("gps_latitude"), "geography"
+
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {point: cloud_sync.CHOICE_LOCAL},
+    )
+
+    assert chosen.decisions[point] == chosen.decisions[geography] == cloud_sync.DECISION_SEND
+    assert review == set()
+
+
+def test_an_automatic_taxon_keeps_an_assessment_both_sides_agree_on(two_desktops):
+    """Codex RC finding 3: a shared-same assessment is never cleared by the
+    automatic plan's taxon."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
+                                          notes="first note")
+    _set("observations", obs_id, genus="Mycena", red_list_category="EN", notes="desktop note",
+         sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN", notes="web note")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+
+    _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "EN"
+    assert _row("observations", obs_id)["red_list_category"] == "EN"
+
+
+def test_an_automatic_cloud_taxon_never_lets_the_old_assessment_follow_it(two_desktops):
+    """Codex RC finding 4: the cloud's taxon is not applied under a pending
+    local assessment of the old taxon; the pair stays reviewable, and
+    resolving the other conflict sends no assessment onto the new taxon."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
+                                          notes="first note")
+    _set("observations", obs_id, red_list_category="EN", notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius", notes="web note")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    assert _row("observations", obs_id)["red_list_category"] == "EN"
+    fields = {row["field"] for row in manual[0]["detail"]["field_rows"]}
+    assert "genus" in fields and "notes" in fields, fields
+    _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local", only={"notes"})
+    _push(client, images=False)
+    _push(client, images=False)
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] != "EN", "EN is never sent onto Cortinarius"
+    assert _row("observations", obs_id)["red_list_category"] == "EN"
+    assert "genus" in {row["field"] for row in
+                       cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)["field_rows"]}
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("local", ("Mycena", "EN")), ("cloud", ("Amanita", "VU"))])
+def test_a_held_taxon_and_assessment_pair_is_reviewable(two_desktops, choice, expected):
+    """Codex RC finding 5: the automatic plan never holds a pair the dialog
+    cannot show. The taxon becomes a manual row; its choice carries the
+    assessment of the same side."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", red_list_category="EN", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="VU")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    assert "genus" in {row["field"] for row in manual[0]["detail"]["field_rows"]}
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, choice)
+    assert result["settled"], result
+    _push(client, images=False)
+    local, row = _row("observations", obs_id), _cloud(cloud, obs_cloud_id)
+    assert (local["genus"], local["red_list_category"]) == expected
+    assert (row["genus"], row["red_list_category"]) == expected
+    assert not under_review(local)
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("local", ("Amanita", "EN")), ("cloud", ("Cortinarius", "LC"))])
+def test_ordinary_sync_never_moves_a_local_assessment_onto_the_clouds_new_taxon(two_desktops, choice, expected):
+    """The ordinary-sync form of Codex RC finding 4: the pull applied the
+    web's taxon under the desktop's assessment of the old one, and the next
+    push sent that assessment alone onto the new taxon. The pull now holds
+    the taxon with the pending assessment; the pair is reviewable."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    assert (_cloud(cloud, obs_cloud_id)["genus"], _cloud(cloud, obs_cloud_id)["red_list_category"]) == (
+        "Cortinarius", "LC")
+    assert _row("observations", obs_id)["red_list_category"] == "EN"
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, choice)
+    assert result["settled"], result
+    _sync_until_quiet(client)
+    local, row = _row("observations", obs_id), _cloud(cloud, obs_cloud_id)
+    assert (local["genus"], local["red_list_category"]) == expected
+    assert (row["genus"], row["red_list_category"]) == expected
+    assert not under_review(local) and local["sync_status"] == "synced"
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("local", (60.10, "SE")), ("cloud", (52.37, "NL"))])
+def test_ordinary_sync_never_moves_a_local_country_onto_the_clouds_new_point(two_desktops, choice, expected):
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _desktop_edit(obs_id, country_code="SE")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=52.37, gps_longitude=4.90,
+                         country_code="NL", region_id=None)
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    assert _cloud(cloud, obs_cloud_id)["country_code"] == "NL"
+    assert _row("observations", obs_id)["country_code"] == "SE"
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, choice)
+    assert result["settled"], result
+    _sync_until_quiet(client)
+    local, row = _row("observations", obs_id), _cloud(cloud, obs_cloud_id)
+    assert (local["gps_latitude"], local["country_code"]) == expected
+    assert (row["gps_latitude"], row["country_code"]) == expected
     assert not under_review(local) and local["sync_status"] == "synced"

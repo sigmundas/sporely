@@ -127,16 +127,11 @@ def _assessment_edit_beside_a_web_reidentification():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §4.1: B2 records the identity context; the "
-                                       "classifier that uses it is C1/C2's, the push D3's")
 def test_an_assessment_for_a_replaced_taxon_never_lands_beside_the_new_taxon(two_desktops):
-    """Its final assertions also hold if no sync runs at all: today's code has
-    no review store to observe. When B2/C1 removes this marker, it must also
-    assert the stored assessment review (cloud identity Boletus edulis, cloud
-    assessment empty, the local VU), resolve it, and check the local, cloud
-    and baseline values, as the model test
-    ``test_resolving_a_dependent_locally_binds_it_to_the_taxon_the_dialog_showed``
-    does."""
+    """The pull holds the web's taxon with the pending local assessment
+    (``hold_dependencies_of_local_dependents``); resolving the pair is
+    covered in ``tests/test_d3_conflict_executor.py``
+    (``test_ordinary_sync_never_moves_a_local_assessment_onto_the_clouds_new_taxon``)."""
     cloud, client, obs_id, obs_cloud_id = _assessment_edit_beside_a_web_reidentification()
 
     _sync_until_quiet(client)

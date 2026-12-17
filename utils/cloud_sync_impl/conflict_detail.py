@@ -358,6 +358,67 @@ def _apply_location_bundle_to_conflict_rows(
             automatic_field_decisions.append({'field': field, 'action': 'pull_cloud', **values})
 
 
+def _surface_automatically_held_units(
+    local_obs: dict,
+    remote_obs: dict | None,
+    baseline_obs: dict | None,
+    *,
+    field_rows: list[dict],
+    automatic_field_decisions: list[dict],
+) -> None:
+    """Move to the dialog the automatic rows the gate's plan would hold.
+
+    The executor never lets an automatic choice drop a dependent that either
+    side changed (``_apply_dependent_rules``): a taxon or point beside an
+    assessment or country it would replace or leave stale stays in review.
+    The dialog has no assessment or country row, so the dependency itself
+    becomes a manual row, and its choice carries the dependent of the same
+    side. Computed with the executor's own classification, so the plan and
+    the dialog never disagree about what is held.
+    """
+    from utils.cloud_sync_impl.observation_save_push import (
+        CHOICE_CLOUD,
+        CHOICE_LOCAL,
+        DECISION_CONFLICT,
+        field_unit,
+        resolution_classification,
+    )
+
+    if not remote_obs or not baseline_obs:
+        return
+    choices: dict[str, str] = {}
+    for entry in automatic_field_decisions:
+        unit = field_unit(str(entry.get('field') or ''))
+        action = entry.get('action')
+        side = {'push_local': CHOICE_LOCAL, 'pull_cloud': CHOICE_CLOUD}.get(action)
+        if action == 'auto_draft_wins':
+            side = CHOICE_LOCAL if entry.get('chosen_side') == 'local' else CHOICE_CLOUD
+        if unit is not None and side is not None:
+            choices[unit] = side
+    if not choices:
+        return
+    classification, _review = resolution_classification(
+        local_obs, remote_obs, baseline_obs, choices, automatic=set(choices),
+    )
+    held = {unit for unit in choices if classification.decisions.get(unit) == DECISION_CONFLICT}
+    if not held:
+        return
+    for entry in [e for e in automatic_field_decisions if field_unit(str(e.get('field') or '')) in held]:
+        automatic_field_decisions.remove(entry)
+        field = entry['field']
+        row = {
+            'field': field,
+            'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+            'baseline': entry.get('baseline'), 'local': entry.get('local'), 'remote': entry.get('remote'),
+            'local_changed': entry.get('action') == 'push_local',
+            'remote_changed': entry.get('action') == 'pull_cloud',
+            'held_with_dependent': True,
+        }
+        if field in LOCATION_COORDINATE_FIELDS:
+            row['bundle'] = 'location'
+        field_rows.append(row)
+
+
 def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: str | None = None) -> dict:
     """Enhanced conflict details with filename-level media differences."""
     local_obs = ObservationDB.get_observation(int(local_id))
@@ -510,6 +571,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             'local_changed': _local_identity_is_claim(local_obs),
             'remote_changed': _remote_identity_changed_since(remote_obs, baseline_obs),
         })
+
+    _surface_automatically_held_units(
+        local_obs, remote_obs, snapshot.get('observation') or None,
+        field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
+    )
 
     # 2. Detailed Image Differences
     local_images_raw = ImageDB.get_images_for_observation(int(local_id))

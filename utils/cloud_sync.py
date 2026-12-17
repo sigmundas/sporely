@@ -748,6 +748,10 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     build_location_operation,
     build_save_request,
     classify_units,
+    dependency_replaces_dependent,
+    hold_dependencies_of_local_dependents,
+    _DEPENDENT_PAIRS,
+    _apply_dependent_rules,
     field_unit,
     handle_answer,
     identity_clear_allowed,
@@ -1182,6 +1186,7 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     _summarize_image_changes,
     _observation_display_name,
     _MEASUREMENT_PRESENTATION_FIELDS,
+    _surface_automatically_held_units,
     get_conflict_detail,
 )
 
@@ -12516,6 +12521,9 @@ def pull_all(
                         snapshot_data.get('observation') or {}
                     )
                     field_changes = _analyze_observation_field_changes(local_obs, remote, baseline_obs)
+                    # A cloud taxon or point is never applied under an
+                    # assessment or country this device changed (D0 §4.4, §5.3).
+                    hold_dependencies_of_local_dependents(field_changes)
                     remote_image_payloads = [_remote_image_payload(img) for img in remote_images]
                     remote_image_changes = _analyze_image_changes(
                         remote_image_payloads,
