@@ -754,3 +754,72 @@ def test_the_same_unresolved_identity_on_both_sides_still_converges(two_desktops
     assert _push(cloud.client())["errors"] == []
     local = _local(local_id)
     assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)
+
+
+# ── The create comparator's identity unit (Codex challenge of the fix) ──
+
+_NAMES = {"genus": "Cortinarius", "species": "violaceus", "common_name": None}
+_NO_IDENTITY = {
+    "selected_sporely_taxon_id": None, "taxon_identity_state": None,
+    "taxon_identity_source_system": None, "taxon_identity_namespace": None,
+    "taxon_identity_external_id": None, "taxon_identity_raw_external_id": None,
+}
+
+
+def _local_unresolved(source, namespace, external_id, raw=None) -> dict:
+    return {**_NAMES, "id": 1, "sporely_taxon_id": None, "taxon_identity_state": "external_unresolved",
+            "taxon_identity_proof": None, "taxon_identity_source_system": source,
+            "taxon_identity_namespace": namespace, "taxon_identity_external_id": external_id,
+            "taxon_identity_raw_external_id": raw}
+
+
+def _remote_unresolved(source, namespace, external_id, raw=None) -> dict:
+    return {**_NAMES, "id": 7, **_NO_IDENTITY, "taxon_identity_state": "external_unresolved",
+            "taxon_identity_source_system": source, "taxon_identity_namespace": namespace,
+            "taxon_identity_external_id": external_id, "taxon_identity_raw_external_id": raw}
+
+
+def test_the_comparator_compares_each_provider_column_not_a_joined_key():
+    # The identity operation sends the local raw value (the external id when
+    # none is stored), so the create's own row holds it.
+    local = _local_unresolved("nortaxa", "taxon:id", "123")
+    assert cloud_sync.observation_create_content_matches(
+        local, _remote_unresolved("nortaxa", "taxon:id", "123", "123"),
+    )
+    assert not cloud_sync.observation_create_content_matches(
+        local, _remote_unresolved("nortaxa", "taxon", "id:123", "123"),
+    )
+    assert not cloud_sync.observation_create_content_matches(
+        _local_unresolved("nortaxa", "nortaxa_taxon_id", "123", "NBIC:123"),
+        _remote_unresolved("nortaxa", "nortaxa_taxon_id", "123", "NBIC:999"),
+    )
+
+
+def test_the_comparator_expects_what_the_create_sends():
+    """A cloud-selected unverified ID is never asserted (a name-only
+    create), and a Sporely-namespace tuple travels as unresolved."""
+    unverified = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+                  "taxon_identity_proof": "cloud_selected_unverified"}
+    assert cloud_sync.observation_create_content_matches(unverified, {**_NAMES, "id": 7, **_NO_IDENTITY})
+    sporely_tuple = _local_unresolved("sporely", "sporely_taxon_id", "4242")
+    assert cloud_sync.observation_create_content_matches(
+        sporely_tuple, _remote_unresolved("sporely", "sporely_taxon_id", "4242", "4242"),
+    )
+
+
+def test_a_row_read_without_identity_columns_proves_nothing():
+    local = {**_NAMES, "id": 1}
+    remote = {**_NAMES, "id": 7, "selected_sporely_taxon_id": None}
+    assert not cloud_sync.observation_create_content_matches(local, remote)
+    assert cloud_sync.observation_create_content_matches(local, {**remote, **_NO_IDENTITY})
+
+
+def test_a_never_updated_row_with_its_own_unresolved_identity_is_no_interrupted_step():
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "taxonomy_v2_artifact"}
+    stamp = "2026-10-01T00:00:00+00:00"
+    empty = {**_NAMES, "id": 7, **_NO_IDENTITY, "created_at": stamp, "updated_at": stamp}
+    assert cloud_sync.interrupted_identity_step(proven, empty)
+    held = {**_remote_unresolved("nortaxa", "nortaxa_taxon_id", "222"), "created_at": stamp, "updated_at": stamp}
+    assert not cloud_sync.interrupted_identity_step(proven, held)
+    assert not cloud_sync.observation_create_content_matches(proven, held, allow_interrupted_identity=True)

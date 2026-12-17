@@ -46,6 +46,11 @@ from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVE
 
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
+from utils.cloud_sync_impl.observation_identity import (  # the create comparator shares them
+    _requested_identity_columns,
+    _text_or_none,
+    build_identity_operation,
+)
 from utils.cloud_sync_impl.reconciliation.fields import (
     BUNDLE_AI_SELECTION,
     BUNDLE_ASSESSMENT,
@@ -255,47 +260,6 @@ def _identity_columns_of(row: dict) -> dict:
     }
 
 
-def _text_or_none(value) -> str | None:
-    text = str(value).strip() if value is not None else ''
-    return text or None
-
-
-def build_identity_operation(local: dict) -> dict:
-    """``p_identity`` for the local identity unit (D0 §4.1, §4.2).
-
-    The name is the local name. A proven Sporely concept is ``set_sporely``
-    (with its provider tuple, and the unresolved fallback when the evidence
-    is not Sporely's own: #112's policy); a local external tuple is
-    ``set_external_unresolved``; anything else is ``clear`` with the name:
-    an unproven local concept is never asserted.
-    """
-    identity = TaxonIdentity.from_row(local)
-    operation: dict = {
-        'genus': _text_or_none(local.get('genus')),
-        'species': _text_or_none(local.get('species')),
-        'common_name': _text_or_none(local.get('common_name')),
-    }
-    provider = None
-    if identity.has_external_evidence and identity.source_system and identity.namespace and identity.external_id:
-        provider = {
-            'source_system': identity.source_system,
-            'namespace': identity.namespace,
-            'external_id': identity.external_id,
-            'raw_external_id': identity.raw_external_id,
-        }
-    if identity.is_proven_sporely:
-        operation.update(action='set_sporely', sporely_taxon_id=int(identity.sporely_taxon_id))
-        if provider is not None:
-            operation['provider'] = provider
-            if identity.source_system != SPORELY_SOURCE_SYSTEM:
-                operation['fallback'] = 'external_unresolved'
-    elif identity.state == STATE_EXTERNAL_UNRESOLVED and provider is not None:
-        operation.update(action='set_external_unresolved', provider=provider)
-    else:
-        operation['action'] = 'clear'
-    return operation
-
-
 def _cloud_holds_concept(remote: dict) -> bool:
     return remote.get('selected_sporely_taxon_id') is not None or bool(
         _text_or_none(remote.get('taxon_identity_state'))
@@ -334,22 +298,6 @@ def identity_clear_allowed(local: dict, remote: dict, baseline_obs: dict | None)
     if baseline_key is _IDENTITY_BASELINE_UNKNOWN or not str(baseline_key).startswith('sporely:'):
         return False
     return _identification_key(local) != _identification_key(dict(baseline_obs))
-
-
-def _requested_identity_columns(operation: dict) -> dict:
-    provider = operation.get('provider') or {}
-    action = operation.get('action')
-    return {
-        'genus': operation.get('genus'), 'species': operation.get('species'),
-        'common_name': operation.get('common_name'),
-        'selected_sporely_taxon_id': operation.get('sporely_taxon_id') if action == 'set_sporely' else None,
-        'taxon_identity_state': {'set_sporely': 'sporely_v2',
-                                 'set_external_unresolved': 'external_unresolved'}.get(action),
-        'taxon_identity_source_system': provider.get('source_system'),
-        'taxon_identity_namespace': provider.get('namespace'),
-        'taxon_identity_external_id': provider.get('external_id'),
-        'taxon_identity_raw_external_id': provider.get('raw_external_id'),
-    }
 
 
 def _same_identity(requested: dict, remote: dict) -> bool:

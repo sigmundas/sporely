@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 
 from database.schema import get_connection
-from utils.taxon_identity import TaxonIdentity
+from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVED, TaxonIdentity
 
 from utils.cloud_sync_impl.errors import (
     CloudSyncError,
@@ -42,10 +42,6 @@ from utils.cloud_sync_impl.push_payloads import (
     _observation_push_payload,
 )
 from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
-from utils.cloud_sync_impl.reconciliation.identity import (
-    _local_identity_sync_key,
-    _remote_identity_claim,
-)
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
     _observation_field_values_match,
@@ -139,6 +135,13 @@ def interrupted_identity_step(obs: dict, remote: dict) -> bool:
     return (
         identity.is_proven_sporely
         and _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')) is None
+        # No identity at all: a row created with its own unresolved
+        # identity (another client's create) is a difference, not the
+        # unfinished step of this desktop's create.
+        and all(
+            column in remote and not str(remote.get(column) or '').strip()
+            for column in _PHASE_TWO_IDENTITY_COLUMNS[1:]
+        )
         and remote_row_never_updated(remote)
     )
 
@@ -184,22 +187,86 @@ def interrupted_phase_one(obs: dict, remote: dict) -> bool:
     return True
 
 
+# ── The identity operation (D0 §4.1), shared with the save builder ─────
+
+def _text_or_none(value) -> str | None:
+    text = str(value).strip() if value is not None else ''
+    return text or None
+
+
+def build_identity_operation(local: dict) -> dict:
+    """``p_identity`` for the local identity unit (D0 §4.1, §4.2).
+
+    The name is the local name. A proven Sporely concept is ``set_sporely``
+    (with its provider tuple, and the unresolved fallback when the evidence
+    is not Sporely's own: #112's policy); a local external tuple is
+    ``set_external_unresolved``; anything else is ``clear`` with the name:
+    an unproven local concept is never asserted.
+    """
+    identity = TaxonIdentity.from_row(local)
+    operation: dict = {
+        'genus': _text_or_none(local.get('genus')),
+        'species': _text_or_none(local.get('species')),
+        'common_name': _text_or_none(local.get('common_name')),
+    }
+    provider = None
+    if identity.has_external_evidence and identity.source_system and identity.namespace and identity.external_id:
+        provider = {
+            'source_system': identity.source_system,
+            'namespace': identity.namespace,
+            'external_id': identity.external_id,
+            'raw_external_id': identity.raw_external_id,
+        }
+    if identity.is_proven_sporely:
+        operation.update(action='set_sporely', sporely_taxon_id=int(identity.sporely_taxon_id))
+        if provider is not None:
+            operation['provider'] = provider
+            if identity.source_system != SPORELY_SOURCE_SYSTEM:
+                operation['fallback'] = 'external_unresolved'
+    elif identity.state == STATE_EXTERNAL_UNRESOLVED and provider is not None:
+        operation.update(action='set_external_unresolved', provider=provider)
+    else:
+        operation['action'] = 'clear'
+    return operation
+
+
+def _requested_identity_columns(operation: dict) -> dict:
+    provider = operation.get('provider') or {}
+    action = operation.get('action')
+    return {
+        'genus': operation.get('genus'), 'species': operation.get('species'),
+        'common_name': operation.get('common_name'),
+        'selected_sporely_taxon_id': operation.get('sporely_taxon_id') if action == 'set_sporely' else None,
+        'taxon_identity_state': {'set_sporely': 'sporely_v2',
+                                 'set_external_unresolved': 'external_unresolved'}.get(action),
+        'taxon_identity_source_system': provider.get('source_system'),
+        'taxon_identity_namespace': provider.get('namespace'),
+        'taxon_identity_external_id': provider.get('external_id'),
+        'taxon_identity_raw_external_id': provider.get('raw_external_id'),
+    }
+
+
 def _identity_unit_matches(obs: dict, remote: dict) -> bool:
-    """Whether ``remote`` holds the identity a create of ``obs`` writes,
-    under the classifier's identity comparator (the selected ID, or for an
-    unresolved identity its state and provider tuple). Comparing only the
-    selected ID is never enough (D0 §10 point 3): two different unresolved
-    identities both carry none. A legacy-unverified local integer is never
-    sent, so it expects no identity. A row read without its identity
-    columns proves nothing and fails closed. The name is compared with the
-    other create fields."""
-    claim = _remote_identity_claim(remote)
-    if claim is None:
-        return False
-    local_key = _local_identity_sync_key(obs)
-    if local_key.startswith('legacy:'):
-        local_key = ''
-    return local_key == claim.key
+    """Whether ``remote`` holds the identity a create of ``obs`` writes:
+    the selected ID, the state and the provider tuple exactly as the
+    identity operation sends them (``build_identity_operation``). Comparing
+    only the selected ID is never enough (D0 §10 point 3): two different
+    unresolved identities both carry none. A row read without these columns
+    proves nothing and fails closed. The name is compared with the other
+    create fields."""
+    expected = _requested_identity_columns(build_identity_operation(obs))
+    for column in _PHASE_TWO_IDENTITY_COLUMNS:
+        if column not in remote:
+            return False
+        want, have = expected.get(column), remote.get(column)
+        if column == 'selected_sporely_taxon_id':
+            want = _normalize_observation_int_value(want)
+            have = _normalize_observation_int_value(have)
+        else:
+            want, have = _text_or_none(want), _text_or_none(have)
+        if want != have:
+            return False
+    return True
 
 
 def observation_create_content_matches(
