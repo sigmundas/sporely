@@ -950,6 +950,29 @@ direct writes and their own baselines until D6.
   save at version 1 writes them (D0 §10). A keyed row exactly as the INSERT
   left it (version 1, identity and assessment empty) is adopted after a
   lost answer.
+  <!-- D3 create marker (D0 §10), desktop: begin -->
+  **Create marker (desktop).** Before the INSERT is sent the desktop
+  persists a frozen create marker (`observation_sync_create_markers`): the
+  exact INSERT payload and, for a two-phase create, the phase-2 request with
+  its mutation id. The INSERT is sent once: the shared HTTP helper's
+  transport retry does not apply to it and no sync sends it again. After an
+  ambiguous answer, and on every sync while the marker is outstanding, the
+  row is looked up by owner and `sync_key` and compared with the marker,
+  never with the current local row: one phase found as sent is adopted as
+  settled; two phases at version 1 as phase 1 left them are adopted and
+  phase 2 is delivered with the frozen id; the phase-2 values present settle
+  the frozen id first (`settle_save_attempt`); anything else is a review.
+  The row is never PATCHed. Nothing found makes the create **uncertain**: the
+  row stays unlinked and blocked (`sync_error_code = create_uncertain`) until
+  the user chooses Upload again in the Sync log (a new INSERT with the same
+  key) or a later lookup finds the row. A failed lookup decides nothing. The
+  link ends the marker and hands phase 2 over as the row's attempt in one
+  transaction; phase 2 runs automatically only against version 1, and a
+  phase 2 never delivered is dropped unsent when the row moved or the user
+  changed its units. A `23505` answer proves the marker's own INSERT did not
+  run, so it keeps the pre-marker adoption against the local row, as do rows
+  created by older builds (they have no marker).
+  <!-- D3 create marker (D0 §10), desktop: end -->
 - **Pull.** A linked row is a candidate when its `row_version` differs from
   the baseline's (or either is unknown), or the child-change cursor names
   it. `updated_at` is no longer compared with the local `synced_at`.
