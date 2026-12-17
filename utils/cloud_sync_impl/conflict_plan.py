@@ -140,6 +140,9 @@ def _build_plan_from_automatic_decisions(detail: dict) -> dict:
         'items': items,
         'baseline': detail.get('plan_baseline'),
         'allow_media_deletion': False,
+        # No user saw it: it runs outside a resolution scope (the review
+        # rule keeps every reviewed unit, child and review as it is).
+        'automatic_plan': True,
         'derived_statistics': (
             'recompute_from_measurements'
             if detail.get('derived_statistics') else 'unchanged'

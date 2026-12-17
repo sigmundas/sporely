@@ -584,6 +584,10 @@ def _adopt_remote_image_edits_before_baseline(
     the cloud edit. ``remote_rows`` are the post-push rows the baseline
     records (``_store_remote_snapshot(before_store_images=...)``).
     """
+    from utils.cloud_sync_impl.sync_commit import children_locked
+
+    if children_locked(int(obs_local_id)):
+        return False        # reviewed children: no automatic apply (the review rule)
     baseline_by_id = _baseline_images_by_cloud_id(obs_cloud_id)
     remote_by_id = {str(r.get('id') or '').strip(): r for r in remote_rows}
     if not (set(baseline_by_id) & set(remote_by_id)):

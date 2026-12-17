@@ -523,7 +523,9 @@ def record_local_edit(
             "cloud_read = 0 WHERE observation_id = ? AND unit = ?",
             (obs_id, unit),
         )
-        if shown and _shown_is_stale(unit, shown, before):
+        if shown and _shown_is_stale(unit, shown, before) and str(before.get("cloud_id") or "").strip():
+            # (Only a row with a cloud copy: a never-uploaded row has no
+            # cloud value for an editor to have been stale against.)
             # Written from a value the row no longer holds (an editor left
             # open across a pull): under review, not read, so no dialog
             # opened before can resolve it (intent spec §2).
@@ -658,7 +660,7 @@ def record_review(cursor, observation_id: int, units, *, reasons=None, unread: b
     whole row. A unit already under review keeps its review generation.
     ``unread``: no cloud value of it was read for a decision yet, so the
     ordinary push never sends around it (only a resolution ends it)."""
-    names = sorted({str(unit or "").strip() for unit in (units or ())} - {""}) or [WHOLE_ROW_REVIEW]
+    names = sorted({_review_unit_name(unit) for unit in (units or ())} - {""}) or [WHOLE_ROW_REVIEW]
     now = _now()
     for unit in names:
         reasons_text = _value_text(_kept_narrowing_reasons(cursor, observation_id, unit, reasons)) \
@@ -768,6 +770,15 @@ def child_writes_reviewed(cursor, observation_id: int) -> bool:
         or adoption_review_open(cursor, int(observation_id))
 
 
+def _review_unit_name(unit) -> str:
+    """A review is recorded under its unit's name (a field name given for
+    it, such as ``red_list_category``, names its unit, ``assessment``)."""
+    name = str(unit or "").strip()
+    if not name or name in {WHOLE_ROW_REVIEW, "images", "measurements", "spore_statistics"} or name in UNIT_COLUMNS:
+        return name
+    return review_unit_of_field(name) or name
+
+
 def review_protects(review_units, field: str) -> bool:
     """Whether an open review of these units covers ``field``."""
     units = set(review_units or ())
@@ -802,10 +813,12 @@ def protected_baseline(snapshot: str, previous: str, review_units) -> str | None
             else:
                 new_obs.pop(field, None)
     if units & {"images", "measurements"}:
-        # Reviewed media keep their baseline rows too.
+        # Reviewed media keep their baseline rows too (none, if none).
         for part in ("images", "measurements"):
             if part in old:
                 new[part] = old[part]
+            else:
+                new.pop(part, None)
     return json.dumps(new, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 

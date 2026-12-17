@@ -667,6 +667,11 @@ def test_both_sides_making_the_same_edit_converge_instead_of_a_dead_end_review(t
     assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
     ObservationDB.update_observation(local_id, notes="B")  # the same edit on the desktop
     assert _push(cloud.client())["errors"] == []
+    # Linked (the copies hold the same); the review ends by the gate's
+    # acknowledgement of identical copies (the review rule).
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": local_id, "cloud_id": str(cloud.rows_for()[0]["id"])}])
+    assert manual == [] and errors == [], (manual, errors)
     local = _local(local_id)
     assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)
     assert _push(cloud.client())["errors"] == []
@@ -752,6 +757,11 @@ def test_the_same_unresolved_identity_on_both_sides_still_converges(two_desktops
     assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
     ObservationDB.update_observation(local_id, notes="B")
     assert _push(cloud.client())["errors"] == []
+    # Linked (the copies hold the same); the review ends by the gate's
+    # acknowledgement of identical copies (the review rule).
+    manual, errors = cloud_sync.finalize_sync_candidates(
+        cloud.client(), [{"local_id": local_id, "cloud_id": str(cloud.rows_for()[0]["id"])}])
+    assert manual == [] and errors == [], (manual, errors)
     local = _local(local_id)
     assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)
 

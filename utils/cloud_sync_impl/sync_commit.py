@@ -73,6 +73,30 @@ def automatic_review_units(cursor, observation_id: int) -> set[str]:
     return set(state.review_units(cursor, int(observation_id)))
 
 
+def children_locked(observation_id: int) -> bool:
+    """Whether an automatic path must leave this observation's children
+    alone (a review holds them; the review rule). A user's resolution
+    (``resolution_scope``) may write them."""
+    if in_resolution_scope():
+        return False
+    conn = get_connection()
+    try:
+        return bool(state.child_writes_reviewed(conn.cursor(), int(observation_id)))
+    finally:
+        conn.close()
+
+
+def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
+    """Whether an automatic resend of ``attempt`` would send a reviewed unit."""
+    if in_resolution_scope() or attempt.get('explicit_resolution') or attempt.get('scope') == 'visibility_only':
+        return False
+    conn = get_connection()
+    try:
+        return _sends_reviewed_unit(conn.cursor(), int(observation_id), attempt)
+    finally:
+        conn.close()
+
+
 def within_sync_binding(function):
     """Run a sync entry point under the binding generation current at its
     start (the outermost entry point decides; nested ones reuse it)."""
@@ -393,6 +417,15 @@ def commit_sync_result(
             cursor.execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
         if not isinstance(review, _Unset):
             if review:
+                if in_resolution_scope():
+                    # The resolution's acknowledgement: the reviews it leaves
+                    # replace the row's (the units it decided end).
+                    names = sorted({state._review_unit_name(unit) for unit in review})
+                    cursor.execute(
+                        "DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit NOT IN ("
+                        + ",".join("?" for _ in names) + ")",
+                        (obs_id, *names),
+                    )
                 state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
             elif protected:
                 pass        # only the user's resolution ends a review
@@ -500,9 +533,12 @@ def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict) -> bool:
     sent = {str(unit) for unit in attempt.get('sent_units') or ()}
     changes = dict((attempt.get('request') or {}).get('changes') or {})
     if (attempt.get('request') or {}).get('identity') is not None:
-        sent.add('identity')
-    if (attempt.get('request') or {}).get('location') is not None:
-        sent.add('point')
+        # The server replaces the assessment and derives the guess with it.
+        sent |= {'identity', 'assessment', 'species_guess'}
+    location = (attempt.get('request') or {}).get('location')
+    if location is not None:
+        # A point move clears the country and region on the server.
+        sent |= {'point', 'geography'} if location.get('op') == 'set_point' else {'geography'}
     return state.WHOLE_ROW_REVIEW in reviews and bool(sent or changes) or bool(sent & reviews) or any(
         state.review_protects(reviews, column) for column in changes)
 

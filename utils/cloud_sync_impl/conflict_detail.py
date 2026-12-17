@@ -417,7 +417,8 @@ def _add_secondary_field_rows(
             bool(set(fields) & local_only) and bool(set(fields) & remote_only)
         )
         with_dependency = _DEPENDENCY_OF.get(unit) in shown_units
-        under_review = any(_unit_under(field, reviewed) for field in fields)
+        under_review = observation_sync_state.WHOLE_ROW_REVIEW in set(reviewed) or any(
+            _unit_under(field, reviewed) for field in fields)
         if not (adoption_review or two_sided or with_dependency or under_review):
             continue
         for index, field in enumerate(fields):
@@ -1548,7 +1549,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             field_rows
             # An adoption review is the user's whole: its unpaired media too.
             or (children_reviewed and any(p.get('status') in {'local_only', 'cloud_only'} for p in image_pairs))
-            or (children_reviewed and bool(derived_statistics))
+            or ((children_reviewed or 'spore_statistics' in set(reviews)) and bool(derived_statistics))
             or [
                 p for p in measurement_pairs
                 if p.get('status') in {'values_differ', 'identity_conflict'}

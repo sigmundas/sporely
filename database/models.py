@@ -1114,7 +1114,12 @@ def reconcile_legacy_publish_exclusion_tombstones() -> dict[str, int]:
                     (t.deleted_storage_path IS NOT NULL AND t.deleted_storage_path = i.filepath)
                  OR (t.deleted_storage_path IS NOT NULL AND t.deleted_storage_path = i.original_filepath)
               )
-            """
+            """ + (
+                # The review rule: reviewed children are not unlinked here.
+                " AND NOT EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = "
+                "i.observation_id AND r.unit IN ('*', 'images'))"
+                if "observation_sync_reviews" in table_names else ""
+            )
         ).fetchall()
 
         image_columns = _table_columns(cursor, "images")

@@ -231,6 +231,8 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (
     _hand_over_create,
     _RESOLUTION_SCOPE,
+    children_locked,
+    sends_reviewed_unit,
     _sends_reviewed_unit,
     automatic_review_units,
     in_resolution_scope,
@@ -764,6 +766,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     decisions_of,
     _bucket_decision,
     _open_review_units,
+    _reviews_recorded_since,
     _adoption_review_is_open,
     field_unit,
     handle_answer,
@@ -2629,10 +2632,11 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
         snapshot = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     if settle is None:
         settle = not (interrupted_identity_step(obs, remote) or interrupted_phase_one(obs, remote))
-    scope = resolution_scope() if link_requires_read else contextlib.nullcontext()
-    with scope:     # (identical copies under review: nothing is left to decide)
-        result = _install_create_link(local_id, cloud_value, obs, snapshot, settle, settle_through,
-                                      create_attempt, review, link_requires_read)
+    # (A row under review is linked as an automatic step: the review rule
+    # keeps its review and writes no baseline under it; the gate's
+    # identical-copy acknowledgement, a resolution, ends it.)
+    result = _install_create_link(local_id, cloud_value, obs, snapshot, settle, settle_through,
+                                  create_attempt, review, link_requires_read)
     if not result.committed:
         raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
     if LEGACY_RECOVERY_MARKER_COLUMN in _observation_columns():
@@ -4886,6 +4890,8 @@ def finalize_sync_candidates(
             continue
         if has_automatic:
             plan = _build_plan_from_automatic_decisions(detail)
+            if 'spore_statistics' in _review_units_of(local_id):
+                plan['derived_statistics'] = 'unchanged'     # reviewed: the user's
             try:
                 resolve_conflict_plan(
                     client, local_id,
@@ -4946,7 +4952,14 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
     remote = detail.get('remote_observation') or {}
     if not str(local.get('cloud_id') or '').strip():
         return False
-    if str(local.get('region_id') or '').strip() != str(remote.get('region_id') or '').strip():
+    # The region follows the country and is never sent: with the same
+    # country a cloud region is taken by the acknowledgement.
+    if str(local.get('country_code') or '').strip().upper() != str(remote.get('country_code') or '').strip().upper():
+        return False
+    # The precision as stored (the detail compares a guarded one).
+    stored = ObservationDB.get_observation(int(detail.get('local_id') or 0)) or {}
+    if str(stored.get('location_precision') or '').strip() != str(remote.get('location_precision') or '').strip() \
+            and remote.get('location_precision') is not None:
         return False
     return True
 
@@ -4975,12 +4988,20 @@ def _acknowledge_identical_copies(client, local_id: int, cloud_id: str, detail: 
     if any child or field changed since the detail (``require_identical``).
     ``None`` when settled, else the error entry."""
     try:
-        result = resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
-            'items': [], 'baseline': detail.get('plan_baseline'), 'require_identical': True,
-        })
+        with resolution_scope():     # nothing differs: accepted (owner decision)
+            result = resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
+                'items': [], 'baseline': detail.get('plan_baseline'), 'require_identical': True,
+            })
     except Exception as exc:
         return {'local_id': local_id, 'cloud_id': cloud_id, 'phase': 'execute', 'error': str(exc)}
     if result.get('settled'):
+        remote = detail.get('remote_observation') or {}
+        if str(remote.get('region_id') or '').strip() != str(
+                (detail.get('local_observation') or {}).get('region_id') or '').strip():
+            # The cloud's region for the same country (server-derived, never
+            # sent), now that no review protects it.
+            commit_sync_result(read_guard(int(local_id)), apply=lambda cursor: _apply_remote_observation_fields(
+                int(local_id), remote, fields={'region_id'}, cursor=cursor))
         return None
     return {'local_id': local_id, 'cloud_id': cloud_id, 'phase': 'classify',
             'error': f'observation {local_id} is under review and its copies are not settled'}
@@ -5403,10 +5424,11 @@ def resolve_conflict(
             )
         _plans_in_progress.add(int(local_id))
     try:
-        return _resolve_conflict_preset(
-            client, local_id, preset, cloud_id=cloud_id, prepare_images_cb=prepare_images_cb,
-            allow_delete=allow_delete, progress_cb=progress_cb,
-        )
+        with resolution_scope():        # the user's preset
+            return _resolve_conflict_preset(
+                client, local_id, preset, cloud_id=cloud_id, prepare_images_cb=prepare_images_cb,
+                allow_delete=allow_delete, progress_cb=progress_cb,
+            )
     finally:
         with _plans_in_progress_lock:
             _plans_in_progress.discard(int(local_id))
@@ -5793,14 +5815,18 @@ def _resolve_conflict_plan(
                 f'Observation {int(local_id)} is already being resolved; wait for it, then reopen the conflict'
             )
         _plans_in_progress.add(int(local_id))
+    # The user's plan runs as the user's resolution; the gate's automatic
+    # plan does not (the review rule).
+    scope = contextlib.nullcontext() if selected_plan.get('automatic_plan') else resolution_scope()
     try:
         adoption_status = _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
         if adoption_status is not None:
             _plan_adoption_links[int(local_id)] = adoption_status.cloud_id
         try:
-            return _resolve_conflict_plan_linked(
-                client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
-            )
+            with scope:
+                return _resolve_conflict_plan_linked(
+                    client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
+                )
         except PartialConflictPlanError:
             raise
         except CloudSyncError:
@@ -5954,6 +5980,14 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             return sorted(json.dumps(fingerprint(row), sort_keys=True, default=str) for row in rows or []) == sorted(
                 json.dumps(row, sort_keys=True, default=str) for row in expected or [])
 
+        from utils.cloud_sync_impl.conflict_plan import (
+            _conflict_plan_local_observation_fingerprint as _local_obs_fp,
+            _conflict_plan_remote_observation_fingerprint as _remote_obs_fp,
+        )
+        if _remote_obs_fp(remote_obs) != baseline.get('remote_observation') or _local_obs_fp(
+                _guard_local_location_precision(local_obs, remote_obs)) != baseline.get('local_observation') \
+                and _local_obs_fp(local_obs) != baseline.get('local_observation'):
+            raise CloudSyncError(_plan_drift_message())
         if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp)
                 and _same(remote_images, baseline.get('remote_images'), _remote_image_fp)
                 and _same(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp)
@@ -8622,6 +8656,14 @@ class SporelyCloudClient(
         """Adopt this database's own keyed copy after a 23505 (the marker's
         INSERT did not run): compared with the local row; a difference is an
         adoption review (``ObservationAdoptionConflictError``)."""
+        if _observation_under_review(int(obs['id'])):
+            # Under review only copies identical in every field and child link.
+            rows = _read_observations(self, f'sync_key=eq.{sync_key}', limit=2)
+            if len(rows) == 1 and not _unlinked_copies_identical(self, int(obs['id']), str(rows[0].get('id'))):
+                raise ObservationAdoptionConflictError(
+                    f"observation {obs.get('id')}: its cloud copy differs; needs review",
+                    cloud_id=str(rows[0].get('id')), remote=dict(rows[0]),
+                )
         cloud_id, remote = adopt_observation_by_sync_key(
             self, obs, sync_key,
             # Under review only identical copies link (no unfinished
@@ -11784,7 +11826,7 @@ def _push_all_once(
             # changed. Missing-table errors are treated as a
             # compatibility skip; unexpected errors surface via `errors`
             # so the user sees them in the sync result.
-            if local_obs_id > 0 and cloud_id:
+            if local_obs_id > 0 and cloud_id and not children_reviewed:
                 errors_before_summary = len(errors)
                 _push_summary_for_current_observation(
                     client,
@@ -13498,6 +13540,11 @@ def _import_remote_measurements_for_observation(
             'failed': 0,
             'complete': True,
         }
+    if children_locked(int(local_id)):
+        # Reviewed measurements: no automatic import (the review rule); the
+        # row stays held as a conflict.
+        return {'warnings': warnings, 'errors': [], 'conflict': True, 'imported': 0,
+                'skipped_materialization': 0, 'failed': 0, 'complete': False}
     if client is None:
         client = SporelyCloudClient.from_stored_credentials()
     if client is None:

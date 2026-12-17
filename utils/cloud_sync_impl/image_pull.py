@@ -751,6 +751,12 @@ def _apply_remote_images_to_local(
     materialize_remote_images: bool = True,
 ) -> list[str]:
     warnings: list[str] = []
+    from utils.cloud_sync_impl.sync_commit import children_locked
+
+    if children_locked(int(local_id)):
+        # The review rule: reviewed children get no cloud value applied by an
+        # automatic path (only the user's resolution applies them).
+        return warnings
     # The local cloud_id is the link: pull never writes an identity onto a
     # cloud row.
     local_images = ImageDB.get_images_for_observation(int(local_id))

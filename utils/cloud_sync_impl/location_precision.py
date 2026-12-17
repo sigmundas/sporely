@@ -120,6 +120,11 @@ def repair_legacy_location_precision(*, force: bool = False) -> int:
                 continue
             if _confirmed_location_precision(local_id) == 'exact':
                 continue
+            if conn.execute(
+                "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? AND unit IN (?, ?)",
+                (int(local_id), 'location_precision', '*'),
+            ).fetchone() is not None:
+                continue        # a reviewed precision is the user's (the review rule)
             conn.execute(
                 "UPDATE observations SET location_precision = ? WHERE id = ?",
                 (target, int(local_id)),

@@ -69,7 +69,9 @@ from utils.cloud_sync_impl.sync_commit import (
     commit_sync_result,
     discard_save_attempt,
     record_save_attempt,
+    in_resolution_scope,
     resolution_scope,
+    sends_reviewed_unit,
     update_save_attempt,
 )
 
@@ -842,7 +844,17 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
             review_after |= moved & (set(decisions) | set(attempt.get('defaults') or ()))
             if moved_guess and 'captured_guess' in attempt:
                 review_after.add(BUNDLE_IDENTITY)
+            # Undecided units stay reviewed (a one-sided difference the
+            # resolution did not choose), and so does a review opened while
+            # the resolution ran: it ends only what the user decided.
+            already = _open_review_units(int(observation_id))
+            review_after |= {unit for unit, decision in decisions.items()
+                             if decision in {DECISION_WITHHELD, DECISION_CONFLICT}
+                             and (_b2_review_units({unit}) & already)}
         review = _b2_review_units(review_after) if review_after else frozenset()
+        if attempt.get('explicit_resolution'):
+            review = set(review) | _reviews_recorded_since(int(observation_id), attempt.get('created_at'))
+            review = frozenset(review)
     else:
         # A classification without disagreement ends a review; a kept
         # conflict leaves it open.
@@ -1224,6 +1236,10 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
         # re-decided by the user, never dropped.
         partial['decisions'] = {unit: (DECISION_APPLY_REMOTE if original.get(unit) == DECISION_APPLY_REMOTE
                                        else DECISION_SEND) for unit in agreed}
+        if partial.pop('guess_choice', None) is not None:
+            # The guess chosen was the cloud's at the resolution's read; the
+            # row read now may hold another: the user decides it again.
+            review.add(BUNDLE_IDENTITY)
         # An agreed geography holds the sent country, so the cloud's region
         # beside it is the one the server left (cleared by a country
         # change): taken locally, unless the user edited the geography
@@ -1333,7 +1349,10 @@ def resolve_outstanding(client, observation_id: int, attempt: dict) -> SaveOutco
             return SaveOutcome('pending', 'phase_two_superseded')
         return SaveOutcome('pending', 'phase_two_in_flight')
     if attempt.get('state') == STATE_WAITING and not expired and _carried_units_unchanged(attempt, local) \
-            and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES:
+            and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES \
+            and not sends_reviewed_unit(observation_id, attempt):
+        # (A unit put under review since is never resent automatically: the
+        # attempt is settled instead, the review rule.)
         answer = _dispatch(client, observation_id, attempt)
         return handle_answer(client, observation_id, attempt, answer, local=local)
     return settle(client, observation_id, attempt, local=local)
@@ -1901,7 +1920,7 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     extra['settle_children'] = bool(resolution.get('settle_children'))
     # A user's resolution (not the gate's purely automatic plan, which must
     # leave every reviewed unit and its review alone).
-    extra['explicit_resolution'] = not (automatic and set(choices) - {GUESS_CHOICE} <= set(automatic))
+    extra['explicit_resolution'] = in_resolution_scope()
     snapshot = resolution.get('snapshot') or {}
     persisted = {}
     if snapshot.get('accepted_asymmetry') is not None:
@@ -1956,6 +1975,20 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
             if acknowledged is not None and current is not None and int(current) > int(acknowledged):
                 outcome.review_units.add('cloud_changed_since')
     return outcome
+
+
+def _reviews_recorded_since(observation_id: int, since) -> set[str]:
+    if not since:
+        return set()
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT unit FROM observation_sync_reviews WHERE observation_id = ? AND recorded_at > ?",
+            (int(observation_id), str(since)),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(row[0]) for row in rows}
 
 
 def _adoption_review_is_open(observation_id: int) -> bool:
