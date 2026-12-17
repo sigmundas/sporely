@@ -926,3 +926,15 @@ def test_resolution_plan_requires_image_preparer_and_never_deletes(monkeypatch):
         })
     with pytest.raises(cloud_sync.CloudSyncError, match="cannot authorize media deletion"):
         cloud_sync.resolve_conflict_plan(Client(), 1, plan={"allow_media_deletion": True})
+
+
+def test_a_statistics_only_review_can_be_applied(dialog):
+    # (Codex round 8, P2 16.) No chooser: applying recomputes the statistics.
+    detail = _detail(fields=False, measurement=False)
+    detail["image_pairs"] = []
+    detail["derived_statistics"] = {"status": "recompute_from_measurements"}
+    dialog._populate_detail(detail)
+
+    assert dialog._choice_specs == {}
+    assert dialog._apply_btn.isEnabled()
+    assert dialog._build_selected_plan()["derived_statistics"] == "recompute_from_measurements"

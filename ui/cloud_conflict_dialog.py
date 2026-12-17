@@ -1581,7 +1581,11 @@ class CloudConflictDialog(QDialog):
             not spec.get('required') or self._selected_choice(key) is not None
             for key, spec in self._choice_specs.items()
         )
-        self._apply_btn.setEnabled(bool(self._choice_specs) and complete and not blocked)
+        # A statistics-only review has no chooser: applying recomputes the
+        # statistics from the measurements (the status line says so).
+        recompute = (self._current_detail.get('derived_statistics') or {}).get('status') \
+            == 'recompute_from_measurements'
+        self._apply_btn.setEnabled((bool(self._choice_specs) or recompute) and complete and not blocked)
 
     def _apply_preset(self, preset: str) -> None:
         for key, spec in self._choice_specs.items():
