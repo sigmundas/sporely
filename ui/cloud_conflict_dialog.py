@@ -163,7 +163,21 @@ class ConflictPlanApplyWorker(QThread):
             )
             if self.isInterruptionRequested():
                 return
-            self.succeeded.emit(dict(result or {}))
+            result = dict(result or {})
+            if result.get('blocked'):
+                # Not applied: the cloud refused it (a privacy quota). The
+                # conflict stays in the list with its choices.
+                self.failed.emit(str(result.get('blocked_reason') or result.get('raw_error') or 'blocked'), None)
+                return
+            if result.get('settled') is False:
+                # The media step ran, but the observation's save is still
+                # pending (a wait, an answer to settle): the review is not
+                # ended yet, so the conflict is not removed.
+                self.failed.emit(
+                    'the cloud save is still pending; sync again, then reopen the conflict', None,
+                )
+                return
+            self.succeeded.emit(result)
         except PartialConflictPlanError as exc:
             self.failed.emit(str(exc), dict(exc.partial_result or {}))
         except Exception as exc:

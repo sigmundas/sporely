@@ -93,6 +93,19 @@ def _build_plan_from_automatic_decisions(detail: dict) -> dict:
         elif action == 'auto_draft_wins':
             side = entry.get('chosen_side') or 'local'
             items.append({'kind': 'field', 'field': field, 'choice': side, 'automatic': True})
+    # A D0 unit whose fields moved on different sides (a desktop genus, a
+    # web species) is a change of that unit on both sides: no automatic
+    # choice decides it, so its items are left out and it stays in review
+    # (the executor would refuse the split plan before any write).
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+
+    sides: dict[str, set[str]] = {}
+    for item in items:
+        unit = field_unit(str(item.get('field') or ''))
+        if unit is not None:
+            sides.setdefault(unit, set()).add(str(item.get('choice')))
+    split = {unit for unit, seen in sides.items() if len(seen) > 1}
+    items = [item for item in items if field_unit(str(item.get('field') or '')) not in split]
     for entry in auto.get('media') or []:
         kind = entry.get('kind')
         side = entry.get('side')

@@ -670,6 +670,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     CHOICE_CLOUD,
     CHOICE_LOCAL,
     Classification,
+    GUESS_CHOICE,
     DECISION_APPLY_REMOTE,
     DECISION_CONFLICT,
     DECISION_SEND,
@@ -677,6 +678,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     DECISION_UNCHANGED,
     DECISION_WITHHELD,
     MAX_DELIVERIES,
+    NARROWING_SAVED,
     NARROWING_STOPPED,
     NarrowingOutcome,
     ResolutionConflictError,
@@ -697,6 +699,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _VISIBILITY_UNIT,
     _acknowledge_visibility_only,
     _acknowledge_without_image,
+    _all_units,
     _acknowledged_row,
     _ambiguous,
     _b2_review_units,
@@ -712,13 +715,15 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _local_row,
     _moved_units,
     _narrowing_intent_marker,
-    _narrowing_stopped_for,
+    _narrowing_done_for,
+    _narrowing_stop,
     _now,
     _number,
     _open_review,
     _parse_time,
     _projection,
     _record_identity_outcome,
+    _remote_provider_tuple,
     _requested_identity_columns,
     _local_guess_edited,
     _restates_cloud_concept,
@@ -726,7 +731,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _same_taxon,
     _set_save_pause,
     _sleep_between_deliveries,
-    _stop_narrowing,
+    _visibility_review_unit,
     _text_or_none,
     acknowledge,
     build_identity_operation,
@@ -4897,6 +4902,20 @@ def _preset_field_choices(preset: str, local: dict, remote: dict, baseline_obs: 
     return choices
 
 
+def _resolution_start(local_id: int) -> SyncGuard:
+    """The local state a resolution decides on, read before its media step;
+    refused while an earlier save of the row is still outstanding."""
+    if load_outstanding_save_attempt(int(local_id)) is not None:
+        raise CloudSyncError(
+            f'Observation {int(local_id)}: an earlier cloud save is still being settled; '
+            f'sync once more, then reopen the conflict'
+        )
+    guard = read_guard(int(local_id))
+    if guard is None:
+        raise CloudSyncError(f'Local observation {local_id} not found')
+    return guard
+
+
 def _resolution_read(client, local_id: int, cloud_id: str | None) -> tuple[dict, str, dict]:
     """The local row, its linked cloud id and the resolution's read of the
     cloud row.
@@ -4962,6 +4981,7 @@ def resolve_conflict(
     if preset not in RESOLUTION_PRESETS:
         raise CloudSyncError(f'Unknown conflict resolution {preset!r}')
     local_obs, resolved_cloud_id, remote_obs = _resolution_read(client, int(local_id), cloud_id)
+    start = _resolution_start(int(local_id))
     baseline_obs = _parse_cloud_observation_snapshot(
         _load_cloud_observation_snapshot(resolved_cloud_id)
     ).get('observation') or None
@@ -5013,7 +5033,7 @@ def resolve_conflict(
 
     outcome = save_resolution(
         client, int(local_id), resolved_cloud_id, remote_obs, choices,
-        resolution={'snapshot': snapshot, 'settle_children': settle_children},
+        resolution={'snapshot': snapshot, 'settle_children': settle_children}, start=start,
     )
     blocked = _resolution_blocked_result(int(local_id), resolved_cloud_id, outcome)
     if blocked is not None:
@@ -5367,6 +5387,11 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             }:
                 completed_prior_ops.append(dict(op))
                 completed_prior_keys |= _plan_dispatch_keys(op)
+
+    # Before any write: no save of this row may be outstanding, and the
+    # local state the plan decides on is captured (D3: an edit made during
+    # the media step is never decided by this plan).
+    plan_start = _resolution_start(int(local_id))
 
     # ── Step 1: refetch current state ─────────────────────────────────────────
     remote_obs = client.get_observation(resolved_cloud_id)
@@ -6144,6 +6169,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     try:
         save_outcome = save_resolution(
             client, int(local_id), resolved_cloud_id, dict(remote_obs or {}), field_choices,
+            start=plan_start,
             automatic={
                 unit for unit in (
                     field_unit(str(item.get('field') or '').strip())
@@ -6199,10 +6225,15 @@ def _plan_field_choices(ops: list[dict]) -> dict[str, str]:
         name = str(op.get('field') or '').strip()
         if op.get('op') not in {'pull_field', 'push_field'} or not name:
             continue
+        side = CHOICE_CLOUD if op['op'] == 'pull_field' else CHOICE_LOCAL
+        if name == 'species_guess':
+            # The independent guess (no save input until C3 derives it).
+            choices[GUESS_CHOICE] = side
+            continue
         unit = field_unit(name)
         if unit is None:
             continue
-        choices[unit] = CHOICE_CLOUD if op['op'] == 'pull_field' else CHOICE_LOCAL
+        choices[unit] = side
     return choices
 
 

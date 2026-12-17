@@ -160,7 +160,7 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
     save_calls: list = []
 
     def _fake_save_resolution(client, local_id, cloud_id, remote, choices, *, review_after=frozenset(),
-                              resolution=None, automatic=frozenset()):
+                              resolution=None, automatic=frozenset(), start=None):
         """The plan's one save (D3), recorded: the units it chose for each
         side. Cloud choices are applied (recorded as the apply's fields) and
         the baseline is stored in the commit that ends the review, as the
@@ -184,6 +184,9 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
         return cloud_sync.SaveOutcome('acknowledged' if choices else 'nothing_to_send',
                                       acknowledged_row=dict(remote or {}))
     monkeypatch.setattr(cloud_sync, "save_resolution", _fake_save_resolution)
+    # No database here: the resolution's start guard is a plain read.
+    monkeypatch.setattr(cloud_sync, "_resolution_start",
+                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
     return {
         'saves': save_calls,
         'patches_client': None,  # placeholder — tests build their own client
@@ -3013,10 +3016,12 @@ class _GateEnv:
                             cloud_sync.get_conflict_detail)  # ensure identity
         monkeypatch.setattr(cloud_sync, "save_resolution",
                             lambda *a, **k: env._save_resolution(*a, **k))
+        monkeypatch.setattr(cloud_sync, "_resolution_start",
+                            lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
         self.calls['saves'] = []
 
     def _save_resolution(self, client, local_id, cloud_id, remote, choices, *,
-                         review_after=frozenset(), resolution=None, automatic=frozenset()):
+                         review_after=frozenset(), resolution=None, automatic=frozenset(), start=None):
         """The plan's one save (D3) over the fake rows: local choices land in
         the cloud row, cloud choices in the local row; the baseline is the
         acknowledged row, stored in the commit that ends the review."""

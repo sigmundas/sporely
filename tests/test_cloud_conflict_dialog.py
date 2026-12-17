@@ -301,6 +301,23 @@ def test_apply_directly_accumulates_selected_plan_without_confirmation_dialog(di
     )
 
 
+@pytest.mark.parametrize("result", [
+    {"plan_applied": True, "settled": False, "save_status": "pending", "operations": []},
+    {"local_id": 593, "cloud_id": None, "blocked": True, "blocked_reason": "privacy quota"},
+])
+def test_a_pending_or_blocked_save_keeps_the_conflict(dialog, monkeypatch, result):
+    """Codex D3-S2 finding 11: a resolution whose save is still pending or
+    was refused is not "Applied": the conflict and its choices stay."""
+    dialog._populate_detail(_detail())
+    dialog._keep_local_btn.click()
+    before = dialog._current_conflict()
+    _patch_inline_apply(monkeypatch, resolver=lambda *a, **k: dict(result))
+    dialog._apply_selected_changes()
+    assert dialog.decisions == []
+    assert dialog._current_conflict() == before
+    assert dialog._apply_btn.isEnabled()
+
+
 def test_apply_is_disabled_and_ignored_when_plan_incomplete(dialog, monkeypatch):
     def _fail_on_question(*args, **kwargs):
         raise AssertionError("Apply must remain disabled and cannot open dialogs")
@@ -811,6 +828,8 @@ def test_keep_cloud_disables_deletion_preserves_local_file_and_overwrites_remote
 
     saves = []
     monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
+    monkeypatch.setattr(cloud_sync, "_resolution_start",
+                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
     result = cloud_sync.resolve_conflict(Client(), 1, "keep_cloud", allow_delete=False)
     assert saves and set(saves[0]["choices"].values()) <= {"cloud"}
     assert result["cloud_id"] == "obs-cloud"
@@ -856,6 +875,8 @@ def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recompu
     )
     saves = []
     monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
+    monkeypatch.setattr(cloud_sync, "_resolution_start",
+                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
     result = cloud_sync.resolve_conflict_plan(Client(), 1, plan={
         "allow_media_deletion": False,
         "derived_statistics": "recompute_from_measurements",
@@ -884,6 +905,8 @@ def test_resolution_plan_requires_image_preparer_and_never_deletes(monkeypatch):
     class Client:
         def get_observation(self, _id): return {"id": "obs-cloud"}
 
+    monkeypatch.setattr(cloud_sync, "_resolution_start",
+                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation",
                         lambda _id: [{"id": 9, "image_type": "microscope"}])
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",

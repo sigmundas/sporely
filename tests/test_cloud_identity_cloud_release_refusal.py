@@ -299,8 +299,9 @@ def test_reset_cloud_link_forgets_refusal_records():
     assert "sporely_cloud_identity_release_refusal_" in db_models._CLOUD_SQLITE_SETTING_PREFIXES
 
 
+@pytest.mark.parametrize("with_notes", [True, False], ids=["with-a-notes-edit", "identity-only"])
 def test_a_push_without_a_proven_local_identity_drops_the_refusal(
-    two_desktops, installed_release_maps_the_tuple,
+    two_desktops, installed_release_maps_the_tuple, with_notes,
 ):
     """Codex 2026-12-13: a cleared local identity leaves no refusal behind, so
     a later pick of the same ID is a new attempt, not a settled difference.
@@ -318,8 +319,11 @@ def test_a_push_without_a_proven_local_identity_drops_the_refusal(
 
     # The owner clears the identity (names kept) and syncs.
     cleared = {column: None for column in IDENTITY_COLUMNS}
-    _set("observations", obs_id, sporely_taxon_id=None, notes="cleared", sync_status="dirty", **cleared)
+    # Codex D3-S2 finding 14: also without any other edit (nothing to send).
+    notes = {"notes": "cleared"} if with_notes else {}
+    _set("observations", obs_id, sporely_taxon_id=None, sync_status="dirty", **notes, **cleared)
     assert _push(cloud.client())["errors"] == []
+    assert not _refusal_record(cloud_id)
 
     # Then picks the same concept again: a new attempt, sent to the server.
     repick = TaxonIdentity.from_prefixed_external_id(

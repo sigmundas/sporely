@@ -295,6 +295,87 @@ def test_privacy_narrowing_conflict_never_overwrites_concurrent_state(env):
     assert cloud.rows[cloud_id]["visibility"] == "friends"
 
 
+def test_a_landed_narrowing_is_not_repeated_after_the_web_widens_again(env):
+    """Codex D3-S2 finding 7: a narrowing ends with its edit. When the web
+    later widens the audience, the same local value is no new edit and is not
+    narrowed again over the later web change."""
+    cloud = _RaceLosingNarrowCloud()
+    local_id, cloud_id = _seed_contradictory_observation(cloud)
+    cloud.rows[cloud_id]["visibility"] = "public"
+    _sync(cloud)
+    _edit_locally(local_id, sharing_scope="private")
+    _sync(cloud)
+    assert cloud.rows[cloud_id]["visibility"] == "private"
+
+    cloud.rows[cloud_id]["visibility"] = "public"
+    cloud.rows[cloud_id]["row_version"] = int(cloud.rows[cloud_id].get("row_version") or 1) + 1
+    _sync(cloud)
+
+    assert cloud.narrowing_saves == 1
+    assert cloud.rows[cloud_id]["visibility"] == "public"
+
+
+def test_a_narrowing_resumed_after_a_429_still_stops_on_conflict(env):
+    """Codex D3-S2 finding 8: the stop is recorded wherever the narrowing's
+    answer arrives (here a resend of the persisted attempt), in the same
+    transaction that ends the attempt, and is never restarted."""
+    cloud = _RaceLosingNarrowCloud()
+    local_id, cloud_id = _seed_contradictory_observation(cloud)
+    cloud.rows[cloud_id]["visibility"] = "public"
+    _sync(cloud)
+    _edit_locally(local_id, sharing_scope="private")
+    real_save = cloud._save
+    answers = iter(["429"])
+
+    def first_rate_limited(request):
+        from utils.cloud_sync_impl import observation_save as wire
+
+        if request.params().get("p_changes") == {"visibility": "private"} and next(answers, None) == "429":
+            cloud.narrowing_saves += 1
+            return wire.SaveAnswer.parse({"status": "rate_limited", "retry_after_seconds": 1,
+                                          "reason": "taxon_rate"})
+        return real_save(request)
+
+    cloud._save = first_rate_limited
+    _sync(cloud)
+    assert cloud_sync.load_outstanding_save_attempt(local_id) is not None
+    # The web widens to friends before the resend; the resend conflicts.
+    row = cloud.rows[cloud_id]
+    row["visibility"] = "friends"
+    row["row_version"] = int(row.get("row_version") or 1) + 1
+    attempt = cloud_sync.load_outstanding_save_attempt(local_id)
+    cloud_sync.update_save_attempt(local_id, attempt["mutation_id"], not_before=None)
+    _sync(cloud)
+    assert cloud_sync.load_outstanding_save_attempt(local_id) is None
+    assert "privacy_narrowing_stopped" in _narrowing_review_reasons(local_id)
+    sent = cloud.narrowing_saves
+    _sync(cloud)
+    assert cloud.narrowing_saves == sent, "a stopped narrowing is never restarted for the same edit"
+    assert cloud.rows[cloud_id]["visibility"] == "friends"
+
+
+def test_a_value_difference_without_a_visibility_edit_is_not_narrowed(env):
+    """Codex D3-S2 finding 7: without a recorded edit of the visibility (D0
+    §8's evidence), a local value narrower than the cloud is not sent."""
+    from database import observation_sync_state
+
+    cloud = _RaceLosingNarrowCloud()
+    local_id, cloud_id = _seed_contradictory_observation(cloud)
+    cloud.rows[cloud_id]["visibility"] = "public"
+    _sync(cloud)
+    _edit_locally(local_id, sharing_scope="private")
+    conn = schema.get_connection()
+    try:
+        conn.execute("DELETE FROM observation_sync_intents WHERE observation_id = ? AND unit = ?",
+                     (local_id, observation_sync_state.unit_for_column("sharing_scope")))
+        conn.commit()
+    finally:
+        conn.close()
+    _sync(cloud)
+    assert cloud.narrowing_saves == 0
+    assert cloud.rows[cloud_id]["visibility"] == "public"
+
+
 def test_privacy_narrowing_succeeds_when_state_is_fresh(env):
     """Control: the versioned narrowing save still lands on the ordinary,
     non-racing path — the round-2 regression test's own contract."""

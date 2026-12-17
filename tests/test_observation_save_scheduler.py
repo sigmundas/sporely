@@ -216,3 +216,47 @@ def test_an_older_read_never_moves_the_acknowledged_version_back(two_desktops):
     result = cloud_sync.commit_sync_result(guard, baseline=cloud_sync._cloud_observation_snapshot(old_remote, [], []))
 
     assert not result and result.reason == "row_version"
+
+
+def test_a_receipt_without_its_image_agrees_the_sent_unit_and_keeps_the_later_edit(two_desktops, monkeypatch):
+    """Codex D3-S2 finding 15 (D0 §3.6 rule 3): the answer to notes B is lost,
+    its acknowledged image is gone by the settle, the desktop moved on to C
+    and the web changed another field. The cloud holds the sent B: B is
+    agreed as the base (no review), C stays a local change and is sent, and
+    the web's edit is still pulled."""
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, [obs_id] = _linked_observations(1)
+    client = cloud.client()
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a: None)
+    _desktop_edit(obs_id, notes="B")
+    real = client.save_observation_rpc
+
+    def lost(request):
+        real(request)
+        raise wire.SaveTransportError("save_observation: no answer (simulated)")
+
+    monkeypatch.setattr(client, "save_observation_rpc", lost)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    for receipt in cloud.saves.receipts.values():
+        receipt["acknowledged_image"] = None
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "B"
+    _desktop_edit(obs_id, notes="C")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
+
+    client = cloud.client()
+    result = _push(client, images=False)  # settles the lost attempt
+    issues = cloud_sync.summarize_sync_issues(result["errors"])
+    assert issues["conflicts"] == [], result["errors"]
+    assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
+    for _round in range(3):
+        _push(client, images=False)
+    row = _row("observations", obs_id)
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "C"
+    assert row["notes"] == "C"
+    assert row["habitat"] == "web habitat", "the unseen web edit is still pulled"
+    assert row["sync_status"] == "synced"
