@@ -1001,6 +1001,52 @@ direct writes and their own baselines until D6.
   the attempt (also after a resend or settle): the visibility unit is
   reviewed with the audience found, and the same edit is never sent again
   automatically (a new visibility edit is a new attempt).
+
+<!-- BEGIN privacy ordering (D3, owner decision 2026-12-17; sporely-py branch claude/d3-privacy-ordering) -->
+- **Privacy narrowing comes first (owner decision 2026-12-17).** This
+  paragraph overrides "Media operations run first" above, and extends
+  "Visibility narrowing under review" beyond Case F.
+  *Resolution order:* when a resolution's choices send a `visibility`
+  strictly narrower than the cloud audience it read (public > friends >
+  private), the order is (1) a save of `visibility` alone at the version
+  the resolution read, (2) the media operations (images, image metadata,
+  measurements, the public spore mosaic), (3) one save of every other field
+  choice at the version the narrowing returned. The narrowing is
+  acknowledged for the visibility unit alone (no baseline, the review stays
+  open until step 3 ends it). Media runs only after `updated` or
+  `no_change`; on `conflict` (the user reopens), a quota refusal (the row is
+  blocked), a 429 or the owner's save pause (the attempt waits), or no
+  answer (the next sync settles the attempt, never resends it) the
+  resolution stops before any media write, and so does a replay whose
+  current row moved after the narrowing. The user's choice authorizes it:
+  no recorded edit is needed and an earlier stopped narrowing does not hold
+  it back; a choice of the gate's automatic plan does not (it needs the
+  recorded edit and never restarts a stopped or landed narrowing). A
+  resolution that leaves a narrower local visibility undecided writes
+  nothing. A local edit between the resolution's reads, or during the
+  narrowing, refuses it before media. A partial plan's retry accepts its
+  own landed narrowing (the `narrow_visibility` operation) instead of
+  reading it as drift. A widening, or a cloud visibility the user chose,
+  keeps the order media, then one save.
+  *Push under review (finding P1):* in every review state of the push (a
+  field or media conflict found by the preflight, a unit conflict, an
+  unread review or a no-baseline review found by the save's classifier,
+  and Case F), a recorded, strictly narrower visibility edit is saved as
+  `visibility` alone at the version that classification read, with the
+  Case F rules above (landing ends it for the edit; `conflict` or a quota
+  refusal stops it; no other unit is decided or baselined). An outstanding
+  attempt of the row is resolved first, and a 429 or the owner's save
+  pause holds the narrowing like any save (reported as the pause). A review
+  that followed a sent save (a reused mutation id, a receipt without its
+  image) does not narrow in the same sync. A later review of the visibility
+  unit keeps the narrowing's terminal record. The no-baseline adoption of a
+  compatible identity never adopts the cloud's visibility.
+  *Repair passes:* measurement and spore-summary reconciliation leave an
+  observation's children alone while a narrower audience may not be in the
+  cloud yet (an outstanding save, a local visibility narrower than the
+  stored baseline's, or an open review without a baseline).
+<!-- END privacy ordering -->
+
 - **Guesses and refusals.** `species_guess` is never sent; a guess the
   desktop changed is not overwritten when the cloud's identity is applied,
   and a guess both sides changed keeps the identity review open until a
