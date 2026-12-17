@@ -1031,7 +1031,9 @@ direct writes and their own baselines until D6.
   unit in the same local transaction that consumes the attempt. A replayed
   `updated` without an image uses the current row only while its version is
   the acknowledged one; if the row has moved on, each sent unit the cloud
-  still holds as sent is baselined, any other is reviewed, the baseline's
+  still holds as sent is baselined (a sent geography takes the cloud's
+  region with it: a country change clears the region on the server), any
+  other is reviewed, the baseline's
   version is left unknown and the newer row is never adopted wholesale (a
   unit a resolution left in review is dropped from the review here, and
   the next classification reopens it against its kept baseline).
@@ -1092,6 +1094,16 @@ direct writes and their own baselines until D6.
   run: the marker ends and the keyed row is adopted against the local row,
   as before the marker (rows created by older builds have no marker and
   take the same path); that comparison checks the identity the same way.
+  A resolution of such a review links the row to its keyed copy first; the
+  link's baseline records no identity, so the identity is classified as
+  from an unknown base (two claims are a conflict the chosen side or the
+  preset decides; a preset never settles with the identities apart), and
+  the link is no drift of the reviewed plan. A resolution that fails
+  before any write undoes the link and restores the frozen create marker
+  under the new link generation, so the row is never sent a second
+  INSERT. The one-time legacy recovery compares a keyless row with what
+  the released desktop sent: an unresolved identity's name without its
+  provider tuple matches a row with no identity.
   Any other refusal ends the marker and is a plain error.
 - **Pull.** A linked row is a candidate when its `row_version` differs from
   the baseline's (or either is unknown), or the child-change cursor names
@@ -1129,17 +1141,29 @@ direct writes and their own baselines until D6.
   The local state is captured before the media step: a local edit during
   the resolution refuses it (nothing decided, reopen), a child edit stays
   pending, and a row with an outstanding save is refused before any media
-  write. A dependent chosen from this device (an assessment, a country) is
-  held in review when its dependency (the identity, the point) is decided
-  for the cloud, left in conflict or left undecided; with its dependency
-  unchanged it travels alone (an assessment edit, a country-only
-  `annotate_point`). Conversely a sent dependency replaces its dependent on
-  the server (a taxon replacement carries the user's assessment or a clear,
-  a move clears the country): when the gate's automatic plan would send a
-  dependency whose dependent changed on this device and is left undecided,
-  the pair stays in review for the user. A user's choice of the dependency
-  decides it (the dialog has no assessment row: choosing a taxon there
-  sends the assessment D0 §4.4 prescribes). The same concept keeps the cloud's provider tuple and assessment. What a later
+  write. A dependent (an assessment, a country) travels with the side of
+  its dependency (the identity, the point); no edit is dropped without a
+  user's choice. A user's choice of this device's taxon or point carries
+  the assessment or country this device changed (also one both sides
+  changed alike); where the cloud alone changed the dependent, the
+  replacement clears it (D0 §4.4, §5.1). A user's choice of the cloud's
+  taxon or point takes the cloud's dependent over a local one. The gate's
+  automatic plan carries a dependent this device alone changed (also one
+  both sides changed alike); where it would replace or overwrite a
+  dependent the other side changed, or take the cloud's dependency under
+  a local dependent, the pair stays in review, and the conflict detail
+  shows the dependency as a manual row (the dialog has no assessment or
+  country row; the executor's own classification decides what is held, so
+  no hold is unreviewable). A dependent sent for a dependency the save
+  does not send (taken from the cloud, in conflict or left undecided) is
+  held in review; with its dependency unchanged it travels alone (an
+  assessment edit, a country-only `annotate_point`). A dependent the user
+  chose explicitly against its dependency's side keeps the pair in review.
+  The pull never applies a cloud taxon or point under an assessment or
+  country this device changed: the pair is reviewed, and no baseline
+  advances under the pending dependent. A `set_point` at the cloud's own
+  coordinates leaves the server's country, so nothing is taken from it by
+  default. The same concept keeps the cloud's provider tuple and assessment. What a later
   settle needs to finish the resolution (the review it leaves, the plan's
   media decisions, the guess choice, the child work read) is persisted with
   the attempt.
@@ -2008,7 +2032,8 @@ The identity is the virtual observation field `taxon_identity`. It is never a
 cloud column and never sent as ordinary fields: pushing it means the identity
 operation of `save_observation` (D0 §4), which asserts a concept only for a
 proven identity. All sides use one key vocabulary
-(`sporely:<id>`, `external:<source>:<namespace>:<id>`, `""` for none):
+(`sporely:<id>`, `external:<source>:<namespace>:<id>` with `%` and `:`
+escaped in each component as `%25` and `%3A`, `""` for none):
 
 - **remote** — `selected_sporely_taxon_id`, else a complete
   `external_unresolved` tuple, else `""`; a row without identity columns has
