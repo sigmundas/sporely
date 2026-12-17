@@ -1105,8 +1105,7 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
         partial = dict(attempt)
         partial['decisions'] = {unit: DECISION_SEND for unit in agreed}
         partial['defaults'] = []
-        # A resolution's own held units stay in review beside the sent ones.
-        partial['review_after'] = sorted(review | set(attempt.get('review_after') or ()))
+        partial['review_after'] = sorted(review)
         partial['baseline_units'] = sorted(agreed)
         if acknowledge(client, observation_id, partial, unknown_version, replay=True):
             return SaveOutcome('review' if review else 'pending', 'receipt_without_image', answer,
