@@ -201,6 +201,33 @@ def _format_compare_value(field: str, value) -> str:
     return str(value)
 
 
+#: The dependent unit of a taxon or point row (D0 §4.4, §5.3).
+_DEPENDENT_UNIT_OF = {'identity': 'assessment', 'point': 'geography'}
+
+
+def _is_bundle_leader(row: dict, rows: list[dict]) -> bool:
+    return _bundle_leader_field(row, rows) == str(row.get('field') or '')
+
+
+def _bundle_leader_field(row: dict, rows: list[dict]) -> str:
+    """The field whose chooser decides ``row``'s bundle (itself when none)."""
+    bundle = row.get('bundle')
+    if not bundle:
+        return str(row.get('field') or '')
+    if bundle == 'location':
+        return 'gps_latitude'
+    for other in rows:
+        if other.get('bundle') == bundle and other.get('bundle_leader'):
+            return str(other.get('field') or '')
+    return str(row.get('field') or '')
+
+
+def _join_present(texts) -> str:
+    """A bundle's member values, without the empty ones (``—`` if none)."""
+    present = [text for text in texts if text and text != '—']
+    return ', '.join(present) or '—'
+
+
 def _first_nonempty(*values) -> str:
     for value in values:
         text = str(value or '').strip()
@@ -552,6 +579,11 @@ class CloudConflictDialog(QDialog):
         self._current_detail: dict | None = None
         self._choice_groups: dict[str, QButtonGroup] = {}
         self._choice_specs: dict[str, dict] = {}
+        # Dependent rows (an assessment, a country) follow the side chosen
+        # for their taxon or point until the user picks them on their own.
+        self._choice_units: dict[str, str] = {}
+        self._dependent_overridden: set[str] = set()
+        self._following_dependency = False
         self.decisions: list[dict] = []
         self.resolved_any = False
         # B1: In-dialog apply.  We keep the failing conflict visible in the
@@ -884,6 +916,8 @@ class CloudConflictDialog(QDialog):
         self._current_detail = dict(detail)
         self._choice_groups.clear()
         self._choice_specs.clear()
+        self._choice_units.clear()
+        self._dependent_overridden.clear()
         identity = _conflict_identity(detail)
         self._title_label.setText(_conflict_headline(identity))
         self._identity_label.setText(_conflict_subtitle(identity, detail))
@@ -949,6 +983,9 @@ class CloudConflictDialog(QDialog):
             item = layout.takeAt(0)
             widget = item.widget()
             if widget:
+                # Hidden at once: a removed chooser never paints over the
+                # new rows before its deferred deletion runs.
+                widget.hide()
                 widget.deleteLater()
 
     def _choice_widget(
@@ -970,9 +1007,31 @@ class CloudConflictDialog(QDialog):
             row.addWidget(button)
         row.addStretch(1)
         group.buttonToggled.connect(lambda _button, checked: self._update_apply_enabled() if checked else None)
+        group.buttonToggled.connect(
+            lambda button, checked, key=key: self._choice_toggled(key, button) if checked else None
+        )
         self._choice_groups[key] = group
         self._choice_specs[key] = dict(spec)
         return widget
+
+    def _choice_toggled(self, key: str, button) -> None:
+        """A taxon or point choice sets its dependent row (assessment,
+        country) to the same side, unless the user chose that row."""
+        unit = self._choice_units.get(key)
+        if unit in _DEPENDENT_UNIT_OF.values() and not self._following_dependency:
+            self._dependent_overridden.add(key)
+            return
+        dependent = _DEPENDENT_UNIT_OF.get(unit or '')
+        if dependent is None:
+            return
+        value = str(button.property('choice_value'))
+        self._following_dependency = True
+        try:
+            for other, other_unit in self._choice_units.items():
+                if other_unit == dependent and other not in self._dependent_overridden:
+                    self._set_choice(other, value)
+        finally:
+            self._following_dependency = False
 
     def _selected_choice(self, key: str) -> str | None:
         group = self._choice_groups.get(key)
@@ -1004,10 +1063,12 @@ class CloudConflictDialog(QDialog):
             # Column 0 is the field's HUMAN LABEL, not a value — never route it
             # through _format_compare_value, which would coerce e.g. the label
             # 'Draft state' into 'Yes' via the is_draft boolean formatter.
-            self._compare_table.setItem(row_index, 0, QTableWidgetItem(label))
+            self._compare_table.setItem(row_index, 0, QTableWidgetItem(self._row_label(row)))
             for offset, value in enumerate(values):
                 column = offset + 1
-                item = QTableWidgetItem(_format_compare_value(field, value))
+                item = QTableWidgetItem(
+                    self._compare_text(row, 'local') if column == 2 else _format_compare_value(field, value)
+                )
                 if column == 2 and row.get('local_changed'):
                     background, foreground = _changed_cell_colors(self._compare_table, 'local')
                     item.setBackground(background)
@@ -1018,22 +1079,31 @@ class CloudConflictDialog(QDialog):
                     item.setForeground(foreground)
                 self._compare_table.setItem(row_index, column, item)
             field = str(row.get('field') or '')
-            local_text = _format_compare_value(field, row.get('local'))
+            local_text = self._compare_text(row, 'local')
             remote_text = _format_compare_value(field, row.get('remote'))
-            if row.get('bundle') == 'location':
-                # Coordinates resolve as one bundle from one side: a single
-                # choice on the latitude row covers both (the executor applies
-                # the chosen side to latitude and longitude together).
-                if field != 'gps_latitude':
+            bundle = row.get('bundle')
+            if bundle:
+                # A bundle (the coordinates, the assessment, the AI
+                # selection) resolves as one unit from one side: a single
+                # choice on its leader row covers every member.
+                if not _is_bundle_leader(row, rows):
                     continue
-                longitude = next(
-                    (other for other in rows if other.get('field') == 'gps_longitude'), {},
+                members = [other for other in rows if other.get('bundle') == bundle]
+                local_text = _join_present(self._compare_text(other, 'local') for other in members)
+                remote_text = _join_present(
+                    _format_compare_value(str(other.get('field') or ''), other.get('remote')) for other in members
                 )
-                local_text = f"{local_text}, {_format_compare_value('gps_longitude', longitude.get('local'))}"
-                remote_text = f"{remote_text}, {_format_compare_value('gps_longitude', longitude.get('remote'))}"
-            chooser = QGroupBox(str(row.get('label') or field), self._field_choices_container)
+            chooser = QGroupBox(self._row_label(row), self._field_choices_container)
             chooser_layout = QVBoxLayout(chooser)
-            chooser_layout.addWidget(QLabel(self.tr('Needs your choice'), chooser))
+            if row.get('dependent_of') == 'identity':
+                hint = self.tr('Follows the taxon you choose; you can choose it separately')
+            elif row.get('dependent_of') == 'point':
+                hint = self.tr('Follows the location you choose; you can choose it separately')
+            else:
+                hint = self.tr('Needs your choice')
+            chooser_layout.addWidget(QLabel(hint, chooser))
+            if row.get('unit'):
+                self._choice_units[f'field:{field}'] = str(row['unit'])
             chooser_layout.addWidget(self._choice_widget(
                 f'field:{field}',
                 {'kind': 'field', 'field': field, 'required': True},
@@ -1050,6 +1120,49 @@ class CloudConflictDialog(QDialog):
             for row in range(self._compare_table.rowCount())
         ) + self._compare_table.frameWidth() * 2 + 6
         self._compare_table.setFixedHeight(max(58, content_height))
+
+    def _row_label(self, row: dict) -> str:
+        field = str(row.get('field') or '')
+        labels = {
+            'red_list_category': self.tr('Red List category'),
+            'red_list_categories_json': self.tr('Red List categories by country'),
+            'country_code': self.tr('Country'),
+            'citation': self.tr('Citation'),
+            'author': self.tr('Author'),
+            'data_provider': self.tr('Data provider'),
+            'source_type': self.tr('Source type'),
+            'uncertain': self.tr('Uncertain identification'),
+            'unspontaneous': self.tr('Not spontaneous'),
+            'determination_method': self.tr('Determination method'),
+            'interesting_comment': self.tr('Interesting comment'),
+            'spore_data_visibility': self.tr('Spore data visibility'),
+            'auto_threshold': self.tr('Automatic threshold'),
+            'ai_selected_service': self.tr('AI suggestion: service'),
+            'ai_selected_taxon_id': self.tr('AI suggestion: taxon'),
+            'ai_selected_scientific_name': self.tr('AI suggestion: name'),
+            'ai_selected_probability': self.tr('AI suggestion: probability'),
+            'ai_selected_at': self.tr('AI suggestion: time'),
+            'habitat_nin2_path': self.tr('Habitat type (NiN)'),
+            'habitat_nin2_note': self.tr('Habitat type note'),
+            'habitat_substrate_path': self.tr('Substrate'),
+            'habitat_substrate_note': self.tr('Substrate note'),
+            'habitat_grows_on_note': self.tr('Grows on'),
+            'habitat_host_genus': self.tr('Host genus'),
+            'habitat_host_species': self.tr('Host species'),
+            'habitat_host_common_name': self.tr('Host common name'),
+            'artsdata_id': self.tr('Artsobservasjoner ID'),
+            'artportalen_id': self.tr('Artportalen ID'),
+            'inaturalist_id': self.tr('iNaturalist ID'),
+            'mushroomobserver_id': self.tr('Mushroom Observer ID'),
+        }
+        return labels.get(field) or str(row.get('label') or field.replace('_', ' ').title())
+
+    def _compare_text(self, row: dict, side: str) -> str:
+        if side == 'local' and row.get('cleared_with_dependency'):
+            if row.get('dependent_of') == 'point':
+                return self.tr('(cleared with the new location)')
+            return self.tr('(cleared with the new taxon)')
+        return _format_compare_value(str(row.get('field') or ''), row.get(side))
 
     def _clear_photo_rows(self) -> None:
         self._thumbnail_cards.clear()
@@ -1528,10 +1641,11 @@ class CloudConflictDialog(QDialog):
             elif action == 'auto_draft_wins':
                 side = entry.get('chosen_side') or 'local'
                 put(field, entry.get('local') if side == 'local' else entry.get('remote'))
-        for row in detail.get('field_rows') or []:
+        rows = detail.get('field_rows') or []
+        for row in rows:
             field = str(row.get('field') or '')
-            # Bundled coordinates share the latitude row's choice.
-            choice_field = 'gps_latitude' if row.get('bundle') == 'location' else field
+            # A bundle's members share the leader row's choice.
+            choice_field = _bundle_leader_field(row, rows)
             choice = self._selected_choice(f'field:{choice_field}')
             if choice not in {'local', 'cloud'}:
                 continue

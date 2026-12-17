@@ -327,6 +327,45 @@ def _image_order(context: ReviewContext):
     return dialog
 
 
+def _dependents_detail() -> dict:
+    """A taxon conflict with the assessment shown as its dependent unit (the
+    category and per-country values as one bundle), a point conflict with
+    its country, and a citation conflict outside the per-field list (rows
+    as ``get_conflict_detail`` builds them)."""
+    detail = _default_detail(measurement=False)
+    detail["image_pairs"] = []
+
+    def row(field, label, baseline, local, remote, **extra):
+        return {"field": field, "label": label, "baseline": baseline, "local": local, "remote": remote,
+                "local_changed": local != baseline, "remote_changed": remote != baseline, **extra}
+
+    detail["field_rows"] = [
+        row("genus", "Genus", "Amanita", "Mycena", "Cortinarius", unit="identity"),
+        row("gps_latitude", "Latitude", 60.1, 51.1, 52.37, unit="point", bundle="location"),
+        row("gps_longitude", "Longitude", 10.2, 10.4, 4.9, unit="point", bundle="location"),
+        row("red_list_category", "Red list category", "LC", "EN", "VU", unit="assessment",
+            bundle="assessment", bundle_leader=True, dependent_of="identity"),
+        row("red_list_categories_json", "Red list categories json", None, None, {"NO": "VU"},
+            unit="assessment", bundle="assessment", bundle_leader=False, dependent_of="identity"),
+        row("country_code", "Country code", "NO", None, "NL", unit="geography",
+            dependent_of="point", cleared_with_dependency=True),
+        row("citation", "Citation", "Ås 2026", "Ås 2026a", "Ås 2026b", unit="citation"),
+    ]
+    return detail
+
+
+def _dependents(context: ReviewContext):
+    dialog = _dialog(context, _dependents_detail())
+    dialog._set_choice("field:genus", "local")
+    dialog._set_choice("field:gps_latitude", "cloud")
+    context.app.processEvents()
+    return dialog
+
+
+def _dependents_choices(context: ReviewContext):
+    return _dependents(context)
+
+
 def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
     scenarios = (
         ReviewScenario(
@@ -400,6 +439,51 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             description="Presentation-only image ordering remains informational and nonblocking.",
             viewport=VIEWPORT,
             build=_image_order,
+        ),
+        ReviewScenario(
+            id="conflict.dependents",
+            group="conflict",
+            title="Assessment, country and other field rows",
+            description="Dependent rows follow the taxon and location choices; a citation row stands alone.",
+            viewport=VIEWPORT,
+            build=_dependents,
+        ),
+        ReviewScenario(
+            id="conflict.dependents-choices",
+            group="conflict",
+            title="Dependent row choosers",
+            description="The assessment and country choosers follow the taxon and location choices.",
+            viewport=(1240, 1500),
+            build=_dependents_choices,
+        ),
+        ReviewScenario(
+            id="conflict.dependents-choices-nb",
+            group="conflict",
+            title="Dependent row choosers in Norwegian, dark",
+            description="The dependent choosers with Norwegian hints in the dark theme.",
+            viewport=(1240, 1500),
+            build=_dependents_choices,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.dependents-small-dark-nb",
+            group="conflict",
+            title="Dependent rows, small window, dark, Norwegian",
+            description="The dependent rows at a small size in the dark theme with a long-string locale.",
+            viewport=(900, 640),
+            build=_dependents,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.dependents-de",
+            group="conflict",
+            title="Dependent rows in German",
+            description="The dependent rows with German labels.",
+            viewport=VIEWPORT,
+            build=_dependents,
+            locale="de_DE",
         ),
         ReviewScenario(
             id="conflict.light",

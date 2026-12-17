@@ -68,6 +68,11 @@ CONFLICT_IDS = {
     "conflict.image-order",
     "conflict.light",
     "conflict.dark",
+    "conflict.dependents",
+    "conflict.dependents-choices",
+    "conflict.dependents-choices-nb",
+    "conflict.dependents-small-dark-nb",
+    "conflict.dependents-de",
 }
 OTHER_UI_IDS = {
     "measure.metadata-tags",
