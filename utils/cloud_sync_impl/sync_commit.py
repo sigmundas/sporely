@@ -175,6 +175,7 @@ def commit_sync_result(
     review_reasons=None,
     review_unread: bool = False,
     keep_create_marker: bool = False,
+    link_requires_read: bool = False,
     hold: bool = False,
     child_pending: bool = False,
     install_cloud_id: str | None = None,
@@ -283,6 +284,11 @@ def commit_sync_result(
             # is consumed by the next resolution (a replay or settle).
             state.hold_for_sync(cursor, obs_id)
             conn.commit()
+            return CommitResult(False, "edit_seq")
+        if edit_seq != guard.edit_seq and link_requires_read:
+            # A link judged on the read itself (the copies converged under
+            # review): a user edit since refuses it; the review stays.
+            conn.rollback()
             return CommitResult(False, "edit_seq")
         if edit_seq != guard.edit_seq:
             # A user edit landed after the read: commit only what does not
@@ -400,6 +406,7 @@ def install_link(
     review_reasons=None,
     review_unread: bool = False,
     keep_create_marker: bool = False,
+    link_requires_read: bool = False,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -438,6 +445,7 @@ def install_link(
         review_reasons=review_reasons,
         review_unread=review_unread,
         keep_create_marker=keep_create_marker,
+        link_requires_read=link_requires_read,
     )
 
 

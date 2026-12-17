@@ -343,7 +343,8 @@ def _read_observations(client, filters: str, *, limit: int) -> list[dict]:
     )
 
 
-def adopt_observation_by_sync_key(client, obs: dict, sync_key: str) -> tuple[str, dict]:
+def adopt_observation_by_sync_key(client, obs: dict, sync_key: str, *,
+                                  allow_interrupted_identity: bool = True) -> tuple[str, dict]:
     """Resolve a create that hit this database's own row; never writes.
 
     Returns ``(cloud_id, remote_row)`` when the content equals the local row.
@@ -363,7 +364,7 @@ def adopt_observation_by_sync_key(client, obs: dict, sync_key: str) -> tuple[str
     if not observation_create_content_matches(
         obs, remote,
         location_pair=create_location_pair(client, obs),
-        allow_interrupted_identity=True,
+        allow_interrupted_identity=allow_interrupted_identity,
     ):
         raise ObservationAdoptionConflictError(
             f"observation {obs.get('id')}: its cloud copy {cloud_id} (same sync key) "

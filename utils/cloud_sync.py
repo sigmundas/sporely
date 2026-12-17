@@ -882,6 +882,7 @@ from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (faca
     mark_create_keyed_copy,
     delete_create_marker,
     delete_stale_create_marker,
+    delete_own_create_marker,
     mark_create_uncertain,
     clear_create_uncertain,
     _clear_uncertain,
@@ -2588,6 +2589,9 @@ def _remaining_local_changes_after_remote_merge(
 def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *,
                                settle: bool | None = None, settle_through: int | None = None,
                                create_attempt: dict | None = None, review=UNSET) -> None:
+    # A row under review links only on exactly the read it was judged on
+    # (the copies converged): an edit since keeps the review.
+    link_requires_read = _observation_under_review(int(obs['id']))
     """Commit a link made without a cloud write, crash-safely.
 
     One guarded local transaction (``install_link``, B2) stores the
@@ -2630,6 +2634,7 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
         settle_through=settle_through,
         create_attempt=create_attempt,
         review=review,
+        link_requires_read=link_requires_read,
     )
     if not result.committed:
         raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
@@ -2746,6 +2751,17 @@ def _keep_dependent_baseline_at_same_version(snapshot_remote: dict, stored_snaps
     return {**dict(snapshot_remote), **kept} if kept else snapshot_remote
 
 
+def _unread_review_open(local_id: int) -> bool:
+    conn = get_connection()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? AND cloud_read = 0 LIMIT 1",
+            (int(local_id),),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def _adoption_review_open(local_id: int) -> bool:
     """An adoption review no automatic path may touch: the row is unlinked
     beside its keyed copy under review, or a resolution linked it and its
@@ -2787,6 +2803,14 @@ def _units_for_sync_fields(fields) -> frozenset[str]:
         if unit is not None:
             units.add(unit)
     return frozenset(units)
+
+
+def _review_units_of(local_id: int) -> set[str]:
+    conn = get_connection()
+    try:
+        return set(observation_sync_state.review_units(conn.cursor(), int(local_id)))
+    finally:
+        conn.close()
 
 
 def _live_intent_units(local_id: int) -> frozenset[str]:
@@ -4808,22 +4832,30 @@ def finalize_sync_candidates(
         auto_ops = detail.get('automatic_decisions') or {}
         has_automatic = bool(auto_ops.get('fields') or auto_ops.get('media'))
         has_manual = bool(detail.get('has_manual_conflicts'))
+        if has_automatic and _unread_review_open(local_id):
+            # A unit under an unread review is the user's (detail shows it):
+            # no automatic plan runs beside it, which would end its review.
+            manual_candidates.append({**candidate, 'detail': detail})
+            continue
         if _adoption_review_open(local_id):
             # An unlinked row beside its keyed copy, or one a resolution
             # linked and did not finish: no automatic plan links or settles
             # it; the whole review (media included) is the user's. A linked
             # one whose copies no longer differ at all has nothing left to
             # decide: its review is acknowledged as it stands.
-            if not has_manual and not has_automatic and str(detail.get('cloud_id') or '').strip() \
+            if not has_manual and not has_automatic and not detail.get('derived_statistics') \
+                    and str(detail.get('cloud_id') or '').strip() \
                     and str((detail.get('local_observation') or {}).get('cloud_id') or '').strip():
                 try:
-                    resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
+                    result = resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
                         'items': [], 'baseline': detail.get('plan_baseline'),
                     })
+                    if result.get('settled'):
+                        continue
                 except Exception as exc:
                     automatic_errors.append({'local_id': local_id, 'cloud_id': cloud_id,
                                              'phase': 'execute', 'error': str(exc)})
-                continue
+                    continue
             manual_candidates.append({**candidate, 'detail': detail})
             continue
         if has_automatic:
@@ -4990,7 +5022,28 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
         # Whatever marker the row holds now (frozen before the link, or by
         # a push meanwhile) is kept under the new link generation.
         marker = observation_sync_state.load_create_marker(cursor, int(local_id))
+        # The row's pending edits and open reviews are not the link's: they
+        # stay with the unlinked row (only the link and its baseline go).
+        intents = cursor.execute(
+            "SELECT unit, intent_id, value, context, moves, created_at FROM observation_sync_intents "
+            "WHERE observation_id = ?", (int(local_id),),
+        ).fetchall()
+        reviews = cursor.execute(
+            "SELECT unit, review_generation, cloud_read, reasons, recorded_at FROM observation_sync_reviews "
+            "WHERE observation_id = ?", (int(local_id),),
+        ).fetchall()
         observation_sync_state.forget_cloud_binding(cursor, int(local_id), status=link.previous_status)
+        cursor.executemany(
+            "INSERT OR REPLACE INTO observation_sync_intents "
+            "(observation_id, unit, intent_id, value, context, moves, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(int(local_id), *row) for row in intents],
+        )
+        cursor.executemany(
+            "INSERT OR REPLACE INTO observation_sync_reviews "
+            "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [(int(local_id), *row) for row in reviews],
+        )
+        observation_sync_state.refresh_sync_status(cursor, int(local_id))
         if marker is not None:
             observation_sync_state.restore_create_marker(cursor, int(local_id), marker)
         conn.commit()
@@ -8434,7 +8487,7 @@ class SporelyCloudClient(
             # sync judges the copy against the marker, a missing copy is
             # uncertain).
             if not is_sync_key_unique_violation(exc, 'observations'):
-                delete_create_marker(local_id)
+                delete_own_create_marker(local_id, marker.get('frozen_at'))
                 raise
             # The marker now records that its INSERT did not run: the keyed
             # copy is judged against the local row (the pre-marker rule),
@@ -8455,7 +8508,12 @@ class SporelyCloudClient(
         """Adopt this database's own keyed copy after a 23505 (the marker's
         INSERT did not run): compared with the local row; a difference is an
         adoption review (``ObservationAdoptionConflictError``)."""
-        cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
+        cloud_id, remote = adopt_observation_by_sync_key(
+            self, obs, sync_key,
+            # Under review only identical copies link (no unfinished
+            # identity step is presumed).
+            allow_interrupted_identity=not _observation_under_review(int(obs['id'])),
+        )
         print(
             f"[cloud_sync] obs {obs.get('id')}: create already landed; adopted "
             f'cloud {cloud_id} by sync key (no PATCH)',
@@ -12672,18 +12730,23 @@ def pull_all(
                     # A unit with a live intent is the user's unsent edit: with
                     # no baseline it is never overwritten (B2); the rest applies.
                     protected_units = _live_intent_units(local_id)
+                    # A unit already offered for review is the user's too.
+                    reviewed_units = frozenset(_review_units_of(local_id))
                     no_baseline_fields = None
-                    if protected_units:
+                    if protected_units or reviewed_units:
                         no_baseline_fields = {
                             field for field in (*CLASSIFIED_OBSERVATION_FIELDS, TAXON_IDENTITY_SYNC_FIELD)
-                            if not (_units_for_sync_fields([field]) & protected_units)
+                            if not (_units_for_sync_fields([field]) & (protected_units | reviewed_units))
                         }
                         pull_keep_units = protected_units
-                    applied = commit_sync_result(pull_guard, apply=lambda cursor: _apply_remote_observation_fields(
+                    whole_row_reviewed = observation_sync_state.WHOLE_ROW_REVIEW in reviewed_units
+                    applied = commit_sync_result(pull_guard, apply=None if whole_row_reviewed or (
+                        no_baseline_fields is not None and not no_baseline_fields
+                    ) else (lambda cursor: _apply_remote_observation_fields(
                         local_id, remote, identity_fail_closed=True, cursor=cursor,
                         fields=no_baseline_fields,
                         identity_absence_is_evidence=False,
-                    ))
+                    )))
                     if not applied:
                         raise _ObservationEditedDuringSync(local_id)
                     identity_outcome = applied.applied

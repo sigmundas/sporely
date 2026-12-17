@@ -190,9 +190,24 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
         print(f"[cloud_sync] Image tombstones pending push: {len(pending)}", flush=True)
     protected_count = 0
     soft_deleted: list[str] = []
+    from database import observation_sync_state as sync_state
+    from database.schema import get_connection
+
+    def _adoption_review_is_open(observation_id: int) -> bool:
+        conn = get_connection()
+        try:
+            return bool(sync_state.adoption_review_open(conn.cursor(), int(observation_id)))
+        finally:
+            conn.close()
+
     for tombstone in pending:
         cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
         if not cloud_image_id:
+            continue
+        if _safe_int(tombstone.get('local_observation_id')) > 0 \
+                and _adoption_review_is_open(_safe_int(tombstone.get('local_observation_id'))):
+            # An adoption review: nothing of the observation is written until
+            # the user's resolution ends it; the tombstone waits.
             continue
         local_image_id = _safe_int(tombstone.get('local_image_id'))
         if local_image_id > 0 and (

@@ -792,7 +792,10 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
         keep_baseline_units |= _all_units() - set(attempt['baseline_units'])
     withheld_fields = {name for unit in keep_baseline_units for name in unit_fields(unit)}
     apply_fields = {name for unit in apply_units for name in unit_fields(unit)}
-    moved_guess = {'species_guess'} if BUNDLE_IDENTITY in moved else set()
+    moved_guess = {'species_guess'} if BUNDLE_IDENTITY in moved or (
+        'captured_guess' in attempt and 'species_guess' in current
+        and current.get('species_guess') != attempt.get('captured_guess')
+    ) else set()
     if 'species_guess' not in current or current.get('species_guess') == row_a.get('species_guess'):
         # The derived guess is applied only where the local row holds a
         # different one (deletion item 10 is C3's).
@@ -832,6 +835,8 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
         review_after = set(attempt.get('review_after') or ())
         if attempt.get('explicit_resolution'):
             review_after |= moved & (set(decisions) | set(attempt.get('defaults') or ()))
+            if moved_guess and 'captured_guess' in attempt:
+                review_after.add(BUNDLE_IDENTITY)
         review = _b2_review_units(review_after) if review_after else frozenset()
     else:
         # A classification without disagreement ends a review; a kept
@@ -1171,12 +1176,16 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
     captured = attempt.get('captured') or {}
     as_sent = dict(current_local)
     restated = {unit for unit in sent if decisions_of(attempt).get(unit) == DECISION_APPLY_REMOTE}
+    sent_changes = dict((attempt.get('request') or {}).get('changes') or {})
     for unit in sent:
         if unit in restated:
             # The save carried the cloud's value of it (the user's choice).
             as_sent.update(_projection(dict(attempt.get('remote') or {}), unit))
         else:
             as_sent.update(captured.get(unit) or {})
+        # What the request carried for it (an implicit clear is sent NULL).
+        as_sent.update({column: sent_changes[column] for column in unit_local_columns(unit)
+                        if column in sent_changes})
     sent_changes = _analyze_observation_field_changes(as_sent, current_remote, current_remote)
     sent_differs = {field_unit(name) for key in ('local_only_fields', 'conflict_fields')
                     for name in sent_changes.get(key) or ()} - {None}
@@ -1204,9 +1213,18 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
             location = (attempt.get('request') or {}).get('location') or {}
             same_point = (_number(location.get('latitude')), _number(location.get('longitude'))) == (
                 _number(current_remote.get('gps_latitude')), _number(current_remote.get('gps_longitude')))
-        partial['defaults'] = [unit for unit in attempt.get('defaults') or ()
-                               if unit == BUNDLE_GEOGRAPHY and unit in agreed and same_point]
-        partial['review_after'] = sorted(review)
+        def default_taken(unit: str) -> bool:
+            if unit not in agreed:
+                return False
+            if unit == BUNDLE_GEOGRAPHY:
+                return same_point
+            # A cloud value the user chose (restated) or the server's clear,
+            # which the cloud still holds as sent.
+            return decisions_of(attempt).get(unit) in {DECISION_APPLY_REMOTE, None}
+
+        partial['defaults'] = [unit for unit in attempt.get('defaults') or () if default_taken(unit)]
+        # The resolution's own undecided units stay in review too.
+        partial['review_after'] = sorted(review | set(attempt.get('review_after') or ()))
         # The cloud changed a sent unit after the save (its old baseline
         # stays): only the user decides it, never a later push that reads it
         # as this device's change (D0 §3.6 rule 3).
@@ -1455,8 +1473,9 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
                                classification.field_changes)
         classification = Classification(decisions, classification.field_changes)
         blocked = {
-            unit for unit in classification.units(DECISION_SEND)
-            if state.WHOLE_ROW_REVIEW in unread_reviews or _b2_units({unit}) & unread_reviews
+            unit for unit, decision in classification.decisions.items()
+            if decision in {DECISION_SEND, DECISION_APPLY_REMOTE}
+            and (state.WHOLE_ROW_REVIEW in unread_reviews or _b2_units({unit}) & unread_reviews)
         }
         if blocked:
             return SaveOutcome('review', 'unread_review', review_units=blocked, classified_row=dict(remote))
@@ -1615,11 +1634,15 @@ def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str]
     changes = field_changes or {}
 
     def touched(keys) -> bool:
-        return any(field_unit(str(name)) == dependent for key in keys for name in changes.get(key) or ())
+        # (the region follows the country, D0 §5)
+        return any((BUNDLE_GEOGRAPHY if str(name) == 'region_id' else field_unit(str(name))) == dependent
+                   for key in keys for name in changes.get(key) or ())
 
     for dependent, dependency in _DEPENDENT_PAIRS:
         dependency_decision = decisions.get(dependency)
-        if classified.get(dependent) is None and decisions.get(dependent) is None:
+        if classified.get(dependent) is None and decisions.get(dependent) is None and not (
+                field_changes is not None and touched(('local_only_fields', 'conflict_fields',
+                                                      'shared_same_fields', 'remote_only_fields'))):
             continue
         current = decisions.get(dependent)
         chosen = choices.get(dependent) is not None and dependent not in automatic
@@ -1752,7 +1775,8 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
                                 for dep, dependency in _DEPENDENT_PAIRS):
                 decisions[unit] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
-    if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
+    guess_keys = ('conflict_fields', 'local_only_fields', 'remote_only_fields') if adoption else ('conflict_fields',)
+    if 'species_guess' in {name for key in guess_keys for name in classified.field_changes.get(key) or ()} \
             and GUESS_CHOICE not in choices \
             and (choices.get(BUNDLE_IDENTITY) is None or BUNDLE_IDENTITY in automatic):
         # The guess is no save input (D0 §1.4) and no unit of its own: a guess
@@ -1843,6 +1867,9 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     extra: dict = {}
     if choices.get(GUESS_CHOICE) in {CHOICE_LOCAL, CHOICE_CLOUD}:
         extra['guess_choice'] = choices[GUESS_CHOICE]
+        # The guess the choice was made over: an edit of it during the save
+        # is kept (and reviewed), never replaced by the cloud's.
+        extra['captured_guess'] = guarded.get('species_guess')
     if start is not None:
         extra['child_pending'] = start.child_pending
         resolution.setdefault('child_pending', start.child_pending)
@@ -1879,8 +1906,12 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     if outcome.settled:
         # A review the resolution leaves (field units it held, undecided
         # media, a unit the acknowledgement kept): the save landed, but the
-        # conflict is not settled.
+        # conflict is not settled. Nor is it after a user edit made while it
+        # ran (that edit is pending for the next sync).
         outcome.review_units = set(outcome.review_units) | set(conflicts) | _open_review_units(observation_id)
+        after = read_guard(observation_id)
+        if after is not None and int(after.edit_seq) != int(guard.edit_seq):
+            outcome.review_units.add('edited_during_resolution')
     return outcome
 
 

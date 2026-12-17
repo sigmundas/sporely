@@ -1030,15 +1030,21 @@ class CloudConflictDialog(QDialog):
         if unit in _DEPENDENT_UNIT_OF.values() and not self._following_dependency:
             self._dependent_overridden.add(key)
             return
-        dependent = _DEPENDENT_UNIT_OF.get(unit or '')
-        if dependent is None:
-            return
         value = str(button.property('choice_value'))
+        dependent = _DEPENDENT_UNIT_OF.get(unit or '')
+        if self._following_dependency or not unit:
+            return
         self._following_dependency = True
         try:
+            # The rows of one unit (genus and species, the identity) are
+            # decided from one side: choosing one sets the others.
             for other, other_unit in self._choice_units.items():
-                if other_unit == dependent and other not in self._dependent_overridden:
+                if other != key and other_unit == unit:
                     self._set_choice(other, value)
+            if dependent is not None:
+                for other, other_unit in self._choice_units.items():
+                    if other_unit == dependent and other not in self._dependent_overridden:
+                        self._set_choice(other, value)
         finally:
             self._following_dependency = False
 

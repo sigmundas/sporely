@@ -1568,3 +1568,140 @@ def test_keep_cloud_takes_the_clouds_guess_on_an_adoption_review(two_desktops):
     # The cloud's side of the guess is applied through the pull's guess rule
     # (derived from the names until C3); the desktop's own guess is gone.
     assert _local(local_id)["species_guess"] != "desktop guess"
+
+
+# ── Codex re-challenge, round 5 ─────────────────────────────────────────
+
+def test_a_late_refusal_never_ends_a_newer_marker(two_desktops):
+    """Round 5, finding 1."""
+    local_id = _create(notes="A")
+    from utils.cloud_sync_impl import observation_create as create
+    marker = create.freeze_create_marker(ObservationDB.get_observation(local_id), {"notes": "A"},
+                                         sync_key=_local(local_id)["sync_key"], edit_seq=0,
+                                         link_generation=int(_local(local_id)["sync_link_generation"] or 0))
+    assert create.persist_create_marker(local_id, marker)
+    create.delete_own_create_marker(local_id, "an older request's frozen_at")
+    assert _marker(local_id) is not None
+    create.delete_own_create_marker(local_id, marker["frozen_at"])
+    assert _marker(local_id) is None
+
+
+def test_an_undone_link_keeps_the_rows_edits_and_reviews(two_desktops):
+    """Round 5, finding 2."""
+    cloud, local_id, cloud_id = _notes_adoption_review()
+    link = cloud_sync._link_sync_key_adoption_conflict(cloud.client(), local_id, cloud_id)
+    ObservationDB.update_observation(local_id, notes="C")
+    cloud_sync._revert_sync_key_adoption_link(local_id, link)
+    local = _local(local_id)
+    assert local["cloud_id"] is None and under_review(local)
+    cloud.edit_elsewhere(int(cloud_id), notes="A")
+    _push(cloud.client())
+    _push(cloud.client())
+    assert cloud.rows_for()[0]["notes"] == "A" and _local(local_id)["notes"] == "C"
+
+
+def test_an_edit_during_a_converged_adoption_keeps_the_review(two_desktops, monkeypatch):
+    """Round 5, finding 3."""
+    cloud, local_id, cloud_id = _notes_adoption_review()
+    ObservationDB.update_observation(local_id, notes="B")
+    client = cloud.client()
+    real = client.pull_image_metadata
+
+    def edit_during(*args, **kwargs):
+        ObservationDB.update_observation(local_id, notes="C")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client, "pull_image_metadata", edit_during)
+    try:
+        _push(client)
+    except cloud_sync.CloudSyncError:
+        pass
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    _push(cloud.client())
+    assert cloud.rows_for()[0]["notes"] == "B"
+
+
+def test_a_keyed_copy_under_review_links_only_identical_copies(two_desktops):
+    """Round 5, finding 4."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_proven(local_id)
+    key = _local(local_id)["sync_key"]
+    payload = cloud_sync._observation_push_payload(ObservationDB.get_observation(local_id), local=True)
+    payload.pop("region_id", None)
+    other = cloud._new_row({**payload, "user_id": USER_ID, "sync_key": key, "notes": "B",
+                            "selected_sporely_taxon_id": None, "taxon_identity_state": None})
+    __import__("tests.test_sync_key_observation_identity", fromlist=["_bump"])._bump(None, other)
+    cloud.rows.append(other)
+    _push(cloud.client())
+    assert under_review(_local(local_id))
+    ObservationDB.update_observation(local_id, notes="B")
+    _push(cloud.client())
+    _push(cloud.client())
+    assert cloud.rows_for()[0]["selected_sporely_taxon_id"] is None
+
+
+def test_a_keyed_copy_gone_can_be_uploaded_again(two_desktops):
+    """Round 5, finding 14."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    key = _local(local_id)["sync_key"]
+    payload = cloud_sync._observation_push_payload(ObservationDB.get_observation(local_id), local=True)
+    payload.pop("region_id", None)
+    other = cloud._new_row({**payload, "user_id": USER_ID, "sync_key": key, "notes": "B"})
+    __import__("tests.test_sync_key_observation_identity", fromlist=["_bump"])._bump(None, other)
+    cloud.rows.append(other)
+    _push(cloud.client())
+    cloud.rows.clear()
+    _push(cloud.client())
+    assert local_id in cloud_sync.create_uncertain_observation_ids()
+    assert cloud_sync.recreate_uncertain_creates([local_id]) == [local_id]
+
+
+def test_image_tombstones_wait_for_an_adoption_review(two_desktops, monkeypatch):
+    """Round 5, finding 16."""
+    cloud, local_id, cloud_id = _notes_adoption_review()
+    _interrupted_adoption(cloud, local_id, cloud_id)
+    from utils.cloud_sync_impl import tombstones
+    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
+        {"deleted_cloud_id": "img-1", "local_image_id": 0, "local_observation_id": local_id}])
+    calls = []
+    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
+    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
+    tombstones._push_pending_image_tombstones(client)
+    assert calls == []
+
+
+def test_a_converged_adoption_with_other_statistics_goes_to_the_dialog(two_desktops, monkeypatch):
+    """Round 5, finding 18."""
+    cloud, local_id, cloud_id = _notes_adoption_review()
+    _interrupted_adoption(cloud, local_id, cloud_id)
+    ObservationDB.update_observation(local_id, notes="B")
+    real = cloud_sync.get_conflict_detail
+
+    def with_statistics(*args, **kwargs):
+        detail = real(*args, **kwargs)
+        detail["derived_statistics"] = {"status": "diagnostic_without_measurements"}
+        return detail
+
+    monkeypatch.setattr(cloud_sync, "get_conflict_detail", with_statistics)
+    manual, errors = cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": local_id, "cloud_id": cloud_id}])
+    assert [m["local_id"] for m in manual] == [local_id]
+    assert cloud_sync._adoption_review_open(local_id)
+
+
+def test_an_adoption_resolution_without_a_guess_choice_keeps_the_guess_review(two_desktops):
+    """Round 5, finding 19."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A", species_guess="desktop guess")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(row["id"], notes="B", species_guess="web guess")
+    _push(cloud.client())
+    [row] = cloud.rows_for()
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
+    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
+        "baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+    })
+    assert not result["settled"], result

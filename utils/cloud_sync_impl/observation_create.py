@@ -234,6 +234,16 @@ def load_create_marker(observation_id: int) -> dict | None:
     return _conn_call(state.load_create_marker, int(observation_id))
 
 
+def delete_own_create_marker(observation_id: int, frozen_at: str | None) -> None:
+    """End the marker this request froze, never a newer one (a late answer
+    of an earlier INSERT must not end a later create's marker)."""
+    def _delete(cursor, observation_id):
+        record = state.load_create_marker(cursor, observation_id)
+        if record is not None and ((record.get('marker') or {}).get('frozen_at') == frozen_at):
+            state.delete_create_marker(cursor, observation_id)
+    _conn_call(_delete, int(observation_id))
+
+
 def mark_create_keyed_copy(observation_id: int) -> None:
     """A 23505 answered the marker's INSERT: it did not run, and the keyed
     copy is judged against the local row by every later sync."""
@@ -292,8 +302,11 @@ def recreate_uncertain_creates(observation_ids) -> list[int]:
 
     def _recreate(cursor, observation_id: int) -> bool:
         current = state.load_create_marker(cursor, observation_id)
-        if current is None or current['state'] != state.CREATE_UNCERTAIN:
+        if current is None or current['state'] not in {state.CREATE_UNCERTAIN, state.CREATE_KEYED_COPY}:
             return False
+        if current['state'] == state.CREATE_KEYED_COPY and observation_id not in set(
+                state.create_uncertain_observation_ids(cursor)):
+            return False        # the keyed copy is still there: an adoption review
         cursor.execute('SELECT cloud_id FROM observations WHERE id = ?', (int(observation_id),))
         row = cursor.fetchone()
         if row is None or str(row[0] or '').strip():

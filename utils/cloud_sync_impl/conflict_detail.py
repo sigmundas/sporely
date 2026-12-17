@@ -385,7 +385,7 @@ def _add_secondary_field_rows(
     a unit of several fields is one ``bundle`` whose ``bundle_leader`` row
     carries the choice. ``region_id`` follows the country (never chosen).
     """
-    from utils.cloud_sync_impl.observation_save_push import field_unit
+    from utils.cloud_sync_impl.observation_save_push import dependency_replaces_dependent, field_unit
 
     if not remote_obs:
         return
@@ -434,8 +434,8 @@ def _add_secondary_field_rows(
             if with_dependency:
                 row['dependent_of'] = _DEPENDENCY_OF[unit]
                 if not any(f in local_only or f in conflict_fields or f in set(changes.get('shared_same_fields') or ())
-                           for f in fields) and any(
-                        r.get('unit') == _DEPENDENCY_OF[unit] and r.get('local_changed') for r in field_rows):
+                           for f in fields) and dependency_replaces_dependent(
+                        _DEPENDENCY_OF[unit], local_obs, remote_obs):
                     # This device never changed it: beside this device's new
                     # taxon or point it is the old one's, which the
                     # replacement clears (D0 §4.4, §5.1).
@@ -743,7 +743,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         for entry in list(automatic_field_decisions):
             if entry.get('action') not in {'push_local', 'pull_cloud'}:
                 continue
-            if not adoption_review and not _unit_under(entry.get('field'), unread_units):
+            if not adoption_review and snapshot and not _unit_under(entry.get('field'), unread_units):
                 continue
             automatic_field_decisions.remove(entry)
             field = entry['field']
@@ -756,7 +756,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if field in LOCATION_COORDINATE_FIELDS:
                 row['bundle'] = 'location'
             field_rows.append(row)
-    if adoption_review:
+    if adoption_review or _unit_under('gps_latitude', set(reviews)):
         _add_adoption_location_rows(local_obs, remote_obs, field_rows)
     _add_secondary_field_rows(
         local_obs, remote_obs, baseline_obs, local_payload=local_payload, remote_payload=remote_payload,
@@ -1399,6 +1399,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     kept_image_pairs: list[dict] = []
     for pair in image_pairs:
         status = pair.get('status')
+        if adoption_review and status in {'local_only', 'cloud_only'}:
+            # An adoption review is the user's whole: unpaired media stay
+            # choices of the dialog, never automatic.
+            kept_image_pairs.append(pair)
+            continue
         if status == 'local_only' and not _pair_is_ambiguous(pair):
             local_side = dict(pair.get('local') or {})
             automatic_media_decisions.append({

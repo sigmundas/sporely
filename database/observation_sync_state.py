@@ -966,8 +966,9 @@ def create_uncertain_observation_ids(cursor) -> list[int]:
     cursor.execute(
         "SELECT m.observation_id FROM observation_sync_create_markers m "
         "JOIN observations o ON o.id = m.observation_id "
-        "WHERE m.state = ? AND (o.cloud_id IS NULL OR TRIM(o.cloud_id) = '') ORDER BY m.observation_id",
-        (CREATE_UNCERTAIN,),
+        "WHERE (m.state = ? OR (m.state = ? AND o.sync_error_code = 'create_uncertain')) "
+        "AND (o.cloud_id IS NULL OR TRIM(o.cloud_id) = '') ORDER BY m.observation_id",
+        (CREATE_UNCERTAIN, CREATE_KEYED_COPY),
     )
     return [int(row[0]) for row in cursor.fetchall()]
 

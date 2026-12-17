@@ -174,3 +174,20 @@ def test_clicking_the_selected_dependent_side_keeps_it(app, monkeypatch, two_des
         assert dialog._selected_choice("field:red_list_category") == "local"
     finally:
         dialog.close()
+
+
+def test_the_rows_of_one_unit_are_chosen_from_one_side(app, monkeypatch, two_desktops):
+    """Round 5, P3: genus and species choosers move together."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria")
+    _set("observations", obs_id, genus="Mycena", species="pura", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Boletus", species="edulis")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    dialog = _dialog(app, monkeypatch, detail)
+    try:
+        dialog._set_choice("field:genus", "local")
+        dialog._set_choice("field:species", "cloud")
+        assert dialog._selected_choice("field:genus") == "cloud"
+    finally:
+        dialog.close()
