@@ -851,3 +851,131 @@ def test_a_never_updated_row_with_its_own_unresolved_identity_is_no_interrupted_
     held = {**_remote_unresolved("nortaxa", "nortaxa_taxon_id", "222"), "created_at": stamp, "updated_at": stamp}
     assert not cloud_sync.interrupted_identity_step(proven, held)
     assert not cloud_sync.observation_create_content_matches(proven, held, allow_interrupted_identity=True)
+
+
+# ── Codex challenge of the release candidate: create adoption ─────────
+
+def _unresolved_mismatch_review():
+    """A lost INSERT answer; the keyed copy holds another unresolved
+    identity (222) than the desktop (111): a create-marker review."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], genus="Cortinarius", species="violaceus", species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id", taxon_identity_external_id="222",
+        taxon_identity_raw_external_id="222",
+    )
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    assert _marker(local_id) is not None
+    [row] = cloud.rows_for()
+    return cloud, local_id, str(row["id"])
+
+
+@pytest.mark.parametrize("choice", ["local", "cloud"])
+def test_the_dialogs_identity_choice_settles_a_create_mismatch(two_desktops, choice):
+    """Codex RC finding 6: the plan links the keyed copy before verifying
+    the reviewed values; the link itself is no drift, and the user's choice
+    makes both sides hold one identity."""
+    cloud, local_id, cloud_id = _unresolved_mismatch_review()
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
+    assert detail["field_rows"], "the review offers the identity"
+    cloud.requests.clear()
+
+    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": row["field"], "choice": choice}
+                  for row in detail["field_rows"]],
+    })
+
+    assert result["settled"], result
+    local, [row] = _local(local_id), cloud.rows_for()
+    expected = "111" if choice == "local" else "222"
+    assert str(local["cloud_id"]) == cloud_id
+    assert local["taxon_identity_external_id"] == row["taxon_identity_external_id"] == expected
+    assert not under_review(local) and _posts(cloud) == []
+
+
+def test_a_resolution_failing_after_the_adoption_link_restores_the_frozen_marker(two_desktops, monkeypatch):
+    """Codex RC finding 6: the undone link puts the create marker back, so no
+    sync sends a second INSERT (which would recreate a row deleted
+    elsewhere)."""
+    cloud, local_id, cloud_id = _unresolved_mismatch_review()
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
+    frozen = _marker(local_id)["marker"]
+
+    def refuse(*_args, **_kwargs):
+        raise cloud_sync.CloudSyncError("refused before any write")
+
+    with monkeypatch.context() as patched, pytest.raises(cloud_sync.CloudSyncError, match="before any write"):
+        patched.setattr(cloud_sync, "_resolve_conflict_plan_linked", refuse)
+        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
+            "baseline": detail["plan_baseline"],
+            "items": [{"kind": "field", "field": row["field"], "choice": "local"}
+                      for row in detail["field_rows"]],
+        })
+
+    local = _local(local_id)
+    assert local["cloud_id"] is None
+    restored = _marker(local_id)
+    assert restored is not None and restored["marker"]["phase1"] == frozen["phase1"]
+    assert restored["link_generation"] == local["sync_link_generation"]
+    cloud.requests.clear()
+    cloud.rows.clear()          # deleted elsewhere
+    _push(client)
+    _push(client)
+    assert _posts(cloud) == [], "an observation INSERT is never repeated automatically"
+    assert _local(local_id)["cloud_id"] is None
+
+
+@pytest.mark.parametrize(("preset", "expected"), [("keep_local", "111"), ("keep_cloud", "222")])
+def test_a_preset_never_settles_a_create_mismatch_with_the_identities_still_apart(two_desktops, preset,
+                                                                                    expected):
+    """Codex RC finding 7: Keep local / Keep cloud on a create-marker review
+    settles only with both sides holding the chosen identity."""
+    cloud, local_id, cloud_id = _unresolved_mismatch_review()
+    client = cloud.client()
+    cloud.requests.clear()
+
+    result = cloud_sync.resolve_conflict(client, local_id, preset, cloud_id=cloud_id)
+
+    assert result["settled"], result
+    local, [row] = _local(local_id), cloud.rows_for()
+    assert local["taxon_identity_external_id"] == row["taxon_identity_external_id"] == expected
+    assert not under_review(local) and _posts(cloud) == []
+    _push(client)
+    assert _local(local_id)["sync_status"] == "synced"
+
+
+@pytest.mark.parametrize(("preset", "expected"), [("keep_local", "111"), ("keep_cloud", "222")])
+def test_a_preset_after_a_sync_key_conflict_settles_only_on_one_identity(two_desktops, preset, expected):
+    """Codex RC finding 7, the 23505 form: no marker, the keyed row is judged
+    against the local row; a preset still settles only on one identity."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    key = _local(local_id)["sync_key"]
+    payload = cloud_sync._observation_push_payload(ObservationDB.get_observation(local_id), local=True)
+    payload.pop("region_id", None)
+    other = cloud._new_row({**payload, "user_id": USER_ID, "sync_key": key,
+                            "taxon_identity_state": "external_unresolved",
+                            "taxon_identity_source_system": "nortaxa",
+                            "taxon_identity_namespace": "nortaxa_taxon_id",
+                            "taxon_identity_external_id": "222", "taxon_identity_raw_external_id": "222"})
+    __import__("tests.test_sync_key_observation_identity", fromlist=["_bump"])._bump(None, other)
+    cloud.rows.append(other)
+    _push(cloud.client())
+    local = _local(local_id)
+    assert local["cloud_id"] is None and under_review(local), "precondition: an adoption review"
+    client = cloud.client()
+
+    result = cloud_sync.resolve_conflict(client, local_id, preset, cloud_id=str(other["id"]))
+
+    assert result["settled"], result
+    local, [row] = _local(local_id), cloud.rows_for()
+    assert local["taxon_identity_external_id"] == row["taxon_identity_external_id"] == expected

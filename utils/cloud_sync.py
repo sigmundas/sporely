@@ -4848,27 +4848,55 @@ def _link_sync_key_adoption_conflict(
         client,
         [str(row.get('id') or '').strip() for row in images if str(row.get('id') or '').strip()],
     ))
+    # The review is about this difference: nothing says which side made the
+    # identity the copies disagree on (the create comparator found it, the
+    # classifier ignores an unproven local tuple against a known base). The
+    # baseline records no identity, so the identity is classified as from an
+    # unknown base: two claims are a conflict only a choice decides, never a
+    # difference a preset settles unseen.
+    snapshot = json.loads(_cloud_observation_snapshot(judged, images, measurements))
+    (snapshot.get('observation') or {}).pop(TAXON_IDENTITY_SYNC_FIELD, None)
+    # The link ends the frozen create marker; a resolution that fails before
+    # any write restores it with the unlink (``_revert_sync_key_adoption_link``):
+    # a create whose outcome was unknown is never sent again.
+    marker = load_create_marker(int(local_id))
     result = install_link(
         int(local_id), cloud_value,
         link_generation=_safe_int(local_obs.get('sync_link_generation')),
         sync_key=sync_key,
         edit_seq=_safe_int(local_obs.get('sync_edit_seq')),
-        baseline=_normalized_snapshot_text(_cloud_observation_snapshot(judged, images, measurements)),
+        baseline=_normalized_snapshot_text(json.dumps(snapshot)),
     )
     if not result.committed:
         raise LinkInstallRefusedError(int(local_id), cloud_value, result.reason)
     if judged_out is not None:
         judged_out.update(judged)
-    return str(local_obs.get('sync_status') or '') or None
+    return _AdoptionLink(str(local_obs.get('sync_status') or '') or None, marker)
 
 
-def _revert_sync_key_adoption_link(local_id: int, previous_status) -> None:
+@dataclass(frozen=True)
+class _AdoptionLink:
+    """What undoing a resolution's adoption link restores."""
+
+    previous_status: str | None
+    create_marker: dict | None
+
+
+def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
     """Undo a resolution's adoption link when the resolution fails before
-    any write: the row is unlinked again, under a new link generation."""
+    any write: the row is unlinked again, under a new link generation, and
+    the frozen create marker the link ended is restored under it (D0 §10:
+    never a second INSERT for a create whose outcome was unknown)."""
     conn = get_connection()
     try:
-        observation_sync_state.forget_cloud_binding(conn.cursor(), int(local_id), status=previous_status)
+        cursor = conn.cursor()
+        observation_sync_state.forget_cloud_binding(cursor, int(local_id), status=link.previous_status)
+        if link.create_marker is not None:
+            observation_sync_state.restore_create_marker(cursor, int(local_id), link.create_marker)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

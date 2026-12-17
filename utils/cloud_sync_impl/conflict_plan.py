@@ -155,6 +155,10 @@ def _conflict_plan_local_observation_fingerprint(record: dict | None) -> dict:
     """
     payload = _observation_compare_payload(record or {}, local=True)
     payload.update(zip(LOCATION_PROVENANCE_FIELDS, provenance_pair(record)))
+    # The link is no reviewed value: a resolution links an unlinked row to
+    # its keyed copy before verifying (the remote fingerprint binds the
+    # plan to that copy's id).
+    payload.pop('id', None)
     return payload
 
 

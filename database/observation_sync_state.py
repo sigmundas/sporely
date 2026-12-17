@@ -876,6 +876,27 @@ def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_gene
 
 
 @_self_healing
+def restore_create_marker(cursor, observation_id: int, record: dict) -> None:
+    """Put back a marker (``load_create_marker``'s record) that a link ended,
+    when that link is undone: bound to the row's current link generation,
+    so the next push judges it again instead of sending a new INSERT."""
+    cursor.execute("SELECT sync_link_generation FROM observations WHERE id = ?", (int(observation_id),))
+    row = cursor.fetchone()
+    if row is None:
+        return
+    generation = int(row[0] or 0)
+    marker = dict(record.get("marker") or {})
+    if marker:
+        marker["link_generation"] = generation
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_create_markers "
+        "(observation_id, sync_key, link_generation, state, marker, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (int(observation_id), str(record.get("sync_key") or ""), generation,
+         str(record.get("state") or CREATE_SENDING), _value_text(marker) if marker else "", _now()),
+    )
+
+
+@_self_healing
 def set_create_marker_state(cursor, observation_id: int, state: str) -> bool:
     cursor.execute(
         "UPDATE observation_sync_create_markers SET state = ? WHERE observation_id = ?",
