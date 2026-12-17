@@ -1059,8 +1059,12 @@ leaves open (D1, D2, the lost answer and the revert) stay pinned by their
 strict xfails until D3. Decision 3 (comparing the base by value) remains open;
 the recommendation is to accept it.
 
-**D3 status (2026-12-16, sporely-py, PR pending; desktop only, unreleased).**
-D3 is staged; stage 1 is in this PR, the executor stage follows.
+**D3 status (2026-12-16, sporely-py #125; desktop only, unreleased).**
+D3 is staged; stage 1 is in #125, the executor stage follows.
+**Owner decision (2026-12-17): keep #125 open; do not merge D3 to `main`
+before D4.** Stage 1 and stage 2 land together just before D4, so `main`
+stays releasable for the desktop meanwhile. Stage 2 is built on the same
+branch as new commits on #125.
 - **Stage 1 (push and pull on `save_observation`), landed in the PR:**
   - the wire (`utils/cloud_sync_impl/observation_save.py`): send-once
     `save_observation_rpc` / `settle_save_attempt_rpc`, never retried or
