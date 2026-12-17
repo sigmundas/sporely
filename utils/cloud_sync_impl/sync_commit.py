@@ -110,7 +110,8 @@ class resolution_scope:
     comparison). Nested scopes share the outer capture."""
 
     def __init__(self, observation_id: int | None = None, *, shown: dict | None = None,
-                 known_units=None):
+                 known_units=None, admit_narrowing: bool = False):
+        self._admit_narrowing = bool(admit_narrowing)
         self._observation_id = None if observation_id is None else int(observation_id)
         self._shown = shown
         self._known = None if known_units is None else {state._review_unit_name(u) for u in known_units}
@@ -125,9 +126,10 @@ class resolution_scope:
             else:
                 capture = _reviews_at(obs_id)
             if self._known is not None:
-                # (A privacy narrowing's own review is the user's edit, saved
-                # by this or an earlier pass of the resolution: not unseen.)
-                narrowed = _narrowing_review_units(obs_id)
+                # (A plan that chose the visibility: a privacy narrowing's
+                # review is that choice's own, saved by this or an earlier
+                # pass of the resolution, not unseen.)
+                narrowed = _narrowing_review_units(obs_id) if self._admit_narrowing else set()
                 capture = {unit: read for unit, read in capture.items()
                            if state._review_unit_name(unit) in self._known or unit in narrowed}
             scope.shown[obs_id] = capture

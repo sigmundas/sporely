@@ -33,6 +33,7 @@ from utils.cloud_sync_impl.conflict_plan import (
     build_conflict_plan_baseline,
 )
 from utils.cloud_sync_impl.errors import CloudSyncError
+from utils.cloud_sync_impl.common import DIALOG_IMAGE_METADATA_FIELDS
 from utils.cloud_sync_impl.image_payloads import (
     _deleted_remote_image_identity_keys,
     _remote_image_payload,
@@ -1238,11 +1239,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         image_id = str(row.get('image_id') or '').strip()
         remote_measurement_counts[image_id] = remote_measurement_counts.get(image_id, 0) + 1
 
-    image_metadata_fields = (
-        'image_type', 'micro_category', 'objective_name',
-        'scale_microns_per_pixel', 'mount_medium', 'stain', 'sample_type', 'sample_source',
-        'contrast', 'notes', 'gps_source', 'crop_mode',
-    )
+    image_metadata_fields = DIALOG_IMAGE_METADATA_FIELDS
     def _review_image_values_match(left, right) -> bool:
         if left in (None, '') and right in (None, ''):
             return True

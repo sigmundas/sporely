@@ -1137,3 +1137,96 @@ def test_r12_11_every_row_under_review_reaches_the_review_list(two_desktops):
 
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
+
+
+# ── Codex re-challenge round 12 (regressions of rounds 10 and 11) ──────────
+
+
+def test_r13_1_a_chosen_caption_keeps_a_cloud_edit_the_dialog_never_showed(two_desktops, tmp_path):
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    _set("images", image_id, notes="original", measure_color="#000000")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    image_cloud_id = str(_row("images", image_id)["cloud_id"])
+    _set("images", image_id, notes="desktop")
+    cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web", measure_color="#eeeeee")
+    _record(obs_id, ["images"])
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "image_metadata", "local_id": image_id, "cloud_id": image_cloud_id, "choice": "local"}],
+    })
+
+    [cloud_image] = [row for row in cloud.rows("observation_images") if str(row["id"]) == image_cloud_id]
+    assert (cloud_image.get("notes"), cloud_image.get("measure_color")) == ("desktop", "#eeeeee")
+
+
+def test_r13_6_a_photo_gone_from_the_cloud_is_not_identical(two_desktops, tmp_path):
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    cloud.edit_elsewhere("observation_images", int(_row("images", image_id)["cloud_id"]),
+                         deleted_at="2026-12-17T10:00:00+00:00")
+    _record(obs_id, ["images"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert not cloud_sync._copies_identical(detail, False, False)
+
+
+def test_r13_7_numbers_are_equal_only_when_equal():
+    assert cloud_sync._same_child_value(1, 1.0)
+    scale = 7 / 200                     # a calibration scale
+    assert not cloud_sync._same_child_value(scale, scale + 3e-10)
+
+
+@pytest.mark.parametrize("status,code", [(499, None), (502, "00000")])
+def test_r13_8_no_definite_refusal_without_a_database_refusal(status, code):
+    from utils.cloud_sync_impl import observation_create
+
+    class Response:
+        status_code, ok = status, False
+
+        def json(self):
+            return {"code": code} if code else {}
+
+    class Client:
+        _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
+        _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
+
+        def _check_upload_refusal(self):
+            pass
+
+    with pytest.raises(observation_create.CreateTransportError):
+        observation_create.post_observation_once(Client(), {"sync_key": "k"})
+
+
+def test_r13_11_a_plan_without_a_visibility_choice_shows_no_narrowing_review(two_desktops):
+    from utils.cloud_sync_impl.sync_commit import resolution_scope, shown_reviews
+
+    _cloud_, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["visibility"], reasons=("privacy_narrowing_saved",))
+    with resolution_scope(obs_id, known_units=["images"]):
+        assert "visibility" not in shown_reviews(obs_id)
+    with resolution_scope(obs_id, known_units=["images"], admit_narrowing=True):
+        assert "visibility" in shown_reviews(obs_id)
+
+
+def test_r13_14_an_images_review_stops_the_statistics_recompute(two_desktops):
+    _cloud_, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["images"])
+    assert cloud_sync._statistics_reviewed_now(obs_id)
+
+
+def test_r13_16_a_blank_guess_beside_the_clouds_derived_one_is_identical(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", species_guess=None)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species_guess="Amanita muscaria")
+    _record(obs_id, ["species_guess"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert cloud_sync._copies_identical(detail, False, False)

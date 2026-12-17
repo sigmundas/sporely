@@ -571,10 +571,7 @@ def _remote_only_image_edits(
     """
     if not baseline_row:
         return set()
-    if _safe_int((img or {}).get('id')) in _LOCAL_METADATA_CHOSEN.get():
-        # The user chose this device's metadata for the photo (a conflict
-        # plan): nothing of the cloud's is kept or adopted.
-        return set()
+    chosen = _safe_int((img or {}).get('id')) in _LOCAL_METADATA_CHOSEN.get()
     baseline_payload = _remote_image_compare_payload(baseline_row, **include)
     local = dict(local_payload)
     _preserve_unedited_remote_image_values(
@@ -588,12 +585,20 @@ def _remote_only_image_edits(
     _apply_pushed_sample_fields(baseline_payload, dict(baseline_payload))
     remote_payload = dict(remote_payload)
     _apply_pushed_sample_fields(remote_payload, dict(remote_payload))
-    return {
+    edits = {
         key for key, remote_value in remote_payload.items()
         if key in local and key in baseline_payload
         and _image_field_same(key, local[key], baseline_payload[key])
         and not _image_field_same(key, remote_value, baseline_payload[key])
     }
+    if chosen:
+        # The user chose this device's metadata for the photo (a conflict
+        # plan): for the fields the dialog showed, nothing of the cloud's is
+        # kept or adopted; a cloud edit of any other field is kept.
+        from utils.cloud_sync_impl.common import DIALOG_IMAGE_METADATA_FIELDS
+
+        edits -= set(DIALOG_IMAGE_METADATA_FIELDS)
+    return edits
 
 
 

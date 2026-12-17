@@ -167,6 +167,7 @@ from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     summarize_image_too_large_for_plan_error,
 )
 from utils.cloud_sync_impl.common import (  # noqa: F401  (facade re-export)
+    DIALOG_IMAGE_METADATA_FIELDS,
     _CLOUD_SYNC_IN_BATCH_SIZE,
     _format_size,
     _join_select_columns,
@@ -5019,8 +5020,11 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
     for column in ('region_id', 'user_id', 'sync_key', 'location_precision'):
         expected.pop(column, None)
     derived = ' '.join(str(stored.get(c) or '').strip() for c in ('genus', 'species')).strip()
-    if str(expected.get('species_guess') or '').strip() == derived and not str(remote.get('species_guess') or '').strip():
-        # A guess that is the name itself is no guess (as the dialog reads it).
+    local_guess = str(expected.get('species_guess') or '').strip()
+    remote_guess = str(remote.get('species_guess') or '').strip()
+    if {local_guess, remote_guess} <= {derived, ''}:
+        # A guess that is the name itself is no guess (as the dialog reads
+        # it), on either side.
         expected.pop('species_guess', None)
     # (A cloud read carries every column; one it lacks is not compared.)
     expected = {column: value for column, value in expected.items() if column in remote}
@@ -5044,6 +5048,8 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
         for local_row in baseline.get(local_key) or []:
             remote_row = remote_by_id.get(str(local_row.get('__cloud_id') or ''))
             if remote_row is None:
+                if str(local_row.get('__cloud_id') or '').strip():
+                    return False        # linked, and gone from the cloud
                 continue
             for column in set(local_row) & set(remote_row):
                 if column.startswith('__') or column in _CHILD_COMPARE_SKIPPED:
@@ -5066,7 +5072,7 @@ def _same_child_value(a, b) -> bool:
         return True
     numbers = (int, float)
     if isinstance(a, numbers) and isinstance(b, numbers) and not isinstance(a, bool) and not isinstance(b, bool):
-        return abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(a)), abs(float(b)))
+        return float(a) == float(b)       # 1 and 1.0; never a tolerance
     return False
 
 
@@ -5928,7 +5934,9 @@ def _resolve_conflict_plan(
     shown_units = (selected_plan.get('baseline') or {}).get('review_units') \
         if isinstance(selected_plan.get('baseline'), dict) else None
     scope = outside_resolution_scope() if selected_plan.get('automatic_plan') \
-        else resolution_scope(local_id, known_units=shown_units)
+        else resolution_scope(local_id, known_units=shown_units, admit_narrowing=any(
+            isinstance(item, dict) and item.get('kind') == 'field' and item.get('field') == 'visibility'
+            for item in (selected_plan.get('items') or [])))
     # (The photos whose device metadata the user chose: nothing of the
     # cloud's is kept or adopted for them.)
     chosen_local = local_metadata_chosen(() if selected_plan.get('automatic_plan') else (
@@ -5980,7 +5988,7 @@ def _statistics_reviewed_now(local_id: int) -> bool:
         units = automatic_review_units(conn.cursor(), int(local_id))
     finally:
         conn.close()
-    return bool(units & {'spore_statistics', 'measurements', observation_sync_state.WHOLE_ROW_REVIEW})
+    return bool(units & {'spore_statistics', 'measurements', 'images', observation_sync_state.WHOLE_ROW_REVIEW})
 
 
 def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb):
