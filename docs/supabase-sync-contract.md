@@ -1166,15 +1166,24 @@ direct writes and their own baselines until D6.
   server's side effects (a sent identity replaces the assessment and
   derives the guess; a move clears the country). The child lock covers
   the pull's image apply, the post-push image adoption, the measurement
-  import, the spore summary and the tombstones. Only the user's preset or
-  plan runs as a resolution; the gate's plans do not and recompute no
-  reviewed statistics. A resolution ends only the reviews it decided (a
-  review opened while it ran, and a reviewed unit it left undecided,
-  stay). A row under review whose copies hold the same in every field,
+  import and push, the mosaic backfill, the media materializer, the EXIF
+  backfill, the legacy publish-exclusion repair, the spore summary and
+  the tombstones (a cloud photo deletion is recorded only once the review
+  ends). Only the user's preset or plan runs as a resolution; the gate's
+  plans do not, recompute no reviewed statistics and apply no reviewed
+  measurement. A resolution ends only the reviews it decided (a review
+  opened after the dialog read the comparison, one opened while it ran,
+  and a reviewed unit it left undecided, stay, and keep their baselines);
+  a privacy narrowing inside it ends none. A review stored by field name
+  before the rule reads as its unit. A push the rule refuses reports the
+  review. The no-baseline identity adoption never adopts over a unit
+  with a pending local edit. A row under review whose copies hold the
+  same in every field this desktop sends, the point's provenance, every
   child, statistic and stored precision (the region follows the country
   and is taken) is acknowledged by the gate through a resolution that
-  refuses if anything changed since; a row linked to identical copies by
-  an automatic step keeps its review until then.
+  refuses if anything changed since, also between its two reads of the
+  cloud children; a row linked to identical copies by an automatic step
+  keeps its review until then.
 - **Conflict resolution: one executor** (`resolve_conflict`; presets
   `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). A strictly
   narrower visibility is saved first (see "Privacy narrowing comes first"
