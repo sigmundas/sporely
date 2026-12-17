@@ -347,7 +347,7 @@ def _dependents_detail() -> dict:
             bundle="assessment", bundle_leader=True, dependent_of="identity"),
         row("red_list_categories_json", "Red list categories json", None, None, {"NO": "VU"},
             unit="assessment", bundle="assessment", bundle_leader=False, dependent_of="identity"),
-        row("country_code", "Country code", "NO", None, "NL", unit="geography",
+        row("country_code", "Country code", "NO", "NO", "NL", unit="geography",
             dependent_of="point", cleared_with_dependency=True),
         row("citation", "Citation", "Ås 2026", "Ås 2026a", "Ås 2026b", unit="citation"),
     ]

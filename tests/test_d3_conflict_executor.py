@@ -1180,3 +1180,137 @@ def test_a_receipt_review_is_never_ended_by_the_next_push(two_desktops, monkeypa
 
     assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "LC"
     assert under_review(_row("observations", obs_id))
+
+
+# ── Codex re-challenge, round 4 (dependents and rows) ───────────────────
+
+def test_a_unit_under_an_unread_review_is_never_automatic(two_desktops):
+    """Round 4, finding 6."""
+    cloud, obs_id, obs_cloud_id = _linked(notes="first", habitat="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    from database import observation_sync_state as state
+    from database.schema import get_connection
+    conn = get_connection()
+    state.record_review(conn.cursor(), obs_id, ["notes"], reasons=["receipt_without_image"], unread=True)
+    conn.commit()
+    conn.close()
+
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert [r["field"] for r in manual[0]["detail"]["field_rows"]] == ["notes"]
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "first"
+
+
+def test_a_restated_cloud_dependent_is_carried_by_the_save():
+    """Round 4, finding 7: the cloud's country restated with this device's
+    move is part of what the save sent (a receipt compares it)."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "DE"}
+    remote = {"id": "5", "row_version": 3, "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
+    defaults: set[str] = set()
+    request, carried = push.build_save_request(local, remote, {"point"}, defaults=defaults, restate={"geography"})
+    assert request.location["country_code"] == "NO" and "geography" in carried
+
+
+def test_a_second_taxon_edit_during_the_save_never_inherits_the_first_ones_assessment(two_desktops, monkeypatch):
+    """Round 4, finding 8."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena")
+    client = cloud.client()
+    real = client.save_observation_rpc
+
+    def edit_during(request):
+        _desktop_edit(obs_id, genus="Boletus")
+        return real(request)
+
+    monkeypatch.setattr(client, "save_observation_rpc", edit_during)
+    _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    _push(cloud.client(), images=False)
+
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["genus"] == "Boletus" and row["red_list_category"] is None
+
+
+def test_a_dependent_shown_as_cleared_keeps_its_value_for_the_clouds_taxon(two_desktops):
+    """Round 4, finding 9: the row shows the local value with when it is
+    cleared; the cloud taxon with this device's assessment writes it."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius", red_list_category="VU")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    [row] = [r for r in detail["field_rows"] if r["field"] == "red_list_category"]
+    assert row["local"] == "LC" and row["cleared_with_dependency"]
+
+
+def test_the_pull_never_puts_a_cloud_region_on_a_moved_local_point(two_desktops):
+    """Round 4, finding 10."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _pull
+
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _desktop_edit(obs_id, gps_latitude=51.10, gps_longitude=10.40)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), region_id="NO-03")
+
+    _pull(cloud.client())
+
+    assert _row("observations", obs_id)["region_id"] != "NO-03"
+
+
+def test_a_secondary_field_without_a_baseline_has_a_row(two_desktops):
+    """Round 4, finding 11."""
+    cloud, obs_id, obs_cloud_id = _linked(citation="first")
+    _set("observations", obs_id, citation="desktop", sync_status="dirty")
+    cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, "")
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert "citation" in {r["field"] for r in detail["field_rows"]}
+
+
+def test_a_dependent_edited_during_its_implicit_clear_is_not_settled(two_desktops, monkeypatch):
+    """Round 4, finding 15."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    real = client.save_observation_rpc
+
+    def edit_during(request):
+        from tests.test_cloud_sync_interleavings import _desktop_edit
+        _desktop_edit(obs_id, red_list_category="CR")
+        return real(request)
+
+    monkeypatch.setattr(client, "save_observation_rpc", edit_during)
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": r["field"], "choice": "local"} for r in detail["field_rows"]
+                  if r.get("bundle_leader", True)],
+    })
+
+    assert not result["settled"], result
+
+
+def test_a_secondary_unit_under_review_has_a_row(two_desktops):
+    """Round 4, finding 11: a one-sided assessment difference the push holds
+    in an (unread) review is offered in the dialog."""
+    from database import observation_sync_state as state
+    from database.schema import get_connection
+    from utils.cloud_sync_impl.observation_save_push import _b2_units
+
+    cloud, obs_id, obs_cloud_id = _linked(red_list_category="LC")
+    _set("observations", obs_id, red_list_category="EN", sync_status="dirty")
+    conn = get_connection()
+    state.record_review(conn.cursor(), obs_id, sorted(_b2_units({"assessment"})),
+                        reasons=["receipt_without_image"], unread=True)
+    conn.commit()
+    conn.close()
+
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert errors == [] and "red_list_category" in {r["field"] for r in manual[0]["detail"]["field_rows"]}

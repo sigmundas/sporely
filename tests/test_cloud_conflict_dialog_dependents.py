@@ -137,3 +137,40 @@ def test_a_country_row_follows_the_point(app, monkeypatch, two_desktops):
     assert cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan)["settled"]
     local = _row("observations", obs_id)
     assert (local["gps_latitude"], local["country_code"]) == (52.37, "NL")
+
+
+def test_a_longitude_only_point_row_has_its_chooser(app, monkeypatch, two_desktops):
+    """Round 4, finding 12."""
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _set("observations", obs_id, country_code="SE", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_longitude=11.50)
+    client = cloud.client()
+    _push(client, images=False)
+    manual, _errors = cloud_sync.finalize_sync_candidates(client, [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+    detail = manual[0]["detail"]
+    dialog = _dialog(app, monkeypatch, detail)
+    try:
+        assert "field:gps_longitude" in dialog._choice_groups or "field:gps_latitude" in dialog._choice_groups
+        for key in list(dialog._choice_groups):
+            dialog._set_choice(key, "cloud")
+        plan = dialog._build_selected_plan()
+    finally:
+        dialog.close()
+    assert cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan)["settled"]
+
+
+def test_clicking_the_selected_dependent_side_keeps_it(app, monkeypatch, two_desktops):
+    """Round 4, finding 17."""
+    cloud, client, obs_id, obs_cloud_id = _taxon_and_assessment_conflict()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    dialog = _dialog(app, monkeypatch, detail)
+    try:
+        dialog._set_choice("field:genus", "local")
+        group = dialog._choice_groups["field:red_list_category"]
+        [local_button] = [b for b in group.buttons() if b.property("choice_value") == "local"]
+        assert local_button.isChecked()
+        local_button.click()                     # the already-selected side, by the user
+        dialog._set_choice("field:genus", "cloud")
+        assert dialog._selected_choice("field:red_list_category") == "local"
+    finally:
+        dialog.close()

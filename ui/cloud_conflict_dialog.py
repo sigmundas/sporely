@@ -215,7 +215,9 @@ def _bundle_leader_field(row: dict, rows: list[dict]) -> str:
     if not bundle:
         return str(row.get('field') or '')
     if bundle == 'location':
-        return 'gps_latitude'
+        # Latitude leads; a longitude-only difference leads with longitude.
+        fields = {str(other.get('field') or '') for other in rows if other.get('bundle') == 'location'}
+        return 'gps_latitude' if 'gps_latitude' in fields else 'gps_longitude'
     for other in rows:
         if other.get('bundle') == bundle and other.get('bundle_leader'):
             return str(other.get('field') or '')
@@ -1010,9 +1012,16 @@ class CloudConflictDialog(QDialog):
         group.buttonToggled.connect(
             lambda button, checked, key=key: self._choice_toggled(key, button) if checked else None
         )
+        # A click (also on the already-selected side) is the user's own
+        # choice of a dependent row: it no longer follows its taxon or point.
+        group.buttonClicked.connect(lambda _button, key=key: self._choice_clicked(key))
         self._choice_groups[key] = group
         self._choice_specs[key] = dict(spec)
         return widget
+
+    def _choice_clicked(self, key: str) -> None:
+        if self._choice_units.get(key) in _DEPENDENT_UNIT_OF.values():
+            self._dependent_overridden.add(key)
 
     def _choice_toggled(self, key: str, button) -> None:
         """A taxon or point choice sets its dependent row (assessment,
@@ -1157,11 +1166,16 @@ class CloudConflictDialog(QDialog):
         return labels.get(field) or str(row.get('label') or field.replace('_', ' ').title())
 
     def _compare_text(self, row: dict, side: str) -> str:
+        text = _format_compare_value(str(row.get('field') or ''), row.get(side))
         if side == 'local' and row.get('cleared_with_dependency'):
+            # This device never changed it: with this device's new taxon or
+            # location it is cleared; with the cloud's it keeps this value.
             if row.get('dependent_of') == 'point':
-                return self.tr('(cleared with the new location)')
-            return self.tr('(cleared with the new taxon)')
-        return _format_compare_value(str(row.get('field') or ''), row.get(side))
+                note = self.tr("(cleared if this device's location is chosen)")
+            else:
+                note = self.tr("(cleared if this device's taxon is chosen)")
+            return f'{text} {note}'
+        return text
 
     def _clear_photo_rows(self) -> None:
         self._thumbnail_cards.clear()

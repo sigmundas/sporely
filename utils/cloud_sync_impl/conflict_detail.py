@@ -372,6 +372,7 @@ def _add_secondary_field_rows(
     remote_payload: dict,
     field_rows: list[dict],
     adoption_review: bool,
+    reviewed: set[str] = frozenset(),
 ) -> None:
     """Rows for the classified fields outside the per-field dialog list (the
     assessment, the country, the AI selection, citation and the rest), so
@@ -414,7 +415,8 @@ def _add_secondary_field_rows(
             bool(set(fields) & local_only) and bool(set(fields) & remote_only)
         )
         with_dependency = _DEPENDENCY_OF.get(unit) in shown_units
-        if not (adoption_review or two_sided or with_dependency):
+        under_review = any(_unit_under(field, reviewed) for field in fields)
+        if not (adoption_review or two_sided or with_dependency or under_review):
             continue
         for index, field in enumerate(fields):
             row = {
@@ -437,9 +439,62 @@ def _add_secondary_field_rows(
                     # This device never changed it: beside this device's new
                     # taxon or point it is the old one's, which the
                     # replacement clears (D0 §4.4, §5.1).
-                    row['local'] = None
                     row['cleared_with_dependency'] = True
             field_rows.append(row)
+
+
+def _review_read_states(observation_id: int) -> dict[str, bool]:
+    """The row's review units (intent-store names) and whether each was read."""
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT unit, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
+            (int(observation_id),),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(unit): bool(read) for unit, read in rows}
+
+
+def _unit_under(field, review_units: set[str]) -> bool:
+    """Whether ``field``'s unit is among these review units (``*`` is the
+    whole row only for an adoption review, decided by the caller)."""
+    from utils.cloud_sync_impl.observation_save_push import _b2_units, field_unit
+
+    unit = field_unit(str(field or ''))
+    return bool(unit and _b2_units({unit}) & set(review_units))
+
+
+def _add_adoption_location_rows(local_obs: dict, remote_obs: dict | None, field_rows: list[dict]) -> None:
+    """An adoption review shows a differing location provenance pair with
+    the point (one bundle, one choice), even at equal coordinates."""
+    from utils.cloud_sync_impl.reconciliation.location_provenance import (
+        LOCATION_PROVENANCE_FIELDS,
+        provenance_pair,
+        row_carries_provenance,
+    )
+
+    if not remote_obs or not row_carries_provenance(remote_obs):
+        return
+    local_pair, remote_pair = provenance_pair(local_obs), provenance_pair(remote_obs)
+    if local_pair == remote_pair:
+        return
+    present = {str(row.get('field') or '') for row in field_rows}
+    for field in LOCATION_COORDINATE_FIELDS:
+        if field not in present:
+            field_rows.append({
+                'field': field, 'label': CONFLICT_FIELD_LABELS.get(field, field),
+                'baseline': None, 'local': local_obs.get(field), 'remote': remote_obs.get(field),
+                'local_changed': True, 'remote_changed': True, 'bundle': 'location', 'unit': 'point',
+            })
+    for field, local_value, remote_value in zip(LOCATION_PROVENANCE_FIELDS, local_pair, remote_pair):
+        field_rows.append({
+            'field': field, 'label': field.replace('_', ' ').capitalize(),
+            'baseline': None, 'local': local_value, 'remote': remote_value,
+            'local_changed': True, 'remote_changed': True, 'bundle': 'location', 'unit': 'point',
+        })
 
 
 def _adoption_link_under_review(observation_id: int) -> bool:
@@ -674,15 +729,21 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
     adoption_review = not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id))
-    if adoption_review:
+    reviews = _review_read_states(int(local_id))
+    unread_units = {name for name, read in reviews.items() if not read}
+    if automatic_field_decisions:
         # An unlinked row beside its keyed copy (a create-adoption review),
         # or one a resolution linked to it and did not finish: no baseline
         # says which side changed what (a local clear reads as unchanged
         # against the empty base, a local value as a local change against
         # the judged copy), so every difference is the user's to choose;
-        # none is automatic.
+        # none is automatic. The same for a unit under an unread review (a
+        # cloud change after a save whose receipt lost its image): only the
+        # user decides it.
         for entry in list(automatic_field_decisions):
             if entry.get('action') not in {'push_local', 'pull_cloud'}:
+                continue
+            if not adoption_review and not _unit_under(entry.get('field'), unread_units):
                 continue
             automatic_field_decisions.remove(entry)
             field = entry['field']
@@ -695,9 +756,12 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if field in LOCATION_COORDINATE_FIELDS:
                 row['bundle'] = 'location'
             field_rows.append(row)
+    if adoption_review:
+        _add_adoption_location_rows(local_obs, remote_obs, field_rows)
     _add_secondary_field_rows(
         local_obs, remote_obs, baseline_obs, local_payload=local_payload, remote_payload=remote_payload,
-        field_rows=field_rows, adoption_review=adoption_review,
+        field_rows=field_rows, adoption_review=adoption_review or not snapshot,
+        reviewed=set(reviews),
     )
 
     # 2. Detailed Image Differences
@@ -1472,6 +1536,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         },
         'has_manual_conflicts': bool(
             field_rows
+            # An adoption review is the user's whole: its unpaired media too.
+            or (adoption_review and any(p.get('status') in {'local_only', 'cloud_only'} for p in image_pairs))
             or [
                 p for p in measurement_pairs
                 if p.get('status') in {'values_differ', 'identity_conflict'}

@@ -136,6 +136,9 @@ def field_unit(name: str) -> str | None:
     return entry.unit
 
 
+_field_unit = field_unit
+
+
 def unit_local_columns(unit: str) -> tuple[str, ...]:
     """The local columns of a unit's projection (compared exactly)."""
     if unit == BUNDLE_IDENTITY:
@@ -494,6 +497,8 @@ def build_save_request(
             # local one when the user changed it with the taxon, otherwise
             # an explicit clear (the old taxon's assessment never travels).
             if BUNDLE_ASSESSMENT not in units:
+                if BUNDLE_ASSESSMENT in restate:
+                    carried.add(BUNDLE_ASSESSMENT)
                 if BUNDLE_ASSESSMENT in restate or _same_taxon(_requested_identity_columns(identity), remote):
                     # The same taxon in other letters (case, whitespace): the
                     # cloud's assessment still describes it and is restated
@@ -540,6 +545,7 @@ def build_save_request(
             from database.reverse_location_lookup import normalize_country_code
 
             location['country_code'] = normalize_country_code(remote.get('country_code'))
+            carried.add(BUNDLE_GEOGRAPHY)
             if defaults is not None:
                 defaults.add(BUNDLE_GEOGRAPHY)
         elif location.get('op') == 'set_point' and BUNDLE_GEOGRAPHY not in units and defaults is not None:
@@ -729,18 +735,19 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     decisions = dict(attempt.get('decisions') or {})
     sent = set(attempt.get('sent_units') or ())
     moved = _moved_units(attempt, current)
+    dependency_moved: set[str] = set()
     for dependent, dependency in _DEPENDENT_PAIRS:
         if dependent in moved and decisions.get(dependency) == DECISION_APPLY_REMOTE:
             # The user edited the dependent (an assessment, a country) for
             # the dependency this device held: the cloud's taxon or point is
             # not applied under that edit; it stays pending for review.
             moved.add(dependency)
-        if dependency in moved:
+        if dependency in moved and dependent not in moved:
             # The user changed the taxon or point during the save: the
-            # cloud's assessment or country for the old one (or a server
-            # default of it) is not applied to the new one; it stays for
-            # the next classification.
-            moved.add(dependent)
+            # cloud's assessment or country for the old one is not applied
+            # to the new one; it stays for the next classification (a
+            # server clear of it still is: it fits the new one too).
+            dependency_moved.add(dependent)
     withheld = set(withheld_units)
     apply_units: set[str] = set()
     keep_baseline_units: set[str] = set(withheld)
@@ -753,8 +760,16 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
         # the effect of the local value itself, and is taken).
         if unit == BUNDLE_ASSESSMENT and decisions.get(unit) in {DECISION_SEND, DECISION_CONFLICT}:
             keep_baseline_units.add(unit)
-        elif unit not in moved and all(column in current for column in unit_local_columns(unit)):
+        elif unit in moved or (unit in dependency_moved and any(
+                row_a.get(column) not in (None, '') for column in unit_local_columns(unit) if column in row_a)):
+            # Edited during the save (or a value of the old taxon or point
+            # whose dependency the user changed meanwhile): the server's
+            # value is neither applied nor baselined under it.
+            keep_baseline_units.add(unit)
+        elif all(column in current for column in unit_local_columns(unit)):
             apply_units.add(unit)
+    moved |= {unit for unit in dependency_moved
+              if unit not in (attempt.get('defaults') or ()) and decisions.get(unit) == DECISION_APPLY_REMOTE}
     for unit, decision in decisions.items():
         if unit in withheld or unit in (attempt.get('defaults') or ()):
             continue
@@ -816,7 +831,7 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
         # a decided unit the user edited while it ran).
         review_after = set(attempt.get('review_after') or ())
         if attempt.get('explicit_resolution'):
-            review_after |= moved & set(decisions)
+            review_after |= moved & (set(decisions) | set(attempt.get('defaults') or ()))
         review = _b2_review_units(review_after) if review_after else frozenset()
     else:
         # A classification without disagreement ends a review; a kept
@@ -1136,6 +1151,10 @@ def _handle_refused(client, observation_id: int, attempt: dict, answer: wire.Sav
     return SaveOutcome('refused', 'identity_refused', answer)
 
 
+def decisions_of(attempt: dict) -> dict:
+    return dict(attempt.get('decisions') or {})
+
+
 def _acknowledge_without_image(client, observation_id: int, attempt: dict, answer: wire.SaveAnswer, *,
                                local: dict) -> SaveOutcome:
     """§3.6 rule 3: the save applied but ``A`` is unknown. Each sent unit is
@@ -1151,8 +1170,13 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
     sent = set(attempt.get('sent_units') or ())
     captured = attempt.get('captured') or {}
     as_sent = dict(current_local)
+    restated = {unit for unit in sent if decisions_of(attempt).get(unit) == DECISION_APPLY_REMOTE}
     for unit in sent:
-        as_sent.update(captured.get(unit) or {})
+        if unit in restated:
+            # The save carried the cloud's value of it (the user's choice).
+            as_sent.update(_projection(dict(attempt.get('remote') or {}), unit))
+        else:
+            as_sent.update(captured.get(unit) or {})
     sent_changes = _analyze_observation_field_changes(as_sent, current_remote, current_remote)
     sent_differs = {field_unit(name) for key in ('local_only_fields', 'conflict_fields')
                     for name in sent_changes.get(key) or ()} - {None}
@@ -1523,6 +1547,10 @@ def hold_dependencies_of_local_dependents(field_changes: dict) -> set[str]:
     remote_only = list(field_changes.get('remote_only_fields') or ())
     moved: set[str] = set()
     kept: set[str] = set()
+
+    def field_unit(name):           # the region follows the country (D0 §5)
+        return BUNDLE_GEOGRAPHY if str(name) == 'region_id' else _field_unit(str(name))
+
     for dependent, dependency in _DEPENDENT_PAIRS:
         remote_dependency = [name for name in remote_only if field_unit(str(name)) == dependency]
         remote_dependent = [name for name in remote_only if field_unit(str(name)) == dependent]
@@ -1672,6 +1700,7 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
                               choices: dict[str, str], *,
                               automatic: set[str] | frozenset[str] = frozenset(),
                               shown: set[str] | frozenset[str] = frozenset(),
+                              adoption: bool = False,
                               ) -> tuple[Classification, set[str]]:
     """The unit decisions of an explicit resolution, and the units it leaves
     under review.
@@ -1711,6 +1740,17 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[unit] = DECISION_WITHHELD
     _apply_dependent_rules(local, remote, classified.decisions, decisions, choices, automatic,
                            classified.field_changes, shown)
+    if adoption:
+        # An adoption review (a resolution's link to the keyed copy): the
+        # judged copy is no common base, so a difference the resolution did
+        # not choose is no one-sided change; it stays in review.
+        for unit, decision in list(decisions.items()):
+            if decision in {DECISION_SEND, DECISION_APPLY_REMOTE, DECISION_WITHHELD} \
+                    and (choices.get(unit) is None or unit in automatic) \
+                    and not any(dep == unit and decisions.get(dependency) in {DECISION_SEND, DECISION_APPLY_REMOTE}
+                                and choices.get(dependency) is not None
+                                for dep, dependency in _DEPENDENT_PAIRS):
+                decisions[unit] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
             and GUESS_CHOICE not in choices \
@@ -1791,7 +1831,8 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     observation_id = int(local_id)
     guard, guarded, baseline_obs = _resolution_state(observation_id, cloud_id, remote, start)
     classification, conflicts = resolution_classification(guarded, remote, baseline_obs, choices,
-                                                          automatic=automatic, shown=shown)
+                                                          automatic=automatic, shown=shown,
+                                                          adoption=_adoption_review_is_open(observation_id))
     review = set(review_after) | conflicts
     if save_pause_until() is not None:
         return SaveOutcome('paused', 'save_budget_paused')
@@ -1841,6 +1882,14 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         # conflict is not settled.
         outcome.review_units = set(outcome.review_units) | set(conflicts) | _open_review_units(observation_id)
     return outcome
+
+
+def _adoption_review_is_open(observation_id: int) -> bool:
+    conn = get_connection()
+    try:
+        return bool(state.adoption_review_open(conn.cursor(), int(observation_id)))
+    finally:
+        conn.close()
 
 
 def _open_review_units(observation_id: int) -> set[str]:
@@ -2111,6 +2160,10 @@ def child_writes_held_for_privacy(observation_id: int) -> bool:
 
     observation_id = int(observation_id)
     if load_outstanding_save_attempt(observation_id) is not None:
+        return True
+    if _adoption_review_is_open(observation_id):
+        # An adoption review: no automatic path writes any of its children
+        # until the user's resolution ends it.
         return True
     local = _local_row(observation_id)
     if not local:

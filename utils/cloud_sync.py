@@ -754,8 +754,11 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _DEPENDENT_PAIRS,
     _apply_dependent_rules,
     _replacing_fields,
+    _field_unit,
+    decisions_of,
     _bucket_decision,
     _open_review_units,
+    _adoption_review_is_open,
     field_unit,
     handle_answer,
     identity_clear_allowed,
@@ -1195,6 +1198,9 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     _surface_automatically_held_units,
     _adoption_link_under_review,
     _add_secondary_field_rows,
+    _review_read_states,
+    _unit_under,
+    _add_adoption_location_rows,
     _DEPENDENCY_OF,
     get_conflict_detail,
 )
@@ -4802,14 +4808,24 @@ def finalize_sync_candidates(
         auto_ops = detail.get('automatic_decisions') or {}
         has_automatic = bool(auto_ops.get('fields') or auto_ops.get('media'))
         has_manual = bool(detail.get('has_manual_conflicts'))
-        if has_automatic and _adoption_review_open(local_id):
+        if _adoption_review_open(local_id):
             # An unlinked row beside its keyed copy, or one a resolution
             # linked and did not finish: no automatic plan links or settles
-            # it; the whole review (media included) is the user's.
-            has_automatic = False
-            if not has_manual:
-                manual_candidates.append({**candidate, 'detail': detail})
+            # it; the whole review (media included) is the user's. A linked
+            # one whose copies no longer differ at all has nothing left to
+            # decide: its review is acknowledged as it stands.
+            if not has_manual and not has_automatic and str(detail.get('cloud_id') or '').strip() \
+                    and str((detail.get('local_observation') or {}).get('cloud_id') or '').strip():
+                try:
+                    resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
+                        'items': [], 'baseline': detail.get('plan_baseline'),
+                    })
+                except Exception as exc:
+                    automatic_errors.append({'local_id': local_id, 'cloud_id': cloud_id,
+                                             'phase': 'execute', 'error': str(exc)})
                 continue
+            manual_candidates.append({**candidate, 'detail': detail})
+            continue
         if has_automatic:
             plan = _build_plan_from_automatic_decisions(detail)
             try:
@@ -4964,9 +4980,11 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
         row = cursor.execute(
             "SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?", (int(local_id),),
         ).fetchone()
-        if row is None or str(row[0] or '') != link.cloud_id or int(row[1] or 0) != link.link_generation:
-            # Unlinked or relinked since: that binding (and its pending
-            # edits) is not this link's to undo.
+        if row is None or str(row[0] or '') != link.cloud_id or int(row[1] or 0) != link.link_generation \
+                or not observation_sync_state.adoption_review_open(cursor, int(local_id)):
+            # Unlinked or relinked since (that binding and its pending edits
+            # are not this link's to undo), or another resolution of the
+            # review already settled it.
             conn.rollback()
             return
         # Whatever marker the row holds now (frozen before the link, or by
@@ -5088,6 +5106,12 @@ def _preset_field_choices(preset: str, local: dict, remote: dict, baseline_obs: 
             choices[unit] = CHOICE_CLOUD
         else:
             choices[unit] = CHOICE_LOCAL
+    guess_fields = _classification.field_changes
+    if 'species_guess' in set(guess_fields.get('conflict_fields') or ()) | set(
+            guess_fields.get('local_only_fields') or ()) | set(guess_fields.get('remote_only_fields') or ()):
+        # The guess is no unit (D0 §1.4), but a preset decides it too.
+        only_cloud = 'species_guess' in set(guess_fields.get('remote_only_fields') or ()) and bool(baseline_obs)
+        choices[GUESS_CHOICE] = CHOICE_CLOUD if preset == 'keep_cloud' or only_cloud else CHOICE_LOCAL
     if preset != 'keep_cloud' and not baseline_obs:
         identity_differs = BUNDLE_IDENTITY in decided
         for unit in (BUNDLE_AI_SELECTION, BUNDLE_ASSESSMENT):
@@ -5232,6 +5256,24 @@ def resolve_conflict(
         )
     if preset not in RESOLUTION_PRESETS:
         raise CloudSyncError(f'Unknown conflict resolution {preset!r}')
+    with _plans_in_progress_lock:
+        if int(local_id) in _plans_in_progress:
+            raise CloudSyncError(
+                f'Observation {int(local_id)} is already being resolved; wait for it, then reopen the conflict'
+            )
+        _plans_in_progress.add(int(local_id))
+    try:
+        return _resolve_conflict_preset(
+            client, local_id, preset, cloud_id=cloud_id, prepare_images_cb=prepare_images_cb,
+            allow_delete=allow_delete, progress_cb=progress_cb,
+        )
+    finally:
+        with _plans_in_progress_lock:
+            _plans_in_progress.discard(int(local_id))
+
+
+def _resolve_conflict_preset(client, local_id, preset, *, cloud_id, prepare_images_cb, allow_delete,
+                             progress_cb) -> dict:
     local_obs, resolved_cloud_id, remote_obs = _resolution_read(client, int(local_id), cloud_id)
     start = _resolution_start(int(local_id))
     _require_unedited_since_read(int(local_id), local_obs, start)
@@ -8448,7 +8490,10 @@ class SporelyCloudClient(
             )
         rows = _read_observations(self, f'sync_key=eq.{sync_key}', limit=2)
         if not rows:
-            mark_create_uncertain(local_id)
+            if (pending or {}).get('state') != observation_sync_state.CREATE_KEYED_COPY:
+                # (A 23505's marker stays keyed_copy: a copy that reappears
+                # is still judged against the local row.)
+                mark_create_uncertain(local_id)
             reason = (
                 'The upload of this observation may not have reached the cloud, and the '
                 'cloud has no copy of it. Choose "Upload again" in the sync log to create it.'
@@ -8478,6 +8523,10 @@ class SporelyCloudClient(
             clear_create_uncertain(local_id)
         decision, fields = classify_found_row(marker, remote)
         converged = False
+        if decision != CREATE_REVIEW and _observation_under_review(local_id):
+            # Under an adoption review only the user's resolution decides:
+            # the found copy is linked only when both sides hold the same.
+            decision = CREATE_REVIEW
         if decision == CREATE_REVIEW and observation_create_content_matches(
             obs, remote, location_pair=create_location_pair(self, obs),
         ):
