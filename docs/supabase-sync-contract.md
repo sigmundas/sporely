@@ -1117,8 +1117,11 @@ direct writes and their own baselines until D6.
   runs no automatic plan, and no other reader marks the review read; the
   review keeps showing every difference as a choice (also a differing
   location pair and the unpaired media). A linked adoption review whose
-  copies no longer differ at all is acknowledged by the gate (nothing is
-  left to decide). A resolution that fails before any write undoes
+  copies no longer differ at all (statistics included) is acknowledged by
+  the gate (nothing is left to decide). An undone link keeps the row's
+  pending edits and reviews; a refusal ends only the marker its own
+  request froze; a `keyed_copy` whose copy is gone is offered for Upload
+  again. A resolution that fails before any write undoes
   the link in one immediate transaction, only while the row still holds
   that link and its review is still open, and keeps whatever marker the
   row holds under the new link generation; a push that read the row before never deletes a marker that
@@ -1191,7 +1194,10 @@ direct writes and their own baselines until D6.
   counts); a dependent this device never changed shows its value, noted
   as cleared if this device's taxon or point is chosen (D0 §4.4, §5.1).
   A unit under an unread review is never automatic and always has a row,
-  as has every difference of a row without a baseline. A dependent chosen on its own row is the user's: a cloud
+  as has every difference of a row without a baseline; the gate runs no
+  automatic plan beside an unread review, the push applies no cloud value
+  over one, and a pull without a baseline applies no reviewed unit. The
+  rows of one unit move together in the dialog. A dependent chosen on its own row is the user's: a cloud
   dependent chosen with this device's dependency is restated by the save
   (the cloud's assessment with the new taxon, the cloud's country with the
   move); a local dependent with the cloud's dependency travels alone. A dependent sent for a dependency the save
