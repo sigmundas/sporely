@@ -50,6 +50,9 @@ import utils.sporely_cloud_auth as cloud_auth  # noqa: E402
 
 cloud_sync.SUPABASE_URL = URL
 cloud_sync.SUPABASE_KEY = os.environ["SPORELY_LOCAL_SUPABASE_ANON_KEY"]
+# Bound to the production URL at import; the D3 send-once paths (the create
+# INSERT and save_observation) build their URLs from it.
+cloud_sync.SporelyCloudClient._REST_BASE_URL = URL
 cloud_auth.SUPABASE_URL = URL
 # Computed at import from the production URL; repoint them too.
 cloud_auth._AUTH_URL = f"{URL}/auth/v1/oauth/authorize"
