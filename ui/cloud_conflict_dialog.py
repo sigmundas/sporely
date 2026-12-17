@@ -1058,7 +1058,6 @@ class CloudConflictDialog(QDialog):
         self._field_status.setText(self.tr('Observation field differences'))
         for row_index, row in enumerate(rows):
             field = str(row.get('field') or '')
-            label = str(row.get('label') or field.replace('_', ' ').title())
             values = [row.get('baseline'), row.get('local'), row.get('remote')]
             # Column 0 is the field's HUMAN LABEL, not a value — never route it
             # through _format_compare_value, which would coerce e.g. the label

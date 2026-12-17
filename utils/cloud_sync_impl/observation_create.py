@@ -234,6 +234,12 @@ def load_create_marker(observation_id: int) -> dict | None:
     return _conn_call(state.load_create_marker, int(observation_id))
 
 
+def mark_create_keyed_copy(observation_id: int) -> None:
+    """A 23505 answered the marker's INSERT: it did not run, and the keyed
+    copy is judged against the local row by every later sync."""
+    _conn_call(state.set_create_marker_state, int(observation_id), state.CREATE_KEYED_COPY)
+
+
 def delete_stale_create_marker(observation_id: int) -> bool:
     return bool(_conn_call(state.delete_stale_create_marker, int(observation_id)))
 

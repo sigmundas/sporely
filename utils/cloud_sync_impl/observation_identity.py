@@ -260,9 +260,18 @@ def _identity_unit_matches(obs: dict, remote: dict, *, legacy: bool = False) -> 
     the web a provider's), so the concept alone decides; the verbatim raw
     value never does. A row read without these columns proves nothing and
     fails closed. The name is compared with the other create fields."""
-    expected = _requested_identity_columns(build_identity_operation(obs))
+    operation = build_identity_operation(obs)
+    expected = _requested_identity_columns(operation)
     if any(column not in remote for column in _PHASE_TWO_IDENTITY_COLUMNS):
         return False
+    provider = operation.get('provider') or {}
+    if operation.get('action') == 'set_external_unresolved' and provider.get('source_system') == 'sporely' \
+            and provider.get('namespace') == 'sporely_taxon_id' \
+            and _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')) is not None \
+            and str(provider.get('external_id') or '').strip() == str(remote.get('selected_sporely_taxon_id')):
+        # A local Sporely-namespace tuple naming exactly the cloud's concept
+        # is that concept (the classifier's key and the save's restatement).
+        return True
     want = _normalize_observation_int_value(expected.get('selected_sporely_taxon_id'))
     if want != _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')):
         return False
@@ -301,16 +310,13 @@ def observation_create_content_matches(
     released desktop's keyless upload, compared with what that build sent
     (an unresolved identity's name without its provider tuple).
     """
-    identity = TaxonIdentity.from_row(obs)
     # A released desktop's INSERT carried the names and the assessment (its
     # taxon RPC came after): no D3 phase one is ever a legacy upload.
     phase_one = bool(allow_interrupted_identity and not legacy and interrupted_phase_one(obs, remote))
-    expected_taxon_id = identity.sporely_taxon_id if identity.is_proven_sporely else None
-    remote_taxon_id = _normalize_observation_int_value(remote.get('selected_sporely_taxon_id'))
     interrupted = phase_one or bool(allow_interrupted_identity and interrupted_identity_step(obs, remote))
-    if remote_taxon_id != expected_taxon_id and not interrupted:
-        return False
     if not interrupted and not _identity_unit_matches(obs, remote, legacy=legacy):
+        # (It compares the selected concept first; a local Sporely-namespace
+        # tuple of the cloud's own concept is that concept.)
         return False
     if location_pair is not None:
         remote_pair = (remote.get(LOCATION_SOURCE_FIELD), remote.get(LOCATION_STATUS_FIELD))

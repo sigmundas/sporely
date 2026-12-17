@@ -1009,3 +1009,174 @@ def test_a_resolution_that_leaves_a_review_is_not_resolved(two_desktops):
 
     assert outcome.settled and not outcome.resolved
     assert under_review(_row("observations", obs_id))
+
+
+# ── Codex re-challenge, round 3 (dependents) ────────────────────────────
+
+def test_a_second_pull_keeps_the_baseline_the_first_kept(two_desktops):
+    """Round 3, D1."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _pull, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN")
+    client = cloud.client()
+
+    _pull(client)
+    _pull(client)
+    _sync_until_quiet(client)
+
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["genus"], row["red_list_category"]) == ("Mycena", "EN")
+
+
+def test_an_unrelated_automatic_save_never_baselines_an_agreed_assessment_of_contested_taxa(two_desktops):
+    """Round 3, D2."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
+                                          notes="first")
+    _set("observations", obs_id, genus="Mycena", red_list_category="EN", notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Boletus", red_list_category="EN")
+    client = cloud.client()
+    _push(client, images=False)
+
+    _finalize(cloud, obs_id, obs_cloud_id)
+    from tests.test_cloud_sync_interleavings import _baseline
+    assert _baseline(obs_cloud_id)["red_list_category"] == "LC"
+    result = _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local")
+
+    assert result["settled"], result
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["genus"], row["red_list_category"]) == ("Mycena", "EN")
+
+
+def test_the_pull_never_assembles_a_taxon_neither_side_chose(two_desktops):
+    """Round 3, D3: a web species beside a desktop genus is one identity
+    unit changed on both sides; it is reviewed, never combined."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rubra", red_list_category="EN")
+    client = cloud.client()
+
+    _sync_until_quiet(client)
+
+    row, local = _cloud(cloud, obs_cloud_id), _row("observations", obs_id)
+    assert (row["genus"], row["species"]) == ("Amanita", "rubra")
+    assert (local["genus"], local["species"]) == ("Mycena", "muscaria")
+    fields = {r["field"] for r in cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)["field_rows"]}
+    assert {"genus", "species"} <= fields
+
+
+def test_a_local_taxon_choice_carries_a_category_beside_a_cloud_per_country_value():
+    """Round 3, D4: a shared category with a cloud-only per-country value
+    is an assessment changed on both sides, carried with the user's local
+    taxon (not read as cloud-only and cleared)."""
+    baseline = {"id": "1", "genus": "Amanita", "species": "muscaria", "red_list_category": "LC",
+                "red_list_categories_json": None}
+    local = {**baseline, "id": 1, "genus": "Mycena", "red_list_category": "EN"}
+    remote = {**baseline, "red_list_category": "EN", "red_list_categories_json": {"NO": "EN"}, "row_version": 2}
+    identity = cloud_sync.field_unit("genus")
+    chosen, review = cloud_sync.resolution_classification(local, remote, baseline,
+                                                          {identity: cloud_sync.CHOICE_LOCAL})
+    assert chosen.decisions["assessment"] == cloud_sync.DECISION_SEND and review == set()
+
+
+def test_an_assessment_default_never_lands_on_a_taxon_edited_during_the_save(two_desktops, monkeypatch):
+    """Round 3, D6: the automatic plan sends a same-taxon rename (restating
+    the cloud's corrected assessment) while the desktop changes the taxon
+    during the dispatch: the cloud's assessment of the old taxon is not
+    applied to the new one, and the resolution is not settled."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Mycena", species="pura", red_list_category="LC",
+                                          notes="first")
+    _desktop_edit(obs_id, genus="MYCENA", notes="desktop")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN", notes="web")
+    client = cloud.client()
+    _push(client, images=False)
+    real = client.save_observation_rpc
+
+    def edit_during(request):
+        _desktop_edit(obs_id, genus="Boletus")
+        return real(request)
+
+    monkeypatch.setattr(client, "save_observation_rpc", edit_during)
+    cloud_sync.finalize_sync_candidates(client, [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+
+    local = _row("observations", obs_id)
+    assert local["genus"] == "Boletus" and local["red_list_category"] == "LC"
+
+
+def test_an_automatic_cloud_taxon_brings_its_cloud_only_assessment(two_desktops):
+    """Round 3, D7."""
+    from tests.test_cloud_sync_interleavings import _pull
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
+                                          notes="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Boletus", red_list_category="EN",
+                         notes="web")
+    client = cloud.client()
+    _push(client, images=False)
+
+    _finalize(cloud, obs_id, obs_cloud_id)
+    _pull(client)
+    _resolve_rows(cloud, client, obs_id, obs_cloud_id, "local", only={"notes"})
+    _push(client, images=False)
+
+    local, row = _row("observations", obs_id), _cloud(cloud, obs_cloud_id)
+    assert (local["genus"], local["red_list_category"]) == ("Boletus", "EN")
+    assert row["red_list_category"] == "EN"
+
+
+def test_a_same_taxon_rename_beside_an_assessment_conflict_keeps_a_chooser(two_desktops):
+    """Round 3, D8."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Mycena", species="pura", red_list_category="LC")
+    _desktop_edit(obs_id, genus="MYCENA", red_list_category="VU")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN")
+    client = cloud.client()
+    _push(client, images=False)
+
+    manual, errors = _finalize(cloud, obs_id, obs_cloud_id)
+
+    assert errors == [] and len(manual) == 1, (manual, errors)
+    assert "red_list_category" in {r["field"] for r in manual[0]["detail"]["field_rows"]}
+
+
+def test_a_receipt_review_is_never_ended_by_the_next_push(two_desktops, monkeypatch):
+    """Round 3, D5: the web changed a sent assessment back after the save;
+    the receipt's review is unread, so the next push does not send the
+    desktop's value over it."""
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    client = cloud.client()
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a: None)
+    from tests.test_cloud_sync_interleavings import _desktop_edit
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    real = client.save_observation_rpc
+
+    def lost(request):
+        real(request)
+        raise wire.SaveTransportError("save_observation: no answer (simulated)")
+
+    monkeypatch.setattr(client, "save_observation_rpc", lost)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    for receipt in cloud.saves.receipts.values():
+        receipt["acknowledged_image"] = None
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="LC")
+    client = cloud.client()
+
+    _push(client, images=False)
+    _push(client, images=False)
+
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "LC"
+    assert under_review(_row("observations", obs_id))

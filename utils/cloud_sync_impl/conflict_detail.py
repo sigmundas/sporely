@@ -445,26 +445,14 @@ def _add_secondary_field_rows(
 def _adoption_link_under_review(observation_id: int) -> bool:
     """Whether an adoption link's review is still open (its resolution was
     interrupted before its acknowledgement)."""
-    import json
-
+    from database import observation_sync_state as sync_state
     from database.schema import get_connection
 
     conn = get_connection()
     try:
-        rows = conn.execute(
-            "SELECT reasons FROM observation_sync_reviews WHERE observation_id = ?", (int(observation_id),),
-        ).fetchall()
-        conn.commit()
+        return sync_state.adoption_review_open(conn.cursor(), int(observation_id))
     finally:
         conn.close()
-    for (reasons,) in rows:
-        try:
-            values = json.loads(reasons) if reasons else []
-        except (TypeError, ValueError):
-            values = []
-        if isinstance(values, list) and 'adoption_link' in values:
-            return True
-    return False
 
 
 def _surface_automatically_held_units(

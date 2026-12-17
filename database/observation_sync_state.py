@@ -635,6 +635,23 @@ def _kept_narrowing_reasons(cursor, observation_id: int, unit: str, reasons) -> 
     return new + kept
 
 
+#: The reason of the review an adoption link leaves until the user's
+#: resolution of it is acknowledged.
+ADOPTION_LINK_REASON = "adoption_link"
+
+
+@_self_healing
+def adoption_review_open(cursor, observation_id: int) -> bool:
+    """Whether a resolution linked this row to its keyed copy and its
+    acknowledgement has not ended the review yet: no automatic path (the
+    gate's plan, preflight, the pull's apply, the push) touches the row."""
+    cursor.execute(
+        "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? AND reasons LIKE ?",
+        (int(observation_id), f"%{ADOPTION_LINK_REASON}%"),
+    )
+    return cursor.fetchone() is not None
+
+
 @_self_healing
 def record_review(cursor, observation_id: int, units, *, reasons=None, unread: bool = False) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
@@ -650,8 +667,15 @@ def record_review(cursor, observation_id: int, units, *, reasons=None, unread: b
             "INSERT INTO observation_sync_reviews "
             "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
             "VALUES (?, ?, 1, ?, ?, ?) "
-            "ON CONFLICT(observation_id, unit) DO UPDATE SET cloud_read = excluded.cloud_read, "
-            "reasons = COALESCE(excluded.reasons, observation_sync_reviews.reasons), "
+            # An adoption link's review stays unread, with its reason, until
+            # the resolution's acknowledgement deletes it: no other reader
+            # marks it read or replaces its reason.
+            "ON CONFLICT(observation_id, unit) DO UPDATE SET "
+            "cloud_read = CASE WHEN observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
+            "THEN observation_sync_reviews.cloud_read ELSE excluded.cloud_read END, "
+            "reasons = CASE WHEN observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
+            "THEN observation_sync_reviews.reasons "
+            "ELSE COALESCE(excluded.reasons, observation_sync_reviews.reasons) END, "
             "recorded_at = excluded.recorded_at",
             (int(observation_id), unit, 0 if unread else 1, reasons_text, now),
         )
@@ -815,6 +839,7 @@ def observation_ids_with_attempts(cursor) -> list[int]:
 
 CREATE_SENDING = "sending"      # the INSERT may have been sent; its outcome is unknown
 CREATE_UNCERTAIN = "uncertain"  # looked up and not found: the user decides
+CREATE_KEYED_COPY = "keyed_copy"  # a 23505: the INSERT did not run; a keyed copy exists
 
 
 @_self_healing

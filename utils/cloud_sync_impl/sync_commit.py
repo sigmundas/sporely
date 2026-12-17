@@ -174,6 +174,7 @@ def commit_sync_result(
     review: set[str] | frozenset[str] | None | _Unset = UNSET,
     review_reasons=None,
     review_unread: bool = False,
+    keep_create_marker: bool = False,
     hold: bool = False,
     child_pending: bool = False,
     install_cloud_id: str | None = None,
@@ -290,7 +291,12 @@ def commit_sync_result(
             if install_cloud_id is not None and isinstance(baseline, str) and baseline.strip():
                 state.write_baseline(cursor, obs_id, cloud_id, baseline, generation)
             if install_cloud_id is not None:
-                _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
+                if not keep_create_marker:
+                    _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
+                if not isinstance(review, _Unset) and review:
+                    # The link's review never depends on the read (an
+                    # adoption link's unread review comes with the link).
+                    state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
             state.hold_for_sync(cursor, obs_id)
             conn.commit()
             return CommitResult(install_cloud_id is not None, "edit_seq")
@@ -308,7 +314,7 @@ def commit_sync_result(
         if not isinstance(baseline, _Unset):
             if cloud_id:
                 state.write_baseline(cursor, obs_id, cloud_id, baseline or "", generation)
-        if install_cloud_id is not None:
+        if install_cloud_id is not None and not keep_create_marker:
             _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
         if settle:
             kept = sorted({str(unit) for unit in (keep_intent_units or ())})
@@ -343,6 +349,10 @@ def commit_sync_result(
             if review:
                 state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
             else:
+                if cloud_id and state.adoption_review_open(cursor, obs_id):
+                    # The user's resolution of an adoption review ends it: the
+                    # create marker kept through the link ends with it.
+                    state.delete_create_marker(cursor, obs_id)
                 cursor.execute("DELETE FROM observation_sync_reviews WHERE observation_id = ?", (obs_id,))
         if hold:
             cursor.execute("UPDATE observations SET sync_held = 1 WHERE id = ?", (obs_id,))
@@ -389,6 +399,7 @@ def install_link(
     review=UNSET,
     review_reasons=None,
     review_unread: bool = False,
+    keep_create_marker: bool = False,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -426,6 +437,7 @@ def install_link(
         review=review,
         review_reasons=review_reasons,
         review_unread=review_unread,
+        keep_create_marker=keep_create_marker,
     )
 
 

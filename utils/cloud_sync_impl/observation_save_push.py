@@ -812,8 +812,11 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     )
     held = bool(hold or replay or kept_for_intents or moved)
     if 'review_after' in attempt:
-        # An explicit resolution: the review it leaves (undecided work).
+        # An explicit resolution: the review it leaves (undecided work, and
+        # a decided unit the user edited while it ran).
         review_after = set(attempt.get('review_after') or ())
+        if attempt.get('explicit_resolution'):
+            review_after |= moved & set(decisions)
         review = _b2_review_units(review_after) if review_after else frozenset()
     else:
         # A classification without disagreement ends a review; a kept
@@ -833,6 +836,7 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
             settle_children=bool(resolution.get('settle_children', attempt.get('settle_children'))),
             keep_intent_units=keep_intents,
             review=review,
+            review_unread=bool(attempt.get('review_unread')),
             hold=held,
             acknowledge_attempt=str(attempt['mutation_id']),
         )
@@ -1179,12 +1183,17 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
         partial['defaults'] = [unit for unit in attempt.get('defaults') or ()
                                if unit == BUNDLE_GEOGRAPHY and unit in agreed and same_point]
         partial['review_after'] = sorted(review)
+        # The cloud changed a sent unit after the save (its old baseline
+        # stays): only the user decides it, never a later push that reads it
+        # as this device's change (D0 §3.6 rule 3).
+        partial['review_unread'] = True
         partial['baseline_units'] = sorted(agreed)
         if acknowledge(client, observation_id, partial, unknown_version, replay=True):
             return SaveOutcome('review' if review else 'pending', 'receipt_without_image', answer,
                                review_units=review)
     discard_save_attempt(observation_id, str(attempt['mutation_id']), hold=True,
-                         review=_b2_units(review) or None, review_reasons=['receipt_without_image'])
+                         review=_b2_units(review) or None, review_reasons=['receipt_without_image'],
+                         review_unread=bool(review))
     return SaveOutcome('review' if review else 'pending', 'receipt_without_image', answer, review_units=review)
 
 
@@ -1535,6 +1544,12 @@ def hold_dependencies_of_local_dependents(field_changes: dict) -> set[str]:
             # carries it instead of clearing it as the old one's).
             kept |= {name for name in field_changes.get('shared_same_fields') or ()
                      if field_unit(str(name)) == dependent}
+    # A unit is decided whole (D0 §1): a cloud field of a unit this device
+    # changed in another field (a web species beside a desktop genus) is
+    # never applied apart from it, which would assemble a value neither
+    # side chose.
+    local_units = {field_unit(str(name)) for name in local_fields} - {None}
+    moved |= {name for name in remote_only if field_unit(str(name)) in local_units}
     if kept:
         field_changes['baseline_kept_fields'] = sorted(kept)
     if moved:
@@ -1791,6 +1806,7 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         extra['child_pending'] = start.child_pending
         resolution.setdefault('child_pending', start.child_pending)
     extra['settle_children'] = bool(resolution.get('settle_children'))
+    extra['explicit_resolution'] = True
     snapshot = resolution.get('snapshot') or {}
     persisted = {}
     if snapshot.get('accepted_asymmetry') is not None:

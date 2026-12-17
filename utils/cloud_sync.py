@@ -876,6 +876,7 @@ from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (faca
     _conn_call,
     persist_create_marker,
     load_create_marker,
+    mark_create_keyed_copy,
     delete_create_marker,
     delete_stale_create_marker,
     mark_create_uncertain,
@@ -2717,6 +2718,41 @@ def _record_observation_review(local_id: int, units=(), reasons=None) -> None:
     try:
         observation_sync_state.record_review(conn.cursor(), int(local_id), units, reasons=reasons)
         conn.commit()
+    finally:
+        conn.close()
+
+
+def _keep_dependent_baseline_at_same_version(snapshot_remote: dict, stored_snapshot: str | None,
+                                             remote: dict) -> dict:
+    """The pull's snapshot keeps the stored assessment and geography when
+    the cloud row is still at the stored version: the cloud did not change
+    them, and a kept baseline (a shared-same dependent of a pending local
+    taxon or point, ``hold_dependencies_of_local_dependents``) is never
+    rewritten by a later pull of the same version."""
+    stored_version = observation_sync_state.snapshot_row_version(stored_snapshot)
+    remote_version = _safe_int(remote.get('row_version')) if remote.get('row_version') is not None else None
+    if stored_version is None or remote_version is None or stored_version != remote_version:
+        return snapshot_remote
+    stored = _parse_cloud_observation_snapshot(stored_snapshot).get('observation') or {}
+    kept = {name: stored.get(name) for name in (
+        'red_list_category', 'red_list_categories_json', 'country_code', 'region_id',
+    ) if name in stored}
+    return {**dict(snapshot_remote), **kept} if kept else snapshot_remote
+
+
+def _adoption_review_open(local_id: int) -> bool:
+    """An adoption review no automatic path may touch: the row is unlinked
+    beside its keyed copy under review, or a resolution linked it and its
+    acknowledgement has not ended the review (only the user's resolution in
+    the dialog ends it)."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        if observation_sync_state.adoption_review_open(cursor, int(local_id)):
+            return True
+        row = cursor.execute("SELECT cloud_id FROM observations WHERE id = ?", (int(local_id),)).fetchone()
+        unlinked = row is not None and not str(row[0] or '').strip()
+        return bool(unlinked and observation_sync_state.review_units(cursor, int(local_id)))
     finally:
         conn.close()
 
@@ -4766,6 +4802,14 @@ def finalize_sync_candidates(
         auto_ops = detail.get('automatic_decisions') or {}
         has_automatic = bool(auto_ops.get('fields') or auto_ops.get('media'))
         has_manual = bool(detail.get('has_manual_conflicts'))
+        if has_automatic and _adoption_review_open(local_id):
+            # An unlinked row beside its keyed copy, or one a resolution
+            # linked and did not finish: no automatic plan links or settles
+            # it; the whole review (media included) is the user's.
+            has_automatic = False
+            if not has_manual:
+                manual_candidates.append({**candidate, 'detail': detail})
+                continue
         if has_automatic:
             plan = _build_plan_from_automatic_decisions(detail)
             try:
@@ -4865,10 +4909,10 @@ def _link_sync_key_adoption_conflict(
     snapshot = json.loads(_cloud_observation_snapshot(judged, images, measurements))
     if isinstance(snapshot.get('observation'), dict):
         snapshot['observation'][TAXON_IDENTITY_SYNC_FIELD] = ''
-    # The link ends the frozen create marker; a resolution that fails before
-    # any write restores it with the unlink (``_revert_sync_key_adoption_link``):
-    # a create whose outcome was unknown is never sent again.
-    marker = load_create_marker(int(local_id))
+    # The frozen create marker stays through the link: the acknowledgement
+    # of the user's resolution ends it with the review, and an undone link
+    # keeps it (``_revert_sync_key_adoption_link``), so a create whose outcome
+    # was unknown is never sent again.
     # Until the resolution's own acknowledgement ends it, the whole row stays
     # under an unread review: against the judged baseline every local
     # difference would read as a local change, and an interrupted resolution
@@ -4883,18 +4927,19 @@ def _link_sync_key_adoption_conflict(
         review={observation_sync_state.WHOLE_ROW_REVIEW},
         review_reasons=[ADOPTION_REVIEW_REASON],
         review_unread=True,
+        keep_create_marker=True,
     )
     if not result.committed:
         raise LinkInstallRefusedError(int(local_id), cloud_value, result.reason)
     if judged_out is not None:
         judged_out.update(judged)
-    return _AdoptionLink(str(local_obs.get('sync_status') or '') or None, marker, cloud_value,
+    return _AdoptionLink(str(local_obs.get('sync_status') or '') or None, None, cloud_value,
                          _safe_int(local_obs.get('sync_link_generation')))
 
 
 #: The reason of the review an adoption link leaves until its resolution
 #: is acknowledged (``_link_sync_key_adoption_conflict``).
-ADOPTION_REVIEW_REASON = 'adoption_link'
+ADOPTION_REVIEW_REASON = observation_sync_state.ADOPTION_LINK_REASON
 
 
 @dataclass(frozen=True)
@@ -4914,6 +4959,7 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
     never a second INSERT for a create whose outcome was unknown)."""
     conn = get_connection()
     try:
+        conn.execute('BEGIN IMMEDIATE')
         cursor = conn.cursor()
         row = cursor.execute(
             "SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?", (int(local_id),),
@@ -4923,9 +4969,12 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
             # edits) is not this link's to undo.
             conn.rollback()
             return
+        # Whatever marker the row holds now (frozen before the link, or by
+        # a push meanwhile) is kept under the new link generation.
+        marker = observation_sync_state.load_create_marker(cursor, int(local_id))
         observation_sync_state.forget_cloud_binding(cursor, int(local_id), status=link.previous_status)
-        if link.create_marker is not None:
-            observation_sync_state.restore_create_marker(cursor, int(local_id), link.create_marker)
+        if marker is not None:
+            observation_sync_state.restore_create_marker(cursor, int(local_id), marker)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -5556,22 +5605,31 @@ def _resolve_conflict_plan(
     # Before any local or cloud write, the adoption link included.
     _validate_plan_field_items(selected_plan.get('items') or [])
 
-    adoption_status = _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
-    if adoption_status is not None:
-        _plan_adoption_links[int(local_id)] = adoption_status.cloud_id
+    with _plans_in_progress_lock:
+        if int(local_id) in _plans_in_progress:
+            raise CloudSyncError(
+                f'Observation {int(local_id)} is already being resolved; wait for it, then reopen the conflict'
+            )
+        _plans_in_progress.add(int(local_id))
     try:
-        return _resolve_conflict_plan_linked(
-            client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
-        )
-    except PartialConflictPlanError:
-        raise
-    except CloudSyncError:
-        if adoption_status is not None and not _plan_wrote_anything.get(int(local_id)):
-            _revert_sync_key_adoption_link(int(local_id), adoption_status)
-        raise
+        adoption_status = _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
+        if adoption_status is not None:
+            _plan_adoption_links[int(local_id)] = adoption_status.cloud_id
+        try:
+            return _resolve_conflict_plan_linked(
+                client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
+            )
+        except PartialConflictPlanError:
+            raise
+        except CloudSyncError:
+            if adoption_status is not None and not _plan_wrote_anything.get(int(local_id)):
+                _revert_sync_key_adoption_link(int(local_id), adoption_status)
+            raise
     finally:
         _plan_wrote_anything.pop(int(local_id), None)
         _plan_adoption_links.pop(int(local_id), None)
+        with _plans_in_progress_lock:
+            _plans_in_progress.discard(int(local_id))
 
 
 # Set by a conflict plan's first write; a failure before it undoes the
@@ -5580,6 +5638,10 @@ _plan_wrote_anything: dict[int, bool] = {}
 # The cloud id this plan linked an unlinked row to (its own adoption link):
 # the one link the plan's verification accepts as no drift.
 _plan_adoption_links: dict[int, str] = {}
+# One plan per observation at a time: a second one is refused before it
+# reads or links anything (its per-observation state is not shared).
+_plans_in_progress: set[int] = set()
+_plans_in_progress_lock = threading.Lock()
 
 
 def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb):
@@ -8332,20 +8394,11 @@ class SporelyCloudClient(
             if not is_sync_key_unique_violation(exc, 'observations'):
                 delete_create_marker(local_id)
                 raise
-            cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
-            print(
-                f"[cloud_sync] obs {obs.get('id')}: create already landed; adopted "
-                f'cloud {cloud_id} by sync key (no PATCH)',
-                flush=True,
-            )
-            consume_confirmed_location_precision(obs.get('id'))
-            _increment_sync_summary(summary, 'observations_adopted')
-            # Linked with no cloud write. An unfinished identity step is not
-            # sent here: the row is committed dirty instead, and the next
-            # push sends it only after its three-way check against the
-            # fetched row, committed as the baseline in the same transaction.
-            _commit_linked_observation(self, obs, cloud_id, remote)
-            return cloud_id
+            # The marker now records that its INSERT did not run: the keyed
+            # copy is judged against the local row (the pre-marker rule),
+            # also by a later sync after a failed lookup.
+            mark_create_keyed_copy(local_id)
+            return self._adopt_keyed_copy(obs, sync_key, summary)
         sync_fault_point('after_insert', table='observations')
         consume_confirmed_location_precision(obs.get('id'))
         _increment_sync_summary(summary, 'observations_patched')
@@ -8354,6 +8407,25 @@ class SporelyCloudClient(
         # first baseline, and phase 2's expected version (D3). The marker
         # ends when push_all installs the link with it.
         remember_created_row(self, cloud_id, rows[0])
+        return cloud_id
+
+    def _adopt_keyed_copy(self, obs: dict, sync_key: str, summary: dict | None) -> str:
+        """Adopt this database's own keyed copy after a 23505 (the marker's
+        INSERT did not run): compared with the local row; a difference is an
+        adoption review (``ObservationAdoptionConflictError``)."""
+        cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
+        print(
+            f"[cloud_sync] obs {obs.get('id')}: create already landed; adopted "
+            f'cloud {cloud_id} by sync key (no PATCH)',
+            flush=True,
+        )
+        consume_confirmed_location_precision(obs.get('id'))
+        _increment_sync_summary(summary, 'observations_adopted')
+        # Linked with no cloud write. An unfinished identity step is not
+        # sent here: the row is committed dirty instead, and the next
+        # push sends it only after its three-way check against the
+        # fetched row, committed as the baseline in the same transaction.
+        _commit_linked_observation(self, obs, cloud_id, remote)
         return cloud_id
 
     def _recover_create(self, obs: dict, pending: dict | None, summary: dict | None) -> str:
@@ -8393,6 +8465,10 @@ class SporelyCloudClient(
             raise CloudSyncError(
                 f'observation {local_id}: {len(rows)} same-owner rows carry its sync key; left for retry'
             )
+        if (pending or {}).get('state') == observation_sync_state.CREATE_KEYED_COPY:
+            # A 23505 proved the marker's INSERT did not run: the keyed copy
+            # is judged against the local row, as the 23505 itself did.
+            return self._adopt_keyed_copy(obs, sync_key, summary)
         remote = dict(rows[0] or {})
         cloud_id = str(remote.get('id') or '').strip()
         if not cloud_id:
@@ -10686,6 +10762,15 @@ def _push_all_once(
                     _report_save_outcome(errors, obs, cloud_id, resolved)
                     _advance_progress(progress_state, 1)
                     continue
+            if cloud_id and _adoption_review_open(int(obs['id'])):
+                # A resolution linked it to its keyed copy and did not finish:
+                # nothing is sent or applied until the user's resolution ends
+                # the review.
+                errors.append(_format_review_needed_error(
+                    int(obs['id']), cloud_id, ['push_blocked', 'adoption review'],
+                ))
+                _advance_progress(progress_state, 1)
+                continue
             push_payload = dict(obs)
             field_changes = None
             if cloud_id and stored_snapshot and remote:
@@ -12419,6 +12504,11 @@ def pull_all(
                 _refresh_local_cloud_media_signature(local_id)
                 pulled += 1
                 imported_local_ids.append(int(local_id))
+            elif _adoption_review_open(int(local_obs['id'])):
+                # A resolution linked it to its keyed copy and did not finish:
+                # no cloud value is applied and no baseline stored until the
+                # user's resolution ends the review.
+                pass
             else:
                 local_id = int(local_obs['id'])
                 # No client writes an identity onto an existing cloud row.
@@ -12903,6 +12993,9 @@ def pull_all(
                     )
 
                 if cloud_id and should_store_snapshot:
+                    snapshot_remote = _keep_dependent_baseline_at_same_version(
+                        snapshot_remote, stored_snapshot, remote,
+                    )
                     _store_snapshot_then_commit(
                         _pull_commit,
                         client,
