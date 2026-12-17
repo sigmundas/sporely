@@ -1144,6 +1144,26 @@ direct writes and their own baselines until D6.
   ownership and quota reads do not select it. Where the content read
   succeeds but the RPC is missing, the save fails as missing. Either way the
   desktop writes no observation content and never falls back to a PATCH.
+- **The review rule** (owner decision 2026-12-17). No automatic path (the
+  pull's apply, the push, the preflight, the gate's automatic plan, the
+  child and image repairs, the tombstones, receipt recovery, replays)
+  applies a value to, sends, or re-baselines a unit with an open review of
+  any kind (adoption, stale editor, field conflict, receipt, dependent,
+  whole row); only the acknowledgement of the user's resolution ends a
+  review. It is enforced where every path goes through: the guarded sync
+  commit (outside a resolution a baseline keeps each reviewed field's
+  previous value, none is written for a whole-row review or without a
+  previous baseline, reviewed intents stay, and no review ends), the
+  apply of cloud observation values (reviewed fields are dropped), the
+  save attempt record (an automatic save of a reviewed unit is refused;
+  the privacy narrowing is its own scope), and the child gate (reviewed
+  children, or a reviewed row, get no upload, patch, repair, tombstone or
+  apply). Reviews name their units (the push preflight records the
+  conflicting units, the guess on its own, media as images or
+  measurements); every reviewed unit is a dialog choice; an unread
+  review stays unread. A row under review whose copies hold the same in
+  every field, child, statistic and the region is acknowledged by the
+  gate through a resolution that refuses if anything changed since.
 - **Conflict resolution: one executor** (`resolve_conflict`; presets
   `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). A strictly
   narrower visibility is saved first (see "Privacy narrowing comes first"
