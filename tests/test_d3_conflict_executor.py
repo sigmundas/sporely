@@ -390,9 +390,38 @@ def test_a_taxon_chosen_without_its_changed_assessment_keeps_both_in_review():
     assert automatic.decisions[identity] == cloud_sync.DECISION_CONFLICT
     assert {identity, assessment} <= review
 
-    both, review = cloud_sync.resolution_classification(
-        local, remote, baseline,
-        {identity: cloud_sync.CHOICE_LOCAL, assessment: cloud_sync.CHOICE_LOCAL},
+    # A user's choice of the taxon carries the local assessment with it (the
+    # dialog has no assessment row to choose it separately).
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
     )
-    assert both.decisions[identity] == both.decisions[assessment] == cloud_sync.DECISION_SEND
+    assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_SEND
     assert review == set()
+
+
+def test_a_chosen_taxon_with_a_locally_cleared_assessment_sends_both(two_desktops):
+    """Codex challenge, third round: the dialog offers the genus alone. A
+    user's choice of the local taxon settles the review and carries the
+    local (cleared) assessment; it never waits for a choice the dialog
+    cannot make."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", red_list_category=None, sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.requests.clear()
+
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": row["field"], "choice": "local"}
+                  for row in detail["field_rows"]],
+    })
+
+    assert result["settled"], result
+    [save] = _saves(cloud)
+    assert save["p_identity"]["genus"] == "Mycena"
+    assert save["p_changes"]["red_list_category"] is None
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["genus"] == "Mycena" and row["red_list_category"] is None
+    assert not under_review(_row("observations", obs_id))
