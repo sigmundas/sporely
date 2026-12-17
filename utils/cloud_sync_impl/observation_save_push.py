@@ -406,6 +406,19 @@ def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict
     return None
 
 
+def _server_clears_region(location: dict, remote: dict) -> bool:
+    """Whether ``save_observation`` sets ``region_id`` NULL for this
+    location operation: a horizontal move, or a country that changes."""
+    from database.reverse_location_lookup import normalize_country_code
+
+    if location.get('op') == 'set_point' and (
+        _number(location.get('latitude')), _number(location.get('longitude'))
+    ) != (_number(remote.get('gps_latitude')), _number(remote.get('gps_longitude'))):
+        return True
+    return 'country_code' in location and location.get('country_code') != normalize_country_code(
+        remote.get('country_code'))
+
+
 def _json_value(value):
     """A JSON-safe wire value (the push payload's normalised form)."""
     return json.loads(json.dumps(value, default=str))
@@ -509,6 +522,10 @@ def build_save_request(
         carried |= units & {BUNDLE_POINT, BUNDLE_GEOGRAPHY}
         if location.get('op') == 'set_point' and BUNDLE_GEOGRAPHY not in units and defaults is not None:
             # A move clears the country and region on the server (D0 §5.1).
+            defaults.add(BUNDLE_GEOGRAPHY)
+        elif BUNDLE_GEOGRAPHY in units and defaults is not None and _server_clears_region(location, remote):
+            # The region the server clears beside a sent country (D0 §5.1,
+            # §5.2) is taken locally with the acknowledged country.
             defaults.add(BUNDLE_GEOGRAPHY)
     for column, value in list(changes.items()):
         if isinstance(value, str) and not value.strip() and remote.get(column) is None:

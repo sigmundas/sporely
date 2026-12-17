@@ -843,3 +843,19 @@ def test_a_country_edit_without_a_point_keeps_the_recorded_no_location_outcome(e
     row = cloud.rows[cloud_id]
     assert (row["location_source"], row["location_status"]) == ("none", status)
     assert row["country_code"] == "NO"
+
+
+def test_a_country_change_takes_the_cleared_region_locally(env):
+    """Codex challenge of the contract fixes: a changed country clears the
+    region on the server (D0 §5.1, §5.2); the acknowledgement applies that
+    companion locally, so the desktop never keeps the old country's region."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="SE", region_id="region-se")
+    models.ObservationDB.update_observation(local_id, country_code="NO", allow_nulls=True)
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"]["op"] == "annotate_point" and save["p_location"]["country_code"] == "NO"
+    assert cloud.rows[cloud_id]["region_id"] is None
+    local = _local(local_id)
+    assert local["country_code"] == "NO" and local["region_id"] is None
+    assert not _is_dirty(local_id)
