@@ -553,3 +553,147 @@ def test_a_row_from_an_older_build_keeps_the_pre_marker_adoption(two_desktops, m
     assert _push(cloud.client())["errors"] == []
     assert cloud.rows_for()[0]["selected_sporely_taxon_id"] == 4242
     assert len(cloud.rows_for()) == 1
+
+
+# ── Codex challenge regressions (2026-12-17) ────────────────────────────
+
+
+def test_unsent_phase_two_with_units_changed_and_changed_back_is_a_review(two_desktops):
+    """Finding 1: empty units above version 1 never become an automatic write."""
+    cloud = MarkerCloud()
+    local_id = _create()
+    _make_proven(local_id)
+    cloud.timeout_after_next_insert = True
+    assert _push(cloud.client())["errors"] == []  # adopted at version 1, phase 2 waiting
+    row_id = cloud.rows_for()[0]["id"]
+    cloud.edit_elsewhere(row_id, genus="Russula")
+    cloud.edit_elsewhere(row_id, genus=None)
+    for _attempt in range(2):
+        result = _push(cloud.client())
+        assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+        assert _saves(cloud) == []
+    assert cloud.rows_for()[0]["genus"] is None and under_review(_local(local_id))
+
+
+def test_a_second_sender_cannot_replace_a_frozen_marker(two_desktops):
+    """Finding 2: only one sender may freeze a create."""
+    local_id = _create()
+    local = _local(local_id)
+    marker = cloud_sync.freeze_create_marker(
+        local, {"sync_key": local["sync_key"], "visibility": "private"}, sync_key=local["sync_key"],
+        edit_seq=int(local["sync_edit_seq"]), link_generation=int(local["sync_link_generation"]),
+    )
+    assert cloud_sync.persist_create_marker(local_id, marker)
+    other = dict(marker, frozen_at="another sender")
+    assert not cloud_sync.persist_create_marker(local_id, other)
+    assert not cloud_sync.persist_create_marker(local_id, other, replace=True)
+    assert cloud_sync.persist_create_marker(local_id, marker, replace=True), "its own sender may"
+
+
+def test_a_phase_two_receipt_with_the_row_moved_on_and_back_is_adopted_not_stuck(two_desktops):
+    """Finding 3: the row settle returns is rechecked and adopted, never the
+    receipt's older image under a newer baseline."""
+    cloud = MarkerCloud()
+    local_id = _create()
+    _make_proven(local_id)
+    cloud.timeout_after_next_insert = True
+
+    def phase_two_then_changed_back(row):
+        _deliver_phase_two(cloud, row, local_id)
+        cloud.edit_elsewhere(row["id"], selected_sporely_taxon_id=77)
+        cloud.edit_elsewhere(row["id"], selected_sporely_taxon_id=4242)
+
+    cloud.after_insert = phase_two_then_changed_back
+    assert _push(cloud.client())["errors"] == []
+    assert cloud.rows_for()[0]["row_version"] == 4
+    for _sync in range(2):
+        assert _push(cloud.client())["errors"] == []
+    cloud.requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert _rpcs(cloud) == [] and cloud.observation_writes() == []
+    assert _local(local_id)["sync_status"] == "synced"
+    assert cloud_sync.load_outstanding_save_attempt(local_id) is None
+
+
+def test_a_marker_frozen_under_another_account_is_never_judged_here(two_desktops):
+    """Finding 4: no lookup, no uncertain state, no Upload again under B."""
+    cloud = MarkerCloud()
+    local_id = _create()
+    cloud.drop_next_post = True
+    _push(cloud.client())
+    assert _marker(local_id)["state"] == "uncertain"
+    other = MarkerCloud()
+    result = _push(other.client(user_id="1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"))
+    assert any("another cloud account" in str(error) for error in result["errors"]), result["errors"]
+    assert other.observation_writes() == []
+    assert not [r for r in other.requests if ("sync_key", f"eq.{_local(local_id)['sync_key']}") in r["params"]]
+
+
+def test_a_later_precision_confirmation_survives_the_adoption(two_desktops, monkeypatch):
+    """Finding 9: only the confirmation the INSERT carried is consumed."""
+    cloud = MarkerCloud()
+    local_id = _create(location_precision="exact")
+    monkeypatch.setenv(fault_injection.SYNC_FAULT_ENV_VAR, "after_insert")
+    with pytest.raises(_Killed):
+        _push(cloud.client())
+    monkeypatch.delenv(fault_injection.SYNC_FAULT_ENV_VAR)
+    cloud_sync.record_confirmed_location_precision(local_id, "fuzzed")
+    _push(cloud.client())
+    assert _local(local_id)["cloud_id"] is not None
+    assert cloud_sync._confirmed_location_precision(local_id) == "fuzzed"
+
+
+def test_discarding_an_unsent_phase_two_rechecks_it_in_the_transaction(two_desktops):
+    """Finding 10: a phase 2 handed to the transport meanwhile is kept for settle."""
+    cloud = MarkerCloud()
+    local_id = _create()
+    _make_proven(local_id)
+    cloud.timeout_after_next_insert = True
+    _push(cloud.client())
+    attempt = cloud_sync.load_outstanding_save_attempt(local_id)
+    assert cloud_sync.update_save_attempt(local_id, attempt["mutation_id"], deliveries=1, state="recorded")
+    assert not cloud_sync.discard_save_attempt(local_id, attempt["mutation_id"], only_if_unsent=True)
+    assert cloud_sync.load_outstanding_save_attempt(local_id)["deliveries"] == 1
+
+
+def test_both_sides_making_the_same_edit_converge_instead_of_a_dead_end_review(two_desktops):
+    """Finding 11: the found row differs from the marker but equals the local row."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    cloud.timeout_after_next_insert = True
+
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(row["id"], notes="B")
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    ObservationDB.update_observation(local_id, notes="B")  # the same edit on the desktop
+    assert _push(cloud.client())["errors"] == []
+    local = _local(local_id)
+    assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)
+    assert _push(cloud.client())["errors"] == []
+    assert _local(local_id)["sync_status"] == "synced" and len(_posts(cloud)) == 1
+
+
+def test_a_redirected_insert_is_not_followed_and_is_resolved_by_lookup(two_desktops):
+    """Finding 12: a 3xx never repeats or converts the INSERT."""
+    cloud = MarkerCloud()
+    local_id = _create()
+    seen = {}
+    original = cloud._post
+
+    def redirected(payload):
+        seen["answer"] = original(payload)
+        return _FakeResponse(307, None, {"Location": "https://elsewhere.invalid/rest/v1/observations"})
+
+    cloud._post = redirected
+    assert _push(cloud.client())["errors"] == []
+    assert len(_posts(cloud)) == 1
+    assert str(_local(local_id)["cloud_id"]) == str(cloud.rows_for()[0]["id"])
+
+
+def test_an_incomplete_marker_never_authorizes_adoption():
+    """Finding 13."""
+    row = {"id": 1, "row_version": 1, "notes": "web", "visibility": "public", "sync_key": "k"}
+    assert cloud_sync.classify_found_row({"version": 1, "phase1": {}}, row)[0] == "review"
+    assert cloud_sync.classify_found_row(
+        {"version": 99, "sync_key": "k", "phase1": {"sync_key": "k", "visibility": "public"}, "phase2": None}, row,
+    )[0] == "review"

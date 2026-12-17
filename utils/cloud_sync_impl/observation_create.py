@@ -103,6 +103,7 @@ def post_observation_once(client, payload: dict) -> list[dict]:
             response = client._s.request(
                 'POST', url, json=dict(payload),
                 headers={'Prefer': 'return=representation'}, timeout=client._REST_TIMEOUT,
+                allow_redirects=False,  # a followed redirect could repeat or drop the INSERT
             )
         except requests.RequestException as exc:
             raise CreateTransportError(f'observation INSERT: no answer ({type(exc).__name__}: {exc})') from exc
@@ -112,12 +113,16 @@ def post_observation_once(client, payload: dict) -> list[dict]:
             if client._refresh_session_if_possible():
                 continue
         break
+    if 300 <= status < 400:
+        raise CreateTransportError(f'observation INSERT: HTTP {status} redirect; not followed')
     if getattr(response, 'ok', False):
         try:
             rows = response.json()
         except Exception as exc:
             raise CreateTransportError('observation INSERT: unreadable answer') from exc
-        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or rows[0].get('id') is None:
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) \
+                or rows[0].get('id') is None \
+                or ('sync_key' in rows[0] and str(rows[0].get('sync_key')) != str(payload.get('sync_key'))):
             raise CreateTransportError('observation INSERT: answer without its row')
         return rows
     try:
@@ -212,13 +217,16 @@ def _conn_call(function, *args, **kwargs):
         conn.close()
 
 
-def persist_create_marker(observation_id: int, marker: dict) -> bool:
+def persist_create_marker(observation_id: int, marker: dict, *, replace: bool = False) -> bool:
     """Persist the marker before the INSERT is sent; ``False`` (nothing
     stored, nothing may be sent) when the row was linked, unlinked or re-keyed
-    since the push read it."""
+    since the push read it, or (unless ``replace``) another sync already
+    holds a marker for it: only one sender may freeze a create."""
+    replace_frozen_at = marker.get('frozen_at') if replace else None
     return bool(_conn_call(
         state.store_create_marker, int(observation_id),
         sync_key=marker['sync_key'], link_generation=int(marker['link_generation']), marker=marker,
+        replace_frozen_at=replace_frozen_at,
     ))
 
 
@@ -386,7 +394,14 @@ def phase_two_units_state(marker: dict, row: dict) -> str:
 def classify_found_row(marker: dict | None, row: dict) -> tuple[str, list[str]]:
     """What a row found by ``sync_key`` means for this marker:
     ``(decision, differing fields)``. Never reads the current local row."""
-    if not isinstance(marker, dict) or not isinstance(marker.get('phase1'), dict) or not row:
+    if not isinstance(marker, dict) or marker.get('version') != MARKER_VERSION \
+            or not isinstance(marker.get('phase1'), dict) or not row \
+            or str(marker['phase1'].get('sync_key') or '') != str(marker.get('sync_key') or '') \
+            or not marker['phase1'].get('sync_key') or 'visibility' not in marker['phase1'] \
+            or not (marker.get('phase2') is None or (
+                isinstance(marker.get('phase2'), dict) and marker['phase2'].get('mutation_id')
+                and isinstance(marker['phase2'].get('identity'), dict))):
+        # An incomplete or unknown marker proves nothing: never adopted.
         return CREATE_REVIEW, ['marker']
     phase1 = marker['phase1']
     if not marker.get('phase2'):
@@ -436,6 +451,7 @@ def phase_two_attempt(marker: dict, cloud_id, row: dict, *, settle_first: bool) 
     )
     return {
         'create_phase_two': True,
+        'settle_first': bool(settle_first),
         'defaults': list(phase2.get('defaults') or ()),
         'mutation_id': request.mutation_id,
         'created_at': datetime.now(timezone.utc).isoformat(),

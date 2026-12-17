@@ -668,6 +668,9 @@ from utils.cloud_sync_impl.calibrations import (  # noqa: F401  (facade re-expor
 )
 from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (facade re-export)
     drop_unsent_phase_two,
+    _PHASE_TWO_ROW_COLUMNS,
+    _phase_two_units_empty,
+    _row_holds_phase_two,
     ATTEMPT_DEADLINE,
     CHOICE_CLOUD,
     CHOICE_LOCAL,
@@ -2515,7 +2518,7 @@ def _post_new_observation(client, payload: dict, obs: dict, *, local_id: int | N
     reduced = {k: v for k, v in payload.items() if k not in {'location_source', 'location_status'}}
     if marker is not None and local_id is not None:
         marker['phase1'] = dict(reduced)
-        if not persist_create_marker(int(local_id), marker):
+        if not persist_create_marker(int(local_id), marker, replace=True):
             raise LinkInstallRefusedError(int(local_id), '', 'create_marker')
     return client._post('observations', reduced)
 
@@ -2556,7 +2559,7 @@ def _remaining_local_changes_after_remote_merge(
 
 def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *,
                                settle: bool | None = None, settle_through: int | None = None,
-                               create_attempt: dict | None = None) -> None:
+                               create_attempt: dict | None = None, review=UNSET) -> None:
     """Commit a link made without a cloud write, crash-safely.
 
     One guarded local transaction (``install_link``, B2) stores the
@@ -2598,6 +2601,7 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
         settle=settle,
         settle_through=settle_through,
         create_attempt=create_attempt,
+        review=review,
     )
     if not result.committed:
         raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
@@ -8175,6 +8179,14 @@ class SporelyCloudClient(
         local_id = int(obs['id'])
         sync_key = local_sync_key(obs)
         marker = (pending or {}).get('marker')
+        frozen_owner = str(((marker or {}).get('phase1') or {}).get('user_id') or '')
+        if frozen_owner and frozen_owner != str(self.user_id):
+            # Frozen under another account: never judged, recreated or
+            # reported uncertain under this one.
+            raise CloudSyncError(
+                f'observation {local_id}: its pending create belongs to another cloud account; '
+                f'sign in to that account to finish it'
+            )
         rows = _read_observations(self, f'sync_key=eq.{sync_key}', limit=2)
         if not rows:
             mark_create_uncertain(local_id)
@@ -8202,6 +8214,16 @@ class SporelyCloudClient(
             # The INSERT landed after all: no longer uncertain.
             clear_create_uncertain(local_id)
         decision, fields = classify_found_row(marker, remote)
+        converged = False
+        if decision == CREATE_REVIEW and observation_create_content_matches(
+            obs, remote, location_pair=create_location_pair(self, obs),
+        ):
+            # The found row differs from what was sent, but the local row
+            # now holds exactly the found values (both sides made the same
+            # edit): the sides converged, nothing is left to decide. The
+            # marker's phase 2 never left this desktop (it is handed over
+            # only with a link), so no id needs settling.
+            decision, converged = ADOPT, True
         if decision == CREATE_REVIEW:
             raise ObservationAdoptionConflictError(
                 f'observation {local_id}: its cloud copy {cloud_id} (same sync key) differs '
@@ -8209,14 +8231,21 @@ class SporelyCloudClient(
                 cloud_id=cloud_id,
                 remote=remote,
             )
-        attempt = phase_two_attempt(marker, cloud_id, remote, settle_first=decision == SETTLE_PHASE_TWO)
+        attempt = None if converged else phase_two_attempt(
+            marker, cloud_id, remote, settle_first=decision == SETTLE_PHASE_TWO,
+        )
         _commit_linked_observation(
             self, obs, cloud_id, remote,
             settle=decision == ADOPT,
-            settle_through=_safe_int(marker.get('edit_seq')),
+            settle_through=_safe_int(obs.get('sync_edit_seq')) if converged else _safe_int(marker.get('edit_seq')),
             create_attempt=attempt,
+            # A judgement that adopts ends an earlier review of this create.
+            review=frozenset() if decision == ADOPT else UNSET,
         )
-        consume_confirmed_location_precision(local_id)
+        frozen_precision = (marker.get('phase1') or {}).get('location_precision')
+        if converged or _confirmed_location_precision(local_id) == frozen_precision:
+            # Only the confirmation the INSERT carried; a later one stays.
+            consume_confirmed_location_precision(local_id)
         print(
             f'[cloud_sync] obs {local_id}: create recovered; adopted cloud {cloud_id} '
             f'by sync key ({decision}; no PATCH)',

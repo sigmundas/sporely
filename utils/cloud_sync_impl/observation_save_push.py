@@ -987,6 +987,21 @@ def handle_answer(client, observation_id: int, attempt: dict, answer, *, local: 
             return SaveOutcome('pending', 'abandoned', answer)
         if original_status == wire.REFUSED:
             return _handle_refused(client, observation_id, attempt, answer, local=local)
+        if attempt.get('settle_first') and answer.status == wire.RECEIPT:
+            # A create found holding phase 2's values (D0 §10 point 3): the
+            # receipt gives the outcome; the row settle returned must still
+            # hold the phase-2 values, and it is adopted as settled.
+            current = dict(answer.row or {})
+            outcome = (answer.original or {}).get('identity_outcome')
+            if not current or not _row_holds_phase_two(attempt, current):
+                discard_save_attempt(observation_id, mutation_id, review={BUNDLE_IDENTITY},
+                                     review_reasons=['phase_two_row_moved'])
+                return SaveOutcome('review', 'phase_two_row_moved', answer, review_units={BUNDLE_IDENTITY})
+            _record_identity_outcome(cloud_id, local, current, outcome)
+            acknowledged = acknowledge(client, observation_id, attempt, current, replay=False,
+                                       identity_outcome=outcome, resolution=resolution)
+            return SaveOutcome('acknowledged' if acknowledged else 'pending', original_status or '', answer,
+                               acknowledged_row=current)
         row_a, replay = _acknowledged_row(answer, attempt)
         outcome = answer.identity_outcome if not replay else (answer.original or {}).get('identity_outcome')
         if row_a is None:
@@ -1191,8 +1206,9 @@ def resolve_outstanding(client, observation_id: int, attempt: dict) -> SaveOutco
         # units the user changed since the marker froze them: it is dropped,
         # never sent or settled. The row is classified again from the
         # INSERT's row, and the newer identity goes out as a local change.
-        discard_save_attempt(observation_id, str(attempt['mutation_id']))
-        return SaveOutcome('pending', 'phase_two_superseded')
+        if discard_save_attempt(observation_id, str(attempt['mutation_id']), only_if_unsent=True):
+            return SaveOutcome('pending', 'phase_two_superseded')
+        return SaveOutcome('pending', 'phase_two_in_flight')
     if attempt.get('state') == STATE_WAITING and not expired and _carried_units_unchanged(attempt, local) \
             and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES:
         answer = _dispatch(client, observation_id, attempt)
@@ -1728,7 +1744,53 @@ def drop_unsent_phase_two(observation_id: int, attempt: dict, remote: dict | Non
     version = remote.get('row_version')
     if version is not None and int(version) == 1:
         return False
-    return discard_save_attempt(int(observation_id), str(attempt['mutation_id']))
+    review = None
+    if _phase_two_units_empty(remote):
+        # The units as phase 1 left them, but above version 1: someone
+        # changed them and changed them back (D0 §10 point 3). Never an
+        # automatic identity write: review decides.
+        review = {BUNDLE_IDENTITY}
+    return discard_save_attempt(int(observation_id), str(attempt['mutation_id']), only_if_unsent=True,
+                                review=review, review_reasons=['phase_two_row_moved'] if review else None,
+                                review_unread=bool(review))
+
+
+_PHASE_TWO_ROW_COLUMNS = (
+    'genus', 'species', 'common_name', 'species_guess', 'selected_sporely_taxon_id',
+    'taxon_identity_state', 'taxon_identity_source_system', 'taxon_identity_namespace',
+    'taxon_identity_external_id', 'taxon_identity_raw_external_id',
+    'red_list_category', 'red_list_categories_json',
+)
+
+
+def _phase_two_units_empty(row: dict) -> bool:
+    return all(_text_or_none(row.get(column)) is None if not isinstance(row.get(column), dict)
+               else not row.get(column) for column in _PHASE_TWO_ROW_COLUMNS)
+
+
+def _row_holds_phase_two(attempt: dict, row: dict) -> bool:
+    """Whether ``row`` holds what the create's phase 2 writes (D0 §10 point
+    3): the identity as sent or under the release fallback, the sent
+    assessment and the derived guess."""
+    request = attempt.get('request') or {}
+    identity = dict(request.get('identity') or {})
+    variants = [_requested_identity_columns(identity)]
+    if identity.get('action') == 'set_sporely' and identity.get('fallback') == 'external_unresolved':
+        variants.append(dict(variants[0], selected_sporely_taxon_id=None, taxon_identity_state='external_unresolved'))
+    changes = request.get('changes') or {}
+    for column in _ASSESSMENT_FIELDS:
+        expected = changes.get(column)
+        if _json_value(expected) != _json_value(row.get(column)) and not (
+            _text_or_none(expected) is None and _text_or_none(row.get(column)) is None
+            and not isinstance(expected, dict) and not isinstance(row.get(column), dict)
+        ):
+            return False
+    for unit in variants:
+        genus, species = _text_or_none(unit.get('genus')), _text_or_none(unit.get('species'))
+        guess = f'{genus} {species}' if genus and species else None
+        if _same_identity(unit, row) and _text_or_none(row.get('species_guess')) == guess:
+            return True
+    return False
 
 
 _CREATED_ROWS_ATTR = '_d3_created_rows'

@@ -816,10 +816,11 @@ def load_create_marker(cursor, observation_id: int) -> dict | None:
 
 @_self_healing
 def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_generation: int,
-                        marker: dict, state: str = CREATE_SENDING) -> bool:
-    """Persist (or replace) the marker, guarded: only for a row that is still
-    unlinked, under ``link_generation`` and with ``sync_key``. ``False``
-    when the row moved (nothing stored; the caller must not send)."""
+                        marker: dict, state: str = CREATE_SENDING, replace_frozen_at: str | None = None) -> bool:
+    """Persist the marker, guarded: only for a row that is still unlinked,
+    under ``link_generation`` and with ``sync_key``, and only when no marker
+    exists (``replace_frozen_at``: replace the one frozen at that time,
+    by its own sender). ``False`` when refused (the caller must not send)."""
     cursor.execute(
         "SELECT cloud_id, sync_key, sync_link_generation FROM observations WHERE id = ?",
         (int(observation_id),),
@@ -828,6 +829,18 @@ def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_gene
     if row is None or str(row[0] or "").strip() or str(row[1] or "") != str(sync_key) \
             or int(row[2] or 0) != int(link_generation):
         return False
+    cursor.execute(
+        "SELECT marker FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),),
+    )
+    existing = cursor.fetchone()
+    if existing is not None:
+        # Only the sender that froze it may replace it (its ``frozen_at``).
+        try:
+            frozen = json.loads(str(existing[0] or "")).get("frozen_at")
+        except (TypeError, ValueError, AttributeError):
+            frozen = None
+        if replace_frozen_at is None or frozen != replace_frozen_at:
+            return False
     cursor.execute(
         "INSERT OR REPLACE INTO observation_sync_create_markers "
         "(observation_id, sync_key, link_generation, state, marker, created_at) VALUES (?, ?, ?, ?, ?, ?)",

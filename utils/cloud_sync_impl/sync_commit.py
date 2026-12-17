@@ -385,6 +385,7 @@ def install_link(
     hold: bool = True,
     settle_through: int | None = None,
     create_attempt: dict | None = None,
+    review=UNSET,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -419,6 +420,7 @@ def install_link(
         hold=hold and not settle,
         settle_through=settle_through,
         create_attempt=create_attempt,
+        review=review,
     )
 
 
@@ -502,7 +504,8 @@ def update_save_attempt(observation_id: int, mutation_id: str, **changes) -> boo
 
 
 def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = True,
-                         review: set[str] | frozenset[str] | None = None, review_reasons=None) -> bool:
+                         review: set[str] | frozenset[str] | None = None, review_reasons=None,
+                         only_if_unsent: bool = False, review_unread: bool = False) -> bool:
     """End an attempt that never applied (``abandoned``, ``conflict``, an
     input error): the row is held, so it is classified again from its base,
     and optionally ``review`` units are opened in the same transaction."""
@@ -514,9 +517,20 @@ def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = 
         if attempt is None or str(attempt.get("mutation_id") or "") != str(mutation_id):
             conn.rollback()
             return False
+        if only_if_unsent and (int(attempt.get("deliveries") or 0) != 0 or attempt.get("state") != "waiting"):
+            # Handed to the transport meanwhile: its id must be settled, never dropped.
+            conn.rollback()
+            return False
         state.store_save_attempt(cursor, int(observation_id), None)
         if review:
             state.record_review(cursor, int(observation_id), review, reasons=review_reasons)
+            if review_unread:
+                # The cloud value cannot be told apart from the base (changed
+                # and changed back): no automatic send decides it, the user does.
+                cursor.executemany(
+                    "UPDATE observation_sync_reviews SET cloud_read = 0 WHERE observation_id = ? AND unit = ?",
+                    [(int(observation_id), str(unit)) for unit in review],
+                )
         if hold:
             state.hold_for_sync(cursor, int(observation_id))
         state.refresh_sync_status(cursor, int(observation_id))
