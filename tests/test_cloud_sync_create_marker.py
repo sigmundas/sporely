@@ -789,10 +789,27 @@ def test_the_comparator_compares_each_provider_column_not_a_joined_key():
     assert not cloud_sync.observation_create_content_matches(
         local, _remote_unresolved("nortaxa", "taxon", "id:123", "123"),
     )
-    assert not cloud_sync.observation_create_content_matches(
+    # The verbatim raw value never decides (the review compares no raw value
+    # either, so a row refused here would stay unlinked with nothing to show).
+    assert cloud_sync.observation_create_content_matches(
         _local_unresolved("nortaxa", "nortaxa_taxon_id", "123", "NBIC:123"),
-        _remote_unresolved("nortaxa", "nortaxa_taxon_id", "123", "NBIC:999"),
+        _remote_unresolved("nortaxa", "nortaxa_taxon_id", "123", None),
     )
+
+
+def test_beside_the_same_concept_the_cloud_tuple_is_provenance_not_a_difference():
+    """A released desktop wrote the selected ID through the legacy RPC, which
+    stores the Sporely tuple; the desktop's proof came from a NorTaxa tuple.
+    The one-time legacy recovery must still link it (never a duplicate)."""
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "external_id_resolution", "taxon_identity_source_system": "nortaxa",
+              "taxon_identity_namespace": "nortaxa_taxon_id", "taxon_identity_external_id": "502",
+              "taxon_identity_raw_external_id": "NBIC:502"}
+    legacy = {**_NAMES, "id": 7, **_NO_IDENTITY, "selected_sporely_taxon_id": 4242,
+              "taxon_identity_state": "sporely_v2", "taxon_identity_source_system": "sporely",
+              "taxon_identity_namespace": "sporely_taxon_id", "taxon_identity_external_id": "4242"}
+    assert cloud_sync.observation_create_content_matches(proven, legacy)
+    assert not cloud_sync.observation_create_content_matches(proven, {**legacy, "selected_sporely_taxon_id": 77})
 
 
 def test_the_comparator_expects_what_the_create_sends():
@@ -812,6 +829,17 @@ def test_a_row_read_without_identity_columns_proves_nothing():
     remote = {**_NAMES, "id": 7, "selected_sporely_taxon_id": None}
     assert not cloud_sync.observation_create_content_matches(local, remote)
     assert cloud_sync.observation_create_content_matches(local, {**remote, **_NO_IDENTITY})
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "taxonomy_v2_artifact"}
+    stamp = "2026-10-01T00:00:00+00:00"
+    phase_one = {"id": 7, "row_version": 1, "created_at": stamp, "updated_at": stamp,
+                 "genus": None, "species": None, "selected_sporely_taxon_id": None}
+    assert not cloud_sync.interrupted_phase_one(proven, phase_one)
+    assert cloud_sync.interrupted_phase_one(proven, {**phase_one, **_NO_IDENTITY})
+    assert not cloud_sync.interrupted_identity_step(
+        proven, {**_NAMES, **{k: v for k, v in _NO_IDENTITY.items() if k != "selected_sporely_taxon_id"},
+                 "created_at": stamp, "updated_at": stamp},
+    )
 
 
 def test_a_never_updated_row_with_its_own_unresolved_identity_is_no_interrupted_step():

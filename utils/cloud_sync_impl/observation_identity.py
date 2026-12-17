@@ -140,7 +140,7 @@ def interrupted_identity_step(obs: dict, remote: dict) -> bool:
         # unfinished step of this desktop's create.
         and all(
             column in remote and not str(remote.get(column) or '').strip()
-            for column in _PHASE_TWO_IDENTITY_COLUMNS[1:]
+            for column in _PHASE_TWO_IDENTITY_COLUMNS
         )
         and remote_row_never_updated(remote)
     )
@@ -180,6 +180,9 @@ def interrupted_phase_one(obs: dict, remote: dict) -> bool:
     if version is not None and _normalize_observation_int_value(version) != 1:
         return False
     if not remote_row_never_updated(remote):
+        return False
+    if any(column not in remote for column in _PHASE_TWO_IDENTITY_COLUMNS):
+        # A read without the identity columns proves nothing.
         return False
     for column in (*_PHASE_TWO_FIELDS, *_PHASE_TWO_IDENTITY_COLUMNS):
         if remote.get(column) not in (None, ''):
@@ -247,26 +250,28 @@ def _requested_identity_columns(operation: dict) -> dict:
 
 
 def _identity_unit_matches(obs: dict, remote: dict) -> bool:
-    """Whether ``remote`` holds the identity a create of ``obs`` writes:
-    the selected ID, the state and the provider tuple exactly as the
-    identity operation sends them (``build_identity_operation``). Comparing
-    only the selected ID is never enough (D0 §10 point 3): two different
-    unresolved identities both carry none. A row read without these columns
-    proves nothing and fails closed. The name is compared with the other
-    create fields."""
+    """Whether ``remote`` holds the identity a create of ``obs`` writes, as
+    the classifier compares identities. Comparing only the selected ID is
+    never enough (D0 §10 point 3): two different unresolved identities both
+    carry none, so without a selected concept the state and the provider
+    tuple (source, namespace, external id; each column on its own) must
+    match. Beside a selected concept the cloud's provider tuple is its own
+    identification provenance (a released desktop wrote the Sporely tuple,
+    the web a provider's), so the concept alone decides; the verbatim raw
+    value never does. A row read without these columns proves nothing and
+    fails closed. The name is compared with the other create fields."""
     expected = _requested_identity_columns(build_identity_operation(obs))
-    for column in _PHASE_TWO_IDENTITY_COLUMNS:
-        if column not in remote:
-            return False
-        want, have = expected.get(column), remote.get(column)
-        if column == 'selected_sporely_taxon_id':
-            want = _normalize_observation_int_value(want)
-            have = _normalize_observation_int_value(have)
-        else:
-            want, have = _text_or_none(want), _text_or_none(have)
-        if want != have:
-            return False
-    return True
+    if any(column not in remote for column in _PHASE_TWO_IDENTITY_COLUMNS):
+        return False
+    want = _normalize_observation_int_value(expected.get('selected_sporely_taxon_id'))
+    if want != _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')):
+        return False
+    if want is not None:
+        return True
+    return all(
+        _text_or_none(expected.get(column)) == _text_or_none(remote.get(column))
+        for column in _PHASE_TWO_IDENTITY_COLUMNS[1:5]
+    )
 
 
 def observation_create_content_matches(
