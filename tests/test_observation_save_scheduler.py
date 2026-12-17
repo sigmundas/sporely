@@ -339,3 +339,44 @@ def test_a_receipt_without_its_image_never_takes_the_region_of_another_point(two
 
     row = _row("observations", obs_id)
     assert row["gps_latitude"] == 59.3 and row["region_id"] != "region-b"
+
+
+def test_a_receipt_without_its_image_never_baselines_an_assessment_apart_from_its_taxon(two_desktops, monkeypatch):
+    """Codex re-challenge round 2, finding 3: the sent taxon is reviewed
+    (the cloud moved to another), so the agreed assessment is not
+    baselined apart from it; choosing the local taxon then still carries
+    the assessment both copies hold."""
+    from tests.test_cloud_sync_interleavings import _linked
+    from utils.cloud_sync_impl import observation_save as wire
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    client = cloud.client()
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a: None)
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    real = client.save_observation_rpc
+
+    def lost(request):
+        real(request)
+        raise wire.SaveTransportError("save_observation: no answer (simulated)")
+
+    monkeypatch.setattr(client, "save_observation_rpc", lost)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    for receipt in cloud.saves.receipts.values():
+        receipt["acknowledged_image"] = None
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Boletus")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    assert "genus" in {row["field"] for row in detail["field_rows"]}
+
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": row["field"], "choice": "local"} for row in detail["field_rows"]],
+    })
+
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["genus"], row["red_list_category"]) == ("Mycena", "EN"), result
+    assert _row("observations", obs_id)["red_list_category"] == "EN"

@@ -362,14 +362,18 @@ def _verify_plan_baseline(
     remote_images: list[dict],
     local_measurements: list[dict],
     remote_measurements: list[dict],
+    adopted_cloud_id: str | None = None,
 ) -> None:
-    """Abort before any write if reviewed values or identities changed."""
+    """Abort before any write if reviewed values or identities changed.
+
+    ``adopted_cloud_id``: the keyed copy this resolution itself linked the
+    unlinked row to before verifying; that link alone is no drift."""
     has_field_item = any(item.get('kind') == 'field' for item in items)
     if has_field_item:
         current_local = _conflict_plan_local_observation_fingerprint(local_obs)
         reviewed_local = baseline.get('local_observation') or {}
-        if not str(reviewed_local.get('id') or '').strip() and remote_obs \
-                and str(current_local.get('id') or '') == str(remote_obs.get('id') or ''):
+        if not str(reviewed_local.get('id') or '').strip() and adopted_cloud_id \
+                and str(current_local.get('id') or '') == str(adopted_cloud_id):
             # A resolution links an unlinked row to its keyed copy (the one
             # reviewed) before verifying: that link is no drift. Any other
             # link, or a relink, still is.

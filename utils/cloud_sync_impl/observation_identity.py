@@ -302,7 +302,9 @@ def observation_create_content_matches(
     (an unresolved identity's name without its provider tuple).
     """
     identity = TaxonIdentity.from_row(obs)
-    phase_one = bool(allow_interrupted_identity and interrupted_phase_one(obs, remote))
+    # A released desktop's INSERT carried the names and the assessment (its
+    # taxon RPC came after): no D3 phase one is ever a legacy upload.
+    phase_one = bool(allow_interrupted_identity and not legacy and interrupted_phase_one(obs, remote))
     expected_taxon_id = identity.sporely_taxon_id if identity.is_proven_sporely else None
     remote_taxon_id = _normalize_observation_int_value(remote.get('selected_sporely_taxon_id'))
     interrupted = phase_one or bool(allow_interrupted_identity and interrupted_identity_step(obs, remote))

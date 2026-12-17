@@ -205,6 +205,31 @@ class Classification:
         return self.units(DECISION_CONFLICT)
 
 
+def _bucket_decision(seen: set[str]) -> str:
+    if DECISION_CONFLICT in seen or {DECISION_SEND, DECISION_APPLY_REMOTE} <= seen:
+        return DECISION_CONFLICT
+    if DECISION_SEND in seen:
+        return DECISION_SEND
+    if DECISION_APPLY_REMOTE in seen:
+        return DECISION_APPLY_REMOTE
+    return DECISION_SHARED_SAME
+
+
+def _own_unit_decision(field_changes: dict, unit: str) -> str | None:
+    """The unit's own three-way decision, before ``classify_units`` holds a
+    dependent for its dependency."""
+    seen = {
+        decision
+        for key, decision in (
+            ('conflict_fields', DECISION_CONFLICT), ('local_only_fields', DECISION_SEND),
+            ('remote_only_fields', DECISION_APPLY_REMOTE), ('shared_same_fields', DECISION_SHARED_SAME),
+        )
+        for name in field_changes.get(key) or ()
+        if field_unit(str(name)) == unit
+    }
+    return _bucket_decision(seen) if seen else None
+
+
 def classify_units(field_changes: dict) -> Classification:
     """Lift the field classification to D0 units (a unit is decided whole)."""
     buckets: dict[str, set[str]] = {}
@@ -218,14 +243,7 @@ def classify_units(field_changes: dict) -> Classification:
                 buckets.setdefault(unit, set()).add(decision)
     decisions: dict[str, str] = {}
     for unit, seen in buckets.items():
-        if DECISION_CONFLICT in seen or {DECISION_SEND, DECISION_APPLY_REMOTE} <= seen:
-            decisions[unit] = DECISION_CONFLICT
-        elif DECISION_SEND in seen:
-            decisions[unit] = DECISION_SEND
-        elif DECISION_APPLY_REMOTE in seen:
-            decisions[unit] = DECISION_APPLY_REMOTE
-        else:
-            decisions[unit] = DECISION_SHARED_SAME
+        decisions[unit] = _bucket_decision(seen)
     # An unknown local country at a point the desktop did not move is no
     # edit of the geography: the cloud's country for that point is taken,
     # never cleared (the pre-D3 PATCH omitted it; an offline save or the
@@ -272,6 +290,7 @@ def _restates_cloud_concept(operation: dict, remote: dict) -> bool:
     return bool(
         operation.get('action') == 'set_external_unresolved'
         and provider.get('source_system') == SPORELY_SOURCE_SYSTEM
+        and provider.get('namespace') == 'sporely_taxon_id'
         and remote.get('selected_sporely_taxon_id') is not None
         and str(provider.get('external_id') or '').strip() == str(remote.get('selected_sporely_taxon_id'))
     )
@@ -491,11 +510,13 @@ def build_save_request(
             if BUNDLE_ASSESSMENT not in units:
                 if _same_taxon(_requested_identity_columns(identity), remote):
                     # The same taxon in other letters (case, whitespace): the
-                    # cloud's assessment still describes it and is restated.
-                    # The server changes nothing, so nothing is a default: a
-                    # pending local assessment is never overwritten by it.
+                    # cloud's assessment still describes it and is restated
+                    # (taken locally as a default, never over a pending
+                    # local assessment: ``acknowledge``).
                     changes['red_list_category'] = _json_value(remote.get('red_list_category'))
                     changes['red_list_categories_json'] = _json_value(remote.get('red_list_categories_json'))
+                    if defaults is not None:
+                        defaults.add(BUNDLE_ASSESSMENT)
                 else:
                     changes['red_list_category'] = None
                     changes['red_list_categories_json'] = None
@@ -577,6 +598,7 @@ def new_attempt(guard: SyncGuard, request: wire.SaveRequest, classification: Cla
         'captured': {unit: _projection(local, unit) for unit in (
             set(classification.decisions) | set(defaults)
             | {dependent for dependent, dependency in _DEPENDENT_PAIRS if dependency in classification.decisions}
+            | {dependency for dependent, dependency in _DEPENDENT_PAIRS if dependent in classification.decisions}
         )},
     }
 
@@ -718,13 +740,24 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
             # the dependency this device held: the cloud's taxon or point is
             # not applied under that edit; it stays pending for review.
             moved.add(dependency)
+        if dependency in moved and decisions.get(dependent) == DECISION_APPLY_REMOTE:
+            # The user changed the taxon or point during the save: the
+            # cloud's assessment or country for the old one is not applied
+            # to the new one; it stays for the next classification.
+            moved.add(dependent)
     withheld = set(withheld_units)
     apply_units: set[str] = set()
     keep_baseline_units: set[str] = set(withheld)
     for unit in attempt.get('defaults') or ():
         # A companion the server set by default (a cleared assessment or
-        # country): taken locally unless the user edited it meanwhile.
-        if unit not in moved and all(column in current for column in unit_local_columns(unit)):
+        # country): taken locally unless the user edited it meanwhile. An
+        # assessment default (a clear, or the cloud's restated beside the
+        # same taxon) never replaces a local assessment change still
+        # pending: it keeps its baseline (a sent country's cleared region is
+        # the effect of the local value itself, and is taken).
+        if unit == BUNDLE_ASSESSMENT and decisions.get(unit) in {DECISION_SEND, DECISION_CONFLICT}:
+            keep_baseline_units.add(unit)
+        elif unit not in moved and all(column in current for column in unit_local_columns(unit)):
             apply_units.add(unit)
     for unit, decision in decisions.items():
         if unit in withheld or unit in (attempt.get('defaults') or ()):
@@ -1125,6 +1158,12 @@ def _acknowledge_without_image(client, observation_id: int, attempt: dict, answe
                     for name in sent_changes.get(key) or ()} - {None}
     agreed = sent - sent_differs
     review = sent & sent_differs
+    for dependent, dependency in _DEPENDENT_PAIRS:
+        if dependency in review and dependent in agreed:
+            # Never baselined apart from its dependency under review: the
+            # pair is decided together (a later local choice of the taxon
+            # still carries the assessment both sides held).
+            agreed.discard(dependent)
     if agreed:
         unknown_version = dict(current_remote)
         unknown_version['row_version'] = None
@@ -1377,7 +1416,8 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
         # with its dependency; one the cloud changed is never replaced
         # unseen, the pair is reviewed).
         decisions = dict(classification.decisions)
-        _apply_dependent_rules(guarded, remote, classification.decisions, decisions, {}, set(decisions))
+        _apply_dependent_rules(guarded, remote, classification.decisions, decisions, {}, set(decisions),
+                               classification.field_changes)
         classification = Classification(decisions, classification.field_changes)
         blocked = {
             unit for unit in classification.units(DECISION_SEND)
@@ -1471,14 +1511,30 @@ def hold_dependencies_of_local_dependents(field_changes: dict) -> set[str]:
         field_changes.get('conflict_fields') or ())
     remote_only = list(field_changes.get('remote_only_fields') or ())
     moved: set[str] = set()
+    kept: set[str] = set()
     for dependent, dependency in _DEPENDENT_PAIRS:
         remote_dependency = [name for name in remote_only if field_unit(str(name)) == dependency]
         remote_dependent = [name for name in remote_only if field_unit(str(name)) == dependent]
-        if any(field_unit(str(name)) == dependent for name in local_fields) \
-                and _replacing_fields(dependency, remote_dependency):
-            moved |= set(remote_dependency)
-        if remote_dependent and _replacing_fields(dependency, local_fields):
-            moved |= set(remote_dependent)
+        local_dependency = [name for name in local_fields if field_unit(str(name)) == dependency]
+        held = bool(
+            (any(field_unit(str(name)) == dependent for name in local_fields)
+             and _replacing_fields(dependency, remote_dependency))
+            or (remote_dependent and _replacing_fields(dependency, local_dependency))
+        )
+        if held:
+            # The pair is held whole: no field of either unit is applied
+            # apart from the other (an assessment's category and its
+            # per-country values are one unit).
+            moved |= set(remote_dependency) | set(remote_dependent)
+        if _replacing_fields(dependency, local_dependency):
+            # A dependent both sides changed alike beside this device's new
+            # taxon or point keeps its baseline: it is still the evidence
+            # that this device changed it with the dependency (the push then
+            # carries it instead of clearing it as the old one's).
+            kept |= {name for name in field_changes.get('shared_same_fields') or ()
+                     if field_unit(str(name)) == dependent}
+    if kept:
+        field_changes['baseline_kept_fields'] = sorted(kept)
     if moved:
         field_changes['remote_only_fields'] = [name for name in remote_only if name not in moved]
         field_changes['conflict_fields'] = [*(field_changes.get('conflict_fields') or ()), *sorted(moved)]
@@ -1487,7 +1543,7 @@ def hold_dependencies_of_local_dependents(field_changes: dict) -> set[str]:
 
 def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str],
                            decisions: dict[str, str], choices: dict[str, str],
-                           automatic) -> None:
+                           automatic, field_changes: dict | None = None) -> None:
     """A dependent (an assessment, a country) travels with the side of its
     dependency (the identity, the point), and nothing a side changed is ever
     dropped without a user's choice (D0 §4.4, §5.3).
@@ -1508,10 +1564,17 @@ def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str]
     for dependent, dependency in _DEPENDENT_PAIRS:
         dependency_decision = decisions.get(dependency)
         dependent_classified = classified.get(dependent)
+        if field_changes is not None and dependent_classified is not None:
+            # The dependent's own change, not the hold ``classify_units``
+            # lays on it for its dependency.
+            dependent_classified = _own_unit_decision(field_changes, dependent) or dependent_classified
         current = decisions.get(dependent)
         chosen = choices.get(dependent) is not None and dependent not in automatic
         by_user = dependency not in automatic
         cloud_changed = dependent_classified in {DECISION_APPLY_REMOTE, DECISION_CONFLICT}
+        # Changed on both sides (not only held for its dependency by
+        # ``classify_units``): a user's choice of the dependency decides it.
+        two_sided = dependent_classified == DECISION_CONFLICT
 
         def hold() -> None:
             decisions[dependency] = DECISION_CONFLICT
@@ -1529,11 +1592,10 @@ def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str]
                 continue
             if dependent_classified in {DECISION_SEND, DECISION_SHARED_SAME}:
                 decisions[dependent] = DECISION_SEND
-            elif cloud_changed and replaces:
-                if by_user and dependent_classified == DECISION_CONFLICT:
-                    decisions[dependent] = DECISION_SEND
-                elif not by_user:
-                    hold()
+            elif by_user and two_sided:
+                decisions[dependent] = DECISION_SEND
+            elif cloud_changed and replaces and not by_user:
+                hold()
         elif dependency_decision == DECISION_APPLY_REMOTE:
             replaces = dependency_replaces_dependent(dependency, local, remote)
             if current == DECISION_SEND:
@@ -1543,13 +1605,20 @@ def _apply_dependent_rules(local: dict, remote: dict, classified: dict[str, str]
                 if replaces:
                     hold()
                 continue
-            if dependent_classified in {DECISION_SEND, DECISION_CONFLICT} and replaces \
-                    and current != DECISION_APPLY_REMOTE:
+            if current == DECISION_APPLY_REMOTE:
+                continue
+            if by_user and not chosen and (two_sided or dependent_classified == DECISION_APPLY_REMOTE):
+                # The dependent travels with the cloud side the user chose.
+                decisions[dependent] = DECISION_APPLY_REMOTE
+            elif dependent_classified in {DECISION_SEND, DECISION_CONFLICT} and replaces:
                 if by_user and not chosen:
                     decisions[dependent] = DECISION_APPLY_REMOTE
                 else:
                     hold()
-        elif dependency_decision in {DECISION_CONFLICT, DECISION_WITHHELD} and current == DECISION_SEND:
+        elif dependency_decision in {DECISION_CONFLICT, DECISION_WITHHELD} and current in {
+                DECISION_SEND, DECISION_APPLY_REMOTE}:
+            # A dependent decided for a dependency the resolution leaves
+            # undecided would land beside the other side's dependency.
             decisions[dependent] = DECISION_CONFLICT
 
 
@@ -1593,7 +1662,8 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[unit] = DECISION_CONFLICT
         else:
             decisions[unit] = DECISION_WITHHELD
-    _apply_dependent_rules(local, remote, classified.decisions, decisions, choices, automatic)
+    _apply_dependent_rules(local, remote, classified.decisions, decisions, choices, automatic,
+                           classified.field_changes)
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
             and GUESS_CHOICE not in choices \
@@ -1716,12 +1786,24 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         if outcome.status == 'pending' and outcome.detail == 'conflict':
             raise ResolutionConflictError(observation_id, outcome.acknowledged_row)
         break
-    if outcome.settled and conflicts:
-        # Field units the resolution held in review (a dependent and its
-        # dependency, a unit changed on both sides that no user chose): the
-        # save landed, but the conflict is not settled.
-        outcome.review_units = set(outcome.review_units) | set(conflicts)
+    if outcome.settled:
+        # A review the resolution leaves (field units it held, undecided
+        # media, a unit the acknowledgement kept): the save landed, but the
+        # conflict is not settled.
+        outcome.review_units = set(outcome.review_units) | set(conflicts) | _open_review_units(observation_id)
     return outcome
+
+
+def _open_review_units(observation_id: int) -> set[str]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT unit FROM observation_sync_reviews WHERE observation_id = ?", (int(observation_id),),
+        ).fetchall()
+        conn.commit()
+    finally:
+        conn.close()
+    return {str(row[0]) for row in rows}
 
 
 # ── Visibility narrowing under review (D0 §8) ────────────────────────────

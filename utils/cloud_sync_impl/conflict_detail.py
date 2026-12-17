@@ -358,6 +358,31 @@ def _apply_location_bundle_to_conflict_rows(
             automatic_field_decisions.append({'field': field, 'action': 'pull_cloud', **values})
 
 
+def _adoption_link_under_review(observation_id: int) -> bool:
+    """Whether an adoption link's review is still open (its resolution was
+    interrupted before its acknowledgement)."""
+    import json
+
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT reasons FROM observation_sync_reviews WHERE observation_id = ?", (int(observation_id),),
+        ).fetchall()
+        conn.commit()
+    finally:
+        conn.close()
+    for (reasons,) in rows:
+        try:
+            values = json.loads(reasons) if reasons else []
+        except (TypeError, ValueError):
+            values = []
+        if isinstance(values, list) and 'adoption_link' in values:
+            return True
+    return False
+
+
 def _surface_automatically_held_units(
     local_obs: dict,
     remote_obs: dict | None,
@@ -576,11 +601,13 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         local_obs, remote_obs, snapshot.get('observation') or None,
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
-    if not str(local_obs.get('cloud_id') or '').strip():
-        # An unlinked row beside its keyed copy (a create-adoption review):
-        # no baseline says which side changed what (a local clear reads as
-        # unchanged against the empty base), so every difference is the
-        # user's to choose; none is automatic.
+    if not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id)):
+        # An unlinked row beside its keyed copy (a create-adoption review),
+        # or one a resolution linked to it and did not finish: no baseline
+        # says which side changed what (a local clear reads as unchanged
+        # against the empty base, a local value as a local change against
+        # the judged copy), so every difference is the user's to choose;
+        # none is automatic.
         for entry in list(automatic_field_decisions):
             if entry.get('action') not in {'push_local', 'pull_cloud'}:
                 continue

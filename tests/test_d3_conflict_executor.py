@@ -798,21 +798,31 @@ def test_the_pull_never_makes_the_clouds_assessment_look_local(two_desktops):
     assert row["genus"] == "Boletus" and row["red_list_category"] is None
 
 
-def test_a_same_taxon_name_edit_never_overwrites_a_pending_local_assessment():
-    """Round 1, finding 4: restating the cloud's assessment beside a name
-    edit of the same concept is no server default."""
-    import utils.cloud_sync_impl.observation_save_push as push
+@pytest.mark.parametrize(("local_assessment", "expected_local"), [(None, "EN"), ("VU", "VU")])
+def test_a_same_taxon_rename_takes_the_cloud_assessment_only_over_no_local_edit(
+        two_desktops, local_assessment, expected_local):
+    """Round 1, finding 4, and round 2, finding 1: a rename of the same taxon
+    restates the cloud's assessment. It is taken locally when this device
+    did not change the assessment (a cloud correction is never pushed back
+    later); a pending local assessment is never overwritten by it."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit
 
-    local = {"id": 1, "genus": "Flammulina", "species": "fennae", "common_name": "ny",
-             "red_list_category": "EN", "sporely_taxon_id": 100, "taxon_identity_state": "sporely_v2",
-             "taxon_identity_proof": "taxonomy_v2_artifact"}
-    remote = {"id": "5", "row_version": 3, "genus": "Flammulina", "species": "fennae", "common_name": None,
-              "selected_sporely_taxon_id": 100, "taxon_identity_state": "sporely_v2",
-              "red_list_category": "VU", "red_list_categories_json": None}
-    defaults: set[str] = set()
-    request, _carried = push.build_save_request(local, remote, {"identity"}, defaults=defaults)
-    assert request.changes["red_list_category"] == "VU"
-    assert "assessment" not in defaults
+    cloud, obs_id, obs_cloud_id = _linked(genus="Mycena", species="pura", red_list_category="LC",
+                                          notes="first")
+    edit = {"genus": "MYCENA"}
+    if local_assessment:
+        edit["red_list_category"] = local_assessment
+    _desktop_edit(obs_id, **edit)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN")
+    client = cloud.client()
+
+    for _round in range(2):
+        _push(client, images=False)
+    _desktop_edit(obs_id, notes="later")
+    _push(client, images=False)
+
+    assert _row("observations", obs_id)["red_list_category"] == expected_local
+    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "EN", "the cloud correction is never reversed"
 
 
 def test_a_refused_identity_keeps_the_pending_local_assessment():
@@ -872,3 +882,130 @@ def test_a_country_edit_during_a_save_keeps_the_point_it_was_made_for(two_deskto
     row = _cloud(cloud, obs_cloud_id)
     assert not (row["gps_latitude"] == 60.50 and row["country_code"] == "SE"), (
         "the country made for A never lands on B")
+
+
+# ── Codex re-challenge, round 2 ─────────────────────────────────────────
+
+def test_a_pull_before_the_push_keeps_an_assessment_both_sides_agree_on(two_desktops):
+    """Round 2, finding 2: a pull before the push never baselines the
+    agreed assessment under this device's pending taxon, so the push still
+    carries it instead of clearing it as the old taxon's."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _pull, _sync_until_quiet
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, genus="Mycena", red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN")
+    client = cloud.client()
+
+    _pull(client)
+    _sync_until_quiet(client)
+
+    row, local = _cloud(cloud, obs_cloud_id), _row("observations", obs_id)
+    assert (row["genus"], row["red_list_category"]) == ("Mycena", "EN")
+    assert local["red_list_category"] == "EN"
+
+
+def test_the_pull_never_splits_an_assessment_across_two_taxa(two_desktops):
+    """Round 2, finding 4: a held pair is held whole; the cloud's
+    per-country assessment never lands beside this device's category."""
+    from tests.test_cloud_sync_interleavings import _desktop_edit, _pull
+
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _desktop_edit(obs_id, red_list_category="EN")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Boletus",
+                         red_list_categories_json={"NO": "VU"})
+    client = cloud.client()
+
+    _pull(client)
+
+    local = _row("observations", obs_id)
+    assert local["genus"] == "Amanita" and local["red_list_category"] == "EN"
+    assert "VU" not in str(local.get("red_list_categories_json") or "")
+
+
+def test_a_cloud_taxon_choice_takes_a_cloud_only_assessment_with_it():
+    """Round 2, finding 13: the cloud's taxon chosen by the user brings the
+    assessment the cloud changed; a cloud country chosen while the points
+    are left undecided is held."""
+    baseline = {"id": "1", "genus": "Amanita", "species": "muscaria", "red_list_category": "LC"}
+    local = {"id": 1, "genus": "Mycena", "species": "muscaria", "red_list_category": "LC"}
+    remote = {**baseline, "genus": "Boletus", "red_list_category": "EN", "row_version": 2}
+    identity, assessment = cloud_sync.field_unit("genus"), "assessment"
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {identity: cloud_sync.CHOICE_CLOUD},
+    )
+    assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_APPLY_REMOTE
+
+    pbase = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
+    plocal = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "NO"}
+    premote = {**pbase, "gps_latitude": 52.37, "gps_longitude": 4.9, "country_code": "FI", "row_version": 2}
+    held, review = cloud_sync.resolution_classification(
+        plocal, premote, pbase, {"geography": cloud_sync.CHOICE_CLOUD},
+    )
+    assert held.decisions["geography"] == cloud_sync.DECISION_CONFLICT and "geography" in review
+
+
+def test_a_same_taxon_choice_carries_an_assessment_changed_on_both_sides():
+    """Round 2, finding 14: choosing either spelling of the same taxon in the
+    dialog decides the assessment both sides changed with it (no stranded,
+    unreviewable assessment conflict)."""
+    baseline = {"id": "1", "genus": "Mycena", "species": "pura", "red_list_category": "LC"}
+    local = {"id": 1, "genus": "MYCENA", "species": "pura", "red_list_category": "EN"}
+    remote = {**baseline, "genus": "mycena", "red_list_category": "VU", "row_version": 2}
+    identity = cloud_sync.field_unit("genus")
+    for choice, expected in ((cloud_sync.CHOICE_CLOUD, cloud_sync.DECISION_APPLY_REMOTE),
+                             (cloud_sync.CHOICE_LOCAL, cloud_sync.DECISION_SEND)):
+        chosen, review = cloud_sync.resolution_classification(local, remote, baseline, {identity: choice})
+        assert chosen.decisions["assessment"] == expected and review == set()
+
+
+def test_a_restated_concept_needs_the_sporely_namespace():
+    """Round 2, finding 12."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    remote = {"selected_sporely_taxon_id": 222}
+    sporely = {"action": "set_external_unresolved",
+               "provider": {"source_system": "sporely", "namespace": "sporely_taxon_id", "external_id": "222"}}
+    other = {**sporely, "provider": {**sporely["provider"], "namespace": "other"}}
+    assert push._restates_cloud_concept(sporely, remote)
+    assert not push._restates_cloud_concept(other, remote)
+
+
+def test_a_point_moved_during_a_save_never_takes_the_clouds_country(two_desktops, monkeypatch):
+    """Round 2, finding 5: a cloud country correction waiting for the
+    acknowledgement is not applied to a point the user moved meanwhile."""
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO",
+                                          notes="first")
+    _set("observations", obs_id, notes="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), country_code="FI")
+    client = cloud.client()
+    real = client.save_observation_rpc
+
+    def move_during(request):
+        from tests.test_cloud_sync_interleavings import _desktop_edit
+        _desktop_edit(obs_id, gps_latitude=59.30, gps_longitude=18.10)
+        return real(request)
+
+    monkeypatch.setattr(client, "save_observation_rpc", move_during)
+    _push(client, images=False)
+    monkeypatch.undo()
+    two_desktops["A"].activate(monkeypatch)
+    assert _row("observations", obs_id)["country_code"] != "FI"
+    _push(cloud.client(), images=False)
+    assert _cloud(cloud, obs_cloud_id)["country_code"] == "FI", "the correction is never cleared unseen"
+
+
+def test_a_resolution_that_leaves_a_review_is_not_resolved(two_desktops):
+    """Round 2, finding 15: undecided media left in review keep the
+    resolution unsettled."""
+    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
+    start = cloud_sync.read_guard(obs_id)
+    remote = client.get_observation(obs_cloud_id)
+
+    outcome = cloud_sync.save_resolution(
+        client, obs_id, obs_cloud_id, remote, {"notes": cloud_sync.CHOICE_LOCAL},
+        review_after={"images"}, start=start,
+    )
+
+    assert outcome.settled and not outcome.resolved
+    assert under_review(_row("observations", obs_id))

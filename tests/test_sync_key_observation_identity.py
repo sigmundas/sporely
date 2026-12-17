@@ -1402,3 +1402,22 @@ def test_keep_local_adoption_keeps_the_judged_baseline_against_a_competing_selec
         assert cloud.rows_for()[0]["selected_sporely_taxon_id"] == 77
         assert _rpcs(cloud) == []
         assert len(cloud.rows_for()) == 1
+
+
+def test_legacy_recovery_never_takes_a_blank_row_for_this_desktops_upload(two_desktops):
+    """Codex re-challenge round 2, finding 9: v0.9.25's INSERT carried the
+    names and the assessment, so a never-updated keyless row without them
+    is not its upload (no D3 phase one in legacy recovery)."""
+    cloud = FakePostgrest()
+    local_id = _create(notes="uploaded by v0.9.25 before it crashed")
+    _make_proven(local_id)
+    _mark_legacy(local_id)
+    sent = _legacy_copy(local_id, genus=None, species=None, species_guess=None)
+    for column in ("selected_sporely_taxon_id", "taxon_identity_state", "taxon_identity_source_system",
+                   "taxon_identity_namespace", "taxon_identity_external_id", "taxon_identity_raw_external_id"):
+        sent[column] = None
+    other = cloud.insert_legacy_row(**sent)
+
+    assert _push(cloud.client())["errors"] == []
+    assert str(_local(local_id)["cloud_id"]) != str(other["id"])
+    assert [row for row in cloud.rows_for() if row["id"] == other["id"]][0]["genus"] is None

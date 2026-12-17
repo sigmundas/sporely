@@ -173,6 +173,7 @@ def commit_sync_result(
     settle_children: bool = False,
     review: set[str] | frozenset[str] | None | _Unset = UNSET,
     review_reasons=None,
+    review_unread: bool = False,
     hold: bool = False,
     child_pending: bool = False,
     install_cloud_id: str | None = None,
@@ -340,7 +341,7 @@ def commit_sync_result(
             cursor.execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
         if not isinstance(review, _Unset):
             if review:
-                state.record_review(cursor, obs_id, review, reasons=review_reasons)
+                state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
             else:
                 cursor.execute("DELETE FROM observation_sync_reviews WHERE observation_id = ?", (obs_id,))
         if hold:
@@ -386,6 +387,8 @@ def install_link(
     settle_through: int | None = None,
     create_attempt: dict | None = None,
     review=UNSET,
+    review_reasons=None,
+    review_unread: bool = False,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -421,6 +424,8 @@ def install_link(
         settle_through=settle_through,
         create_attempt=create_attempt,
         review=review,
+        review_reasons=review_reasons,
+        review_unread=review_unread,
     )
 
 

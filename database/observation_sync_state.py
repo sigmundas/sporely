@@ -636,9 +636,11 @@ def _kept_narrowing_reasons(cursor, observation_id: int, unit: str, reasons) -> 
 
 
 @_self_healing
-def record_review(cursor, observation_id: int, units, *, reasons=None) -> None:
+def record_review(cursor, observation_id: int, units, *, reasons=None, unread: bool = False) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
-    whole row. A unit already under review keeps its review generation."""
+    whole row. A unit already under review keeps its review generation.
+    ``unread``: no cloud value of it was read for a decision yet, so the
+    ordinary push never sends around it (only a resolution ends it)."""
     names = sorted({str(unit or "").strip() for unit in (units or ())} - {""}) or [WHOLE_ROW_REVIEW]
     now = _now()
     for unit in names:
@@ -647,11 +649,11 @@ def record_review(cursor, observation_id: int, units, *, reasons=None) -> None:
         cursor.execute(
             "INSERT INTO observation_sync_reviews "
             "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
-            "VALUES (?, ?, 1, 1, ?, ?) "
-            "ON CONFLICT(observation_id, unit) DO UPDATE SET cloud_read = 1, "
+            "VALUES (?, ?, 1, ?, ?, ?) "
+            "ON CONFLICT(observation_id, unit) DO UPDATE SET cloud_read = excluded.cloud_read, "
             "reasons = COALESCE(excluded.reasons, observation_sync_reviews.reasons), "
             "recorded_at = excluded.recorded_at",
-            (int(observation_id), unit, reasons_text, now),
+            (int(observation_id), unit, 0 if unread else 1, reasons_text, now),
         )
     refresh_sync_status(cursor, int(observation_id))
 

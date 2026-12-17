@@ -1095,22 +1095,27 @@ direct writes and their own baselines until D6.
   run: the marker ends and the keyed row is adopted against the local row,
   as before the marker (rows created by older builds have no marker and
   take the same path); that comparison checks the identity the same way.
-  A `23505` whose keyed copy differs keeps the marker (an adoption
-  review): the next sync judges the copy against it and never sends the
-  INSERT again. The review shows every difference of the unlinked row as
+  The review shows every difference of the unlinked row as
   a choice (without a baseline none is automatic). A resolution of such a
   review links the row to its keyed copy first; the link's baseline
   records the identity the create wrote (none), so a claim on each side is
   a conflict the chosen side or the preset decides (a preset never settles
-  with the identities apart), and that link is no drift of the reviewed
-  plan (another link or a relink is). A resolution that fails before any
-  write undoes the link and restores the frozen create marker under the
-  new link generation; a push that read the row before never deletes a
-  marker that belongs to the row as stored, so the row is never sent a
-  second INSERT. The one-time legacy recovery compares a keyless row with
+  with the identities apart), and only the plan's own link is no drift
+  (another link or a relink is). The link leaves an unread whole-row
+  review that only the resolution's acknowledgement ends: an interrupted
+  resolution never lets the ordinary push or the automatic plan send a
+  local value over the copy, and the review keeps showing every
+  difference as a choice. A resolution that fails before any write undoes
+  the link (only while the row still holds that link) and restores the
+  frozen create marker under the new link generation; a push that read
+  the row before never deletes a marker that belongs to the row as
+  stored; a 23505 keeps the marker until the link to the keyed copy ends
+  it (a failed lookup decides nothing), so the row is never sent a second
+  INSERT. The one-time legacy recovery compares a keyless row with
   what the released desktop sent: an unresolved identity's name without
   its provider tuple, or a proven concept whose separate taxon RPC never
-  ran (a never-updated row without identity), matches.
+  ran (a never-updated row without identity, its names and assessment as
+  sent), matches; a D3 phase one never does.
   Any other refusal ends the marker and is a plain error.
 - **Pull.** A linked row is a candidate when its `row_version` differs from
   the baseline's (or either is unknown), or the child-change cursor names
@@ -1166,20 +1171,28 @@ direct writes and their own baselines until D6.
   held in review; with its dependency unchanged it travels alone (an
   assessment edit, a country-only `annotate_point`). A dependent the user
   chose explicitly against its dependency's side keeps the pair in review.
-  The ordinary push follows the automatic plan's rules (no user decides
-  it). The pull never applies a cloud taxon or point (a horizontal move;
-  a provenance change at the same point replaces nothing) under an
-  assessment or country this device changed, nor the cloud's assessment or
-  country under this device's new taxon or point: the pair is reviewed,
-  and no baseline advances under the pending dependent. A dependent the
-  user edits while a save is outstanding keeps its dependency's cloud
-  value from being applied under it. A `set_point` at the cloud's own
-  coordinates leaves the server's country, and a same-taxon identity save
-  restates the cloud's assessment, so neither is a server default taken
-  over a pending local value. After a refused identity, the name-only
+  A user's choice of either side of a dependency also decides a dependent
+  both sides changed (also for the same taxon in other letters); the
+  dependency the user takes from the cloud brings the cloud's dependent
+  change with it; a dependent chosen while its dependency is left
+  undecided is held. The ordinary push follows the automatic plan's rules
+  (no user decides it). The pull never applies a cloud taxon or point (a
+  horizontal move; a provenance change at the same point replaces
+  nothing) under an assessment or country this device changed, nor the
+  cloud's assessment or country under this device's new taxon or point:
+  the pair is held whole and reviewed, and no baseline advances under the
+  pending dependent; a dependent both sides changed alike beside this
+  device's new taxon or point keeps its baseline (the push carries it).
+  A dependent or dependency the user edits while a save is outstanding
+  keeps the other's cloud value from being applied under it. A
+  `set_point` at the cloud's own coordinates leaves the server's
+  country; the cloud's assessment restated beside the same taxon is taken
+  locally only where this device did not change it. After a refused identity, the name-only
   follow-up's clear of the cloud assessment is not taken locally over this
   device's own assessment, which stays pending. A resolution whose save
-  landed but left a field unit in review reports itself unsettled. The same concept keeps the cloud's provider tuple and assessment. What a later
+  landed but left any review open reports itself unsettled. A receipt
+  without its image never baselines an assessment or country apart from
+  its reviewed taxon or point. The same concept keeps the cloud's provider tuple and assessment. What a later
   settle needs to finish the resolution (the review it leaves, the plan's
   media decisions, the guess choice, the child work read) is persisted with
   the attempt.

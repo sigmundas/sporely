@@ -1051,17 +1051,17 @@ def test_the_plan_check_accepts_only_its_own_adoption_link():
     remote = {"id": "7", "notes": "B"}
     items = [{"kind": "field", "field": "notes", "choice": "local"}]
 
-    def verify(reviewed_cloud_id, current_cloud_id):
+    def verify(reviewed_cloud_id, current_cloud_id, adopted="7"):
         baseline = {"local_observation": local_fp({"cloud_id": reviewed_cloud_id, "notes": "A"}),
                     "remote_observation": remote_fp(remote)}
         _verify_plan_baseline(baseline, items, local_obs={"cloud_id": current_cloud_id, "notes": "A"},
                               remote_obs=remote, local_images=[], remote_images=[],
-                              local_measurements=[], remote_measurements=[])
+                              local_measurements=[], remote_measurements=[], adopted_cloud_id=adopted)
 
     verify(None, "7")                       # the resolution's own link
-    for reviewed, current in ((None, "8"), ("7", "8")):
+    for reviewed, current, adopted in ((None, "8", "7"), ("7", "8", "7"), (None, "7", None)):
         with pytest.raises(cloud_sync.CloudSyncError):
-            verify(reviewed, current)       # another link, or a relink
+            verify(reviewed, current, adopted)   # another link, a relink, a link not made by this plan
 
 
 def test_a_push_that_read_the_row_before_a_marker_was_restored_never_deletes_it(two_desktops, monkeypatch):
@@ -1128,3 +1128,69 @@ def test_the_escaped_identity_key_never_equals_a_key_of_the_original_form():
     old_form = "external:s:n:x%3Ay"           # a stored key of a literal "x%3Ay"
     assert key("external", None, "s", "n", "x:y") != old_form
     assert key("external", None, "s", "n", "x%3Ay") != key("external", None, "s", "n", "x:y")
+
+
+def test_a_sync_key_conflict_whose_lookup_fails_keeps_the_marker(two_desktops):
+    """Codex re-challenge round 2, finding 8: a failed lookup after a 23505
+    decides nothing; the marker stays, so no INSERT is sent again."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    key = _local(local_id)["sync_key"]
+    payload = cloud_sync._observation_push_payload(ObservationDB.get_observation(local_id), local=True)
+    payload.pop("region_id", None)
+    other = cloud._new_row({**payload, "user_id": USER_ID, "sync_key": key, "notes": "B"})
+    __import__("tests.test_sync_key_observation_identity", fromlist=["_bump"])._bump(None, other)
+    cloud.rows.append(other)
+    cloud.fail_key_lookups = 5
+    try:
+        _push(cloud.client())
+    except cloud_sync.CloudSyncError:
+        pass                    # the cloud is reported unavailable
+    assert _local(local_id)["cloud_id"] is None and _marker(local_id) is not None
+    cloud.fail_key_lookups = 0
+    cloud.rows.clear()          # deleted elsewhere
+    cloud.requests.clear()
+
+    _push(cloud.client())
+    _push(cloud.client())
+
+    assert _posts(cloud) == []
+
+
+def test_an_interrupted_adoption_resolution_never_lets_the_push_overwrite_the_copy(two_desktops):
+    """Codex re-challenge round 2, finding 7: a resolution that linked the
+    keyed copy and stopped before its acknowledgement leaves an unread
+    review; the ordinary push sends nothing over the copy, and the review
+    still shows every difference as a choice."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(row["id"], notes="B")
+    _push(cloud.client())
+    [row] = cloud.rows_for()
+    client = cloud.client()
+
+    cloud_sync._link_sync_key_adoption_conflict(client, local_id, str(row["id"]))   # then interrupted
+    assert str(_local(local_id)["cloud_id"]) == str(row["id"])
+    _push(client)
+    _push(client)
+
+    assert cloud.rows_for()[0]["notes"] == "B"
+    assert _local(local_id)["notes"] == "A"
+    detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
+    assert [r["field"] for r in detail["field_rows"]] == ["notes"]
+
+
+def test_an_old_adoption_undo_never_erases_a_newer_binding(two_desktops):
+    """Codex re-challenge round 2, finding 10."""
+    cloud, local_id, cloud_id = _unresolved_mismatch_review()
+    client = cloud.client()
+    link = cloud_sync._link_sync_key_adoption_conflict(client, local_id, cloud_id)
+    import sqlite3 as _sqlite
+    with _sqlite.connect(schema.get_database_path()) as connection:
+        connection.execute("UPDATE observations SET sync_link_generation = sync_link_generation + 1 "
+                           "WHERE id = ?", (local_id,))
+
+    cloud_sync._revert_sync_key_adoption_link(local_id, link)
+
+    assert str(_local(local_id)["cloud_id"]) == cloud_id, "another binding's link is left alone"
