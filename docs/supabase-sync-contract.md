@@ -313,8 +313,14 @@ Plain English comes first; technical terms are in parentheses.
     satisfied at every step. Manual free text remains the explicit way to clear
     an identification outright.
 
-    **The identification is ONE write.** For released clients
-    `set_observation_identification_v2` is its authoritative writer. The
+    **The identification is ONE write.** For the released web app before
+    D4a (and Android builds older than the D4a release)
+    `set_observation_identification_v2` is its authoritative writer. Desktop
+    v1.0.1 does not meet this rule: it writes the name in its observation
+    PATCH and then the identity through the identity RPC pair
+    (`set_observation_selected_taxon_v2`, or
+    `set_observation_identification_v2` for a clear): two writes (audit W2),
+    until the desktop release. The
     bound concept, the identity provenance and the accepted
     `genus`/`species`/`common_name` are a single coupled change. Writing them in separate statements leaves a boundary at every join
     where the row can describe one taxon by name and another by identity, and
@@ -946,8 +952,8 @@ reads "implemented, not deployed".
 | | Server (after D4a) | Desktop v1.0.1 (released; stays in use after D4a) | Web and Android (D2, released by D4a) | Desktop D3 (pending a later desktop release) |
 |---|---|---|---|---|
 | `observations.row_version` | deployed by D4a (sporely-web `20261214120000`) | never reads it; the trigger moves it on every content change v1.0.1 writes | reads it on every observation it edits | reads it on every observation read |
-| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | deployed by D4a | never calls it | every find-detail save, the AI selection, a map pick, and the queue's creation phase 2 | push of a linked observation's own fields; creation phase 2 |
-| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | deployed by D4a | never calls it | the queue's phase 2 after an unknown outcome | unknown outcomes |
+| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | deployed by D4a | never calls it | every find-detail save that changes something, the AI selection, a map pick, and the queue's creation phase 2 | push of a linked observation's own fields; creation phase 2 |
+| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | deployed by D4a | never calls it | a find-detail save or a queue phase 2 left with an unknown outcome, before the next save of that observation | unknown outcomes |
 | `public.get_active_taxonomy_release()` | deployed by D4a | not used | not used | used |
 | Hourly receipt-image purge and its admin warnings (`20261214130000`) | deployed by D4a | not client-visible | not client-visible | not client-visible |
 | Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged, still granted until D5 | **yes**: every write | only the creation INSERT, the observation DELETE and the lead-image cover keys (not versioned) | only the creation INSERT, the deletion and the cover keys |
@@ -963,7 +969,9 @@ has it.
 (or "the D3 desktop") specifies the pending desktop release; so do the
 sections marked B2 and C1, which are on sporely-py `main` and ship with that
 release. No released desktop does any of it. Desktop v1.0.1 follows the text
-marked "released desktop" or "released client". Where a rule states only
+marked "released desktop", and the text marked "released client" where that
+text names a desktop mechanism (the identification rule above is the
+exception it states). Where a rule states only
 the D3 behaviour, v1.0.1 keeps the pre-D3 mechanism that "Removed (audit
 §8)" below lists: the whole-observation PATCH of a linked observation and
 the read-back that baselines it, the name in that PATCH followed by the
@@ -1296,7 +1304,7 @@ before it writes anything. No released producer creates such an item.
 **The three column sets** of `save_observation` (D0 §1) are exported by the
 registry and printed below. sporely-web's
 `private.observation_column_dispositions()` (D1, `20261214120000`) holds the
-same 73 rows; `row_version` is the one column production does not have yet.
+same 73 rows; `row_version` is the one column production gains with D4a.
 The block is a contract artifact: sporely-py's
 `tests/test_observation_field_registry.py` keeps it equal to the registry,
 and a server change to a disposition changes this block, the registry and
@@ -1562,14 +1570,16 @@ section.
   even where they equal the loaded ones, so an assessment stored since the
   page loaded is not left beside the new name.
 
-Before D2 (the released web app until D4a, and Android builds older than
-the D4a release until they are updated) the identification goes through
+Before D2 (the released web app until D4a) the identification goes through
 `set_observation_identification_v2`, the location through
 `set_observation_location`, and the scalar columns in one owner-filtered
 PATCH whose column-missing retries for older deployments drop only the
 columns the error names. Those writes are unconditional: a column the user
 did change still overwrites a concurrent desktop edit of that same column. The
 version check of D2 closes that; the scalar diff is its `p_changes`.
+Android builds older than the D4a release (0.7.19 and earlier) predate B1:
+until they are updated they send the whole form, the W1 behaviour of the
+audit, not this change set.
 
 Open points, for the D0 decisions on taxon-dependent fields:
 - A rejected AI candidate (an unusable name) still writes that candidate's Red
