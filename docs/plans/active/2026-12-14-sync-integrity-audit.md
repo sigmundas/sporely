@@ -1445,6 +1445,63 @@ branch as new commits on #125.
   of the cloud concept. Several are pre-existing paths of D2/B2 (the
   stale-editor review, the no-baseline pull, replays) that the new
   isolation rule now exposes. Fake-cloud and in-memory evidence only.
+- **The review rule** (owner decision 2026-12-17; same branch, from
+  `39c8108`). No automatic path (pull apply, push, preflight, the gate's
+  automatic plan, child and image repairs, tombstones, receipt recovery,
+  replays) applies a value to, sends or re-baselines a unit under any
+  open review, and only the acknowledgement of the user's resolution ends
+  one (`535ffb8`). It is enforced in the places every observation write
+  goes through: `commit_sync_result` (outside `resolution_scope` it keeps
+  reviewed units at their old baseline, writes no intent for them and
+  ends no review), `record_save_attempt` (refuses a save that would send
+  a reviewed unit, counting server side effects) and
+  `_apply_remote_observation_fields` (drops reviewed fields). Children do
+  not go through those writers, so they have one shared gate
+  (`children_locked` / `child_writes_reviewed`) called by each child
+  writer: image pull and push, measurement push, mosaic backfill, the
+  materializer, the EXIF backfill, the publish-exclusion repair and the
+  tombstones; the create INSERT bypasses `record_save_attempt` and the
+  stale-editor review covers its pre-link window. The owner accepted an
+  automatic acknowledgement only for fully identical copies (every sent
+  field, provenance, children, statistics, stored precision; the cloud
+  region is taken). Round 6 (the task's list): every P1/P2 got a test
+  that failed at `39c8108` and is fixed in `535ffb8`/`3750285`, except
+  items 4 and 11 (fixed by reading; the item-4 test passed before) and
+  items 7b and 12 (not changed: a never-uploaded row gets no
+  stale-editor review, and Keep cloud with differing guesses waits for
+  the guess derivation of C3). Dialog rows are compact and the
+  point chooser is named "Location (coordinates)" (`8c7d526`). Codex
+  rounds: 7 (13 P1, 3 P2) fixed in `f92c80d`, 13 of 14 tests failed
+  before; 8 (13 P1, 4 P2) fixed in `8407936`/`71d9d7e`, 13 of 14 tests
+  failed at `f92c80d` (the precision drift test passed before; items 6,
+  8 EXIF and 11 fixed by reading; an INSERT of an unlinked row with an
+  old review overwrites no cloud value and is left as is). **Round 9
+  (the last allowed) was not clean: 9 P1, 6 P2, 1 P3.** Its three
+  regressions of round 8 (a refused narrowing raised `NameError`; a
+  push refused by the rule could not start the privacy narrowing; a
+  review opened after the comparison ended when the plan chose its
+  unit) are fixed in `96ecb1e` with tests that failed at `bae8c15`.
+  Open (verified by Codex, not by a test here): P1, the no-baseline
+  identity adoption replaces a pending common-name edit; the gate
+  recomputes statistics under a `*` review; a queued tombstone with a
+  stale local parent deletes a photo of a reviewed row; the first
+  delivery (and the frozen INSERT) sends a unit reviewed after the
+  attempt was recorded; an automatic image plan built before a review
+  pushes a caption; a resolution's blanket scope applies values of a
+  review opened while it runs (the pre-baseline image adoption, a
+  notes review opened during the RPC), and its review set is computed
+  before the commit transaction; a receipt replay under an enclosing
+  resolution scope clears an unrelated review. P2: identical-copy
+  acknowledgement misses a provider tuple, an accepted local-only photo
+  and observation drift during its second child read; a reviewed
+  precision fails plan validation (guarded fingerprint) and Keep cloud
+  settles without applying it; a provenance-only `*` review has no
+  chooser; a read review with a cloud-only change is never reported. The
+  findings are the same class as rounds 7 and 8 (automatic writes and
+  review ends outside the central checks, now mostly races between a
+  review being opened and an already-running save, plan or resolution),
+  narrowed from whole write paths to timing windows and identical-copy
+  edge cases. Fake-cloud and in-memory evidence only.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
