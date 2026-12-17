@@ -220,8 +220,20 @@ def _reconcile_missing_spore_measurements(
         flush=True,
     )
 
+    from utils.cloud_sync_impl.observation_save_push import child_writes_held_for_privacy
+
     for local_id in candidates:
         if local_id <= 0:
+            continue
+        if child_writes_held_for_privacy(local_id):
+            # A narrower audience may not be in the cloud yet: no measurement,
+            # anchor or mosaic goes out under the wider one (owner decision
+            # 2026-12-17). The push's narrowing or the resolution goes first.
+            print(
+                f'[cloud_sync] spore measurement reconciliation: obs {local_id} held '
+                f'(narrower visibility not acknowledged yet)',
+                flush=True,
+            )
             continue
         counters['attempted'] += 1
         try:

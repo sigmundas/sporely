@@ -209,9 +209,18 @@ D9 and D10 came from the Codex challenge of the D4 fix.
   desktop's public→private change does not reach the cloud, so the
   observation stays public until the user resolves the conflict. Reproduced:
   the strict xfail in `test_cloud_sync_privacy_narrowing_under_review.py`.
-  Fixing it extends a privacy exception, which is a security-sensitive
-  change, so it waits for the owner (§10). The D0 contract §4 specifies the
-  target.
+  **Fixed 2026-12-17 (branch `claude/d3-privacy-ordering`, on top of
+  #125).** Owner approval, 2026-12-17: "Resolve the media-first privacy
+  exposure and P1 privacy narrowing behind unrelated conflicts. I approve
+  the change in ordering needed to ensure privacy narrowing takes
+  precedence." The push's privacy exception now runs in every review state
+  (the preflight's field or media conflict, the save classifier's unit
+  conflict, unread review and no-baseline review, and Case F) through
+  `_narrow_visibility_under_review`: a versioned save of `visibility` alone
+  at the version that classification read, deciding and baselining no
+  other unit; an outstanding attempt, a 429 and the owner's save pause go
+  first. The xfail is flipped; see the D3 entry for the tests and the Codex
+  challenge.
 
 ### Suspected (mechanism identified, not yet reproduced)
 
@@ -663,6 +672,8 @@ synced_at` prune and the observation-level change predicates.
 their retries across a parent conflict. Then one `save_observation` call
 carries every field decision, the automatic ones included. Keep-local,
 keep-cloud and merge become presets of it.
+Exception (owner decision 2026-12-17): a strictly narrower visibility
+is saved first, alone, and media runs only once it landed (D3 entry, §9).
 
 ### 7.4 Why not an `updated_at` compare-and-set first
 
@@ -1210,6 +1221,64 @@ branch as new commits on #125.
   the Sync log (a bulk decision on the listed set; per-row choice is a
   follow-up if wanted). The wire check on the isolated stack belongs to the
   release-candidate step.
+- **Privacy ordering and P1 (2026-12-17, branch `claude/d3-privacy-ordering`,
+  cut from #125's head `16c1f55`; not merged).** Owner approval, 2026-12-17:
+  "Resolve the media-first privacy exposure and P1 privacy narrowing behind
+  unrelated conflicts. I approve the change in ordering needed to ensure
+  privacy narrowing takes precedence." This answers stage 2 challenge items
+  (2) and (9) above.
+  - **New resolution order** (the contract's "Privacy narrowing comes
+    first" paragraph): when the resolution sends a strictly narrower
+    visibility, (1) `save_observation` of `visibility` alone at the
+    resolution's read (`narrow_resolution_visibility`), acknowledged for
+    that unit only; (2) the media step; (3) one save of every other choice
+    at the version the narrowing returned. Media runs only after `updated`
+    / `no_change` (and a replay whose current row did not move); conflict,
+    quota, 429, the save pause and an unknown outcome stop before media.
+    A widening, or the cloud's visibility chosen, keeps media → one save.
+    The audit §7.3 "media first" rule is amended accordingly.
+  - **P1** as recorded in the finding (§2).
+  - Tests: `tests/test_cloud_sync_resolution_narrowing_order.py` (order on
+    success; no media on conflict, quota, `taxon_rate` and `save_budget`
+    429, outage; a lost answer settled by the next sync; a media failure
+    after the narrowing; widening order; keep-cloud; the plan preset and its
+    conflict; refused-identity round) and
+    `tests/test_cloud_sync_privacy_narrowing_under_review.py` (P1 flipped
+    under a two-sided `notes` conflict, the review left open and nothing
+    baselined; the save classifier's unread review; a later web widening
+    not narrowed again; a lost answer settled, never resent; a `taxon_rate`
+    429 waiting for its time; the save pause).
+  - **Codex challenge (`gpt-6.2-astra`, 2026-12-17): 9 findings**, each
+    checked against the code. Fixed with regression tests: (1) a replayed
+    narrowing whose current row was widened again let media follow (now a
+    conflict before media); (2) the measurement and spore-summary repair
+    passes wrote children of an observation whose narrowing had not landed
+    (now held, `child_writes_held_for_privacy`); (3) the gate's automatic
+    plan restarted a stopped narrowing, and a plan leaving a narrower
+    visibility undecided uploaded media (both refused before any write);
+    (4) a local edit during the resolution's cloud read was missed (the
+    start guard is checked against the row read, and again after the
+    narrowing); (5) the no-baseline adoption of a compatible identity
+    copied the cloud's visibility over a local narrowing (visibility is no
+    longer adopted there; pre-existing); (6, first path) a later review of
+    the visibility unit erased the narrowing's stop record (now kept); (7) a
+    partial plan's retry read its own narrowing as drift (a
+    `narrow_visibility` operation is verified); (9) a narrowing held by the
+    save pause was reported as an error instead of the pause.
+  - Not changed (follow-up, owner or C2 decision): (6, other paths) a
+    landed narrowing writes no baseline, so after the review ends without
+    deciding the visibility, a later web widening reads as unchanged
+    against the old base and the desktop's private is sent again; and a
+    narrowing found already converged leaves its intent live. The D0 §8
+    reading ("a later widening is a new cloud change, classified normally")
+    needs a visibility-unit baseline (row version left unknown, as §3.6
+    rule 3) or a persisted convergence record: a persistence change, left
+    for the owner. (8) A failed child read (image metadata) before the
+    preflight stops the observation before its narrowing in that sync
+    (availability; the next sync retries). Also reported by Codex, outside privacy and
+    not reproduced here: the same no-baseline adoption overwrites other
+    local edits (for example notes) with the cloud's; recorded for C2. Child writes stay held while a
+    landed narrowing's review is open (until the resolution baselines it).
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the

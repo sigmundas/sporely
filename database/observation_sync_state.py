@@ -610,14 +610,40 @@ def review_units(cursor, observation_id: int) -> set[str]:
     return {str(row[0]) for row in cursor.fetchall()}
 
 
+#: Review reasons that record a visibility narrowing's terminal state for
+#: one edit (D0 §8, ``observation_save_push``): kept when a later review of
+#: the same unit records other reasons, so the same edit is never narrowed
+#: again automatically.
+_NARROWING_REASON_PREFIXES = ("privacy_narrowing_", "intent:", "cloud_audience:")
+
+
+def _kept_narrowing_reasons(cursor, observation_id: int, unit: str, reasons) -> list:
+    new = list(reasons or [])
+    if any(str(reason).startswith("privacy_narrowing_") for reason in new):
+        return new  # a new narrowing outcome replaces the old one
+    row = cursor.execute(
+        "SELECT reasons FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?",
+        (int(observation_id), unit),
+    ).fetchone()
+    try:
+        old = json.loads(row[0]) if row and row[0] else []
+    except (TypeError, ValueError):
+        old = []
+    if not isinstance(old, list) or not any(str(r).startswith("privacy_narrowing_") for r in old):
+        return new
+    kept = [r for r in old if str(r).startswith(_NARROWING_REASON_PREFIXES) and r not in new]
+    return new + kept
+
+
 @_self_healing
 def record_review(cursor, observation_id: int, units, *, reasons=None) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
     whole row. A unit already under review keeps its review generation."""
     names = sorted({str(unit or "").strip() for unit in (units or ())} - {""}) or [WHOLE_ROW_REVIEW]
-    reasons_text = _value_text(list(reasons or [])) if reasons else None
     now = _now()
     for unit in names:
+        reasons_text = _value_text(_kept_narrowing_reasons(cursor, observation_id, unit, reasons)) \
+            if reasons else None
         cursor.execute(
             "INSERT INTO observation_sync_reviews "
             "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
