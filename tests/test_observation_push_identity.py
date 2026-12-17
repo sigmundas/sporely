@@ -169,6 +169,9 @@ def test_patch_never_sends_an_identity_column(monkeypatch):
 def test_missing_local_cloud_id_creates_with_its_key_and_ignores_desktop_id(monkeypatch):
     """No direct link: POST with the committed key. A row carrying this local
     id as desktop_id (another device's, or duplicates) is never looked up."""
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     client, calls = _make_client(
         monkeypatch,
         [

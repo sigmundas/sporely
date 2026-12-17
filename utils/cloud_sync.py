@@ -227,7 +227,8 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
     CloudSyncTransportMixin,
     _CLOUD_SYNC_MAX_ROWS_PER_PAGE,
 )
-from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
+from utils.cloud_sync_impl.sync_commit import (
+    _hand_over_create,
     UNSET,
     _SYNC_BINDING_GENERATION,
     CommitResult,
@@ -666,6 +667,7 @@ from utils.cloud_sync_impl.calibrations import (  # noqa: F401  (facade re-expor
     repair_calibrations_local_wins,
 )
 from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (facade re-export)
+    drop_unsent_phase_two,
     ATTEMPT_DEADLINE,
     CHOICE_CLOUD,
     CHOICE_LOCAL,
@@ -834,6 +836,44 @@ from utils.cloud_sync_impl.observation_identity import (  # noqa: F401  (facade 
     local_sync_key,
     observation_create_content_matches,
     recover_legacy_observation,
+)
+from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (facade re-export)
+    MARKER_VERSION,
+    IDENTITY_UNIT_COLUMNS,
+    ASSESSMENT_COLUMNS,
+    PHASE_TWO_COLUMNS,
+    _COMPARE_SKIPPED,
+    CREATE_UNCERTAIN_CODE,
+    ADOPT,
+    ADOPT_PHASE_TWO,
+    SETTLE_PHASE_TWO,
+    CREATE_REVIEW,
+    CreateTransportError,
+    CreateUncertainError,
+    _unknown_completion,
+    post_observation_once,
+    freeze_create_marker,
+    wire_json,
+    _conn_call,
+    persist_create_marker,
+    load_create_marker,
+    delete_create_marker,
+    mark_create_uncertain,
+    clear_create_uncertain,
+    _clear_uncertain,
+    _unblock_uncertain,
+    create_uncertain_observation_ids,
+    recreate_uncertain_creates,
+    marker_is_current,
+    _normalized,
+    _same,
+    differing_columns,
+    phase_one_image,
+    _derived_guess,
+    phase_two_images,
+    phase_two_units_state,
+    classify_found_row,
+    phase_two_attempt,
 )
 from utils.cloud_sync_impl.pull_identity import (  # noqa: F401  (facade re-export)
     _LOCAL_TABLES,
@@ -2436,12 +2476,11 @@ def _coords_match(
     )
 
 
-def _post_new_observation(client, payload: dict, obs: dict) -> list[dict]:
-    """INSERT a new cloud observation, with its location pair when known.
+def _create_payload_with_pair(client, payload: dict, obs: dict) -> dict:
+    """The INSERT payload, with its location pair when known.
 
     A compatible attributed pair travels with the coordinates in the one
-    INSERT; otherwise both fields are omitted (NULL/NULL). A target
-    without the provenance columns gets one retry without them.
+    INSERT; otherwise both fields are omitted (NULL/NULL).
     """
     source, status = provenance_pair(obs)
     if (
@@ -2450,14 +2489,35 @@ def _post_new_observation(client, payload: dict, obs: dict) -> list[dict]:
             source, status, payload.get('gps_latitude'), payload.get('gps_longitude'),
         )
     ):
-        attributed = dict(payload, location_source=source, location_status=status)
-        try:
-            return client._post('observations', attributed)
-        except CloudSyncError as exc:
-            if not _MISSING_LOCATION_PROVENANCE_COLUMN_PATTERN.search(str(exc or '').lower()):
-                raise
-            client._observation_location_provenance_unsupported = True
-    return client._post('observations', payload)
+        return dict(payload, location_source=source, location_status=status)
+    return dict(payload)
+
+
+def _post_new_observation(client, payload: dict, obs: dict, *, local_id: int | None = None,
+                          marker: dict | None = None) -> list[dict]:
+    """INSERT a new cloud observation once (D0 §10 point 2).
+
+    ``payload`` is the frozen marker's phase-1 payload, the location pair
+    included. A target without the provenance columns refuses it (a definite
+    answer: nothing was written); the payload without the pair then replaces
+    the marker's before the one resend.
+    """
+    try:
+        return client._post('observations', payload)
+    except CreateTransportError:
+        raise
+    except CloudSyncError as exc:
+        if 'location_source' not in payload or not _MISSING_LOCATION_PROVENANCE_COLUMN_PATTERN.search(
+            str(exc or '').lower()
+        ):
+            raise
+    client._observation_location_provenance_unsupported = True
+    reduced = {k: v for k, v in payload.items() if k not in {'location_source', 'location_status'}}
+    if marker is not None and local_id is not None:
+        marker['phase1'] = dict(reduced)
+        if not persist_create_marker(int(local_id), marker):
+            raise LinkInstallRefusedError(int(local_id), '', 'create_marker')
+    return client._post('observations', reduced)
 
 
 def _normalize_observation_sync_field(field: str) -> str:
@@ -2494,7 +2554,9 @@ def _remaining_local_changes_after_remote_merge(
     return bool(blocking_local_only_fields or field_changes.get('conflict_fields') or local_media_changed)
 
 
-def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -> None:
+def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *,
+                               settle: bool | None = None, settle_through: int | None = None,
+                               create_attempt: dict | None = None) -> None:
     """Commit a link made without a cloud write, crash-safely.
 
     One guarded local transaction (``install_link``, B2) stores the
@@ -2507,6 +2569,11 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -
     status is ``dirty`` while the create's identity step is unfinished
     (``interrupted_identity_step``), so the selection still goes out through
     the ordinary push, never as part of the link.
+
+    A create marker's adoption (D0 §10) decides instead: ``settle`` (a
+    one-phase create found as sent) up to the marker's revision
+    (``settle_through``), and ``create_attempt``, the marker's phase 2,
+    handed over as the row's attempt with the link.
     """
     local_id = int(obs['id'])
     cloud_value = str(cloud_id or '').strip()
@@ -2519,7 +2586,8 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -
     parsed = _parse_cloud_observation_snapshot(snapshot)
     if parsed:
         snapshot = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
-    pending_identity = interrupted_identity_step(obs, remote) or interrupted_phase_one(obs, remote)
+    if settle is None:
+        settle = not (interrupted_identity_step(obs, remote) or interrupted_phase_one(obs, remote))
     result = install_link(
         local_id,
         cloud_value,
@@ -2527,7 +2595,9 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict) -
         sync_key=local_sync_key(obs) or None,
         edit_seq=_safe_int(obs.get('sync_edit_seq')),
         baseline=snapshot,
-        settle=not pending_identity,
+        settle=settle,
+        settle_through=settle_through,
+        create_attempt=create_attempt,
     )
     if not result.committed:
         raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
@@ -7327,6 +7397,10 @@ class SporelyCloudClient(
         return resp.json()
 
     def _post(self, path: str, payload: dict) -> list:
+        if str(path) == 'observations':
+            # D0 §10 point 2: an observation INSERT is sent once, never
+            # repeated by the shared helper's transport retry.
+            return post_observation_once(self, payload)
         self._check_upload_refusal()
         resp = self._request_with_refresh(
             'POST',
@@ -7995,11 +8069,16 @@ class SporelyCloudClient(
     def _create_observation(self, obs: dict, payload: dict, summary: dict | None) -> str:
         """State L0 (key, no ``cloud_id``): create, adopt or recover the row.
 
-        POST only with the committed local ``sync_key``. A ``23505`` on
-        ``observations_user_sync_key_uidx`` adopts this database's own row
-        (``adopt_observation_by_sync_key``); any other refusal propagates as
-        a plain error and the row stays dirty. A timeout, network error or
-        crash changes nothing: the retry repeats the same POST.
+        The create marker (D0 §10) is frozen and persisted before the one
+        INSERT is sent; the INSERT is never repeated automatically. After an
+        ambiguous answer, and on every later sync while the marker is
+        outstanding, the row is looked up by ``sync_key`` and judged against
+        the marker (``_recover_create``). A ``23505`` on
+        ``observations_user_sync_key_uidx`` answers this INSERT definitely
+        (it did not run), so the keyed row is someone else's create (an older
+        build, a copied database, a recreate): it is adopted by
+        ``adopt_observation_by_sync_key`` against the local row, as before
+        the marker. Any other refusal propagates as a plain error.
         """
         sync_key = local_sync_key(obs)
         if not sync_key:
@@ -8007,6 +8086,13 @@ class SporelyCloudClient(
                 f"observation {obs.get('id')}: no committed sync key; "
                 f'refusing to create a cloud row'
             )
+        local_id = int(obs['id'])
+        link_generation = _safe_int(obs.get('sync_link_generation'))
+        pending = load_create_marker(local_id)
+        if pending is not None:
+            if marker_is_current(pending, sync_key=sync_key, link_generation=link_generation):
+                return self._recover_create(obs, pending, summary)
+            delete_create_marker(local_id)
         recovered, possible_duplicate = recover_legacy_observation(self, obs)
         if recovered is not None:
             recovered_id = str(recovered.get('id') or '').strip()
@@ -8032,9 +8118,27 @@ class SporelyCloudClient(
                            'red_list_category', 'red_list_categories_json'):
                 payload[column] = None
         sync_fault_point('before_request', table='observations')
+        payload = _create_payload_with_pair(self, payload, obs)
+        marker = freeze_create_marker(
+            obs, payload, sync_key=sync_key,
+            edit_seq=_safe_int(obs.get('sync_edit_seq')), link_generation=link_generation,
+        )
+        if not persist_create_marker(local_id, marker):
+            raise LinkInstallRefusedError(local_id, '', 'create_marker')
+        sync_fault_point('after_create_marker', table='observations')
         try:
-            rows = _post_new_observation(self, payload, obs)
-        except CloudWriteRejectedError as exc:
+            rows = _post_new_observation(self, marker['phase1'], obs, local_id=local_id, marker=marker)
+        except CreateTransportError as exc:
+            print(
+                f"[cloud_sync] obs {local_id}: the INSERT got no definite answer ({exc}); "
+                f'looking it up by sync key (never resent)',
+                flush=True,
+            )
+            return self._recover_create(obs, load_create_marker(local_id), summary)
+        except (CloudWriteRejectedError, CloudUploadRefusedError, CloudTemporarilyUnavailableError,
+                CloudReauthRequiredError) as exc:
+            # A definite answer: this INSERT did not run. Its marker ends.
+            delete_create_marker(local_id)
             if not is_sync_key_unique_violation(exc, 'observations'):
                 raise
             cloud_id, remote = adopt_observation_by_sync_key(self, obs, sync_key)
@@ -8046,9 +8150,7 @@ class SporelyCloudClient(
             consume_confirmed_location_precision(obs.get('id'))
             _increment_sync_summary(summary, 'observations_adopted')
             # Linked with no cloud write. An unfinished identity step is not
-            # sent here: set_observation_selected_taxon_v2 has no
-            # precondition, so a selection made since this read would be
-            # overwritten. The row is committed dirty instead, and the next
+            # sent here: the row is committed dirty instead, and the next
             # push sends it only after its three-way check against the
             # fetched row, committed as the baseline in the same transaction.
             _commit_linked_observation(self, obs, cloud_id, remote)
@@ -8058,10 +8160,70 @@ class SporelyCloudClient(
         _increment_sync_summary(summary, 'observations_patched')
         cloud_id = rows[0]['id']
         # The INSERT's representation is the create's acknowledgement: the
-        # first baseline, and phase 2's expected version (D3).
+        # first baseline, and phase 2's expected version (D3). The marker
+        # ends when push_all installs the link with it.
         remember_created_row(self, cloud_id, rows[0])
         return cloud_id
 
+    def _recover_create(self, obs: dict, pending: dict | None, summary: dict | None) -> str:
+        """Judge a create whose INSERT outcome is unknown (D0 §10 point 3).
+
+        Looks the row up by owner and ``sync_key`` (a failed lookup raises
+        and decides nothing) and compares it with the frozen marker, never
+        with the current local row. Never writes to the cloud row.
+        """
+        local_id = int(obs['id'])
+        sync_key = local_sync_key(obs)
+        marker = (pending or {}).get('marker')
+        rows = _read_observations(self, f'sync_key=eq.{sync_key}', limit=2)
+        if not rows:
+            mark_create_uncertain(local_id)
+            reason = (
+                'The upload of this observation may not have reached the cloud, and the '
+                'cloud has no copy of it. Choose "Upload again" in the sync log to create it.'
+            )
+            _set_observation_sync_blocked(
+                local_id, f'obs {local_id}: create uncertain (no cloud row with its sync key)',
+                reason, error_code='create_uncertain',
+            )
+            raise CreateUncertainError(
+                f'obs {local_id}: create uncertain: its INSERT got no answer and the cloud has '
+                f'no row with its sync key; it is not uploaded again until you choose to'
+            )
+        if len(rows) != 1:
+            raise CloudSyncError(
+                f'observation {local_id}: {len(rows)} same-owner rows carry its sync key; left for retry'
+            )
+        remote = dict(rows[0] or {})
+        cloud_id = str(remote.get('id') or '').strip()
+        if not cloud_id:
+            raise CloudSyncError(f'observation {local_id}: the keyed cloud row has no id')
+        if (pending or {}).get('state') == 'uncertain':
+            # The INSERT landed after all: no longer uncertain.
+            clear_create_uncertain(local_id)
+        decision, fields = classify_found_row(marker, remote)
+        if decision == CREATE_REVIEW:
+            raise ObservationAdoptionConflictError(
+                f'observation {local_id}: its cloud copy {cloud_id} (same sync key) differs '
+                f'from what this desktop sent ({", ".join(fields) or "unknown"}); needs review',
+                cloud_id=cloud_id,
+                remote=remote,
+            )
+        attempt = phase_two_attempt(marker, cloud_id, remote, settle_first=decision == SETTLE_PHASE_TWO)
+        _commit_linked_observation(
+            self, obs, cloud_id, remote,
+            settle=decision == ADOPT,
+            settle_through=_safe_int(marker.get('edit_seq')),
+            create_attempt=attempt,
+        )
+        consume_confirmed_location_precision(local_id)
+        print(
+            f'[cloud_sync] obs {local_id}: create recovered; adopted cloud {cloud_id} '
+            f'by sync key ({decision}; no PATCH)',
+            flush=True,
+        )
+        _increment_sync_summary(summary, 'observations_adopted')
+        return cloud_id
 
     def _build_storage_path(self, obs_cloud_id: str, img_cloud_id: str, local_path: str) -> str:
         # Fallback key for uploads that name an existing cloud row. Never embed
@@ -10266,6 +10428,8 @@ def _push_all_once(
                 # row is classified again; the row stays held until a later
                 # sync reads it (D0 §3.6, §7.3).
                 outstanding = load_outstanding_save_attempt(int(obs['id']))
+                if outstanding is not None and drop_unsent_phase_two(int(obs['id']), outstanding, remote):
+                    outstanding = None
                 if outstanding is not None:
                     if save_pause_until() is not None:
                         save_paused = True
@@ -10524,7 +10688,10 @@ def _push_all_once(
             # was installed, with its baseline, by _commit_linked_observation.
             if not had_existing_cloud and adopted_base is None:
                 # The create's own returned row is the first baseline (never a
-                # read after the write), installed with the link.
+                # read after the write), installed with the link; the create
+                # marker ends in the same transaction and hands its phase 2
+                # over as the row's attempt (D0 §10).
+                create_marker = load_create_marker(int(obs['id'])) if created_row else None
                 link = install_link(
                     int(obs['id']), cloud_id,
                     link_generation=guard.link_generation,
@@ -10534,6 +10701,9 @@ def _push_all_once(
                         _cloud_observation_snapshot(created_row, [], [])
                         if created_row else None
                     ),
+                    create_attempt=phase_two_attempt(
+                        (create_marker or {}).get('marker'), cloud_id, created_row, settle_first=False,
+                    ) if created_row else None,
                 )
                 if not link.committed:
                     raise LinkInstallRefusedError(int(obs['id']), cloud_id, link.reason)
@@ -11146,6 +11316,21 @@ def _push_all_once(
             # reset during the request, or a user edit during the sync. The
             # next sync reads it again.
             print(f"[cloud_sync] push skipped: {e}", flush=True)
+            _advance_progress(progress_state, 1)
+        except CreateUncertainError as e:
+            # D0 §10: never re-INSERTed automatically. The row stays unlinked
+            # and blocked (create_uncertain) until the user chooses to
+            # upload it again, or a later lookup finds the row after all.
+            errors.append(str(e))
+            print(f"[cloud_sync] {e}", flush=True)
+            _emit_progress(
+                progress_cb,
+                _format_cloud_sync_observation_status(
+                    obs,
+                    f"Observation {i + 1}/{max(1, total)} blocked: upload uncertain",
+                ),
+                progress_state,
+            )
             _advance_progress(progress_state, 1)
         except ObservationAdoptionConflictError as e:
             # Sync conflict, never a PATCH: the row stays unlinked (L0) and

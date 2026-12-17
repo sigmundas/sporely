@@ -739,6 +739,9 @@ def test_phase7_visibility_normalization_sends_private_visibility_to_cloud():
 
 
 def test_push_observation_sends_private_visibility_for_local_private(monkeypatch):
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     posted_payloads = []
     sync_key = "6f1c2c44-6d7e-4a8b-9c0d-1e2f3a4b5c6d"

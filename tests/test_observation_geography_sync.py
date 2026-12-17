@@ -518,6 +518,9 @@ class _RecordingClient:
 
 def test_new_observation_post_sends_country_but_never_region(monkeypatch):
     """Test 15 — POST for a brand-new observation carries a valid country, never a region."""
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     client = _RecordingClient()
     obs = {
         "id": 42,

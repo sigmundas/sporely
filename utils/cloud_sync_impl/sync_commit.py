@@ -181,6 +181,7 @@ def commit_sync_result(
     keep_intent_units: frozenset[str] | set[str] = frozenset(),
     acknowledge_attempt: str | None = None,
     settle_through: int | None = None,
+    create_attempt: dict | None = None,
 ) -> CommitResult:
     """Commit one sync result for ``guard.observation_id``, or nothing.
 
@@ -211,6 +212,10 @@ def commit_sync_result(
       revision the attempt classified: a settle retires only intents up to
       it, so a unit edited since stays pending (unit-by-unit
       acknowledgement, D0 §7.3).
+    - ``create_attempt`` (with ``install_cloud_id``): the create's phase-2
+      ``save_observation`` attempt, handed over from the create marker
+      (D0 §10) in the transaction that installs the link. Installing a link
+      always ends the row's create marker.
 
     **Serialisation (D0 §7.2).** While a row has an outstanding attempt, no
     other commit may store its baseline or settle it: such a commit is
@@ -283,6 +288,8 @@ def commit_sync_result(
             # baseline, which the edit is then a local change against).
             if install_cloud_id is not None and isinstance(baseline, str) and baseline.strip():
                 state.write_baseline(cursor, obs_id, cloud_id, baseline, generation)
+            if install_cloud_id is not None:
+                _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
             state.hold_for_sync(cursor, obs_id)
             conn.commit()
             return CommitResult(install_cloud_id is not None, "edit_seq")
@@ -300,6 +307,8 @@ def commit_sync_result(
         if not isinstance(baseline, _Unset):
             if cloud_id:
                 state.write_baseline(cursor, obs_id, cloud_id, baseline or "", generation)
+        if install_cloud_id is not None:
+            _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
         if settle:
             kept = sorted({str(unit) for unit in (keep_intent_units or ())})
             exclusion = (" AND unit NOT IN (" + ",".join("?" for _ in kept) + ")") if kept else ""
@@ -351,6 +360,19 @@ def commit_sync_result(
         conn.close()
 
 
+def _hand_over_create(cursor, obs_id: int, cloud_id: str, generation: int, attempt: dict | None) -> None:
+    """End the create marker; store its phase-2 attempt, if any, bound to the
+    baseline revision this transaction leaves (D0 §10)."""
+    state.delete_create_marker(cursor, obs_id)
+    if attempt is None:
+        return
+    record = dict(attempt)
+    if not state.store_save_attempt(cursor, obs_id, record):
+        state.create_attempt_carrier(cursor, obs_id, cloud_id, generation, record)
+    record["baseline_revision"] = state.baseline_revision(cursor, obs_id)
+    state.store_save_attempt(cursor, obs_id, record)
+
+
 def install_link(
     observation_id: int,
     cloud_id: str,
@@ -361,6 +383,8 @@ def install_link(
     baseline: str | None = None,
     settle: bool = False,
     hold: bool = True,
+    settle_through: int | None = None,
+    create_attempt: dict | None = None,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -368,7 +392,10 @@ def install_link(
     generation), is linked to another row, or no longer has the ``sync_key``
     the cloud row was created with. ``baseline`` is the judged remote row's
     snapshot: link and baseline commit together (S6). By default the row
-    stays held until the push's final commit settles it.
+    stays held until the push's final commit settles it. ``settle_through``
+    limits a settle to the intents up to that revision (the create marker's:
+    a later edit stays pending); ``create_attempt`` hands the create's
+    phase-2 attempt over with the link (``commit_sync_result``).
     """
     if sync_key is not None:
         conn = get_connection()
@@ -390,6 +417,8 @@ def install_link(
         baseline=baseline if baseline is not None else UNSET,
         settle=settle,
         hold=hold and not settle,
+        settle_through=settle_through,
+        create_attempt=create_attempt,
     )
 
 

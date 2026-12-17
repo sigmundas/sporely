@@ -248,6 +248,23 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     cursor.execute(
         "CREATE TABLE IF NOT EXISTS observation_sync_meta (key TEXT PRIMARY KEY, value TEXT)"
     )
+    # D3: the frozen create marker (D0 §10), one per unlinked observation
+    # whose INSERT may have been sent. Its own table: it exists before the
+    # cloud row (and its id) does, so it cannot ride on a baseline row. Rows
+    # created by older builds have none and keep the pre-marker create.
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS observation_sync_create_markers (
+            observation_id INTEGER PRIMARY KEY
+                REFERENCES observations(id) ON DELETE CASCADE,
+            sync_key TEXT NOT NULL,
+            link_generation INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL,
+            marker TEXT NOT NULL,
+            created_at TEXT
+        )
+        """
+    )
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS observation_sync_reviews (
@@ -766,6 +783,87 @@ def observation_ids_with_attempts(cursor) -> list[int]:
     return [int(row[0]) for row in cursor.fetchall()]
 
 
+# ── Create markers (D3, D0 §10) ─────────────────────────────────────────────
+
+CREATE_SENDING = "sending"      # the INSERT may have been sent; its outcome is unknown
+CREATE_UNCERTAIN = "uncertain"  # looked up and not found: the user decides
+
+
+@_self_healing
+def load_create_marker(cursor, observation_id: int) -> dict | None:
+    """The row's create marker: ``{sync_key, link_generation, state,
+    marker}``, or ``None``. An unreadable marker still proves an INSERT may
+    have been sent: it is returned as ``marker = None`` (never re-INSERTed)."""
+    cursor.execute(
+        "SELECT sync_key, link_generation, state, marker FROM observation_sync_create_markers "
+        "WHERE observation_id = ?",
+        (int(observation_id),),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    try:
+        marker = json.loads(str(row[3] or ""))
+    except (TypeError, ValueError):
+        marker = None
+    return {
+        "sync_key": str(row[0] or ""),
+        "link_generation": int(row[1] or 0),
+        "state": str(row[2] or CREATE_SENDING),
+        "marker": marker if isinstance(marker, dict) else None,
+    }
+
+
+@_self_healing
+def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_generation: int,
+                        marker: dict, state: str = CREATE_SENDING) -> bool:
+    """Persist (or replace) the marker, guarded: only for a row that is still
+    unlinked, under ``link_generation`` and with ``sync_key``. ``False``
+    when the row moved (nothing stored; the caller must not send)."""
+    cursor.execute(
+        "SELECT cloud_id, sync_key, sync_link_generation FROM observations WHERE id = ?",
+        (int(observation_id),),
+    )
+    row = cursor.fetchone()
+    if row is None or str(row[0] or "").strip() or str(row[1] or "") != str(sync_key) \
+            or int(row[2] or 0) != int(link_generation):
+        return False
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_create_markers "
+        "(observation_id, sync_key, link_generation, state, marker, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (int(observation_id), str(sync_key), int(link_generation), str(state), _value_text(marker), _now()),
+    )
+    return True
+
+
+@_self_healing
+def set_create_marker_state(cursor, observation_id: int, state: str) -> bool:
+    cursor.execute(
+        "UPDATE observation_sync_create_markers SET state = ? WHERE observation_id = ?",
+        (str(state), int(observation_id)),
+    )
+    return bool(cursor.rowcount)
+
+
+@_self_healing
+def delete_create_marker(cursor, observation_id: int) -> None:
+    cursor.execute(
+        "DELETE FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),),
+    )
+
+
+@_self_healing
+def create_uncertain_observation_ids(cursor) -> list[int]:
+    """Unlinked rows whose create is uncertain (looked up, not found)."""
+    cursor.execute(
+        "SELECT m.observation_id FROM observation_sync_create_markers m "
+        "JOIN observations o ON o.id = m.observation_id "
+        "WHERE m.state = ? AND (o.cloud_id IS NULL OR TRIM(o.cloud_id) = '') ORDER BY m.observation_id",
+        (CREATE_UNCERTAIN,),
+    )
+    return [int(row[0]) for row in cursor.fetchall()]
+
+
 _SAVE_PAUSE_KEY = "save_budget_paused_until"
 
 
@@ -820,7 +918,8 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     changed = max(0, cursor.rowcount or 0)
     if observation_id is None:
         _bump_binding_generation(cursor)
-    for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines"):
+    for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
+                  "observation_sync_create_markers"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:

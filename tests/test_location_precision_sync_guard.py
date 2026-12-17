@@ -264,7 +264,10 @@ class _PostClient(cloud_sync.SporelyCloudClient):
         return [{"id": CLOUD_ID}]
 
 
-def test_confirmation_consumed_after_post(db):
+def test_confirmation_consumed_after_post(db, monkeypatch):
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     # A create always carries the row's committed sync key.
     local = dict(_seed(db), notes="edited", sync_key="5e1d2c3b-4a59-4687-8796-a5b4c3d2e1f0")
     cloud_sync.record_confirmed_location_precision(1, "exact")

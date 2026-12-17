@@ -455,8 +455,9 @@ def test_kill_after_the_insert_adopts_the_row_on_retry(two_desktops, monkeypatch
     assert len(rows) == 1
     assert str(_local(local_id)["cloud_id"]) == str(rows[0]["id"])
     assert rows[0]["sync_key"] == _local(local_id)["sync_key"]
-    writes = cloud.observation_writes()
-    assert [w["method"] for w in writes] == ["POST"], "adoption must never PATCH"
+    # D0 §10: the create marker outlived the kill; the retry looks the row
+    # up and adopts it. The INSERT is never sent again, and never PATCHed.
+    assert cloud.observation_writes() == [], "the retry never re-INSERTs and adoption never PATCHes"
     assert summary["observations_adopted"] == 1
 
 
@@ -468,7 +469,8 @@ def test_timeout_after_a_successful_insert_adopts_without_a_duplicate(two_deskto
     rows = cloud.rows_for()
     assert len(rows) == 1
     assert str(_local(local_id)["cloud_id"]) == str(rows[0]["id"])
-    assert [w["method"] for w in cloud.observation_writes()] == ["POST", "POST"]
+    # D0 §10: one INSERT; the lost answer is resolved by the sync-key lookup.
+    assert [w["method"] for w in cloud.observation_writes()] == ["POST"]
 
 
 def test_kill_before_the_request_lands_inserts_once_on_retry(two_desktops, monkeypatch):
@@ -1072,7 +1074,7 @@ def test_kill_after_insert_with_a_proven_selection_adopts_then_sends_it_as_a_loc
     assert _push(cloud.client())["errors"] == []
     rows = cloud.rows_for()
     assert len(rows) == 1 and str(_local(local_id)["cloud_id"]) == str(rows[0]["id"])
-    assert [w["method"] for w in cloud.observation_writes()] == ["POST"], "never a PATCH"
+    assert cloud.observation_writes() == [], "never a second INSERT, never a PATCH"
     assert _rpcs(cloud) == [], "adoption never writes the selection"
     assert _local(local_id)["sync_status"] == "dirty"
 

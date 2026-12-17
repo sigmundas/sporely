@@ -104,6 +104,9 @@ OWNER_LAYERS: dict[str, int] = {
     # guard and the payload owners it composes.
     "utils.cloud_sync_impl.observation_save": 2,
     "utils.cloud_sync_impl.observation_save_push": 6,
+    # The frozen create marker and the single-send INSERT (D0 §10) build the
+    # create's phase 2 with the save scheduler, one layer below.
+    "utils.cloud_sync_impl.observation_create": 7,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

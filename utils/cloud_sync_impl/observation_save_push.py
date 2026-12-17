@@ -1184,6 +1184,15 @@ def resolve_outstanding(client, observation_id: int, attempt: dict) -> SaveOutco
         return SaveOutcome('pending', 'waiting')
     created = _parse_time(attempt.get('created_at'))
     expired = created is None or created > _now() or _now() - created > ATTEMPT_DEADLINE
+    if attempt.get('create_phase_two') and attempt.get('state') == STATE_WAITING \
+            and int(attempt.get('deliveries') or 0) == 0 \
+            and (expired or not _carried_units_unchanged(attempt, local)):
+        # A create's phase 2 never handed to the transport (D0 §10), whose
+        # units the user changed since the marker froze them: it is dropped,
+        # never sent or settled. The row is classified again from the
+        # INSERT's row, and the newer identity goes out as a local change.
+        discard_save_attempt(observation_id, str(attempt['mutation_id']))
+        return SaveOutcome('pending', 'phase_two_superseded')
     if attempt.get('state') == STATE_WAITING and not expired and _carried_units_unchanged(attempt, local) \
             and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES:
         answer = _dispatch(client, observation_id, attempt)
@@ -1688,18 +1697,38 @@ def needs_identity_phase(local: dict) -> bool:
 
 
 def save_created_identity(client, guard: SyncGuard, local: dict, created_row: dict) -> SaveOutcome | None:
-    """Phase 2 of a create: the identity and its assessment, versioned
-    against the INSERT's own row (version 1)."""
-    if not needs_identity_phase(local):
+    """Phase 2 of a create (D0 §10 point 4): the frozen request the create
+    marker handed over with the link (the row's attempt), delivered against
+    the INSERT's own row (version 1) with its frozen mutation id. ``None``
+    when the create has no phase 2."""
+    observation_id = int(guard.observation_id)
+    attempt = load_outstanding_save_attempt(observation_id)
+    if attempt is None or not attempt.get('create_phase_two'):
         return None
     if save_pause_until() is not None:
         return SaveOutcome('pending', 'save_budget_paused')
-    classification = Classification({BUNDLE_IDENTITY: DECISION_SEND, BUNDLE_ASSESSMENT: DECISION_SEND}, {})
-    outcome = send_save(client, guard, local, created_row, classification)
+    outcome = resolve_outstanding(client, observation_id, attempt)
     if outcome.status == 'refused':
-        # Nothing else to send: the identity stays local and pending.
+        # The rest of the identity: its name where the cloud holds no
+        # concept (D0 §4.3); the refused concept stays local and pending.
+        classification = Classification({BUNDLE_IDENTITY: DECISION_SEND, BUNDLE_ASSESSMENT: DECISION_SEND}, {})
         outcome = send_save(client, guard, local, created_row, classification, withhold_identity=True)
     return outcome
+
+
+def drop_unsent_phase_two(observation_id: int, attempt: dict, remote: dict | None) -> bool:
+    """D0 §10 point 4: a create's phase 2 runs automatically only against
+    version 1. One never handed to the transport, found with the cloud row
+    at another version (someone else wrote it first), is dropped unsent: the
+    row is then classified like any other, and review decides. ``True`` when
+    dropped."""
+    if not attempt.get('create_phase_two') or attempt.get('state') != STATE_WAITING \
+            or int(attempt.get('deliveries') or 0) != 0 or remote is None:
+        return False
+    version = remote.get('row_version')
+    if version is not None and int(version) == 1:
+        return False
+    return discard_save_attempt(int(observation_id), str(attempt['mutation_id']))
 
 
 _CREATED_ROWS_ATTR = '_d3_created_rows'

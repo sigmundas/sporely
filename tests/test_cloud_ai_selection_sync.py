@@ -168,6 +168,9 @@ def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> 
         return [{"id": "cloud-999"}]
 
     client._post = fake_post
+    # A payload-shape check of a synthetic row (the local row is linked, so
+    # it cannot hold a create marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
 
     pushed_cloud_id = client.push_observation(
         {
