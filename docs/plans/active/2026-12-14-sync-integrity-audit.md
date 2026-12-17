@@ -1279,6 +1279,79 @@ branch as new commits on #125.
     not reproduced here: the same no-baseline adoption overwrites other
     local edits (for example notes) with the cloud's; recorded for C2. Child writes stay held while a
     landed narrowing's review is open (until the resolution baselines it).
+- **Contract review of the release candidate (2026-12-17, branch
+  `claude/d4-rc-contract-fixes`, cut from the desktop release candidate
+  `2a384f1`; web branch of the same name from `6f9dee8`; not merged).** A
+  read-only Codex review (`gpt-6.2-astra`) compared the reconciled
+  `docs/supabase-sync-contract.md` with the code and the D1 SQL and listed
+  30 discrepancies (rule 28, creation and acknowledgement, location
+  provenance and privacy ordering, other D4 text). Each was checked against
+  the code. Code defects, fixed with regression tests: the create-marker
+  convergence fallback and the keyed adoption compared only the selected
+  ID, so two different unresolved identities converged and phase 2 was
+  dropped (the comparator now follows the classifier: the same selected
+  concept, or without one the same state and provider tuple; a cloud row
+  holding its own unresolved identity is no interrupted identity step); a country-only
+  edit on a cloud row without a point sent a no-point `set_point` with a
+  null pair and erased a recorded `none`/`denied` or `none`/`skipped` (it
+  restates the cloud's pair); the gate's automatic plan passed
+  `explicit=True` and so bypassed the explicit-clear rule (only a user's
+  identity choice does now). The `taxon_rate` 429 of a narrowing under
+  review is not reachable (the taxon-rate trigger fires only on an UPDATE
+  of the taxon columns); a gateway 429 is reported as a pending narrowing,
+  which is accurate. Every other discrepancy was text: the contract now
+  states what the release candidate does, the `D3 create marker` and
+  `privacy ordering` paragraphs are merged into the D3 section without
+  their delimiters, and texts about released clients are labelled. **Codex
+  challenge of the fixes (`gpt-6.2-astra`): 8 findings**, each reproduced
+  or checked. Fixed with regression tests: (2) a never-updated row with its
+  own unresolved identity read as an interrupted identity step; (3) the
+  joined identity key (colon ambiguity, `raw_external_id`); (4) a chosen
+  assessment travelled alone when the plan left its identity undecided
+  (withheld), onto the cloud's other taxon; (5) a cloud-selected
+  unverified ID or a Sporely-namespace tuple compared as asserted; (6) a
+  read without identity columns (fails closed now); (8) a sent country
+  change kept the old region locally (the server's cleared region is now a
+  default of the save). Not changed: (1) after the clear rule withholds an
+  identity its baseline follows the cloud (D3 design, "a pre-identity
+  snapshot reconciles once and is then recorded"), so a later sync may
+  send the rename as a deliberate clear; the automatic plan now behaves as
+  the ordinary push does; (7) a read without location provenance columns
+  happens only against a server that lacks them, never against D1. Open,
+  not regressions of the release candidate: the stored `spore_statistics`
+  is sent without proof that it was recomputed (C2); a one-phase INSERT
+  sends the stored local `species_guess`, not the derived value (C3); the
+  identity operation sends `raw_external_id` filled with the external id
+  when none is stored, which D0 §4.5 forbids (owner decision: fix in the
+  builder, or amend D0). **Second challenge of the fixes: 8 findings.**
+  Fixed with regression tests: (1) a taxon sent by a later plan cleared a
+  local assessment the earlier plan had held (under an automatic choice
+  the taxon and its undecided local assessment now stay in review
+  together; a user's choice decides as D0 §4.4 says); (2) the column
+  comparator refused a v0.9.25 row whose legacy RPC stored the Sporely
+  tuple beside the concept, so legacy recovery would create a duplicate,
+  and (3) refused rows differing only in `raw_external_id`, which the
+  review shows no difference for (the comparator now follows the
+  classifier: the concept decides beside a concept, and the raw value
+  never decides; this also answers (7)); (6) an interrupted phase 1 or
+  identity step accepted a read without the identity columns; (8) a
+  missing facade re-export. Open: (4) a receipt without its image drops a
+  resolution's held review until the next classification reopens it
+  (verified: no overwrite; the fix `5159a2e` was reverted after the third
+  challenge showed it marked an unread review read again); (5) after a
+  receipt without its image a country change can leave the old region
+  locally (display only; the region is never sent). **Third challenge
+  (narrow, regressions of the second-round fixes): 2 findings, both
+  reproduced and fixed:** the review fix above (reverted), and holding the
+  taxon with its undecided assessment left a dialog choice unappliable (the
+  dialog has no assessment row). Carrying the local dependent with a user's
+  choice instead (`9a36237`) drew a fourth, narrow challenge: 3 findings,
+  all reproduced (a refused taxon, an unchanged wire identity and a
+  same-point coordinate choice each sent a dependent nobody chose), so the
+  rule now applies only to the automatic plan (`fix(D3): only an automatic
+  choice holds ...`). Open (D6, C2): the dialog has no assessment row, so
+  a user who chooses a local taxon cannot keep a local assessment change
+  apart from it.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the

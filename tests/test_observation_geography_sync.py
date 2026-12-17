@@ -817,3 +817,45 @@ def test_no_cached_coordinates_is_treated_as_a_move():
     ObservationDetailsDialog._schedule_location_lookup(dialog)
 
     assert dialog._location_country_code == ""
+
+
+@pytest.mark.parametrize("status", ["denied", "skipped"])
+def test_a_country_edit_without_a_point_keeps_the_recorded_no_location_outcome(env, status):
+    """Codex contract review: a country sent for a cloud row without a point
+    is a no-point ``set_point``, which writes the pair it carries. It carries
+    the cloud's recorded no-location outcome, never NULLs over it."""
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(
+        cloud_id, gps_latitude=None, gps_longitude=None,
+        location_source="none", location_status=status, country_code=None,
+    )
+    assert _sync(cloud)["errors"] == []
+    cloud.rpcs.clear()
+    cloud.patches.clear()
+    models.ObservationDB.update_observation(local_id, country_code="NO", allow_nulls=True)
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"] == {
+        "op": "set_point", "latitude": None, "longitude": None, "altitude": None,
+        "accuracy": None, "source": "none", "status": status, "country_code": "NO",
+    }
+    row = cloud.rows[cloud_id]
+    assert (row["location_source"], row["location_status"]) == ("none", status)
+    assert row["country_code"] == "NO"
+
+
+def test_a_country_change_takes_the_cleared_region_locally(env):
+    """Codex challenge of the contract fixes: a changed country clears the
+    region on the server (D0 §5.1, §5.2); the acknowledgement applies that
+    companion locally, so the desktop never keeps the old country's region."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="SE", region_id="region-se")
+    models.ObservationDB.update_observation(local_id, country_code="NO", allow_nulls=True)
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"]["op"] == "annotate_point" and save["p_location"]["country_code"] == "NO"
+    assert cloud.rows[cloud_id]["region_id"] is None
+    local = _local(local_id)
+    assert local["country_code"] == "NO" and local["region_id"] is None
+    assert not _is_dirty(local_id)

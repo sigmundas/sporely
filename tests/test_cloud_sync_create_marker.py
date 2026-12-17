@@ -697,3 +697,157 @@ def test_an_incomplete_marker_never_authorizes_adoption():
     assert cloud_sync.classify_found_row(
         {"version": 99, "sync_key": "k", "phase1": {"sync_key": "k", "visibility": "public"}, "phase2": None}, row,
     )[0] == "review"
+
+
+def _make_unresolved(local_id: int, external_id: str) -> None:
+    with sqlite3.connect(schema.get_database_path()) as connection:
+        connection.execute(
+            "UPDATE observations SET sporely_taxon_id = NULL, taxon_identity_state = 'external_unresolved', "
+            "taxon_identity_proof = NULL, taxon_identity_source_system = 'nortaxa', "
+            "taxon_identity_namespace = 'nortaxa_taxon_id', taxon_identity_external_id = ?, "
+            "taxon_identity_raw_external_id = ? WHERE id = ?",
+            (external_id, external_id, local_id),
+        )
+
+
+def test_converged_names_with_another_unresolved_identity_are_not_converged(two_desktops):
+    """Codex contract review: the convergence fallback compares the whole
+    identity unit, never only the selected id (D0 §10 point 3)."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    cloud.timeout_after_next_insert = True
+    # Someone else writes a different unresolved identity with the same name.
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], genus="Cortinarius", species="violaceus", species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id", taxon_identity_external_id="222",
+        taxon_identity_raw_external_id="222",
+    )
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    cloud.requests.clear()
+    result = _push(cloud.client())
+    local = _local(local_id)
+    assert local["cloud_id"] is None and under_review(local), (
+        "two different unresolved identities are not a convergence"
+    )
+    assert cloud.rows_for()[0]["taxon_identity_external_id"] == "222"
+    assert _saves(cloud) == [] and len(_posts(cloud)) == 0
+
+
+def test_the_same_unresolved_identity_on_both_sides_still_converges(two_desktops):
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    _make_unresolved(local_id, "111")
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], notes="B", genus="Cortinarius", species="violaceus",
+        species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="nortaxa_taxon_id", taxon_identity_external_id="111",
+        taxon_identity_raw_external_id="111",
+    )
+    result = _push(cloud.client())
+    assert any("needs review" in str(error) for error in result["errors"]), result["errors"]
+    ObservationDB.update_observation(local_id, notes="B")
+    assert _push(cloud.client())["errors"] == []
+    local = _local(local_id)
+    assert str(local["cloud_id"]) == str(cloud.rows_for()[0]["id"]) and not under_review(local)
+
+
+# ── The create comparator's identity unit (Codex challenge of the fix) ──
+
+_NAMES = {"genus": "Cortinarius", "species": "violaceus", "common_name": None}
+_NO_IDENTITY = {
+    "selected_sporely_taxon_id": None, "taxon_identity_state": None,
+    "taxon_identity_source_system": None, "taxon_identity_namespace": None,
+    "taxon_identity_external_id": None, "taxon_identity_raw_external_id": None,
+}
+
+
+def _local_unresolved(source, namespace, external_id, raw=None) -> dict:
+    return {**_NAMES, "id": 1, "sporely_taxon_id": None, "taxon_identity_state": "external_unresolved",
+            "taxon_identity_proof": None, "taxon_identity_source_system": source,
+            "taxon_identity_namespace": namespace, "taxon_identity_external_id": external_id,
+            "taxon_identity_raw_external_id": raw}
+
+
+def _remote_unresolved(source, namespace, external_id, raw=None) -> dict:
+    return {**_NAMES, "id": 7, **_NO_IDENTITY, "taxon_identity_state": "external_unresolved",
+            "taxon_identity_source_system": source, "taxon_identity_namespace": namespace,
+            "taxon_identity_external_id": external_id, "taxon_identity_raw_external_id": raw}
+
+
+def test_the_comparator_compares_each_provider_column_not_a_joined_key():
+    # The identity operation sends the local raw value (the external id when
+    # none is stored), so the create's own row holds it.
+    local = _local_unresolved("nortaxa", "taxon:id", "123")
+    assert cloud_sync.observation_create_content_matches(
+        local, _remote_unresolved("nortaxa", "taxon:id", "123", "123"),
+    )
+    assert not cloud_sync.observation_create_content_matches(
+        local, _remote_unresolved("nortaxa", "taxon", "id:123", "123"),
+    )
+    # The verbatim raw value never decides (the review compares no raw value
+    # either, so a row refused here would stay unlinked with nothing to show).
+    assert cloud_sync.observation_create_content_matches(
+        _local_unresolved("nortaxa", "nortaxa_taxon_id", "123", "NBIC:123"),
+        _remote_unresolved("nortaxa", "nortaxa_taxon_id", "123", None),
+    )
+
+
+def test_beside_the_same_concept_the_cloud_tuple_is_provenance_not_a_difference():
+    """A released desktop wrote the selected ID through the legacy RPC, which
+    stores the Sporely tuple; the desktop's proof came from a NorTaxa tuple.
+    The one-time legacy recovery must still link it (never a duplicate)."""
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "external_id_resolution", "taxon_identity_source_system": "nortaxa",
+              "taxon_identity_namespace": "nortaxa_taxon_id", "taxon_identity_external_id": "502",
+              "taxon_identity_raw_external_id": "NBIC:502"}
+    legacy = {**_NAMES, "id": 7, **_NO_IDENTITY, "selected_sporely_taxon_id": 4242,
+              "taxon_identity_state": "sporely_v2", "taxon_identity_source_system": "sporely",
+              "taxon_identity_namespace": "sporely_taxon_id", "taxon_identity_external_id": "4242"}
+    assert cloud_sync.observation_create_content_matches(proven, legacy)
+    assert not cloud_sync.observation_create_content_matches(proven, {**legacy, "selected_sporely_taxon_id": 77})
+
+
+def test_the_comparator_expects_what_the_create_sends():
+    """A cloud-selected unverified ID is never asserted (a name-only
+    create), and a Sporely-namespace tuple travels as unresolved."""
+    unverified = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+                  "taxon_identity_proof": "cloud_selected_unverified"}
+    assert cloud_sync.observation_create_content_matches(unverified, {**_NAMES, "id": 7, **_NO_IDENTITY})
+    sporely_tuple = _local_unresolved("sporely", "sporely_taxon_id", "4242")
+    assert cloud_sync.observation_create_content_matches(
+        sporely_tuple, _remote_unresolved("sporely", "sporely_taxon_id", "4242", "4242"),
+    )
+
+
+def test_a_row_read_without_identity_columns_proves_nothing():
+    local = {**_NAMES, "id": 1}
+    remote = {**_NAMES, "id": 7, "selected_sporely_taxon_id": None}
+    assert not cloud_sync.observation_create_content_matches(local, remote)
+    assert cloud_sync.observation_create_content_matches(local, {**remote, **_NO_IDENTITY})
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "taxonomy_v2_artifact"}
+    stamp = "2026-10-01T00:00:00+00:00"
+    phase_one = {"id": 7, "row_version": 1, "created_at": stamp, "updated_at": stamp,
+                 "genus": None, "species": None, "selected_sporely_taxon_id": None}
+    assert not cloud_sync.interrupted_phase_one(proven, phase_one)
+    assert cloud_sync.interrupted_phase_one(proven, {**phase_one, **_NO_IDENTITY})
+    assert not cloud_sync.interrupted_identity_step(
+        proven, {**_NAMES, **{k: v for k, v in _NO_IDENTITY.items() if k != "selected_sporely_taxon_id"},
+                 "created_at": stamp, "updated_at": stamp},
+    )
+
+
+def test_a_never_updated_row_with_its_own_unresolved_identity_is_no_interrupted_step():
+    proven = {**_NAMES, "id": 1, "sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2",
+              "taxon_identity_proof": "taxonomy_v2_artifact"}
+    stamp = "2026-10-01T00:00:00+00:00"
+    empty = {**_NAMES, "id": 7, **_NO_IDENTITY, "created_at": stamp, "updated_at": stamp}
+    assert cloud_sync.interrupted_identity_step(proven, empty)
+    held = {**_remote_unresolved("nortaxa", "nortaxa_taxon_id", "222"), "created_at": stamp, "updated_at": stamp}
+    assert not cloud_sync.interrupted_identity_step(proven, held)
+    assert not cloud_sync.observation_create_content_matches(proven, held, allow_interrupted_identity=True)

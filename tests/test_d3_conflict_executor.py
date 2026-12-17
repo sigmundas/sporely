@@ -262,3 +262,169 @@ def test_a_resolution_finished_by_a_later_settle_keeps_its_review_and_media_deci
     assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
     assert stored and stored[0] == {"accepted_asymmetry": asymmetry, "withhold_image_ids": {"c9"}}
     assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note"
+
+
+
+def _proven_linked_rename_beside_a_notes_conflict():
+    """A proven, linked observation whose stored baseline predates identity
+    change detection (its identity unknown), renamed by hand on this device
+    (the local concept dropped) beside a notes conflict."""
+    import json
+
+    from tests.test_cloud_sync_interleavings import InterleavingCloud
+    from tests.test_sync_key_child_identity import _observation
+
+    cloud = InterleavingCloud()
+    obs_id = _observation(notes="first note")
+    _set("observations", obs_id, sporely_taxon_id=4242, taxon_identity_state="sporely_v2",
+         taxon_identity_proof="taxonomy_v2_artifact")
+    assert _push(cloud.client(), images=False)["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))
+    snapshot["observation"].pop("taxon_identity")
+    cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, json.dumps(snapshot))
+    _set("observations", obs_id, genus="Mycena", species="pura", species_guess=None,
+         sporely_taxon_id=None, taxon_identity_state=None, taxon_identity_proof=None,
+         notes="desktop note", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"], "the notes conflict is reviewed"
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+    return cloud, client, obs_id, obs_cloud_id
+
+
+def _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, *, automatic: bool):
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.requests.clear()
+    flag = {"automatic": True} if automatic else {}
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [
+            {"kind": "field", "field": "genus", "choice": "local", **flag},
+            {"kind": "field", "field": "species", "choice": "local", **flag},
+            {"kind": "field", "field": "notes", "choice": "local"},
+        ],
+    })
+    return _saves(cloud)
+
+
+def test_an_automatic_identity_choice_keeps_the_explicit_clear_rule(two_desktops):
+    """Codex contract review (rule 28): only a user's choice of this device's
+    identity sets the explicit-clear rule aside. A choice of the gate's
+    automatic plan (no user saw it) carries a one-sided local identity
+    change the way the ordinary push does: a concept the cloud holds is
+    never dropped unless the rule allows it (here the baseline is unknown)."""
+    cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
+
+    saves = _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, automatic=True)
+
+    assert saves and all("p_identity" not in save for save in saves), saves
+    assert all("red_list_category" not in save["p_changes"] for save in saves), (
+        "the assessment never travels without its identity"
+    )
+    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
+
+
+def test_a_users_identity_choice_still_sets_the_explicit_clear_rule_aside(two_desktops):
+    cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
+
+    saves = _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, automatic=False)
+
+    [save] = saves
+    assert save["p_identity"]["action"] == "clear" and save["p_identity"]["genus"] == "Mycena"
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["selected_sporely_taxon_id"] is None and row["genus"] == "Mycena"
+
+
+def test_an_assessment_is_never_chosen_for_an_identity_left_undecided():
+    """Codex challenge of the contract fixes: a dependent travels alone only
+    when its dependency is unchanged; a one-sided identity change the plan
+    leaves undecided (withheld) holds the assessment chosen for it."""
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "VU", "notes": "base"}
+    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "desktop"}
+    remote = {**baseline, "notes": "web", "row_version": 2}
+    assessment = cloud_sync.field_unit("red_list_category")
+    notes = cloud_sync.field_unit("notes")
+    identity = cloud_sync.field_unit("genus")
+
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL, notes: cloud_sync.CHOICE_LOCAL},
+    )
+
+    assert chosen.decisions[identity] == cloud_sync.DECISION_WITHHELD
+    assert chosen.decisions[assessment] == cloud_sync.DECISION_CONFLICT and assessment in review
+    assert chosen.decisions[notes] == cloud_sync.DECISION_SEND
+
+
+def test_an_assessment_edit_with_its_identity_unchanged_still_travels_alone():
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "VU", "notes": "base"}
+    local = {**baseline, "id": 1, "red_list_category": "EN", "notes": "desktop"}
+    remote = {**baseline, "notes": "web", "row_version": 2}
+    assessment = cloud_sync.field_unit("red_list_category")
+
+    chosen, _review = cloud_sync.resolution_classification(
+        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL},
+    )
+
+    assert chosen.decisions[assessment] == cloud_sync.DECISION_SEND
+
+
+def test_a_taxon_chosen_without_its_changed_assessment_keeps_both_in_review():
+    """Codex challenge, second round: a sent identity replaces the
+    assessment on the server, so a local assessment change the resolution
+    leaves undecided would be cleared on both sides. The pair stays in
+    review instead."""
+    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
+                "red_list_category": "LC", "notes": "base"}
+    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "base"}
+    remote = {**baseline, "row_version": 2}
+    identity = cloud_sync.field_unit("genus")
+    assessment = cloud_sync.field_unit("red_list_category")
+
+    automatic, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL}, automatic={identity},
+    )
+    assert automatic.decisions[identity] == cloud_sync.DECISION_CONFLICT
+    assert {identity, assessment} <= review
+
+    # A user's choice of the taxon decides it (D0 §4.4 then governs the
+    # assessment the replacement carries).
+    chosen, review = cloud_sync.resolution_classification(
+        local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
+    )
+    assert chosen.decisions[identity] == cloud_sync.DECISION_SEND and identity not in review
+
+
+def test_a_chosen_taxon_with_a_locally_cleared_assessment_settles_the_review(two_desktops):
+    """Codex challenge, third round: the dialog offers the genus alone. A
+    user's choice of the local taxon settles the review; it never waits for
+    an assessment choice the dialog cannot make."""
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
+    _set("observations", obs_id, genus="Mycena", red_list_category=None, sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
+    client = cloud.client()
+    assert _push(client, images=False)["errors"]
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.requests.clear()
+
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": row["field"], "choice": "local"}
+                  for row in detail["field_rows"]],
+    })
+
+    assert result["settled"], result
+    [save] = _saves(cloud)
+    assert save["p_identity"]["genus"] == "Mycena"
+    assert save["p_changes"]["red_list_category"] is None
+    row = _cloud(cloud, obs_cloud_id)
+    assert row["genus"] == "Mycena" and row["red_list_category"] is None
+    # The assessment the resolution did not choose waits for ordinary sync,
+    # which finds nothing left to send.
+    _push(client, images=False)
+    assert len(_saves(cloud)) == 1
+    local = _row("observations", obs_id)
+    assert not under_review(local) and local["sync_status"] == "synced"

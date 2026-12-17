@@ -46,6 +46,11 @@ from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVE
 
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
+from utils.cloud_sync_impl.observation_identity import (  # the create comparator shares them
+    _requested_identity_columns,
+    _text_or_none,
+    build_identity_operation,
+)
 from utils.cloud_sync_impl.reconciliation.fields import (
     BUNDLE_AI_SELECTION,
     BUNDLE_ASSESSMENT,
@@ -255,47 +260,6 @@ def _identity_columns_of(row: dict) -> dict:
     }
 
 
-def _text_or_none(value) -> str | None:
-    text = str(value).strip() if value is not None else ''
-    return text or None
-
-
-def build_identity_operation(local: dict) -> dict:
-    """``p_identity`` for the local identity unit (D0 §4.1, §4.2).
-
-    The name is the local name. A proven Sporely concept is ``set_sporely``
-    (with its provider tuple, and the unresolved fallback when the evidence
-    is not Sporely's own: #112's policy); a local external tuple is
-    ``set_external_unresolved``; anything else is ``clear`` with the name:
-    an unproven local concept is never asserted.
-    """
-    identity = TaxonIdentity.from_row(local)
-    operation: dict = {
-        'genus': _text_or_none(local.get('genus')),
-        'species': _text_or_none(local.get('species')),
-        'common_name': _text_or_none(local.get('common_name')),
-    }
-    provider = None
-    if identity.has_external_evidence and identity.source_system and identity.namespace and identity.external_id:
-        provider = {
-            'source_system': identity.source_system,
-            'namespace': identity.namespace,
-            'external_id': identity.external_id,
-            'raw_external_id': identity.raw_external_id,
-        }
-    if identity.is_proven_sporely:
-        operation.update(action='set_sporely', sporely_taxon_id=int(identity.sporely_taxon_id))
-        if provider is not None:
-            operation['provider'] = provider
-            if identity.source_system != SPORELY_SOURCE_SYSTEM:
-                operation['fallback'] = 'external_unresolved'
-    elif identity.state == STATE_EXTERNAL_UNRESOLVED and provider is not None:
-        operation.update(action='set_external_unresolved', provider=provider)
-    else:
-        operation['action'] = 'clear'
-    return operation
-
-
 def _cloud_holds_concept(remote: dict) -> bool:
     return remote.get('selected_sporely_taxon_id') is not None or bool(
         _text_or_none(remote.get('taxon_identity_state'))
@@ -334,22 +298,6 @@ def identity_clear_allowed(local: dict, remote: dict, baseline_obs: dict | None)
     if baseline_key is _IDENTITY_BASELINE_UNKNOWN or not str(baseline_key).startswith('sporely:'):
         return False
     return _identification_key(local) != _identification_key(dict(baseline_obs))
-
-
-def _requested_identity_columns(operation: dict) -> dict:
-    provider = operation.get('provider') or {}
-    action = operation.get('action')
-    return {
-        'genus': operation.get('genus'), 'species': operation.get('species'),
-        'common_name': operation.get('common_name'),
-        'selected_sporely_taxon_id': operation.get('sporely_taxon_id') if action == 'set_sporely' else None,
-        'taxon_identity_state': {'set_sporely': 'sporely_v2',
-                                 'set_external_unresolved': 'external_unresolved'}.get(action),
-        'taxon_identity_source_system': provider.get('source_system'),
-        'taxon_identity_namespace': provider.get('namespace'),
-        'taxon_identity_external_id': provider.get('external_id'),
-        'taxon_identity_raw_external_id': provider.get('raw_external_id'),
-    }
 
 
 def _same_identity(requested: dict, remote: dict) -> bool:
@@ -418,7 +366,8 @@ def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict
     accuracy and its pair when the pair is writable for the new coordinates
     (else no pair: the server's invalidation result). A country sent without
     its point is bound to the cloud's exact point (``annotate_point``), or
-    sent with a no-point ``set_point`` when the cloud has none.
+    sent with a no-point ``set_point`` when the cloud has none, carrying the
+    cloud's recorded no-location pair.
     """
     from utils.cloud_sync_impl.reconciliation.location_provenance import location_pair_is_writable
     from database.reverse_location_lookup import normalize_country_code
@@ -441,13 +390,33 @@ def build_location_operation(local: dict, remote: dict, units: set[str]) -> dict
         country = normalize_country_code(local.get('country_code'))
         latitude, longitude = _number(remote.get('gps_latitude')), _number(remote.get('gps_longitude'))
         if latitude is None or longitude is None:
+            # A no-point ``set_point`` writes the pair it carries: it restates
+            # the cloud's recorded no-location outcome (``none``/``denied``,
+            # ``none``/``skipped``), which a country edit never changes. The
+            # version check keeps it the pair the classification read.
+            source, status = remote.get('location_source'), remote.get('location_status')
+            if not (source and status and location_pair_is_writable(source, status, None, None)):
+                source = status = None
             return {
                 'op': 'set_point', 'latitude': None, 'longitude': None, 'altitude': None,
-                'accuracy': None, 'source': None, 'status': None, 'country_code': country,
+                'accuracy': None, 'source': source, 'status': status, 'country_code': country,
             }
         return {'op': 'annotate_point', 'at': {'latitude': latitude, 'longitude': longitude},
                 'country_code': country}
     return None
+
+
+def _server_clears_region(location: dict, remote: dict) -> bool:
+    """Whether ``save_observation`` sets ``region_id`` NULL for this
+    location operation: a horizontal move, or a country that changes."""
+    from database.reverse_location_lookup import normalize_country_code
+
+    if location.get('op') == 'set_point' and (
+        _number(location.get('latitude')), _number(location.get('longitude'))
+    ) != (_number(remote.get('gps_latitude')), _number(remote.get('gps_longitude'))):
+        return True
+    return 'country_code' in location and location.get('country_code') != normalize_country_code(
+        remote.get('country_code'))
 
 
 def _json_value(value):
@@ -553,6 +522,10 @@ def build_save_request(
         carried |= units & {BUNDLE_POINT, BUNDLE_GEOGRAPHY}
         if location.get('op') == 'set_point' and BUNDLE_GEOGRAPHY not in units and defaults is not None:
             # A move clears the country and region on the server (D0 §5.1).
+            defaults.add(BUNDLE_GEOGRAPHY)
+        elif BUNDLE_GEOGRAPHY in units and defaults is not None and _server_clears_region(location, remote):
+            # The region the server clears beside a sent country (D0 §5.1,
+            # §5.2) is taken locally with the acknowledged country.
             defaults.add(BUNDLE_GEOGRAPHY)
     for column, value in list(changes.items()):
         if isinstance(value, str) and not value.strip() and remote.get(column) is None:
@@ -1308,9 +1281,9 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
-    baseline; ``None`` when the row has none: the local value is then sent
-    where it differs from the cloud (the desktop's rule for a row without a
-    baseline; the identity disagreement is withheld by the caller).
+    baseline; ``None`` when the row has none: nothing is then sent, and
+    every difference from the cloud opens review (an unknown base proves no
+    local change).
 
     A ``conflict`` answer (the row moved since the read) is reclassified
     once against the answer's row; a refused identity is followed by the
@@ -1451,11 +1424,23 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[unit] = DECISION_WITHHELD
     # A dependent is never sent for a dependency the save does not send: an
     # assessment for another taxon, a country for another point (D0 §14.1
-    # items 1 and 2). Such a pair stays in review, whatever was chosen.
+    # items 1 and 2). Such a pair stays in review, whatever was chosen. A
+    # dependency left undecided (withheld) differs between the sides too.
     for dependent, dependency in ((BUNDLE_GEOGRAPHY, BUNDLE_POINT), (BUNDLE_ASSESSMENT, BUNDLE_IDENTITY)):
         if decisions.get(dependent) == DECISION_SEND and decisions.get(dependency) in {
-            DECISION_APPLY_REMOTE, DECISION_CONFLICT,
+            DECISION_APPLY_REMOTE, DECISION_CONFLICT, DECISION_WITHHELD,
         }:
+            decisions[dependent] = DECISION_CONFLICT
+        # Conversely, a sent dependency replaces its dependent on the server
+        # (an assessment cleared with a new taxon, a country cleared by a
+        # move). A choice of the gate's automatic plan (no user saw it) never
+        # drops that way a dependent this device changed and the resolution
+        # leaves undecided: the pair stays in review for the user. (A user's
+        # choice of the dependency decides it, as D0 §4.4 and §5.3 describe.)
+        if dependency in automatic and decisions.get(dependency) == DECISION_SEND \
+                and classified.decisions.get(dependent) in {DECISION_SEND, DECISION_CONFLICT} \
+                and decisions.get(dependent) in {DECISION_CONFLICT, DECISION_WITHHELD}:
+            decisions[dependency] = DECISION_CONFLICT
             decisions[dependent] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
@@ -1526,7 +1511,8 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     is acknowledged.
 
     The user chose: the explicit-clear identity rule and the unread-review
-    block do not apply. A ``conflict`` answer raises
+    block do not apply (the clear rule still binds an identity choice of the
+    gate's automatic plan, ``automatic``). A ``conflict`` answer raises
     ``ResolutionConflictError`` (nothing more written, the review open); a
     refused identity is recorded and the rest is saved as in the push.
     """
@@ -1558,11 +1544,15 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         persisted['withhold_image_ids'] = sorted(str(i) for i in snapshot['withhold_image_ids'])
     if snapshot:
         extra['resolution_snapshot'] = persisted
+    # Only a user's choice of this device's identity sets the explicit-clear
+    # rule aside; a choice of the gate's automatic plan (no user saw it) is
+    # bound by it like the ordinary push.
+    explicit = BUNDLE_IDENTITY not in automatic
     withhold_identity = False
     for _round in range(2):
         outcome = send_save(client, guard, guarded, remote, classification,
                             withhold_identity=withhold_identity, baseline_obs=baseline_obs,
-                            explicit=True, review_after=review, resolution=resolution,
+                            explicit=explicit, review_after=review, resolution=resolution,
                             attempt_extra=extra)
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
