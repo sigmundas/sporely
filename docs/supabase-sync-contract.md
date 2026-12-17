@@ -1104,20 +1104,27 @@ direct writes and their own baselines until D6.
   records the identity the create wrote (none), so a claim on each side is
   a conflict the chosen side or the preset decides (a preset never settles
   with the identities apart), and only the plan's own link is no drift
-  (another link or a relink is); one plan per observation runs at a time.
+  (another link or a relink is); one resolution (plan or preset) per
+  observation runs at a time. An adoption resolution leaves every
+  difference it did not choose in review (the judged copy is no common
+  base).
   The link leaves an unread whole-row review (`adoption_link`) and keeps
   the create marker; only the acknowledgement of the user's resolution
   ends both. While a row is unlinked under review or under an adoption
-  review, no automatic path touches it: the push sends nothing, the pull
-  applies and baselines nothing, the gate runs no automatic plan, and no
-  other reader marks the review read; the review keeps showing every
-  difference as a choice. A resolution that fails before any write undoes
+  review, no automatic path touches it: the push sends nothing (an
+  unlinked row links only when both copies hold the same), the pull
+  applies and baselines nothing, the child repair passes wait, the gate
+  runs no automatic plan, and no other reader marks the review read; the
+  review keeps showing every difference as a choice (also a differing
+  location pair and the unpaired media). A linked adoption review whose
+  copies no longer differ at all is acknowledged by the gate (nothing is
+  left to decide). A resolution that fails before any write undoes
   the link in one immediate transaction, only while the row still holds
-  that link, and keeps whatever marker the row holds under the new link
-  generation; a push that read the row before never deletes a marker that
+  that link and its review is still open, and keeps whatever marker the
+  row holds under the new link generation; a push that read the row before never deletes a marker that
   belongs to the row as stored; a 23505 keeps the marker until a link ends
-  it (a failed lookup decides nothing), so the row is never sent a second
-  INSERT. The one-time legacy recovery compares a keyless row with
+  it (a failed lookup decides nothing; an empty one keeps it `keyed_copy`),
+  so the row is never sent a second INSERT. The one-time legacy recovery compares a keyless row with
   what the released desktop sent: an unresolved identity's name without
   its provider tuple, or a proven concept whose separate taxon RPC never
   ran (a never-updated row without identity, its names and assessment as
@@ -1180,9 +1187,11 @@ direct writes and their own baselines until D6.
   taxon, the country with the point), or, for an adoption review, whenever
   it differs. A unit of several fields is one bundle with one choice. The
   dialog sets a dependent row to the side chosen for its taxon or point
-  until the user chooses it on its own; a dependent this device never
-  changed shows as cleared beside its new taxon or point (and is cleared:
-  D0 §4.4, §5.1). A dependent chosen on its own row is the user's: a cloud
+  until the user chooses it on its own (a click on its selected side
+  counts); a dependent this device never changed shows its value, noted
+  as cleared if this device's taxon or point is chosen (D0 §4.4, §5.1).
+  A unit under an unread review is never automatic and always has a row,
+  as has every difference of a row without a baseline. A dependent chosen on its own row is the user's: a cloud
   dependent chosen with this device's dependency is restated by the save
   (the cloud's assessment with the new taxon, the cloud's country with the
   move); a local dependent with the cloud's dependency travels alone. A dependent sent for a dependency the save
@@ -1208,7 +1217,9 @@ direct writes and their own baselines until D6.
   dependent of a dependency a resolution leaves undecided keeps its
   baseline.
   A dependent or dependency the user edits while a save is outstanding
-  keeps the other's cloud value from being applied under it. A
+  keeps the other's cloud value from being applied under it (a server
+  clear of the dependent still applies; a skipped value keeps its
+  baseline). The pull holds a cloud region with the geography. A
   `set_point` at the cloud's own coordinates leaves the server's
   country; the cloud's assessment restated beside the same taxon is taken
   locally only where this device did not change it. After a refused identity, the name-only
