@@ -804,6 +804,41 @@ def test_legacy_recovery_links_an_equal_keyless_row_without_any_cloud_write(two_
     assert summary.get("observations_possible_duplicate", 0) == 0
 
 
+def test_legacy_recovery_links_a_v0925_upload_of_an_unresolved_observation(two_desktops):
+    """Codex RC finding 8: v0.9.25 uploaded the name of an unresolved
+    observation without its provider tuple. Recovery compares with what
+    that build sent, so the genuine upload is linked, not duplicated."""
+    cloud = FakePostgrest()
+    local_id = _create(notes="uploaded by v0.9.25 before it crashed")
+    with sqlite3.connect(schema.get_database_path()) as connection:
+        connection.execute(
+            "UPDATE observations SET sporely_taxon_id = NULL, taxon_identity_state = 'external_unresolved', "
+            "taxon_identity_proof = NULL, taxon_identity_source_system = 'nortaxa', "
+            "taxon_identity_namespace = 'nortaxa_taxon_id', taxon_identity_external_id = '111', "
+            "taxon_identity_raw_external_id = '111' WHERE id = ?", (local_id,),
+        )
+    _mark_legacy(local_id)
+    sent = _legacy_copy(local_id)
+    for column in ("taxon_identity_state", "taxon_identity_source_system", "taxon_identity_namespace",
+                   "taxon_identity_external_id", "taxon_identity_raw_external_id"):
+        sent[column] = None         # the v0.9.25 create skipped the tuple
+    legacy = cloud.insert_legacy_row(**sent)
+
+    summary = cloud_sync._new_sync_summary()
+    with cloud_sync._cloud_sync_summary_scope(summary):
+        assert _push(cloud.client())["errors"] == []
+    assert len(cloud.rows_for()) == 1, "no duplicate"
+    assert str(_local(local_id)["cloud_id"]) == str(legacy["id"])
+    assert summary.get("observations_possible_duplicate", 0) == 0
+    # Another unresolved identity in the keyless row is still no match.
+    assert not cloud_sync.observation_create_content_matches(
+        ObservationDB.get_observation(local_id),
+        {**legacy, "taxon_identity_state": "external_unresolved", "taxon_identity_source_system": "nortaxa",
+         "taxon_identity_namespace": "nortaxa_taxon_id", "taxon_identity_external_id": "222"},
+        legacy=True,
+    )
+
+
 def test_legacy_recovery_with_different_content_posts_a_new_row_and_reports_a_duplicate(two_desktops):
     cloud = FakePostgrest()
     local_id = _create(notes="this desktop's observation")

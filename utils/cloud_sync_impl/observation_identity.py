@@ -249,7 +249,7 @@ def _requested_identity_columns(operation: dict) -> dict:
     }
 
 
-def _identity_unit_matches(obs: dict, remote: dict) -> bool:
+def _identity_unit_matches(obs: dict, remote: dict, *, legacy: bool = False) -> bool:
     """Whether ``remote`` holds the identity a create of ``obs`` writes, as
     the classifier compares identities. Comparing only the selected ID is
     never enough (D0 §10 point 3): two different unresolved identities both
@@ -268,6 +268,11 @@ def _identity_unit_matches(obs: dict, remote: dict) -> bool:
         return False
     if want is not None:
         return True
+    if legacy and not any(_text_or_none(remote.get(column)) for column in _PHASE_TWO_IDENTITY_COLUMNS[1:5]):
+        # ``legacy``: compared with what a released desktop (v0.9.25) sent.
+        # It uploaded an unresolved observation's name and skipped its
+        # provider tuple, so a row without any identity is that upload.
+        return True
     return all(
         _text_or_none(expected.get(column)) == _text_or_none(remote.get(column))
         for column in _PHASE_TWO_IDENTITY_COLUMNS[1:5]
@@ -280,6 +285,7 @@ def observation_create_content_matches(
     *,
     location_pair: tuple[str | None, str | None] | None = None,
     allow_interrupted_identity: bool = False,
+    legacy: bool = False,
 ) -> bool:
     """Whether ``remote`` holds exactly what a create of ``obs`` uploads.
 
@@ -291,7 +297,9 @@ def observation_create_content_matches(
     difference (see :func:`interrupted_identity_step`); a cleared or changed
     selection still is. ``location_pair`` is the pair the create sent (see
     :func:`create_location_pair`); ``None`` skips the pair, for rows written
-    by older desktops that never uploaded it.
+    by older desktops that never uploaded it. ``legacy``: ``remote`` is a
+    released desktop's keyless upload, compared with what that build sent
+    (an unresolved identity's name without its provider tuple).
     """
     identity = TaxonIdentity.from_row(obs)
     phase_one = bool(allow_interrupted_identity and interrupted_phase_one(obs, remote))
@@ -300,7 +308,7 @@ def observation_create_content_matches(
     interrupted = phase_one or bool(allow_interrupted_identity and interrupted_identity_step(obs, remote))
     if remote_taxon_id != expected_taxon_id and not interrupted:
         return False
-    if not interrupted and not _identity_unit_matches(obs, remote):
+    if not interrupted and not _identity_unit_matches(obs, remote, legacy=legacy):
         return False
     if location_pair is not None:
         remote_pair = (remote.get(LOCATION_SOURCE_FIELD), remote.get(LOCATION_STATUS_FIELD))
@@ -410,7 +418,7 @@ def recover_legacy_observation(client, obs: dict) -> tuple[dict | None, bool]:
     rows = _read_observations(
         client, f'sync_key=is.null&desktop_id=eq.{local_id}', limit=2,
     )
-    if len(rows) == 1 and observation_create_content_matches(obs, dict(rows[0] or {})):
+    if len(rows) == 1 and observation_create_content_matches(obs, dict(rows[0] or {}), legacy=True):
         if str(rows[0].get('id') or '').strip():
             return dict(rows[0]), False
     # No match, several matches or different content: an earlier upload may
