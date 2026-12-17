@@ -17,6 +17,7 @@ import math
 import os
 import hashlib
 import io
+import contextlib
 import json
 import mimetypes
 import re
@@ -229,6 +230,11 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.sync_commit import (
     _hand_over_create,
+    _RESOLUTION_SCOPE,
+    _sends_reviewed_unit,
+    automatic_review_units,
+    in_resolution_scope,
+    resolution_scope,
     UNSET,
     _SYNC_BINDING_GENERATION,
     CommitResult,
@@ -2623,19 +2629,10 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
         snapshot = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     if settle is None:
         settle = not (interrupted_identity_step(obs, remote) or interrupted_phase_one(obs, remote))
-    result = install_link(
-        local_id,
-        cloud_value,
-        link_generation=_safe_int(obs.get('sync_link_generation')),
-        sync_key=local_sync_key(obs) or None,
-        edit_seq=_safe_int(obs.get('sync_edit_seq')),
-        baseline=snapshot,
-        settle=settle,
-        settle_through=settle_through,
-        create_attempt=create_attempt,
-        review=review,
-        link_requires_read=link_requires_read,
-    )
+    scope = resolution_scope() if link_requires_read else contextlib.nullcontext()
+    with scope:     # (identical copies under review: nothing is left to decide)
+        result = _install_create_link(local_id, cloud_value, obs, snapshot, settle, settle_through,
+                                      create_attempt, review, link_requires_read)
     if not result.committed:
         raise LinkInstallRefusedError(local_id, cloud_value, result.reason)
     if LEGACY_RECOVERY_MARKER_COLUMN in _observation_columns():
@@ -2649,6 +2646,23 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
         finally:
             conn.close()
     remember_adopted_base(client, cloud_value, remote)
+
+
+def _install_create_link(local_id, cloud_value, obs, snapshot, settle, settle_through, create_attempt, review,
+                         link_requires_read):
+    return install_link(
+        local_id,
+        cloud_value,
+        link_generation=_safe_int(obs.get('sync_link_generation')),
+        sync_key=local_sync_key(obs) or None,
+        edit_seq=_safe_int(obs.get('sync_edit_seq')),
+        baseline=snapshot,
+        settle=settle,
+        settle_through=settle_through,
+        create_attempt=create_attempt,
+        review=review,
+        link_requires_read=link_requires_read,
+    )
 
 
 def _record_upload_block(reason: str | None) -> None:
@@ -2683,7 +2697,9 @@ def _route_child_adoption_conflict_to_review(
         int(local_id), str(obs_cloud_id or ''),
         ['push_blocked', f'cloud copy with the same sync key differs: {exc}'],
     ))
-    _record_observation_review(int(local_id))
+    # The children are reviewed (the review rule holds them; the
+    # observation's own fields are not in question).
+    _record_observation_review(int(local_id), {'images', 'measurements'})
     print(f"[cloud_sync] conflict push blocked: obs={int(local_id)} "
           f"categories=['child_sync_key_adoption'] action=review_required", flush=True)
 
@@ -2787,6 +2803,16 @@ def _observation_under_review(local_id: int) -> bool:
         return bool(units)
     finally:
         conn.close()
+
+
+def _review_units_for_conflict_fields(fields) -> set[str]:
+    """The review units of conflicting classifier fields: their units, the
+    guess on its own (it is no unit, D0 §1.4)."""
+    names = [str(field or '').strip() for field in fields or ()]
+    units = set(_units_for_sync_fields([name for name in names if name != 'species_guess']))
+    if 'species_guess' in names:
+        units.add('species_guess')
+    return units
 
 
 def _units_for_sync_fields(fields) -> frozenset[str]:
@@ -4623,6 +4649,16 @@ def _apply_remote_observation_fields(
         for field in (fields or set(SNAPSHOT_OBSERVATION_FIELDS))
         if str(field or '').strip()
     }
+    # The review rule: an automatic path applies no cloud value to a unit
+    # under review; only the user's resolution does (``resolution_scope``).
+    reviewed = automatic_review_units(cursor, int(local_id))
+    if reviewed:
+        requested_fields = {
+            field for field in requested_fields
+            if not observation_sync_state.review_protects(reviewed, field)
+            and not (field == TAXON_IDENTITY_SYNC_FIELD and observation_sync_state.review_protects(reviewed, 'genus'))
+        }
+        fields = requested_fields
     if not requested_fields:
         return identity_outcome
 
@@ -4832,30 +4868,20 @@ def finalize_sync_candidates(
         auto_ops = detail.get('automatic_decisions') or {}
         has_automatic = bool(auto_ops.get('fields') or auto_ops.get('media'))
         has_manual = bool(detail.get('has_manual_conflicts'))
-        if has_automatic and _unread_review_open(local_id):
-            # A unit under an unread review is the user's (detail shows it):
-            # no automatic plan runs beside it, which would end its review.
-            manual_candidates.append({**candidate, 'detail': detail})
+        if _observation_under_review(local_id) and _copies_identical(detail, has_manual, has_automatic):
+            # Under review, but the copies hold the same in every unit,
+            # child and region: nothing is left for the user to decide, so
+            # the review is acknowledged as it stands (owner decision
+            # 2026-12-17), by a resolution that refuses if anything differs.
+            outcome = _acknowledge_identical_copies(client, local_id, cloud_id, detail)
+            if outcome is None:
+                continue
+            automatic_errors.append(outcome)
             continue
-        if _adoption_review_open(local_id):
-            # An unlinked row beside its keyed copy, or one a resolution
-            # linked and did not finish: no automatic plan links or settles
-            # it; the whole review (media included) is the user's. A linked
-            # one whose copies no longer differ at all has nothing left to
-            # decide: its review is acknowledged as it stands.
-            if not has_manual and not has_automatic and not detail.get('derived_statistics') \
-                    and str(detail.get('cloud_id') or '').strip() \
-                    and str((detail.get('local_observation') or {}).get('cloud_id') or '').strip():
-                try:
-                    result = resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
-                        'items': [], 'baseline': detail.get('plan_baseline'),
-                    })
-                    if result.get('settled'):
-                        continue
-                except Exception as exc:
-                    automatic_errors.append({'local_id': local_id, 'cloud_id': cloud_id,
-                                             'phase': 'execute', 'error': str(exc)})
-                    continue
+        if _adoption_review_open(local_id) or (has_automatic and _unread_review_open(local_id)):
+            # An adoption review is the user's whole, and no automatic plan
+            # runs beside an unread review (it would act on the reviewed
+            # row): the dialog decides.
             manual_candidates.append({**candidate, 'detail': detail})
             continue
         if has_automatic:
@@ -4886,6 +4912,12 @@ def finalize_sync_candidates(
             continue
         if final_detail.get('has_manual_conflicts'):
             manual_candidates.append({**candidate, 'detail': final_detail})
+        elif _observation_under_review(local_id) and _copies_identical(
+                final_detail, False, bool((final_detail.get('automatic_decisions') or {}).get('fields')
+                                          or (final_detail.get('automatic_decisions') or {}).get('media'))):
+            outcome = _acknowledge_identical_copies(client, local_id, cloud_id, final_detail)
+            if outcome is not None:
+                automatic_errors.append(outcome)
         elif _observation_under_review(local_id):
             # Still marked but review finds nothing to decide: never dropped
             # silently. It stays dirty and marked for review (the next push
@@ -4902,6 +4934,37 @@ def finalize_sync_candidates(
                 ),
             })
     return manual_candidates, automatic_errors
+
+
+def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bool:
+    """Whether a conflict detail shows nothing at all to decide: no field,
+    child or statistics difference, and the same region (a field no row
+    shows)."""
+    if has_manual or has_automatic or detail.get('derived_statistics'):
+        return False
+    local = detail.get('local_observation') or {}
+    remote = detail.get('remote_observation') or {}
+    if not str(local.get('cloud_id') or '').strip():
+        return False
+    if str(local.get('region_id') or '').strip() != str(remote.get('region_id') or '').strip():
+        return False
+    return True
+
+
+def _acknowledge_identical_copies(client, local_id: int, cloud_id: str, detail: dict) -> dict | None:
+    """End a review whose copies are identical: an empty plan that refuses
+    if any child or field changed since the detail (``require_identical``).
+    ``None`` when settled, else the error entry."""
+    try:
+        result = resolve_conflict_plan(client, local_id, cloud_id=cloud_id or None, plan={
+            'items': [], 'baseline': detail.get('plan_baseline'), 'require_identical': True,
+        })
+    except Exception as exc:
+        return {'local_id': local_id, 'cloud_id': cloud_id, 'phase': 'execute', 'error': str(exc)}
+    if result.get('settled'):
+        return None
+    return {'local_id': local_id, 'cloud_id': cloud_id, 'phase': 'classify',
+            'error': f'observation {local_id} is under review and its copies are not settled'}
 
 
 def _link_sync_key_adoption_conflict(
@@ -4966,7 +5029,18 @@ def _link_sync_key_adoption_conflict(
     # difference would read as a local change, and an interrupted resolution
     # must never let the ordinary push (or the gate's automatic plan) send
     # it over the copy unseen.
-    result = install_link(
+    with resolution_scope():        # the user's resolution links it
+        result = _install_adoption_link(local_id, cloud_value, local_obs, sync_key, snapshot)
+    if not result.committed:
+        raise LinkInstallRefusedError(int(local_id), cloud_value, result.reason)
+    if judged_out is not None:
+        judged_out.update(judged)
+    return _AdoptionLink(str(local_obs.get('sync_status') or '') or None, None, cloud_value,
+                         _safe_int(local_obs.get('sync_link_generation')))
+
+
+def _install_adoption_link(local_id, cloud_value, local_obs, sync_key, snapshot):
+    return install_link(
         int(local_id), cloud_value,
         link_generation=_safe_int(local_obs.get('sync_link_generation')),
         sync_key=sync_key,
@@ -4977,12 +5051,6 @@ def _link_sync_key_adoption_conflict(
         review_unread=True,
         keep_create_marker=True,
     )
-    if not result.committed:
-        raise LinkInstallRefusedError(int(local_id), cloud_value, result.reason)
-    if judged_out is not None:
-        judged_out.update(judged)
-    return _AdoptionLink(str(local_obs.get('sync_status') or '') or None, None, cloud_value,
-                         _safe_int(local_obs.get('sync_link_generation')))
 
 
 #: The reason of the review an adoption link leaves until its resolution
@@ -5845,6 +5913,25 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         remote_measurements=remote_measurements,
         adopted_cloud_id=_plan_adoption_links.get(int(local_id)),
     )
+    if selected_plan.get('require_identical'):
+        # The acknowledgement of identical copies: any child added, removed
+        # or changed since the detail is drift, never acknowledged unseen.
+        from utils.cloud_sync_impl.conflict_plan import (
+            _conflict_plan_local_image_fingerprint as _local_image_fp,
+            _conflict_plan_remote_image_fingerprint as _remote_image_fp,
+            _conflict_plan_local_measurement_fingerprint as _local_measurement_fp,
+            _conflict_plan_remote_measurement_fingerprint as _remote_measurement_fp,
+        )
+
+        def _same(rows, expected, fingerprint):
+            return sorted(json.dumps(fingerprint(row), sort_keys=True, default=str) for row in rows or []) == sorted(
+                json.dumps(row, sort_keys=True, default=str) for row in expected or [])
+
+        if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp)
+                and _same(remote_images, baseline.get('remote_images'), _remote_image_fp)
+                and _same(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp)
+                and _same(remote_measurements, baseline.get('remote_measurements'), _remote_measurement_fp)):
+            raise CloudSyncError(_plan_drift_message())
 
     # Validation is done: from here on the plan writes (B2: a failure no
     # longer undoes the adoption link; the judged baseline stays with it).
@@ -10938,7 +11025,15 @@ def _push_all_once(
                             )
                         )
                         if obs_local_id > 0:
-                            _record_observation_review(obs_local_id)
+                            # The units in conflict are reviewed (the review
+                            # rule protects exactly them); media categories
+                            # review the media.
+                            review_units = set(_review_units_for_conflict_fields(conflict_report.conflict_fields))
+                            if {'images', 'remote_removed_media'} & set(conflict_report.categories):
+                                review_units.add('images')
+                            if 'measurements' in conflict_report.categories:
+                                review_units.add('measurements')
+                            _record_observation_review(obs_local_id, review_units)
                         # The privacy exception (audit §7.1.6, finding P1):
                         # a narrower visibility is not held back by the
                         # review.
@@ -11221,7 +11316,10 @@ def _push_all_once(
             # copy cloud image edits into the local rows.
             media_signature_acknowledged = False
             child_adoption_conflicts: list[ChildAdoptionConflictError] = []
-            if sync_images:
+            # The review rule: children under review are written by no
+            # automatic path (only the user's resolution decides them).
+            children_reviewed = local_obs_id > 0 and child_writes_held_for_privacy(local_obs_id)
+            if sync_images and not children_reviewed:
 
                 def _push_measurements_for_current_observation() -> None:
                     if local_obs_id <= 0:
@@ -11554,7 +11652,7 @@ def _push_all_once(
             # earlier signature-only gate silently skipped legitimate edits
             # whenever the stored signature was missing (e.g. after a manual
             # recovery step that cleared it).
-            if not sync_images and had_existing_cloud and local_obs_id > 0:
+            if not sync_images and had_existing_cloud and local_obs_id > 0 and not children_reviewed:
                 try:
                     local_images_for_patch = ImageDB.get_images_for_observation(local_obs_id)
                 except Exception as fetch_exc:

@@ -423,7 +423,8 @@ def test_an_unreviewable_conflict_is_never_pushed_over_after_finalize(two_deskto
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
     )
-    cloud_sync._record_observation_review(obs_id)
+    from tests.sync_state_helpers import record_review_like_the_push
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
 
     result = _push(cloud.client(), images=False)
@@ -469,11 +470,11 @@ def _linked_image_conflict(tmp_path) -> tuple[ChildCloud, int, int, str]:
     cloud.edit_elsewhere("observation_images", int(_row("images", image_id)["cloud_id"]), notes="web image note")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
     assert cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)["has_manual_conflicts"]
-    cloud_sync._record_observation_review(obs_id)
+    from tests.sync_state_helpers import record_review_like_the_push
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id, extra_units={"images"})
     return cloud, obs_id, image_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="audit D8: the plan baselines a baselined, undecided image")
 def test_an_automatic_plan_never_baselines_an_undecided_image_conflict(two_desktops, tmp_path):
     cloud, obs_id, _image_id, obs_cloud_id = _linked_image_conflict(tmp_path)
 

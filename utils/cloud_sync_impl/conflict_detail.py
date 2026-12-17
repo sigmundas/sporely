@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import math
 
+from database import observation_sync_state
+
 from database.models import (
     ImageDB,
     MeasurementDB,
@@ -461,10 +463,8 @@ def _review_read_states(observation_id: int) -> dict[str, bool]:
 def _unit_under(field, review_units: set[str]) -> bool:
     """Whether ``field``'s unit is among these review units (``*`` is the
     whole row only for an adoption review, decided by the caller)."""
-    from utils.cloud_sync_impl.observation_save_push import _b2_units, field_unit
-
-    unit = field_unit(str(field or ''))
-    return bool(unit and _b2_units({unit}) & set(review_units))
+    return observation_sync_state.review_protects(set(review_units) - {observation_sync_state.WHOLE_ROW_REVIEW},
+                                                  str(field or ''))
 
 
 def _add_adoption_location_rows(local_obs: dict, remote_obs: dict | None, field_rows: list[dict]) -> None:
@@ -743,7 +743,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         for entry in list(automatic_field_decisions):
             if entry.get('action') not in {'push_local', 'pull_cloud'}:
                 continue
-            if not adoption_review and snapshot and not _unit_under(entry.get('field'), unread_units):
+            if not adoption_review and snapshot and observation_sync_state.WHOLE_ROW_REVIEW not in reviews \
+                    and not _unit_under(entry.get('field'), set(reviews)):
+                # (Every unit under review is the user's: the review rule
+                # lets no automatic path decide it.)
                 continue
             automatic_field_decisions.remove(entry)
             field = entry['field']

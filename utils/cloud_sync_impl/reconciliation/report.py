@@ -70,6 +70,8 @@ class ObservationPushConflictReport:
     measurement_conflict_ids: list[int]
     image_conflict_keys: list[str]
     remote_removed_image_keys: list[str]
+    #: The classifier fields in conflict (their units are what is reviewed).
+    conflict_fields: tuple[str, ...] = ()
 
 
 def _format_push_conflict_review_reasons(report: ObservationPushConflictReport) -> list[str]:

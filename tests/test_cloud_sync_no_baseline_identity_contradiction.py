@@ -314,6 +314,16 @@ def test_picker_resolution_to_the_cloud_concept_clears_the_conflict(env):
     ).to_row()
     _edit_locally(local_id, genus="Conocybe", species="rugosa", allow_nulls=True, **proven)
 
+    _sync(cloud)
+    # The review rule: the review ends by the user's resolution. The picker
+    # made the identity agree; the desktop's own guess is left to choose.
+    manual, errors = cloud_sync.finalize_sync_candidates(cloud, [{"local_id": local_id, "cloud_id": cloud_id}])
+    assert errors == [] and [r["field"] for r in manual[0]["detail"]["field_rows"]] == ["species_guess"]
+    resolved = cloud_sync.resolve_conflict_plan(cloud, local_id, cloud_id=cloud_id, plan={
+        "baseline": manual[0]["detail"]["plan_baseline"],
+        "items": [{"kind": "field", "field": "species_guess", "choice": "local"}],
+    })
+    assert resolved["settled"], resolved
     result = _sync(cloud)
 
     assert not any("needs review" in str(e).lower() for e in result.get("errors") or []), result["errors"]

@@ -370,7 +370,12 @@ def test_only_a_converged_classification_ends_a_review(two_desktops):
     assert cloud_sync._observation_under_review(obs_id)
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
+    # An automatic commit never ends a review (the review rule) ...
     assert commit_sync_result(read_guard(obs_id), settle=True, review=frozenset())
+    assert cloud_sync._observation_under_review(obs_id)
+    # ... only the acknowledgement of a user's resolution does.
+    with cloud_sync.resolution_scope():
+        assert commit_sync_result(read_guard(obs_id), settle=True, review=frozenset())
     assert not cloud_sync._observation_under_review(obs_id)
     assert _row("observations", obs_id)["sync_status"] == "synced"
 

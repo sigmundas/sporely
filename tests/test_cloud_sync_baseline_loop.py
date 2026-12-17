@@ -195,7 +195,8 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     cloud.edit_elsewhere("observation_images", image_cloud_id, measure_color="#0000ff")
     # Automatic: a cloud-only observation field change.
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
-    cloud_sync._record_observation_review(obs_id)
+    from tests.sync_state_helpers import record_review_like_the_push
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id, extra_units={"images"})
     client = cloud.client()
 
     manual, errors = cloud_sync.finalize_sync_candidates(
@@ -310,12 +311,17 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
     )
     # The row is under review (B2: its own state, not a marker column).
     monkeypatch.setattr(cloud_sync, "_observation_under_review", lambda _local_id: True)
+    acknowledged = []
+    monkeypatch.setattr(cloud_sync, "_acknowledge_identical_copies",
+                        lambda client, local_id, cloud_id, detail: acknowledged.append(local_id))
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
 
-    assert manual == []
-    assert [(e["local_id"], e["phase"]) for e in errors] == [(1, "classify")]
+    # Nothing differs: the review is acknowledged as it stands by a
+    # resolution (owner decision 2026-12-17), never dropped silently.
+    assert manual == [] and errors == []
+    assert acknowledged == [1]
 
 
 # ── T6: a differing keyed child copy reaches conflict review ─────────────────

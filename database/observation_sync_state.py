@@ -724,6 +724,89 @@ def load_baseline(cursor, cloud_id: str) -> str:
     return str(snapshot or "")
 
 
+# ── The review rule (owner decision 2026-12-17) ──────────────────────────────
+#
+# No automatic path applies a value to, sends, or re-baselines a unit with an
+# open review of any kind; only the user's acknowledged resolution ends a
+# review. ``commit_sync_result`` (every local apply, baseline and settle of a
+# sync), ``record_save_attempt`` (every save before it is sent) and the child
+# write gate consult these helpers.
+
+#: Sync field names whose review unit is not their own column's.
+_FIELD_REVIEW_UNIT = {
+    "visibility": "visibility", "taxon_identity": "identity", "selected_sporely_taxon_id": "identity",
+    "region_id": "geography", "gps_altitude": "point", "gps_accuracy": "point",
+    # The guess is no unit (D0 §1.4): a conflict of it is reviewed alone.
+    "species_guess": "species_guess",
+}
+_NOT_A_REVIEWED_FIELD = frozenset({"id", "row_version", "updated_at", "created_at", "user_id", "sync_key"})
+
+
+def review_unit_of_field(name: str) -> str | None:
+    """The review unit (intent-store name) a sync field belongs to."""
+    field = str(name or "").strip()
+    if not field or field in _NOT_A_REVIEWED_FIELD:
+        return None
+    if field in _FIELD_REVIEW_UNIT:
+        return _FIELD_REVIEW_UNIT[field]
+    if field.startswith("taxon_identity_"):
+        return "identity"
+    return _COLUMN_UNIT.get(field, field)
+
+
+#: Review units that hold the observation's children (images, measurements).
+CHILD_REVIEW_UNITS = frozenset({WHOLE_ROW_REVIEW, "images", "measurements"})
+
+
+@_self_healing
+def child_writes_reviewed(cursor, observation_id: int) -> bool:
+    """Whether an open review holds this observation's children: no
+    automatic path uploads, patches, deletes or applies any of them."""
+    return bool(set(review_units(cursor, int(observation_id))) & CHILD_REVIEW_UNITS) \
+        or adoption_review_open(cursor, int(observation_id))
+
+
+def review_protects(review_units, field: str) -> bool:
+    """Whether an open review of these units covers ``field``."""
+    units = set(review_units or ())
+    if not units:
+        return False
+    if WHOLE_ROW_REVIEW in units:
+        return review_unit_of_field(field) is not None
+    return review_unit_of_field(field) in units
+
+
+def protected_baseline(snapshot: str, previous: str, review_units) -> str | None:
+    """``snapshot`` with every reviewed field kept at its ``previous``
+    baseline value; ``None`` (write nothing) when there is no previous
+    baseline to keep them from, or the whole row is under review."""
+    units = set(review_units or ())
+    if not units:
+        return snapshot
+    if WHOLE_ROW_REVIEW in units or not str(previous or "").strip():
+        return None
+    try:
+        new = json.loads(snapshot)
+        old = json.loads(previous)
+    except (TypeError, ValueError):
+        return None
+    new_obs, old_obs = new.get("observation"), old.get("observation")
+    if not isinstance(new_obs, dict) or not isinstance(old_obs, dict):
+        return None
+    for field in set(new_obs) | set(old_obs):
+        if review_protects(units, field):
+            if field in old_obs:
+                new_obs[field] = old_obs[field]
+            else:
+                new_obs.pop(field, None)
+    if units & {"images", "measurements"}:
+        # Reviewed media keep their baseline rows too.
+        for part in ("images", "measurements"):
+            if part in old:
+                new[part] = old[part]
+    return json.dumps(new, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
 @_self_healing
 def write_baseline(
     cursor, observation_id: int | None, cloud_id: str, snapshot: str, link_generation: int,

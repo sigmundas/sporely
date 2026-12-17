@@ -42,6 +42,37 @@ _SYNC_BINDING_GENERATION: contextvars.ContextVar[int | None] = contextvars.Conte
 )
 
 
+# The user's resolution being acknowledged (``resolution_scope``): only it
+# may apply, re-baseline or end a reviewed unit. Outside it every sync
+# commit is automatic and the review rule holds (owner decision 2026-12-17).
+_RESOLUTION_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar("resolution_scope", default=False)
+
+
+class resolution_scope:
+    """Run the acknowledgement of a user's resolution (it may decide
+    reviewed units and ends their reviews)."""
+
+    def __enter__(self):
+        self._token = _RESOLUTION_SCOPE.set(True)
+        return self
+
+    def __exit__(self, *exc):
+        _RESOLUTION_SCOPE.reset(self._token)
+        return False
+
+
+def in_resolution_scope() -> bool:
+    return bool(_RESOLUTION_SCOPE.get())
+
+
+def automatic_review_units(cursor, observation_id: int) -> set[str]:
+    """The review units an automatic path must leave alone (empty inside a
+    user's resolution)."""
+    if in_resolution_scope():
+        return set()
+    return set(state.review_units(cursor, int(observation_id)))
+
+
 def within_sync_binding(function):
     """Run a sync entry point under the binding generation current at its
     start (the outermost entry point decides; nested ones reuse it)."""
@@ -316,14 +347,23 @@ def commit_sync_result(
                 return CommitResult(False, "row_version")
         if acknowledge_attempt is not None:
             state.store_save_attempt(cursor, obs_id, None)
+        # The review rule: an automatic commit applies nothing to, and keeps
+        # the baseline and intents of, a reviewed unit, and ends no review.
+        protected = automatic_review_units(cursor, obs_id)
         applied = apply(cursor) if apply is not None else None
         if not isinstance(baseline, _Unset):
             if cloud_id:
-                state.write_baseline(cursor, obs_id, cloud_id, baseline or "", generation)
+                text = baseline or ""
+                if protected and text:
+                    text = state.protected_baseline(text, state.load_baseline(cursor, cloud_id), protected)
+                if text is not None:
+                    state.write_baseline(cursor, obs_id, cloud_id, text, generation)
         if install_cloud_id is not None and not keep_create_marker:
             _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
+        if settle and state.WHOLE_ROW_REVIEW in protected:
+            settle = False
         if settle:
-            kept = sorted({str(unit) for unit in (keep_intent_units or ())})
+            kept = sorted({str(unit) for unit in (keep_intent_units or ())} | protected)
             exclusion = (" AND unit NOT IN (" + ",".join("?" for _ in kept) + ")") if kept else ""
             through = int(settle_through) if settle_through is not None else int(guard.edit_seq)
             cursor.execute(
@@ -354,6 +394,8 @@ def commit_sync_result(
         if not isinstance(review, _Unset):
             if review:
                 state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
+            elif protected:
+                pass        # only the user's resolution ends a review
             else:
                 if cloud_id and state.adoption_review_open(cursor, obs_id):
                     # The user's resolution of an adoption review ends it: the
@@ -451,6 +493,20 @@ def install_link(
 
 # ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
 
+def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict) -> bool:
+    reviews = set(state.review_units(cursor, int(obs_id)))
+    if not reviews:
+        return False
+    sent = {str(unit) for unit in attempt.get('sent_units') or ()}
+    changes = dict((attempt.get('request') or {}).get('changes') or {})
+    if (attempt.get('request') or {}).get('identity') is not None:
+        sent.add('identity')
+    if (attempt.get('request') or {}).get('location') is not None:
+        sent.add('point')
+    return state.WHOLE_ROW_REVIEW in reviews and bool(sent or changes) or bool(sent & reviews) or any(
+        state.review_protects(reviews, column) for column in changes)
+
+
 def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
     """Persist an attempt before it is dispatched, in its own commit.
 
@@ -485,6 +541,11 @@ def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
             reason = "attempt"
         elif edit_seq != guard.edit_seq:
             reason = "edit_seq"
+        elif not attempt.get('explicit_resolution') and attempt.get('scope') != 'visibility_only' \
+                and _sends_reviewed_unit(cursor, obs_id, attempt):
+            # The review rule: no automatic save sends a reviewed unit (the
+            # privacy narrowing, a save of its own scope, is the exception).
+            reason = "review"
         if reason:
             if reason not in {"binding", "link_generation", "cloud_id"}:
                 state.hold_for_sync(cursor, obs_id)

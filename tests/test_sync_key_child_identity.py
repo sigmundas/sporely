@@ -792,11 +792,16 @@ def test_copied_children_edited_elsewhere_raise_a_conflict_and_never_patch(
     expected = {name: cloud.rows(name) for name in _TABLES}
 
     two_desktops["B"].activate(monkeypatch)
-    for _attempt in range(2):
+    for attempt in range(2):
         cloud.requests.clear()
         result = _push(cloud.client())
-        assert any("differs from the local row" in str(error) for error in result["errors"]), result["errors"]
-        assert {w["method"] for w in cloud.writes(table)} == {"POST"}, "a differing copy is never PATCHed"
+        if attempt == 0:
+            assert any("differs from the local row" in str(error) for error in result["errors"]), result["errors"]
+            assert {w["method"] for w in cloud.writes(table)} == {"POST"}, "a differing copy is never PATCHed"
+        else:
+            # The review rule: the reviewed children are written by no
+            # automatic path until the user's resolution.
+            assert cloud.writes(table) == []
         for name in ("observation_images", "spore_measurements"):
             assert cloud.rows(name) == expected[name]
     local_table, local_id = (("images", image_id) if table == "observation_images"

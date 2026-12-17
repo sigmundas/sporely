@@ -23,7 +23,7 @@ import json
 import pytest
 
 from utils import cloud_sync
-from tests.sync_state_helpers import under_review
+from tests.sync_state_helpers import record_review_like_the_push, under_review
 from utils.taxon_identity import TaxonIdentity
 from tests.test_cloud_identity_cloud_release_refusal import (
     _DESKTOP_ONLY_ID,
@@ -72,7 +72,7 @@ def test_automatic_work_beside_a_manual_field_keeps_the_field_in_review(two_desk
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -108,7 +108,7 @@ def test_automatic_work_beside_a_secondary_field_conflict_keeps_it_for_the_dialo
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), habitat_host_genus="Picea", habitat="web habitat",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -123,16 +123,23 @@ def test_automatic_work_beside_a_secondary_field_conflict_keeps_it_for_the_dialo
     assert under_review(row)
 
 
-def test_automatic_work_that_settles_everything_clears_the_review_flag(two_desktops):
+def test_a_whole_row_review_leaves_every_difference_to_the_user(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(habitat="first habitat")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
     )
 
-    assert manual == [] and errors == []
+    # A whole-row review (no conflicting unit was named) leaves every
+    # difference to the user (the review rule); the choice settles it.
+    assert errors == [] and _manual_fields(manual[0]) == ["habitat"]
+    result = cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": manual[0]["detail"]["plan_baseline"],
+        "items": [{"kind": "field", "field": "habitat", "choice": "cloud"}],
+    })
+    assert result["settled"], result
     row = _row("observations", obs_id)
     assert row["habitat"] == "web habitat"
     assert row["sync_status"] == "synced"
@@ -143,7 +150,7 @@ def test_choosing_the_field_afterwards_settles_it(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note", habitat="web habitat")
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     [candidate], _ = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
     )
@@ -181,7 +188,7 @@ def test_automatic_work_beside_a_manual_identity_conflict_keeps_it_in_review(
         taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
         habitat="web habitat",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -265,7 +272,7 @@ def test_a_local_name_edit_behind_an_identity_conflict_waits_for_the_choice(
         taxon_identity_external_id=str(_WEB_ONLY_ID), taxon_identity_raw_external_id=None,
         habitat="web habitat",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
@@ -287,7 +294,7 @@ def test_an_undecided_guess_keeps_its_meaning_beside_a_pulled_name(two_desktops)
     )
     _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     client = cloud.client()
     before = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     assert [row["field"] for row in before["field_rows"]] == ["species_guess"]
@@ -365,7 +372,7 @@ def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):
     )
     _set("observations", obs_id, species_guess="Mycena sp.", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), species="rosea")
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     assert _baseline_observation(obs_cloud_id)["species"] == "rosea", "the converged name moved on"
     # The web corrects the name back later; the desktop never touched it.
@@ -373,12 +380,11 @@ def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):
 
     detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
 
-    # The web name took the cloud guess back to "no guess" (it names it
-    # again): only the desktop guess is left as a change.
-    assert sorted(
-        (e["field"], e["action"]) for e in detail["automatic_decisions"]["fields"]
-    ) == [("species", "pull_cloud"), ("species_guess", "push_local")]
-    assert detail["field_rows"] == []
+    # The guess both sides changed keeps the identity review open (D3), so
+    # under the review rule the web's later name and the guess are both the
+    # user's choice: nothing of the identity is automatic.
+    assert detail["automatic_decisions"]["fields"] == []
+    assert sorted(row["field"] for row in detail["field_rows"]) == ["species", "species_guess"]
 
 
 def test_a_kept_explicit_guess_equal_to_the_new_name_stays_a_guess(two_desktops):
@@ -389,7 +395,7 @@ def test_a_kept_explicit_guess_equal_to_the_new_name_stays_a_guess(two_desktops)
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     manual, _ = cloud_sync.finalize_sync_candidates(
         cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}],
     )
@@ -419,7 +425,7 @@ def test_materializing_media_from_the_snapshot_keeps_its_observation_section(two
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     kept = _baseline_observation(obs_cloud_id)
     assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
@@ -489,7 +495,7 @@ def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktop
     cloud.edit_elsewhere(
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
-    cloud_sync._record_observation_review(obs_id)
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     # A cache without measurements, and a live read that finds no row.
     stored = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))

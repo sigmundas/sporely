@@ -196,7 +196,7 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
     def _adoption_review_is_open(observation_id: int) -> bool:
         conn = get_connection()
         try:
-            return bool(sync_state.adoption_review_open(conn.cursor(), int(observation_id)))
+            return bool(sync_state.child_writes_reviewed(conn.cursor(), int(observation_id)))
         finally:
             conn.close()
 

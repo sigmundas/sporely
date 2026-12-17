@@ -360,6 +360,7 @@ def _analyze_observation_push_conflicts(
         measurement_conflict_ids=measurement_conflict_ids,
         image_conflict_keys=image_conflict_keys,
         remote_removed_image_keys=remote_removed_image_keys,
+        conflict_fields=tuple(sorted(set(conflict_fields))),
     )
 
 

@@ -87,3 +87,22 @@ def patch_commit(monkeypatch, on_settle):
             on_settle(guard.observation_id, guard.cloud_id)
         return CommitResult(True, "", applied)
     monkeypatch.setattr(cloud_sync, "commit_sync_result", fake_commit)
+
+
+def record_review_like_the_push(client, obs_id: int, obs_cloud_id: str, extra_units=()) -> set[str]:
+    """Open the review the push gate records for this row: the units whose
+    fields changed on both sides (the review rule protects exactly them),
+    plus ``extra_units`` (``images`` for a media conflict)."""
+    import json
+
+    from database.models import ObservationDB
+    from utils import cloud_sync
+
+    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot(str(obs_cloud_id)) or "{}")
+    baseline = cloud_sync._baseline_observation_compare_payload(snapshot.get("observation") or {})
+    changes = cloud_sync._analyze_observation_field_changes(
+        ObservationDB.get_observation(int(obs_id)), client.get_observation(str(obs_cloud_id)), baseline,
+    )
+    units = set(cloud_sync._review_units_for_conflict_fields(changes.get("conflict_fields") or ())) | set(extra_units)
+    cloud_sync._record_observation_review(int(obs_id), units)
+    return units

@@ -1354,7 +1354,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
 # ---------------------------------------------------------------------------
 
 
-def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
+def test_a_reviewed_unit_is_not_pushed_on_the_next_clean_sync(monkeypatch, tmp_path):
     """After a conflict blocks obs 1, when the remote no longer diverges the next
     push_all succeeds and clears ``sync_blocked_reason``."""
     db_path = _init_db(tmp_path)
@@ -1363,8 +1363,9 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
     image_path.write_bytes(b"bytes")
     _seed_observation(db_path, image_path, obs_notes="local edit")
     _mark_observation_dirty(db_path)
-    # Simulate a prior conflict marker.
-    cloud_sync._record_observation_review(1)
+    # Simulate a prior conflict marker of the notes (the review rule: an
+    # open review of the unit holds it; a whole-row marker holds the row).
+    cloud_sync._record_observation_review(1, {"notes"})
 
     baseline_remote_obs = _baseline_remote_obs(notes="baseline note")
     baseline_remote_image = _remote_image_row()
@@ -1391,14 +1392,11 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
         prepare_images_cb=prepare_images_cb,
     )
 
-    review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
-    assert review_errors == []
-
-    # The local edit went up in one versioned save.
-    assert [call["_save"]["p_changes"] for call in client.push_observation_calls] == [{"notes": "local edit"}]
-    assert client.remote_obs["notes"] == "local edit"
-
+    # The review rule: the notes stay under review; no automatic push sends
+    # them (only the user's resolution ends the review).
+    assert [call.get("_save", {}).get("p_changes") for call in client.push_observation_calls] == []
+    assert client.remote_obs["notes"] == "baseline note"
     state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "synced"
+    assert state["sync_status"] != "synced"
     assert state["sync_blocked_reason"] in (None, "")
     assert state["sync_blocked_at"] in (None, "")

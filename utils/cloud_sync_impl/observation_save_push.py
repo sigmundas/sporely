@@ -34,6 +34,7 @@ integrity-audit.md`` §7.3.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import random
 import time
@@ -68,6 +69,7 @@ from utils.cloud_sync_impl.sync_commit import (
     commit_sync_result,
     discard_save_attempt,
     record_save_attempt,
+    resolution_scope,
     update_save_attempt,
 )
 
@@ -845,6 +847,13 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     results = []
 
     def _commit(snapshot):
+        # Only the acknowledgement of a user's resolution decides reviewed
+        # units and ends their reviews (the review rule, ``sync_commit``).
+        scope = resolution_scope() if attempt.get('explicit_resolution') else contextlib.nullcontext()
+        with scope:
+            return _commit_in_scope(snapshot)
+
+    def _commit_in_scope(snapshot):
         result = commit_sync_result(
             guard,
             apply=(lambda cursor: _apply_remote_observation_fields(
@@ -1874,7 +1883,9 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
         extra['child_pending'] = start.child_pending
         resolution.setdefault('child_pending', start.child_pending)
     extra['settle_children'] = bool(resolution.get('settle_children'))
-    extra['explicit_resolution'] = True
+    # A user's resolution (not the gate's purely automatic plan, which must
+    # leave every reviewed unit and its review alone).
+    extra['explicit_resolution'] = not (automatic and set(choices) - {GUESS_CHOICE} <= set(automatic))
     snapshot = resolution.get('snapshot') or {}
     persisted = {}
     if snapshot.get('accepted_asymmetry') is not None:
@@ -2192,9 +2203,14 @@ def child_writes_held_for_privacy(observation_id: int) -> bool:
     observation_id = int(observation_id)
     if load_outstanding_save_attempt(observation_id) is not None:
         return True
-    if _adoption_review_is_open(observation_id):
-        # An adoption review: no automatic path writes any of its children
-        # until the user's resolution ends it.
+    conn = get_connection()
+    try:
+        reviewed = state.child_writes_reviewed(conn.cursor(), observation_id)
+    finally:
+        conn.close()
+    if reviewed:
+        # A review holding the children (an adoption, a media conflict, the
+        # whole row): no automatic path writes any of them (the review rule).
         return True
     local = _local_row(observation_id)
     if not local:
