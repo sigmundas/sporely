@@ -1404,6 +1404,47 @@ branch as new commits on #125.
   create-adoption difference in a non-dialog field, cannot be decided
   (held unreviewable, or pushed as a local change after the resolution).
   Fake-cloud and in-memory evidence only.
+- **Owner decision (2026-12-17): dialog rows; adoption reviews stay out
+  of automatic paths** (same branch, from `9245646`). The conflict detail
+  gets rows for every classified field outside the per-field list (the
+  assessment with the taxon, the country with the point, the AI
+  selection, citation and the rest; `6e00a78`); the dialog shows a
+  dependent row following its taxon or point choice until chosen apart,
+  with translated labels (`3c43a03`). Audit D6 closes (30 registry xfails
+  and the interleaving xfail pass). The push, the pull's apply, the
+  child repairs, the tombstones and the gate never touch an unlinked or
+  adoption-linked row under review; only the user's resolution ends it;
+  the link keeps the create marker until then (`d8dcd85`). Every round-3
+  finding has a test that failed at `9245646` (D1 to D8, A1 to A10; D6
+  and A10 tests were rewritten until they reproduced) and is fixed in
+  `6e00a78`/`d8dcd85`. Codex re-challenges: round 4 (17 findings) fixed
+  in `bcd315d`, round 5 (21 findings and a P3) fixed in `16117dd`, each
+  with tests that failed before (16 of 17 and 17 of 19; the receipt
+  inputs of round-5 items 9 to 11, the adoption media item 15 and the
+  provenance row item 17b were fixed by reading). **Round 6 was not
+  clean; per the task limit it was not fixed.** Open (verified by Codex,
+  not by a test here): P1, a pull without a baseline stores the cloud
+  value as the baseline of a reviewed field it kept, so the next push
+  overwrites it (and applies a cloud point while holding the country);
+  a pull with a baseline applies a remote-only unit under an unread
+  stale-editor review; the no-baseline compatible-identity adoption in
+  the push applies cloud fields over an unread review; a receipt without
+  its image replaces the resolution's decisions with `send`, losing a
+  restated cloud assessment and an adoption plan's unsent choice; an
+  unread dependent's review is marked read by an unsettled resolution;
+  an unlinked adoption converges on observation fields while a paired
+  image caption still differs. P2: unlinked-review tombstones and a
+  marker-less new observation under a stale-editor review; adoption
+  reviews with only an image caption or statistics difference are
+  skipped by the dialog; the convergence acknowledgement ignores a cloud
+  region and a photo arriving meanwhile; a refused identity retires an
+  edit made during the resolution; a replay with a newer cloud edit
+  settles; Keep cloud with differing guesses (the guess is derived from
+  the names until C3); a location-precision mismatch makes an adoption
+  chooser unusable; the cleared note with a local Sporely-namespace tuple
+  of the cloud concept. Several are pre-existing paths of D2/B2 (the
+  stale-editor review, the no-baseline pull, replays) that the new
+  isolation rule now exposes. Fake-cloud and in-memory evidence only.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
