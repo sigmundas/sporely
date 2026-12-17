@@ -1433,20 +1433,15 @@ def resolution_classification(local: dict, remote: dict, baseline_obs: dict | No
             decisions[dependent] = DECISION_CONFLICT
         # Conversely, a sent dependency replaces its dependent on the server
         # (an assessment cleared with a new taxon, a country cleared by a
-        # move), so a dependent this device changed is never dropped that
-        # way while the resolution leaves it undecided. A user's choice of
-        # the dependency carries the local dependent with it (D0 §4.4: the
-        # replacement carries the user's own assessment; §5.3: a move's
-        # geography travels with it). A choice of the gate's automatic plan
-        # decides neither: the pair stays in review.
-        if decisions.get(dependency) == DECISION_SEND \
+        # move). A choice of the gate's automatic plan (no user saw it) never
+        # drops that way a dependent this device changed and the resolution
+        # leaves undecided: the pair stays in review for the user. (A user's
+        # choice of the dependency decides it, as D0 §4.4 and §5.3 describe.)
+        if dependency in automatic and decisions.get(dependency) == DECISION_SEND \
                 and classified.decisions.get(dependent) in {DECISION_SEND, DECISION_CONFLICT} \
                 and decisions.get(dependent) in {DECISION_CONFLICT, DECISION_WITHHELD}:
-            if dependency in automatic:
-                decisions[dependency] = DECISION_CONFLICT
-                decisions[dependent] = DECISION_CONFLICT
-            else:
-                decisions[dependent] = DECISION_SEND
+            decisions[dependency] = DECISION_CONFLICT
+            decisions[dependent] = DECISION_CONFLICT
     review = {unit for unit, decision in decisions.items() if decision == DECISION_CONFLICT}
     if 'species_guess' in set(classified.field_changes.get('conflict_fields') or ()) \
             and GUESS_CHOICE not in choices \

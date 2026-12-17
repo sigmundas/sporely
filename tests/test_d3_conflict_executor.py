@@ -390,20 +390,18 @@ def test_a_taxon_chosen_without_its_changed_assessment_keeps_both_in_review():
     assert automatic.decisions[identity] == cloud_sync.DECISION_CONFLICT
     assert {identity, assessment} <= review
 
-    # A user's choice of the taxon carries the local assessment with it (the
-    # dialog has no assessment row to choose it separately).
+    # A user's choice of the taxon decides it (D0 §4.4 then governs the
+    # assessment the replacement carries).
     chosen, review = cloud_sync.resolution_classification(
         local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
     )
-    assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_SEND
-    assert review == set()
+    assert chosen.decisions[identity] == cloud_sync.DECISION_SEND and identity not in review
 
 
-def test_a_chosen_taxon_with_a_locally_cleared_assessment_sends_both(two_desktops):
+def test_a_chosen_taxon_with_a_locally_cleared_assessment_settles_the_review(two_desktops):
     """Codex challenge, third round: the dialog offers the genus alone. A
-    user's choice of the local taxon settles the review and carries the
-    local (cleared) assessment; it never waits for a choice the dialog
-    cannot make."""
+    user's choice of the local taxon settles the review; it never waits for
+    an assessment choice the dialog cannot make."""
     cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC")
     _set("observations", obs_id, genus="Mycena", red_list_category=None, sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), genus="Cortinarius")
@@ -424,4 +422,9 @@ def test_a_chosen_taxon_with_a_locally_cleared_assessment_sends_both(two_desktop
     assert save["p_changes"]["red_list_category"] is None
     row = _cloud(cloud, obs_cloud_id)
     assert row["genus"] == "Mycena" and row["red_list_category"] is None
-    assert not under_review(_row("observations", obs_id))
+    # The assessment the resolution did not choose waits for ordinary sync,
+    # which finds nothing left to send.
+    _push(client, images=False)
+    assert len(_saves(cloud)) == 1
+    local = _row("observations", obs_id)
+    assert not under_review(local) and local["sync_status"] == "synced"
