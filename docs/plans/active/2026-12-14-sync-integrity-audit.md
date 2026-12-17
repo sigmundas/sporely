@@ -1502,6 +1502,41 @@ branch as new commits on #125.
   review being opened and an already-running save, plan or resolution),
   narrowed from whole write paths to timing windows and identical-copy
   edge cases. Fake-cloud and in-memory evidence only.
+- **The review generation** (rounds 10 to 12; same branch, from
+  `a0a350f`). The timing-window class is closed structurally inside the
+  approved rule, without a schema change: a resolution captures, per
+  observation, the reviews it shows (unit and read state; the dialog's
+  plan, the units its comparison showed) and every commit compares the
+  row's reviews with that capture in its own transaction
+  (`sync_commit.resolution_scope`, `fresh_review_units`). A fresh review
+  (opened since, or turned unread) holds its unit for the resolution
+  too, and only the reviews shown end. The send re-checks just before
+  it leaves: the first delivery of a save is discarded, the frozen
+  INSERT ends its marker, and each child write of a plan stops. Automatic
+  steps inside a resolution (receipt recovery, the tombstone queue) run
+  outside its scope, and it shows none of another row's reviews. Every
+  linked row under review is reported after a push, so the gate's chooser
+  or identical-copy acknowledgement can end it. Round 9: every open P1
+  and P2 got a test that failed at `a0a350f` (14), fixed in `8aec97c`.
+  Codex round 10 (10 P1, 4 P2) fixed in `070cac2` (7 tests failed
+  before); round 11 (9 P1, 2 P2) fixed in `67a2627` (6 tests failed
+  before); round 12 (14 P1, 2 P2): its regressions of rounds 10 and 11
+  fixed in `f42e56d` (7 of 8 tests failed before). **Round 12 was not
+  clean.** Open (verified by Codex, not by a test here): the photo
+  metadata resolution path (a photo-A choice also pushes reviewed photo
+  B's metadata; the observation-wide anchor pass uploads a kept-local
+  measured photo's row; choosing a cloud clear of mount medium leaves
+  the local value; the image-order policy restore raises `TypeError`;
+  the gate's automatic photo merge applies a whole cloud photo before a
+  local caption upload); the dialog compares no `measure_color` and reads
+  text captions as numbers (now stuck, no longer settled as identical);
+  a receipt recovery or edit that turns a shown review unread between
+  the comparison and Apply (the plan carries unit names only); a late
+  settle that rereads children; a caption edit between plan validation
+  and the cloud-image apply. Not changed by decision: the desktop's
+  identification clear on a no-baseline row reads as unknown names
+  (Stage C, round 2 item 1; an owner question). Fake-cloud and
+  in-memory evidence only.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the

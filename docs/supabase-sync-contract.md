@@ -1204,7 +1204,11 @@ direct writes and their own baselines until D6.
   after a push (``review_open``), so the gate's chooser or the
   identical-copy acknowledgement can end it; that check also compares
   paired photos and measurements value by value. An INSERT answer is a
-  definite refusal only with a SQLSTATE of a PostgreSQL class. An unlinked row's
+  definite refusal only with a SQLSTATE of a PostgreSQL error class (not
+  a success or warning class, and never a 499). A plan's choice of this
+  device's photo metadata overrides the cloud only in the fields the
+  dialog showed. A privacy narrowing's review counts as shown only for a
+  plan that chose the visibility. An unlinked row's
   INSERT with a review older than its marker is sent: it creates the
   cloud copy and overwrites no cloud value; the review stays for the
   user.
