@@ -885,6 +885,7 @@ from utils.cloud_sync_impl.observation_identity import (  # noqa: F401  (facade 
     recover_legacy_observation,
 )
 from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (facade re-export)
+    _SQLSTATE_CLASSES,
     MARKER_VERSION,
     IDENTITY_UNIT_COLUMNS,
     ASSESSMENT_COLUMNS,
@@ -2692,6 +2693,32 @@ def _record_upload_block(reason: str | None) -> None:
     value = str(reason or '')
     if str(get_app_settings().get(UPLOAD_BLOCK_SETTING) or '') != value:
         update_app_settings({UPLOAD_BLOCK_SETTING: value})
+
+
+def _report_open_reviews(errors: list[str]) -> None:
+    """Every linked row under review reaches the user's review list: the
+    review rule holds such a row silently in every automatic path, so only
+    the gate (its chooser, or the acknowledgement of identical copies) can
+    end it, and the gate's candidates come from these errors."""
+    reported = {
+        int(match.group(1)) for error in errors
+        for match in [re.search(r'needs review before applying remaining cloud changes to local observation (\d+)',
+                                str(error))] if match
+    }
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT o.id, o.cloud_id FROM observation_sync_reviews r "
+            "JOIN observations o ON o.id = r.observation_id "
+            "WHERE o.cloud_id IS NOT NULL AND TRIM(o.cloud_id) != ''"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        conn.close()
+    for local_id, cloud_id in rows:
+        if int(local_id) not in reported:
+            errors.append(_format_review_needed_error(int(local_id), str(cloud_id), ['review_open']))
 
 
 def _format_review_needed_error(local_id: int, cloud_id: str, reasons: list[str] | None = None) -> str:
@@ -4991,6 +5018,10 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
     expected = _observation_push_payload(stored, local=True) if stored else {}
     for column in ('region_id', 'user_id', 'sync_key', 'location_precision'):
         expected.pop(column, None)
+    derived = ' '.join(str(stored.get(c) or '').strip() for c in ('genus', 'species')).strip()
+    if str(expected.get('species_guess') or '').strip() == derived and not str(remote.get('species_guess') or '').strip():
+        # A guess that is the name itself is no guess (as the dialog reads it).
+        expected.pop('species_guess', None)
     # (A cloud read carries every column; one it lacks is not compared.)
     expected = {column: value for column, value in expected.items() if column in remote}
     if not stored or differing_columns(expected, remote):
@@ -5004,7 +5035,39 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
         # The identity's provider tuple (sent with the identity, no payload
         # column) is missing in the cloud: not identical.
         return False
+    # Every paired child, value by value as the snapshot compares them (the
+    # dialog's comparison leaves some columns out and reads text as numbers).
+    baseline = detail.get('plan_baseline') or {}
+    for local_key, remote_key in (('local_images', 'remote_images'),
+                                  ('local_measurements', 'remote_measurements')):
+        remote_by_id = {str(row.get('__cloud_id') or ''): row for row in baseline.get(remote_key) or []}
+        for local_row in baseline.get(local_key) or []:
+            remote_row = remote_by_id.get(str(local_row.get('__cloud_id') or ''))
+            if remote_row is None:
+                continue
+            for column in set(local_row) & set(remote_row):
+                if column.startswith('__') or column in _CHILD_COMPARE_SKIPPED:
+                    continue
+                if not _same_child_value(local_row[column], remote_row[column]):
+                    return False
     return True
+
+
+# Links, and file facts the upload owns or only fills (never a user's edit).
+_CHILD_COMPARE_SKIPPED = frozenset({
+    'id', 'image_id', 'sync_key', 'original_filename', 'storage_path', 'upload_mode', 'source_width',
+    'source_height', 'stored_width', 'stored_height', 'stored_bytes', 'storage_exif_safe',
+    'observation_id', 'user_id', 'deleted_at',
+})
+
+
+def _same_child_value(a, b) -> bool:
+    if a == b:
+        return True
+    numbers = (int, float)
+    if isinstance(a, numbers) and isinstance(b, numbers) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(a)), abs(float(b)))
+    return False
 
 
 def _unlinked_copies_identical(client, local_id: int, cloud_id: str) -> bool:
@@ -5868,10 +5931,11 @@ def _resolve_conflict_plan(
         else resolution_scope(local_id, known_units=shown_units)
     # (The photos whose device metadata the user chose: nothing of the
     # cloud's is kept or adopted for them.)
-    chosen_local = local_metadata_chosen(
+    chosen_local = local_metadata_chosen(() if selected_plan.get('automatic_plan') else (
         _safe_int(item.get('local_id')) for item in (selected_plan.get('items') or [])
         if isinstance(item, dict) and item.get('kind') == 'image_metadata' and item.get('choice') == 'local'
-    )
+        and not item.get('automatic')
+    ))
     # One scope for the adoption link and the plan: the link too decides
     # only what the comparison showed.
     scope.__enter__()
@@ -12247,6 +12311,7 @@ def _push_all_once(
             raise
         errors.append(f'spore summary reconciliation: unexpected error: {reconcile_exc}')
         summary_reconcile = None
+    _report_open_reviews(errors)
 
     result = {
         'pushed': pushed,

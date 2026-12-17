@@ -1038,3 +1038,102 @@ def test_r11_14_a_reviewed_guess_with_a_cloud_change_is_reported(two_desktops):
 
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
+
+
+# ── Codex re-challenge round 11 ─────────────────────────────────────────────
+
+
+def test_r12_1_the_tombstone_queue_drains_as_automatic_work_inside_a_resolution(two_desktops, tmp_path, monkeypatch):
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
+    from utils.cloud_sync_impl import image_push
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    image_cloud_id = str(_row("images", image_id)["cloud_id"])
+    _set("images", image_id, notes="desktop caption")
+    cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web caption")
+    _record(obs_id, ["images"])
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    scopes = []
+    real = image_push._push_pending_image_tombstones
+
+    def watch(*args, **kwargs):
+        scopes.append(cloud_sync.in_resolution_scope())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(image_push, "_push_pending_image_tombstones", watch)
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "image_metadata", "local_id": image_id, "cloud_id": image_cloud_id, "choice": "local"}],
+    })
+    assert scopes and not any(scopes)
+
+
+def test_r12_3_a_photo_difference_the_dialog_omits_is_not_identical(two_desktops, tmp_path):
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    cloud.edit_elsewhere("observation_images", int(_row("images", image_id)["cloud_id"]), measure_color="#eeeeee")
+    _set("images", image_id, measure_color="#aaaaaa")
+    _record(obs_id, ["images"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert not cloud_sync._copies_identical(detail, False, False)
+
+
+def test_r12_6_an_automatic_plan_chooses_no_photo_metadata(two_desktops, monkeypatch):
+    from utils.cloud_sync_impl import image_push
+
+    cloud, obs_id, obs_cloud_id = _linked(notes="first")
+    seen = []
+    monkeypatch.setattr(cloud_sync, "_resolve_conflict_plan_linked",
+                        lambda *a, **k: seen.append(set(image_push._LOCAL_METADATA_CHOSEN.get())) or {})
+    cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, cloud_id=obs_cloud_id, plan={
+        "automatic_plan": True, "baseline": {},
+        "items": [{"kind": "image_metadata", "local_id": 5, "cloud_id": "c5", "choice": "local"}],
+    })
+    assert seen == [set()]
+
+
+def test_r12_9_a_gateway_code_outside_the_sqlstate_classes_proves_nothing():
+    from utils.cloud_sync_impl import observation_create
+
+    class Response:
+        status_code, ok = 502, False
+
+        def json(self):
+            return {"code": "HTTP2"}
+
+    class Client:
+        _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
+        _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
+
+        def _check_upload_refusal(self):
+            pass
+
+    with pytest.raises(observation_create.CreateTransportError):
+        observation_create.post_observation_once(Client(), {"sync_key": "k"})
+
+
+def test_r12_10_a_guess_that_is_the_name_is_identical_to_none(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", species_guess="Amanita muscaria")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), species_guess=None)
+    _record(obs_id, ["species_guess"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    assert not detail["has_manual_conflicts"]
+    assert cloud_sync._copies_identical(detail, False, False)
+
+
+def test_r12_11_every_row_under_review_reaches_the_review_list(two_desktops):
+    cloud, obs_id, _cid = _linked(notes="first")
+    _record(obs_id, ["notes"])
+
+    result = _push(cloud.client(), images=False)
+
+    issues = cloud_sync.summarize_sync_issues(result["errors"])
+    assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]

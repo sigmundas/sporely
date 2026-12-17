@@ -78,6 +78,15 @@ class CreateUncertainError(CloudSyncError):
     observation is never re-INSERTed automatically (D0 §10 point 3)."""
 
 
+# PostgreSQL's SQLSTATE classes (Appendix A): a code outside them is not a
+# database answer (a gateway's ``HTTP2`` or ``ERROR`` proves nothing).
+_SQLSTATE_CLASSES = frozenset({
+    '00', '01', '02', '03', '08', '09', '0A', '0B', '0F', '0L', '0P', '0Z', '20', '21', '22', '23',
+    '24', '25', '26', '27', '28', '2B', '2D', '2F', '34', '38', '39', '3B', '3D', '3F', '40', '42',
+    '44', '53', '54', '55', '57', '58', '72', 'F0', 'HV', 'P0', 'XX',
+})
+
+
 def _unknown_completion(code: str) -> bool:
     """SQLSTATEs that do not prove the statement rolled back (as the web's
     ``isUnknownCompletionCode``): connection exceptions, an unknown statement
@@ -133,7 +142,7 @@ def post_observation_once(client, payload: dict) -> list[dict]:
     # A SQLSTATE (five characters, with digits: ``23505``, ``P0001``,
     # ``XX000``) proves the statement ran and was refused; a gateway's word
     # (``ERROR``) proves nothing.
-    sqlstate = re.fullmatch(r'[0-9A-Z]{5}', code) is not None and any(ch.isdigit() for ch in code)
+    sqlstate = re.fullmatch(r'[0-9A-Z]{5}', code) is not None and code[:2] in _SQLSTATE_CLASSES
     if _unknown_completion(code) or code.startswith('PGRST0') or (status >= 500 and not sqlstate):
         raise CreateTransportError(f'observation INSERT: HTTP {status} without a definite answer ({code or "-"})')
     if status == 429:
