@@ -1092,24 +1092,30 @@ direct writes and their own baselines until D6.
   changed its units (with its units empty above version 1: an identity
   review no automatic save decides). A `23505` naming
   `observations_user_sync_key_uidx` proves the marker's own INSERT did not
-  run: the marker ends and the keyed row is adopted against the local row,
-  as before the marker (rows created by older builds have no marker and
-  take the same path); that comparison checks the identity the same way.
+  run: the marker is marked `keyed_copy` and the keyed row is adopted
+  against the local row, as before the marker (rows created by older
+  builds take the same path; after a failed lookup the next sync judges
+  the copy the same way); that comparison checks the identity the same
+  way (a local Sporely-namespace tuple of the cloud's concept is that
+  concept).
   The review shows every difference of the unlinked row as
   a choice (without a baseline none is automatic). A resolution of such a
   review links the row to its keyed copy first; the link's baseline
   records the identity the create wrote (none), so a claim on each side is
   a conflict the chosen side or the preset decides (a preset never settles
   with the identities apart), and only the plan's own link is no drift
-  (another link or a relink is). The link leaves an unread whole-row
-  review that only the resolution's acknowledgement ends: an interrupted
-  resolution never lets the ordinary push or the automatic plan send a
-  local value over the copy, and the review keeps showing every
+  (another link or a relink is); one plan per observation runs at a time.
+  The link leaves an unread whole-row review (`adoption_link`) and keeps
+  the create marker; only the acknowledgement of the user's resolution
+  ends both. While a row is unlinked under review or under an adoption
+  review, no automatic path touches it: the push sends nothing, the pull
+  applies and baselines nothing, the gate runs no automatic plan, and no
+  other reader marks the review read; the review keeps showing every
   difference as a choice. A resolution that fails before any write undoes
-  the link (only while the row still holds that link) and restores the
-  frozen create marker under the new link generation; a push that read
-  the row before never deletes a marker that belongs to the row as
-  stored; a 23505 keeps the marker until the link to the keyed copy ends
+  the link in one immediate transaction, only while the row still holds
+  that link, and keeps whatever marker the row holds under the new link
+  generation; a push that read the row before never deletes a marker that
+  belongs to the row as stored; a 23505 keeps the marker until a link ends
   it (a failed lookup decides nothing), so the row is never sent a second
   INSERT. The one-time legacy recovery compares a keyless row with
   what the released desktop sent: an unresolved identity's name without
@@ -1164,9 +1170,22 @@ direct writes and their own baselines until D6.
   both sides changed alike); where it would replace or overwrite a
   dependent the other side changed, or take the cloud's dependency under
   a local dependent, the pair stays in review, and the conflict detail
-  shows the dependency as a manual row (the dialog has no assessment or
-  country row; the executor's own classification decides what is held, so
-  no hold is unreviewable). A dependent sent for a dependency the save
+  shows the dependency as a manual row (the executor's own classification
+  decides what is held, so no hold is unreviewable).
+  **Dialog rows for every synced field** (owner decision 2026-12-17): a
+  classified field outside the per-field list (the assessment, the
+  country, the AI selection, citation and the rest; `region_id` follows
+  the country) gets a row when its unit changed on both sides, when its
+  dependency has a row and the sides differ (the assessment shown with the
+  taxon, the country with the point), or, for an adoption review, whenever
+  it differs. A unit of several fields is one bundle with one choice. The
+  dialog sets a dependent row to the side chosen for its taxon or point
+  until the user chooses it on its own; a dependent this device never
+  changed shows as cleared beside its new taxon or point (and is cleared:
+  D0 §4.4, §5.1). A dependent chosen on its own row is the user's: a cloud
+  dependent chosen with this device's dependency is restated by the save
+  (the cloud's assessment with the new taxon, the cloud's country with the
+  move); a local dependent with the cloud's dependency travels alone. A dependent sent for a dependency the save
   does not send (taken from the cloud, in conflict or left undecided) is
   held in review; with its dependency unchanged it travels alone (an
   assessment edit, a country-only `annotate_point`). A dependent the user
@@ -1182,7 +1201,12 @@ direct writes and their own baselines until D6.
   cloud's assessment or country under this device's new taxon or point:
   the pair is held whole and reviewed, and no baseline advances under the
   pending dependent; a dependent both sides changed alike beside this
-  device's new taxon or point keeps its baseline (the push carries it).
+  device's new taxon or point keeps its baseline (the push carries it),
+  also through a later pull of the same row version. The pull never
+  applies a cloud field of a unit this device changed in another field (a
+  web species beside a desktop genus is reviewed). A shared-same
+  dependent of a dependency a resolution leaves undecided keeps its
+  baseline.
   A dependent or dependency the user edits while a save is outstanding
   keeps the other's cloud value from being applied under it. A
   `set_point` at the cloud's own coordinates leaves the server's
@@ -1190,9 +1214,11 @@ direct writes and their own baselines until D6.
   locally only where this device did not change it. After a refused identity, the name-only
   follow-up's clear of the cloud assessment is not taken locally over this
   device's own assessment, which stays pending. A resolution whose save
-  landed but left any review open reports itself unsettled. A receipt
+  landed but left any review open reports itself unsettled; a decided
+  unit the user edited while the save ran stays in review. A receipt
   without its image never baselines an assessment or country apart from
-  its reviewed taxon or point. The same concept keeps the cloud's provider tuple and assessment. What a later
+  its reviewed taxon or point, and leaves its reviews unread (only the
+  user decides a unit the cloud changed after the save). The same concept keeps the cloud's provider tuple and assessment. What a later
   settle needs to finish the resolution (the review it leaves, the plan's
   media decisions, the guess choice, the child work read) is persisted with
   the attempt.
