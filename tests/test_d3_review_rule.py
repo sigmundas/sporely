@@ -637,3 +637,52 @@ def test_r8_17_a_push_refused_by_a_review_reports_it(two_desktops):
 
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
+
+
+# ── Codex re-challenge round 9 (regressions of round 8) ────────────────────
+
+
+def test_r9_6_a_review_opened_after_the_detail_stays_even_when_its_unit_was_chosen(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first", habitat="first")
+    _set("observations", obs_id, notes="desktop", habitat="desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web", habitat="web")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    # The dialog read the comparison before the notes review opened.
+    detail["plan_baseline"]["review_units"] = [u for u in detail["plan_baseline"]["review_units"] if u != "notes"]
+
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": f, "choice": "local"} for f in ("notes", "habitat")],
+    })
+
+    assert "notes" in _reviews(obs_id) and not result["settled"]
+
+
+def test_r9_15_a_reviewed_edit_never_holds_back_a_privacy_narrowing(two_desktops):
+    cloud, obs_id, obs_cloud_id = _linked(notes="first", sharing_scope="public")
+    assert _cloud(cloud, obs_cloud_id)["visibility"] == "public"
+    _desktop_edit(obs_id, notes="desktop", sharing_scope="private")
+    _record(obs_id, ["notes"])
+
+    _push(cloud.client(), images=False)
+
+    assert _cloud(cloud, obs_cloud_id)["visibility"] == "private"
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "first"
+
+
+def test_r9_16_a_refused_narrowing_is_pending_not_a_crash(two_desktops):
+    from utils.cloud_sync_impl import observation_save_push
+    from utils.cloud_sync_impl.sync_commit import read_guard
+
+    cloud, obs_id, obs_cloud_id = _linked(notes="first", sharing_scope="public")
+    client = cloud.client()
+    guard = read_guard(obs_id)
+    _desktop_edit(obs_id, notes="later")
+    remote = client.get_observation(obs_cloud_id)
+
+    outcome = observation_save_push._send_visibility_only(
+        client, guard, _row("observations", obs_id), remote, "private", "intent:test")
+
+    assert outcome.status == "pending"

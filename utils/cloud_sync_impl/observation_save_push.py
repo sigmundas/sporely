@@ -858,9 +858,8 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
             # the conflict) stays too.
             known = attempt.get('known_reviews')
             if known is not None:
-                decided = _b2_review_units({unit for unit, decision in decisions.items()
-                                            if decision not in {DECISION_WITHHELD, DECISION_CONFLICT}})
-                review |= _open_review_units(int(observation_id)) - set(known) - set(decided)
+                # (Its own privacy narrowing's review is no unseen review.)
+                review |= _open_review_units(int(observation_id), except_reason=NARROWING_SAVED) - set(known)
             review = frozenset(review)
     else:
         # A classification without disagreement ends a review; a kept
@@ -1433,7 +1432,7 @@ def send_save(client, guard: SyncGuard, local: dict, remote: dict, classificatio
     attempt.update(attempt_extra or {})
     recorded = record_save_attempt(guard, attempt)
     if not recorded:
-        return _not_recorded(observation_id, recorded, report_review=resolution is None)
+        return _not_recorded(observation_id, recorded, report_review=resolution is None, remote=remote)
     answer = _dispatch(client, observation_id, attempt)
     return handle_answer(client, observation_id, attempt, answer, local=local, resolution=resolution)
 
@@ -1992,12 +1991,15 @@ def save_resolution(client, local_id: int, cloud_id: str, remote: dict, choices:
     return outcome
 
 
-def _not_recorded(observation_id: int, recorded, *, report_review: bool = True) -> SaveOutcome:
+def _not_recorded(observation_id: int, recorded, *, report_review: bool = True,
+                  remote: dict | None = None) -> SaveOutcome:
     """A save the attempt store refused. A push refused by the review rule is
     the review, reported as one (an open review never only waits in the
     log); a resolution's refused part stays pending in its open review."""
     if recorded.reason == 'review' and report_review:
-        return SaveOutcome('review', 'reviewed_unit', review_units=_open_review_units(int(observation_id)))
+        # The classified row lets the push still save a privacy narrowing.
+        return SaveOutcome('review', 'reviewed_unit', review_units=_open_review_units(int(observation_id)),
+                           classified_row=dict(remote) if remote is not None and 'row_version' in remote else None)
     return SaveOutcome('pending', f'not recorded ({recorded.reason})')
 
 
@@ -2023,12 +2025,25 @@ def _adoption_review_is_open(observation_id: int) -> bool:
         conn.close()
 
 
-def _open_review_units(observation_id: int) -> set[str]:
+def _open_review_units(observation_id: int, *, except_reason: str | None = None) -> set[str]:
     conn = get_connection()
     try:
-        return set(state.review_units(conn.cursor(), int(observation_id)))
+        if except_reason is None:
+            return set(state.review_units(conn.cursor(), int(observation_id)))
+        rows = conn.execute(
+            "SELECT unit, reasons FROM observation_sync_reviews WHERE observation_id = ?", (int(observation_id),),
+        ).fetchall()
     finally:
         conn.close()
+    units = set()
+    for unit, reasons in rows:
+        try:
+            listed = json.loads(reasons or '[]')
+        except (TypeError, ValueError):
+            listed = []
+        if except_reason not in (listed if isinstance(listed, list) else []):
+            units.add(state._review_unit_name(unit))
+    return units
 
 
 # ── Visibility narrowing under review (D0 §8) ────────────────────────────
@@ -2149,7 +2164,7 @@ def _send_visibility_only(client, guard: SyncGuard, local: dict, remote: dict, t
     attempt['narrowing_marker'] = marker
     recorded = record_save_attempt(guard, attempt)
     if not recorded:
-        return _not_recorded(observation_id, recorded, report_review=resolution is None)
+        return SaveOutcome('pending', f'not recorded ({recorded.reason})')
     answer = _dispatch(client, int(guard.observation_id), attempt)
     return handle_answer(client, int(guard.observation_id), attempt, answer, local=local)
 
