@@ -979,3 +979,36 @@ def test_a_preset_after_a_sync_key_conflict_settles_only_on_one_identity(two_des
     assert result["settled"], result
     local, [row] = _local(local_id), cloud.rows_for()
     assert local["taxon_identity_external_id"] == row["taxon_identity_external_id"] == expected
+
+
+def test_a_provider_tuple_mismatch_the_comparator_finds_is_reviewable(two_desktops):
+    """Codex RC finding 9: the review encodes each provider column on its
+    own, so ``taxon:id``/``123`` and ``taxon``/``id:123`` are two identities
+    the dialog can show and the user can decide."""
+    cloud = MarkerCloud()
+    local_id = _create(notes="A")
+    with sqlite3.connect(schema.get_database_path()) as connection:
+        connection.execute(
+            "UPDATE observations SET sporely_taxon_id = NULL, taxon_identity_state = 'external_unresolved', "
+            "taxon_identity_proof = NULL, taxon_identity_source_system = 'nortaxa', "
+            "taxon_identity_namespace = 'taxon:id', taxon_identity_external_id = '123', "
+            "taxon_identity_raw_external_id = '123' WHERE id = ?", (local_id,),
+        )
+    cloud.timeout_after_next_insert = True
+    cloud.after_insert = lambda row: cloud.edit_elsewhere(
+        row["id"], genus="Cortinarius", species="violaceus", species_guess="Cortinarius violaceus",
+        taxon_identity_state="external_unresolved", taxon_identity_source_system="nortaxa",
+        taxon_identity_namespace="taxon", taxon_identity_external_id="id:123",
+        taxon_identity_raw_external_id="123",
+    )
+    _push(cloud.client())
+    [row] = cloud.rows_for()
+    client = cloud.client()
+
+    detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
+
+    assert detail["has_manual_conflicts"], detail["field_rows"]
+    result = cloud_sync.resolve_conflict(client, local_id, "keep_cloud", cloud_id=str(row["id"]))
+    assert result["settled"], result
+    local = _local(local_id)
+    assert (local["taxon_identity_namespace"], local["taxon_identity_external_id"]) == ("taxon", "id:123")

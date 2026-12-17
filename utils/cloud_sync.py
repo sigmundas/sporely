@@ -457,6 +457,7 @@ from utils.cloud_sync_impl.reconciliation.identity import (  # noqa: F401  (faca
     _identification_contradicts_remote,
     _identification_key,
     _identity_sync_key,
+    _key_component,
     _local_identity_is_claim,
     _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
