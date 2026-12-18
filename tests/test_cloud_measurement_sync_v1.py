@@ -882,7 +882,10 @@ def test_measurement_push_diff_fields_reports_real_changes(field, local_value, r
     ) == [field]
 
 
-def test_push_measurement_logs_diff_fields_for_real_change(capsys):
+def test_push_measurement_never_patches_a_measurement_outside_a_linked_observation(capsys):
+    """S4b: a linked measurement is written only by its per-row decision under
+    an operation record; one whose observation is not linked locally is held,
+    never PATCHed blindly by id (the removed ``measurement.update`` path)."""
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     client._measurement_supports_media_keys = lambda: False
 
@@ -933,18 +936,16 @@ def test_push_measurement_logs_diff_fields_for_real_change(capsys):
             }
         }
 
-        returned_id = client.push_measurement(
-            meas,
-            "cloud-image-6",
-            remote_measurement_cache=remote_measurement_cache,
-        )
+        with pytest.raises(cloud_sync.ChildOpHeld):
+            client.push_measurement(
+                meas,
+                "cloud-image-6",
+                remote_measurement_cache=remote_measurement_cache,
+            )
     finally:
         monkeypatch.undo()
 
-    output = capsys.readouterr().out
-    assert returned_id == "cloud-measurement-6"
-    assert patched_payloads and patched_payloads[0][0] == "spore_measurements?id=eq.cloud-measurement-6"
-    assert "length_um" in output
+    assert patched_payloads == []
 
 
 def test_import_remote_measurements_imports_from_metadata_only_microscope_anchor(

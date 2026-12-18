@@ -492,8 +492,10 @@ class _ChainClient:
             }
             self.remote_measurements.append(row)
         row["image_id"] = str(cloud_image_id)
-        row["length_um"] = meas.get("length_um")
-        row["width_um"] = meas.get("width_um")
+        # Every synced column, as the cloud stores what a push sends.
+        for column in ("length_um", "width_um", "measurement_type", "gallery_rotation", "p1_x", "p1_y",
+                       "p2_x", "p2_y", "p3_x", "p3_y", "p4_x", "p4_y", "measured_at"):
+            row[column] = meas.get(column)
         self.pushed_measurements.append((local_id, str(cloud_image_id)))
         return str(row["id"])
 

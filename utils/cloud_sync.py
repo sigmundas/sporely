@@ -637,6 +637,7 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _record_sync_key,
     image_snapshot_element,
     measurement_snapshot_element,
+    _local_measurements_by_cloud_id,
     held_child_rows,
     with_held_children,
     _linked_observation_id_strict,
@@ -1190,7 +1191,24 @@ from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (facade re-exp
     _projections,
     classify_photo,
 )
+from utils.cloud_sync_impl.measurement_decision import (  # noqa: F401  (facade re-export)
+    MEASUREMENT_APPLY,
+    MEASUREMENT_NONE,
+    MEASUREMENT_REVIEW,
+    MEASUREMENT_SEND,
+    MeasurementDecision,
+    classify_measurement,
+    measurement_projection,
+)
 from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-export)
+    MEASUREMENT_JOBS,
+    _baseline_children,
+    _measurement_observation,
+    baseline_measurements,
+    baseline_of_kind,
+    baselines_of_kind,
+    measurement_baseline_of,
+    push_linked_measurement,
     _RESOLUTION_PHOTOS,
     _sent_unchanged,
     _send,
@@ -5828,7 +5846,7 @@ def _push_resolution_media(
             raise CloudSyncError(f'Could not fully upload images for observation {local_id}')
     if preset != 'keep_local':
         return
-    _push_measurements_for_observation(client, local_id)
+    _push_measurements_for_observation(client, local_id, chosen_local=True)
     try:
         _push_spore_mosaic_for_observation(client, local_id, cloud_id)
     except Exception as exc:
@@ -6812,6 +6830,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
                 client,
                 int(local_id),
                 measurement_ids=local_measurement_ids_to_push,
+                chosen_local=True,
             )
         except Exception as exc:
             raise _partial_error(
@@ -7813,16 +7832,21 @@ class SporelyCloudClient(
         )
 
     def _spore_measurement_select_columns(self) -> str:
-        """Measurement read columns, with ``sync_key`` unless the server lacks it."""
-        if getattr(self, '_sync_key_column_unsupported', False):
-            return _SPORE_MEASUREMENT_SELECT_COLUMNS
-        return _join_select_columns(_SPORE_MEASUREMENT_SELECT_COLUMNS, 'sync_key')
+        """Measurement read columns, with ``sync_key`` and ``row_version``
+        (what pins a measurement write, S4b) unless the server lacks them."""
+        columns = [_SPORE_MEASUREMENT_SELECT_COLUMNS]
+        if not getattr(self, '_sync_key_column_unsupported', False):
+            columns.append('sync_key')
+        if not getattr(self, '_spore_measurement_row_version_unsupported', False):
+            columns.append('row_version')
+        return _join_select_columns(*columns)
 
     def _read_spore_measurement_rows(self, read, path_for):
-        """``read(path_for(select))``, retried once without ``sync_key``."""
+        """``read(path_for(select))``, retried without ``sync_key`` / ``row_version``."""
         return self._read_with_optional_columns(
             read, path_for, self._spore_measurement_select_columns,
-            (('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),),
+            (('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),
+             ('_spore_measurement_row_version_unsupported', _MISSING_ROW_VERSION_COLUMN_PATTERN)),
         )
 
     def _observation_supports_media_keys(self) -> bool:
@@ -10173,6 +10197,7 @@ class SporelyCloudClient(
         *,
         remote_measurement_cache: dict[str, dict] | None = None,
         sync_summary: dict[str, int] | None = None,
+        chosen_local: bool = False,
     ) -> str:
         """Create or update one spore measurement row. Returns cloud UUID.
 
@@ -10252,23 +10277,16 @@ class SporelyCloudClient(
                 f'{cloud_image_id}; never re-parented',
                 table='spore_measurements', cloud_id=local_cloud_id, reason='parent',
             )
-        if content_matches(remote_row):
-            _increment_sync_summary(summary, 'measurements_skipped_noop')
-            return local_cloud_id
-        diff_fields = _measurement_push_diff_fields(
-            meas,
-            remote_row,
-            cloud_image_id=cloud_image_id,
-            image_storage_key=storage_key,
-            include_media_keys=include_media_keys,
+        # S4b: one decision for the row against its own baseline, then at
+        # most one version-conditional PATCH under an operation record.
+        _cloud_id, sent = push_linked_measurement(
+            self, meas, cloud_image_id, payload, remote_row, authority=AUTOMATIC, chosen_local=chosen_local,
         )
-        if diff_fields:
-            print(
-                f'[cloud_sync] Measurement {local_measurement_id} '
-                f'push diff fields: {", ".join(diff_fields)}'
-            )
-        self._patch(f'spore_measurements?id=eq.{local_cloud_id}', payload, write='measurement.update')
-        _increment_sync_summary(summary, 'measurements_patched')
+        if sent:
+            print(f'[cloud_sync] Measurement {local_measurement_id} push fields: {", ".join(sorted(sent))}')
+            _increment_sync_summary(summary, 'measurements_patched')
+        else:
+            _increment_sync_summary(summary, 'measurements_skipped_noop')
         return local_cloud_id
 
     def delete_cloud_measurements_for_image(self, cloud_image_id: str) -> None:
@@ -11817,6 +11835,13 @@ def _push_all_once(
                     )
                     try:
                         _push_measurements_for_observation(client, local_obs_id)
+                    except ChildOpHeld as e:
+                        # Measurements reviewed or held on their own rows (S4b):
+                        # the rest of the observation went out; it stays pending.
+                        errors.append(_format_review_needed_error(
+                            local_obs_id, cloud_id, ['push_blocked', str(e)],
+                        ) if e.reason in ('review', 'stale') else f'obs {obs["id"]}: {e}')
+                        work_failed.append('measurements')
                     except Exception as e:
                         if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
                             raise
@@ -13950,11 +13975,6 @@ def _import_remote_measurements_for_observation(
             'failed': 0,
             'complete': True,
         }
-    if children_locked(int(local_id)):
-        # Reviewed measurements: no automatic import (the review rule); the
-        # row stays held as a conflict.
-        return {'warnings': warnings, 'errors': [], 'conflict': True, 'imported': 0,
-                'skipped_materialization': 0, 'failed': 0, 'complete': False}
     if client is None:
         client = SporelyCloudClient.from_stored_credentials()
     if client is None:
@@ -14033,6 +14053,11 @@ def _import_remote_measurements_for_observation(
 
     local_images_by_cloud_id, local_images_by_id = _load_local_images()
     local_measurements_by_cloud_id, local_measurements_by_id = _load_local_measurement_lookup(int(local_id))
+    # S4b: each linked measurement has one decision against its own baseline
+    # (``measurement_decision``); a reviewed row, or one with an unsettled
+    # write of this desktop, is applied by nothing.
+    measurement_baselines = baseline_measurements(str(cloud_id))
+    measurement_reviews: dict[str, list[str]] = {}
     # The local cloud_id is the link: pull never writes an identity onto a
     # cloud row, and pairs by cloud id, else by sync_key (never by integer).
     imported = 0
@@ -14055,6 +14080,14 @@ def _import_remote_measurements_for_observation(
             str(info[1]) == 'sync_key'
             for info in cursor.execute('PRAGMA table_info(spore_measurements)').fetchall()
         )
+        def _begin_row() -> None:
+            # Each existing row's check and write are one IMMEDIATE
+            # transaction (V3), released before the next row (a missing
+            # photo is materialized on its own connection in between).
+            if conn.in_transaction:
+                conn.commit()
+            conn.execute('BEGIN IMMEDIATE')
+
         for remote_row in measurement_rows:
             remote_measurement_id = str(remote_row.get('id') or '').strip()
             if not remote_measurement_id:
@@ -14171,17 +14204,37 @@ def _import_remote_measurements_for_observation(
             # from making every measurement on that image look "locally
             # modified". Routing through the shared comparator also picks up
             # float tolerance and sqlite/pgrest type normalisation.
-            if not _measurement_payloads_match(
-                local_measurement,
-                remote_row,
-                cloud_image_id=remote_image_id,
-            ) and not overwrite_conflicts:
-                conflict = True
-                warnings.append(
-                    f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
-                    f"because the local copy changed"
+            unit = observation_sync_state.measurement_unit(remote_measurement_id)
+            _begin_row()
+            if not overwrite_conflicts:
+                if review_lock(cursor, int(local_id), [unit], AUTOMATIC) \
+                        or observation_sync_state.load_child_op(cursor, 'measurement', unit) is not None:
+                    conflict = True
+                    warnings.append(
+                        f"obs {int(local_id)}: cloud measurement {remote_measurement_id} is under review "
+                        f"or has an unsettled write; not applied"
+                    )
+                    continue
+                decision = classify_measurement(
+                    local_measurement, remote_row, measurement_baselines.get(remote_measurement_id),
+                    cloud_image_id=str(local_image.get('cloud_id') or '').strip(),
                 )
-                continue
+                if decision.action == MEASUREMENT_REVIEW:
+                    conflict = True
+                    measurement_reviews[unit] = [f'measurement_{decision.reason}', *decision.fields]
+                    warnings.append(
+                        f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
+                        f"because the local copy changed and the cloud copy differs; review"
+                    )
+                    continue
+                if decision.action == MEASUREMENT_SEND:
+                    # This desktop's change: the push sends it.
+                    conflict = True
+                    warnings.append(
+                        f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
+                        f"because the local copy changed"
+                    )
+                    continue
 
             write_values = _measurement_write_values(remote_row, local_image_id)
             # Gallery rotation is presentation state. For an existing
@@ -14230,6 +14283,11 @@ def _import_remote_measurements_for_observation(
                 ),
             )
             imported += 1
+        if measurement_reviews:
+            if conn.in_transaction:
+                conn.commit()
+            for unit, reasons in measurement_reviews.items():
+                observation_sync_state.record_review(cursor, int(local_id), [unit], reasons=reasons)
     finally:
         conn.commit()
         conn.close()

@@ -31,6 +31,7 @@ from utils.cloud_sync_impl.errors import (
     is_cloud_temporary_unavailable_error,
 )
 from utils.cloud_sync_impl.progress import _cloud_sync_perf_counter
+from utils.cloud_sync_impl.sync_writer import ChildOpHeld
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
 
 
@@ -113,6 +114,8 @@ def _push_measurements_for_observation(
     client: SporelyCloudClient,
     obs_local_id: int,
     measurement_ids: set[int] | None = None,
+    *,
+    chosen_local: bool = False,
 ) -> None:
     """Push all spore measurements for an observation's microscope images to the cloud.
 
@@ -216,6 +219,7 @@ def _push_measurements_for_observation(
     )
 
     pushed_cloud_ids: set[str] = set()
+    held_rows: list[ChildOpHeld] = []
     local_id_stamp_failures: list[int] = []
     push_failures: list[str] = list(anchor_conflict_messages)
     for meas in measurements:
@@ -227,7 +231,14 @@ def _push_measurements_for_observation(
                 meas,
                 cloud_image_id,
                 remote_measurement_cache=remote_measurement_cache,
+                **({'chosen_local': True} if chosen_local else {}),
             )
+        except ChildOpHeld as e:
+            # Reviewed or held on its own row (its review is recorded): the
+            # other measurements go on; the observation stays pending.
+            print(f'[cloud_sync] Measurement {meas["id"]} held ({e.reason}): {e}')
+            held_rows.append(e)
+            continue
         except Exception as e:
             if (
                 is_cloud_auth_error(e)
@@ -291,6 +302,12 @@ def _push_measurements_for_observation(
         ),
         flush=True,
     )
+    if held_rows and not push_failures:
+        # Every other row went out; the held ones keep the observation
+        # pending (the first names them all).
+        first = held_rows[0]
+        raise ChildOpHeld('; '.join(str(e) for e in held_rows), reason=first.reason,
+                          units=[unit for e in held_rows for unit in e.units])
     if push_failures:
         message = (
             f'obs {int(obs_local_id)}: {len(push_failures)} measurement(s) not synced: '

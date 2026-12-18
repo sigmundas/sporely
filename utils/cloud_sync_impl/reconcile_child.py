@@ -36,6 +36,7 @@ from utils.cloud_sync_impl.baseline import (
     _load_cloud_observation_snapshot,
     _parse_cloud_observation_snapshot,
     image_snapshot_element,
+    measurement_snapshot_element,
 )
 from utils.cloud_sync_impl.calibrations import _local_calibration_id_for_image
 from utils.cloud_sync_impl.common import _safe_int
@@ -63,15 +64,34 @@ from utils.cloud_sync_impl.sync_commit import (
 from utils.cloud_sync_impl.sync_writer import ChildOp, ChildOpHeld, WriteNoAnswerError
 
 
-def baseline_photos(obs_cloud_id: str) -> dict[str, dict]:
-    """The acknowledged photo baselines of the observation linked to
-    ``obs_cloud_id``, by photo cloud id."""
+def _baseline_children(obs_cloud_id: str, part: str) -> dict[str, dict]:
     snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(str(obs_cloud_id or '')))
     return {
         str(row.get('id') or '').strip(): dict(row)
-        for row in (snapshot.get('images') or [])
+        for row in (snapshot.get(part) or [])
         if isinstance(row, dict) and str(row.get('id') or '').strip()
     }
+
+
+def baseline_photos(obs_cloud_id: str) -> dict[str, dict]:
+    """The acknowledged photo baselines of the observation linked to
+    ``obs_cloud_id``, by photo cloud id."""
+    return _baseline_children(obs_cloud_id, 'images')
+
+
+def baseline_measurements(obs_cloud_id: str) -> dict[str, dict]:
+    """The acknowledged measurement baselines of the observation linked to
+    ``obs_cloud_id``, by measurement cloud id."""
+    return _baseline_children(obs_cloud_id, 'measurements')
+
+
+def baseline_of_kind(kind: str):
+    """The baseline projection of a child row of ``kind``."""
+    return photo_baseline_of if kind == 'photo' else measurement_baseline_of
+
+
+def baselines_of_kind(kind: str, obs_cloud_id: str) -> dict[str, dict]:
+    return baseline_photos(obs_cloud_id) if kind == 'photo' else baseline_measurements(obs_cloud_id)
 
 
 # The local photos a running user's resolution decides (S4 bridge until S5's
@@ -422,11 +442,10 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str
         if record is None:
             continue
         cloud_id = str(record['unit_key']).split(':', 1)[1]
-        previous = baseline_photos(obs_cloud_id).get(cloud_id) if record['kind'] == 'photo' else None
+        previous = baselines_of_kind(record['kind'], obs_cloud_id).get(cloud_id)
         try:
             settle_outstanding(client, record['kind'], record['unit_key'], local_id=None,
-                               baseline_of=photo_baseline_of if record['kind'] == 'photo' else dict,
-                               previous_baseline=previous)
+                               baseline_of=baseline_of_kind(record['kind']), previous_baseline=previous)
         except ChildOpHeld as exc:
             held.append(f'obs {observation_id}: {exc}')
     return held
@@ -660,3 +679,88 @@ def reconcile_cloud_photos(client, obs_cloud_id: str, obs_local_id: int, remote_
         # was decided by another commit; reviewed: the snapshot keeps the
         # reviewed row's baseline.)
     return changed
+
+
+# ── Measurements ─────────────────────────────────────────────────────────────
+
+def measurement_baseline_of(row: dict) -> dict:
+    """A measurement's baseline element (the projection the observation
+    snapshot stores too)."""
+    return measurement_snapshot_element(row)
+
+
+#: Jobs a measurement write makes owed (their inputs changed).
+MEASUREMENT_JOBS = ('mosaic', 'spore_summary')
+
+
+def _measurement_observation(meas: dict) -> tuple[int, str]:
+    """The local observation of a measurement's photo, and its cloud id."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            'SELECT o.id, o.cloud_id FROM images i JOIN observations o ON o.id = i.observation_id '
+            'WHERE i.id = ?', (_safe_int(meas.get('image_id')),),
+        ).fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    return (int(row[0]), str(row[1] or '').strip()) if row else (0, '')
+
+
+def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: dict, remote_row: dict, *,
+                            authority: str, chosen_local: bool = False) -> tuple[str, dict]:
+    """The existing-row write of one linked measurement: its one decision
+    (``measurement_decision.classify_measurement``), then at most one
+    version-conditional PATCH under an operation record. Returns ``(cloud
+    id, the body sent)`` (``{}`` when nothing was sent).
+
+    ``payload`` is the full push payload in the cloud's representation.
+    ``chosen_local``: a user's resolution chose this measurement's device
+    values (S4b bridge until S5's token): every differing content field is
+    sent, under the resolution's authority. Raises :class:`ChildOpHeld` when
+    the row is reviewed or held."""
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE as M_NONE
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_REVIEW as M_REVIEW
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_SEND as M_SEND
+    from utils.cloud_sync_impl.measurement_decision import classify_measurement
+
+    cloud_id = str(remote_row.get('id') or '').strip()
+    unit = state.measurement_unit(cloud_id)
+    local_id = _safe_int(meas.get('id')) or None
+    observation_id, obs_cloud_id = _measurement_observation(meas)
+    if not observation_id or not obs_cloud_id:
+        raise ChildOpHeld(f'{unit}: its observation is not linked; not written', reason='binding', units=[unit])
+    settled = settle_outstanding(client, 'measurement', unit, local_id=local_id,
+                                 baseline_of=measurement_baseline_of,
+                                 previous_baseline=baseline_measurements(obs_cloud_id).get(cloud_id))
+    if settled is not None:
+        remote_row = settled
+    baseline = baseline_measurements(obs_cloud_id).get(cloud_id)
+    decision = classify_measurement(meas, remote_row, baseline, cloud_image_id=cloud_image_id)
+    if decision.action == M_REVIEW and not chosen_local:
+        record_child_review(observation_id, [unit], reasons=[f'measurement_{decision.reason}', *decision.fields])
+        raise ChildOpHeld(f'measurement {meas.get("id")} (cloud {cloud_id}) changed on both sides or has no '
+                          f'baseline ({", ".join(decision.fields)}); review', reason='review', units=[unit])
+    if decision.action not in (M_SEND, M_NONE) and not chosen_local:
+        return cloud_id, {}         # a cloud change: the pull applies it
+    content = decision.fields if (decision.action == M_SEND or chosen_local) else ()
+    body = {key: payload[key] for key in content if key in payload}
+    for key in ('gallery_rotation', 'image_key', 'thumb_key'):
+        # Presentation and the media keys follow a content write, or fill a
+        # key the photo's storage key now names (never a decision).
+        if key not in payload or (key == 'gallery_rotation' and not body):
+            continue
+        if key in remote_row and _same_raw(payload[key], remote_row.get(key)):
+            continue
+        if key != 'gallery_rotation' and key not in remote_row:
+            continue
+        body[key] = payload[key]
+    if not body:
+        return cloud_id, {}
+    send_child_patch(
+        client, observation_id=observation_id, obs_cloud_id=obs_cloud_id,
+        link_generation=_link_generation(observation_id), kind='measurement', cloud_id=cloud_id,
+        local_id=local_id, body=body, remote_row=remote_row, authority=RESOLUTION if chosen_local else authority,
+        baseline_of=measurement_baseline_of, previous_baseline=baseline, pending_jobs=MEASUREMENT_JOBS,
+    )
+    return cloud_id, body

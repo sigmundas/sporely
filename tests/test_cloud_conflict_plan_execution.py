@@ -510,7 +510,7 @@ def test_mosaic_auth_error_blocks_finalization_then_retry_reattempts_without_rep
     monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
                         lambda *a: [dict(row) for row in remote_meas_store])
 
-    def _push_and_materialize(client_, local_id_, *, measurement_ids):
+    def _push_and_materialize(client_, local_id_, *, measurement_ids, **_kw):
         push_calls.append(measurement_ids)
         for mid in measurement_ids:
             # The created row carries the local row's key (no cloud_id link
@@ -721,7 +721,7 @@ def test_mixed_plan_retry_still_skips_mosaic(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
                         lambda *a: [dict(row) for row in remote_meas_store])
 
-    def _push_and_materialize(client_, local_id_, *, measurement_ids):
+    def _push_and_materialize(client_, local_id_, *, measurement_ids, **_kw):
         tracker['push_measurements'].append(measurement_ids)
         for mid in measurement_ids:
             # The created row carries the local row's key (no cloud_id link

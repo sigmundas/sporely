@@ -62,7 +62,6 @@ LEGACY_PATHS: dict[str, str] = {
     'photo.measurement_parent_repair': 'W15: measurement reconcile PATCH of a photo row',
     # Measurement rows.
     'measurement.create': 'W1/W15: create a measurement row (create_child_row)',
-    'measurement.update': 'W15: PATCH a measurement row (push_measurement)',
     'measurement.delete_for_photo': 'W16: delete the measurements of a photo',
     # Derived rows and media.
     'mosaic.row': 'W13: spore_measurement_mosaics and tiles rows',
@@ -104,7 +103,6 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'photo.upload_rollback': (frozenset({'DELETE'}), r'rest/v1/observation_images'),
     'photo.measurement_parent_repair': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'measurement.create': (frozenset({'POST'}), r'rest/v1/spore_measurements'),
-    'measurement.update': (frozenset({'PATCH'}), r'rest/v1/spore_measurements'),
     'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),

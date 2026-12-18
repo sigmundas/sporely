@@ -224,6 +224,20 @@ def _linked_observation_id_strict(cloud_value: str) -> int:
     return int(row[0]) if row else 0
 
 
+def _local_measurements_by_cloud_id(observation_id: int) -> dict[str, dict]:
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = [dict(row) for row in conn.execute(
+            'SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m '
+            'JOIN images i ON i.id = m.image_id WHERE i.observation_id = ?',
+            (int(observation_id),),
+        ).fetchall()]
+    finally:
+        conn.close()
+    return {str(row.get('cloud_id') or '').strip(): row for row in rows if str(row.get('cloud_id') or '').strip()}
+
+
 def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: list[dict] | None
                     ) -> tuple[list[dict] | None, list[dict] | None, dict[str, list[str]]]:
     """Split the cloud child rows a bulk snapshot read into the ones it may
@@ -235,6 +249,7 @@ def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: l
     read in the commit's own transaction, which also holds every row with an
     outstanding operation), or none. Its difference is then classified by
     the next sync against what this desktop last acknowledged."""
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE, classify_measurement
     from utils.cloud_sync_impl.photo_decision import NONE, classify_photo
 
     held: dict[str, list[str]] = {'photo': [], 'measurement': []}
@@ -258,7 +273,19 @@ def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: l
                     held['photo'].append(cloud_id)
                     continue
             kept_images.append(row)
-    kept_measurements = measurements
+    kept_measurements = None
+    if measurements is not None:
+        local_by_cloud_id = _local_measurements_by_cloud_id(observation_id)
+        kept_measurements = []
+        for row in measurements:
+            cloud_id = str(row.get('id') or '').strip()
+            local = local_by_cloud_id.get(cloud_id)
+            if local is not None and classify_measurement(
+                    local, row, None, cloud_image_id=str(local.get('image_cloud_id') or '').strip(),
+            ).action != MEASUREMENT_NONE:
+                held['measurement'].append(cloud_id)
+                continue
+            kept_measurements.append(row)
     return kept_images, kept_measurements, held
 
 
