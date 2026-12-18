@@ -654,6 +654,28 @@ write boundary, `utils/cloud_sync_impl/sync_writer.py`: `WriteTicket`,
 - Rewritten tests (retry mechanics that no longer exist): the 429 write
   retry, "the helper still retries other posts", the races' delivery count,
   the child-timeout resend count.
+- Codex S2 review: 7 P1, 6 P2. Fixed (with tests): tickets issued once and
+  consumed by their delivery, a copy is not issued, each path bound to its
+  methods and resource, the origin in the target, one body only, bytes
+  always hashed by the boundary (P2 8, 9); the account checked before every
+  delivery and the cached Worker dropped when the account changes (P1 3);
+  the retried transport matches the read-RPC route exactly and follows no
+  redirect, the Worker's raw transport is GET/HEAD only (P1 2); the
+  read-only client and Download from Cloud refuse every write at the same
+  sender (the frozen INSERT and the save now go through the client's
+  `_send_write`; their Workers refuse uploads and deletes) (P1 4); an
+  unreadable `returning` PATCH or POST answer is an unknown outcome, never
+  "no rows" (P1 5); an unanswered media write never triggers the photo
+  rollback, the original's cleanup or the mosaic's cleanup (P1 6, a
+  regression the wrapped error had introduced); no '404' text match on
+  failed deletes (P1 7); only an answer that proves nothing is temporary,
+  the avatar replacement only after an "exists" refusal (P2 10); the
+  stored-credential repair tool (P2 12). Stated, not changed (contract
+  "One write boundary"): reference read RPCs that bump server rate counters
+  (P1 1: the server's bookkeeping, not data), operator tools with admin
+  credentials (P2 13), semantic headers and the reopened upload file
+  (P2 8, part) and the mosaic's previous key after a lost row switch
+  (P2 11): the last three move to S4's operation records.
 
 **Before the desktop release** (after D4a is in production):
 1. S0–S6 done; the final Codex challenge's findings are only
