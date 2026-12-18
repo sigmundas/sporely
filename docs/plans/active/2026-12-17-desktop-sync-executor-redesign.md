@@ -785,7 +785,7 @@ units with link re-keying, `child_sync_baselines` (§10.1).
   is in the marker, logged only by a startup migration. None is a data-loss
   P1 in normal single-desktop use (Codex round 3).
 
-**S4a (2026-12-18, done; commits on this branch, see the audit entry).**
+**S4a (2026-12-18, done; commits `3963bb8`, `c620c4f`, `968b0e4`).**
 The S4 schema (§10.2), one decision per linked photo, version-conditional
 photo writes under persisted operation records, lost-answer settlement.
 - Added: `photo_decision.py` (`classify_photo`: none, send, apply,
