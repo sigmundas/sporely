@@ -310,9 +310,10 @@ def recreate_uncertain_creates(observation_ids) -> list[int]:
     changed: list[int] = []
 
     def _recreate(cursor, observation_id: int) -> bool:
+        children = state.end_uncertain_child_creates(cursor, observation_id)
         current = state.load_create_marker(cursor, observation_id)
         if current is None or current['state'] not in {state.CREATE_UNCERTAIN, state.CREATE_KEYED_COPY}:
-            return False
+            return bool(children)
         if current['state'] == state.CREATE_KEYED_COPY and observation_id not in set(
                 state.create_uncertain_observation_ids(cursor)):
             return False        # the keyed copy is still there: an adoption review

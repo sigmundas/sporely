@@ -1,0 +1,127 @@
+"""The disclosure rules of an observation (redesign §2 V8).
+
+Which local values narrow or widen what an observation discloses to others
+(its audience, Public GPS, spore-data visibility), read against the cloud
+values this desktop last acknowledged, and :func:`privacy_hold`, the one
+answer to "must a child write of this observation wait for a narrowing to
+land first". A leaf below the save scheduler (which sends the narrowing)
+and the child writer (which asks before every child write).
+"""
+
+from __future__ import annotations
+
+import json
+
+from database import observation_sync_state as state
+from utils.cloud_sync_impl.push_payloads import _observation_push_payload
+
+
+#: The reason a landed audience narrowing records on the visibility review,
+#: beside the edit it carried (``intent:<id>``).
+NARROWING_SAVED = 'privacy_narrowing_saved'
+
+_VISIBILITY_RANK = {'private': 0, 'friends': 1, 'public': 2}
+
+
+def _cloud_visibility(value) -> str | None:
+    text = str(value or '').strip().lower()
+    return text if text in _VISIBILITY_RANK else None
+
+
+def _narrowing_target(local: dict, remote: dict) -> tuple[str | None, str | None]:
+    """``(target, observed)``: the local audience when it is strictly
+    narrower than the cloud audience read, else ``(None, observed)``."""
+    target = _cloud_visibility(_observation_push_payload(local, local=True).get('visibility'))
+    observed = _cloud_visibility(remote.get('visibility'))
+    if target is None or observed is None or _VISIBILITY_RANK[target] >= _VISIBILITY_RANK[observed]:
+        return None, observed
+    return target, observed
+
+
+def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -> str | None:
+    """Why a child write of this observation must wait for a narrower
+    disclosure to reach the cloud (owner decision 2026-12-17, V8), read on
+    the caller's transaction; ``None`` when nothing holds it: an outstanding
+    save, a local audience, Public GPS or spore-data visibility narrower
+    than the stored baseline's (a narrowing not yet acknowledged), or,
+    without a baseline, an open review.
+
+    S4 bridge: a user's resolution sends only the audience narrowing first
+    (``_narrow_resolution_first``), so for ``authority='resolution'`` only
+    the audience holds; S5 narrows all three first in every resolution."""
+    observation_id = int(observation_id)
+    if state.load_save_attempt(cursor, observation_id) is not None:
+        return 'an outstanding save'
+    cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    local = dict(zip([d[0] for d in cursor.description], row))
+    cloud_id = str(local.get('cloud_id') or '').strip()
+    baseline_obs = None
+    if cloud_id:
+        try:
+            baseline_obs = (json.loads(state.load_baseline(cursor, cloud_id) or '{}') or {}).get('observation')
+        except (TypeError, ValueError, AttributeError):
+            baseline_obs = None
+    if not baseline_obs:
+        reviewed = cursor.execute(
+            'SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1', (observation_id,),
+        ).fetchone() is not None
+        return 'a review of an observation without a baseline' if reviewed else None
+    target, _observed = _narrowing_target(local, baseline_obs)
+    if target is not None and not _audience_narrowing_landed(cursor, observation_id):
+        return 'an unacknowledged privacy narrowing'
+    if authority == 'resolution':
+        return None
+    narrower = _narrower_disclosure_fields(local, baseline_obs, cursor=cursor, observation_id=observation_id)
+    return f'an unacknowledged narrowing of {", ".join(narrower)}' if narrower else None
+
+
+_SPORE_DATA_RANK = {'private': 0, 'friends': 1, 'public': 2}
+
+
+def _narrower_disclosure_fields(local: dict, baseline_obs: dict, *, cursor=None,
+                                observation_id: int | None = None) -> list[str]:
+    """Public GPS or spore-data visibility locally strictly narrower than the
+    acknowledged cloud value (V8: each is a narrowing as the audience is). A
+    baseline that does not record the spore-data visibility reads it as the
+    cloud's default (public) when the user recorded an edit of it."""
+    mine = _observation_push_payload(local, local=True)
+    cloud = _observation_push_payload(baseline_obs, local=False)
+    fields = []
+    if cloud.get('location_public') is True and mine.get('location_public') is False:
+        fields.append('Public GPS')
+    known = bool(str(baseline_obs.get('spore_data_visibility') or '').strip())
+    if not known and cursor is not None and observation_id is not None:
+        known = cursor.execute(
+            "SELECT 1 FROM observation_sync_intents WHERE observation_id = ? AND unit = 'spore_data_visibility'",
+            (int(observation_id),),
+        ).fetchone() is not None
+    if known and _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) < \
+            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
+        fields.append('spore-data visibility')
+    return fields
+
+
+def _audience_narrowing_landed(cursor, observation_id: int) -> bool:
+    """Whether the current audience edit's narrowing landed (its visibility
+    review records ``NARROWING_SAVED`` with the edit's intent): the cloud's
+    audience is the narrower one, though the baseline is not stored yet
+    (the rest of the row may be under review)."""
+    unit = state.unit_for_column('sharing_scope') or 'visibility'
+    intent = cursor.execute(
+        'SELECT intent_id FROM observation_sync_intents WHERE observation_id = ? AND unit = ?',
+        (int(observation_id), unit),
+    ).fetchone()
+    marker = f'intent:{intent[0]}' if intent else 'intent:none'
+    for (reasons,) in cursor.execute(
+            'SELECT reasons FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+            (int(observation_id), unit)).fetchall():
+        try:
+            values = json.loads(reasons) if reasons else []
+        except (TypeError, ValueError):
+            values = []
+        if NARROWING_SAVED in values and marker in values:
+            return True
+    return False

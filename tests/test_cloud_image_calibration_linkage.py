@@ -100,6 +100,9 @@ def _patch_linkage_connections(monkeypatch, db_path):
 
 
 def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration_id(monkeypatch, tmp_path):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     db_path = _create_linkage_db(tmp_path)
     calibration_uuid = str(uuid.uuid4())
 

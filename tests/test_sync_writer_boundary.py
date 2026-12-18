@@ -204,9 +204,6 @@ def _write_names_used() -> set[str]:
                 names.add(node.args[0].value)
             if isinstance(node, ast.arg) and node.arg == "write":
                 pass
-    from utils.cloud_sync_impl.child_identity import _CREATE_WRITE_PATHS
-
-    names |= set(_CREATE_WRITE_PATHS.values())
     names |= {"media.delete", "observation.save", "observation.settle"}   # defaults and computed names
     return names
 

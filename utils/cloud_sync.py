@@ -120,6 +120,7 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     _resource,
     _target,
     _verify,
+    _create_ticket,
     child_op_ticket,
     file_digest,
     legacy_ticket,
@@ -751,7 +752,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     DECISION_UNCHANGED,
     DECISION_WITHHELD,
     MAX_DELIVERIES,
-    NARROWING_SAVED,
     NARROWING_STOPPED,
     NarrowingOutcome,
     ResolutionConflictError,
@@ -769,7 +769,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _FACADE_HOOKS,
     _NAME_FIELDS,
     _POINT_FIELDS,
-    _VISIBILITY_RANK,
     _VISIBILITY_UNIT,
     _acknowledge_visibility_only,
     _acknowledge_without_image,
@@ -780,7 +779,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _b2_units,
     _carried_units_unchanged,
     _cloud_holds_concept,
-    _cloud_visibility,
     _dispatch,
     _handle_error,
     _handle_refused,
@@ -791,7 +789,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _narrowing_intent_marker,
     _narrowing_done_for,
     _narrowing_stop,
-    _narrowing_target,
     _resolution_state,
     _send_visibility_only,
     _now,
@@ -1107,7 +1104,11 @@ from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.child_identity import (  # noqa: F401  (facade re-export)
     CHILD_CREATE_PENDING_SETTING_PREFIX,
-    _CREATE_WRITE_PATHS,
+    _CREATE_KINDS,
+    _CREATE_JOBS,
+    _safe_local_id,
+    _local_observation_binding,
+    _authorize_create,
     CHILD_TABLES,
     ChildTable,
     LEGACY_LINK_FLAG,
@@ -1172,12 +1173,18 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
     acknowledge_child_op,
     commit_child_apply,
     hold_child_op_uncertain,
+    mark_child_op_sending,
     record_child_review,
     review_lock,
 )
-from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401  (facade re-export)
+from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (facade re-export)
+    NARROWING_SAVED,
+    _audience_narrowing_landed,
     _SPORE_DATA_RANK,
+    _VISIBILITY_RANK,
+    _cloud_visibility,
     _narrower_disclosure_fields,
+    _narrowing_target,
     privacy_hold,
 )
 from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (facade re-export)
@@ -1209,6 +1216,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     baselines_of_kind,
     measurement_baseline_of,
     push_linked_measurement,
+    settle_create,
     _RESOLUTION_PHOTOS,
     _sent_unchanged,
     _send,
@@ -8303,17 +8311,17 @@ class SporelyCloudClient(
             )
         return resp
 
-    def _post(self, path: str, payload: dict, *, write: str | None = None) -> list:
+    def _post(self, path: str, payload: dict, *, write: str | None = None, op=None) -> list:
         if str(path) == 'observations':
             # D0 §10 point 2: an observation INSERT is sent once, never
             # repeated by the shared helper's transport retry.
             return post_observation_once(self, payload)
         self._check_upload_refusal()
-        if write is None:
+        if write is None and op is None:
             raise WriteTicketError(f'POST {path}: a write names its write path')
         resp = self._send_write(
             write, 'POST', f'{SUPABASE_URL}/rest/v1/{path}', json_body=payload,
-            headers={'Prefer': 'return=representation'},
+            headers={'Prefer': 'return=representation'}, op=op,
         )
         if not resp.ok:
             self._raise_write_rejection(f'POST {path}', resp)

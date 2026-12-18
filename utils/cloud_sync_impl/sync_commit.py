@@ -979,6 +979,24 @@ def abandon_child_op(op, *, review_reasons=None) -> CommitResult:
         conn.close()
 
 
+def mark_child_op_sending(op) -> bool:
+    """A create about to be sent (its one request follows this commit): the
+    record turns ``sending``. ``False`` when it was settled meanwhile."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        record = state.load_child_op(cursor, op.kind, op.unit_key)
+        if record is None or int(record['op_id']) != int(op.op_id) or record['state'] != 'authorized':
+            conn.rollback()
+            return False
+        state.set_child_op_state(cursor, op.op_id, 'sending')
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
 def hold_child_op_uncertain(op) -> bool:
     """A lost answer the evidence cannot settle (option A': a row that
     shows the old values may have been reverted): the record stays,

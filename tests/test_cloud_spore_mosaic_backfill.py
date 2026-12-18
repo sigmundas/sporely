@@ -625,6 +625,9 @@ class _RecordingClient:
 def test_ensure_metadata_only_creates_row_with_null_storage_path(db, monkeypatch, capfd):
     """The helper posts a row with storage_path=None and image_type=microscope,
     never touches R2 / upload_image_file, and persists the returned cloud_id."""
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     obs_local = _insert_obs(db, cloud_id='745', spore_data_visibility='public')
     image_id = _insert_image(
         db,
@@ -718,6 +721,9 @@ def test_ensure_metadata_only_short_circuits_when_row_already_linked(db, monkeyp
 
 
 def test_ensure_metadata_only_never_reuses_a_remote_row_by_desktop_id(db, monkeypatch, capfd):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     # desktop_id is retired as an identity: another device's row carrying this
     # local id is never linked. The unlinked image creates its own keyed row.
     obs_local = _insert_obs(db, cloud_id='745', spore_data_visibility='public')
@@ -831,7 +837,10 @@ def test_ensure_metadata_only_skips_when_no_public_spore_measurements(db, capfd)
     assert 'reason=no_public_spore_measurements' in stdout
 
 
-def test_ensure_metadata_only_missing_source_file_still_creates_row(db, capfd):
+def test_ensure_metadata_only_missing_source_file_still_creates_row(db, capfd, monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     obs_local = _insert_obs(db, cloud_id='745')
     image_id = _insert_image(
         db, observation_id=obs_local,

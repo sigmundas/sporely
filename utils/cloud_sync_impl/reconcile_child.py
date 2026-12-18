@@ -441,6 +441,11 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str
     for record in records:
         if record is None:
             continue
+        if record['op'] == 'create':
+            message = settle_create(client, record)
+            if message:
+                held.append(f'obs {observation_id}: {message}')
+            continue
         cloud_id = str(record['unit_key']).split(':', 1)[1]
         previous = baselines_of_kind(record['kind'], obs_cloud_id).get(cloud_id)
         try:
@@ -449,6 +454,29 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str
         except ChildOpHeld as exc:
             held.append(f'obs {observation_id}: {exc}')
     return held
+
+
+def settle_create(client, record: dict) -> str | None:
+    """Settle an outstanding child create from its record and its key
+    (redesign §2 "uncertain outcome"): never sent (``authorized``): it
+    ends; a row carrying its ``sync_key``: it ends, and the next push links
+    that row by its key (``create_child_row``: the unique key adopts it,
+    judged against the local row); no such row: uncertain, held and
+    reported (returns the message), never sent again automatically."""
+    from utils.cloud_sync_impl.child_identity import read_child_rows
+
+    op = ChildOp.from_record(record)
+    if record.get('state') == 'authorized':
+        abandon_child_op(op)
+        return None
+    table = 'observation_images' if op.kind == 'photo' else 'spore_measurements'
+    if read_child_rows(client, table, f'sync_key=eq.{op.sync_key}', limit=2):
+        abandon_child_op(op)
+        return None
+    if record.get('state') != 'uncertain':
+        hold_child_op_uncertain(op)
+    return (f'{op.unit_key}: its create got no answer and no cloud row carries its sync key; '
+            f'uncertain, held (Upload again sends it once more)')
 
 
 def _obs_cloud_id(observation_id: int) -> str:

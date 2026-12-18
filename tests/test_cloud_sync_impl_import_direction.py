@@ -122,7 +122,11 @@ OWNER_LAYERS: dict[str, int] = {
     # S4b: the one decision per linked measurement, beside the photo's; the
     # baseline store and per-row reconciliation classify with it.
     "utils.cloud_sync_impl.measurement_decision": 3,
-    "utils.cloud_sync_impl.child_writer": 7,
+    # S4b: the disclosure rules (narrowing, widening, the privacy hold) sit
+    # on the payloads; the child writer asks them and sits below the create
+    # identity owner, which authorizes every child create.
+    "utils.cloud_sync_impl.disclosure": 3,
+    "utils.cloud_sync_impl.child_writer": 4,
     "utils.cloud_sync_impl.reconcile_child": 8,
 }
 

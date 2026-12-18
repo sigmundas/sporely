@@ -859,6 +859,9 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
 
 
 def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     posted_payloads: list[dict] = []
 

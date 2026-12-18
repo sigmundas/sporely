@@ -29,8 +29,18 @@ from dataclasses import dataclass
 from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
+import utils.cloud_sync_impl.child_writer as child_writer
 from utils.cloud_sync_impl.baseline import remember_judged_child_row
-from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
+from utils.cloud_sync_impl.sync_commit import (
+    AUTOMATIC,
+    RESOLUTION,
+    abandon_child_op,
+    acknowledge_child_op,
+    hold_child_op_uncertain,
+    in_resolution_scope,
+    mark_child_op_sending,
+)
+from utils.cloud_sync_impl.sync_writer import ChildOpHeld, WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     ChildParentNotLinkedError,
@@ -77,10 +87,16 @@ CHILD_TABLES = {
 
 
 
-#: The inventoried write path of a child create, per table (sync_writer).
-_CREATE_WRITE_PATHS = {
-    'observation_images': 'photo.create',
-    'spore_measurements': 'measurement.create',
+#: The child operation kind of a create, per table (S4b: every child
+#: create is an operation record, ``child_writer.authorize_child``).
+_CREATE_KINDS = {
+    'observation_images': 'photo',
+    'spore_measurements': 'measurement',
+}
+#: Jobs a create makes owed (their inputs changed).
+_CREATE_JOBS = {
+    'observation_images': (),
+    'spore_measurements': ('mosaic', 'spore_summary'),
 }
 
 def _spec(table: str) -> ChildTable:
@@ -395,25 +411,39 @@ def create_child_row(
     # a sync_key, which would stop every upload of this run).
     body.pop('desktop_id', None)
     body['sync_key'] = sync_key
+    op = _authorize_create(table, local_row, body, sync_key)
     if spec.cloud_table == 'observation_images':
         mark_child_create_pending(local_row.get('observation_id'))
     sync_fault_point('before_request', table=spec.cloud_table)
+    if not mark_child_op_sending(op):
+        raise ChildOpHeld(f'{op.unit_key}: its create was settled meanwhile', reason='settled',
+                          units=[op.unit_key])
     try:
-        rows = client._post(spec.cloud_table, body, write=_CREATE_WRITE_PATHS[spec.cloud_table])
+        rows = client._post(spec.cloud_table, body, op=op)
     except (CloudWriteRejectedError, WriteNoAnswerError) as exc:
         if isinstance(exc, WriteNoAnswerError):
             # Sent once and unanswered (sync_writer): the row's own key
             # decides. Found: the INSERT landed and is adopted. Not found: it
-            # may not have landed (or landed and was deleted); nothing is
-            # resent here, the error goes to the caller and the next sync.
+            # may not have landed, or landed and was deleted: uncertain,
+            # held and reported, never resent automatically (the user's
+            # "Upload again" ends it, redesign §2 "uncertain outcome").
             if not read_child_rows(client, table, f'sync_key=eq.{sync_key}', limit=2):
-                raise
+                hold_child_op_uncertain(op)
+                raise ChildOpHeld(f'{op.unit_key}: its create got no answer and no cloud row carries its '
+                                  f'sync key; uncertain, held', reason='uncertain', units=[op.unit_key]) from exc
         elif not is_sync_key_unique_violation(exc, spec.cloud_table):
+            abandon_child_op(op)        # a definite refusal: nothing was created
             raise
-        remote = adopt_child_by_sync_key(
-            client, table, local_row, sync_key,
-            parent_cloud_id=parent_cloud_id, content_matches=content_matches,
-        )
+        try:
+            remote = adopt_child_by_sync_key(
+                client, table, local_row, sync_key,
+                parent_cloud_id=parent_cloud_id, content_matches=content_matches,
+            )
+        except Exception:
+            abandon_child_op(op)        # the row exists; its review decides it
+            raise
+        acknowledge_child_op(op, baseline=None, row_version=None, cloud_id=str(remote.get('id') or ''),
+                             local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table])
         cloud_id = str(remote.get('id') or '').strip()
         remember_judged_child_row(client, spec.cloud_table, remote)
         print(
@@ -424,7 +454,6 @@ def create_child_row(
         if count_adoption:
             _increment_sync_summary(summary, f'{spec.summary_prefix}_adopted')
         return cloud_id, remote
-    sync_fault_point('after_insert', table=spec.cloud_table)
     if isinstance(rows, list) and rows:
         cloud_id = str((rows[0] or {}).get('id') or '').strip()
     elif isinstance(rows, dict):
@@ -432,8 +461,66 @@ def create_child_row(
     else:
         cloud_id = ''
     if not cloud_id:
+        # Accepted without a row: its key decides at the next sync.
         raise CloudSyncError(f'{spec.label} {local_id}: create returned no id')
+    sync_fault_point('after_insert', table=spec.cloud_table)
+    # The INSERT is acknowledged: its record ends (the local link is the
+    # caller's commit, after the row's own work; a crash before it repeats
+    # the create, which the unique key turns into an adoption).
+    acknowledge_child_op(op, baseline=None, row_version=None, cloud_id=cloud_id,
+                         local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table])
     return cloud_id, None
+
+
+def _safe_local_id(local_row: dict) -> int | None:
+    try:
+        return int((local_row or {}).get('id') or 0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def _local_observation_binding(table: str, local_row: dict) -> tuple[int, str, int]:
+    """The local observation of a child row, its cloud id and link generation."""
+    spec = _spec(table)
+    connection = get_connection()
+    try:
+        if spec.cloud_table == 'observation_images':
+            row = connection.execute(
+                'SELECT id, cloud_id, sync_link_generation FROM observations WHERE id = ?',
+                (int((local_row or {}).get('observation_id') or 0),),
+            ).fetchone()
+        else:
+            row = connection.execute(
+                'SELECT o.id, o.cloud_id, o.sync_link_generation FROM images i '
+                'JOIN observations o ON o.id = i.observation_id WHERE i.id = ?',
+                (int((local_row or {}).get('image_id') or 0),),
+            ).fetchone()
+        connection.commit()
+    finally:
+        connection.close()
+    if row is None:
+        return 0, '', 0
+    return int(row[0]), str(row[1] or '').strip(), int(row[2] or 0)
+
+
+def _authorize_create(table: str, local_row: dict, body: dict, sync_key: str):
+    """The create's operation record (``child_writer.authorize_child``):
+    the binding, the review lock of the unlinked row and its collective
+    locks, the privacy hold and the outstanding-operation refusal, in one
+    transaction, before anything is sent. Raises :class:`ChildOpHeld`."""
+    spec = _spec(table)
+    kind = _CREATE_KINDS[spec.cloud_table]
+    local_id = _safe_local_id(local_row)
+    observation_id, obs_cloud_id, generation = _local_observation_binding(table, local_row)
+    unit = f'{kind}:local:{local_id}'
+    if not observation_id or not obs_cloud_id or not local_id:
+        raise ChildOpHeld(f'{unit}: its observation is not linked; not created', reason='binding', units=[unit])
+    return child_writer.authorize_child(
+        observation_id=observation_id, cloud_observation_id=obs_cloud_id, link_generation=generation,
+        kind=kind, unit_key=unit, op='create',
+        authority=RESOLUTION if in_resolution_scope() else AUTOMATIC,
+        expected_row_version=None, sent=dict(body), before={}, sync_key=sync_key, local_id=local_id,
+    )
 
 
 # The image push reserves its row through ``push_image_metadata``, which

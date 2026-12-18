@@ -3,13 +3,13 @@
 A write of one child row (a photo or a measurement) is authorized here, in
 one SQLite IMMEDIATE transaction that checks the binding, the review lock of
 the row's unit (V3, ``sync_commit.review_lock``) and the privacy hold (V8,
-``observation_save_push.privacy_hold``), refuses while the row has an
+``disclosure.privacy_hold``), refuses while the row has an
 outstanding operation, and persists the operation record (expected
 version, sent fields, the cloud row as read, authority) before anything is
 sent. Its ticket is minted from that record (``sync_writer.child_op_ticket``);
 the commit that acknowledges or abandons it (``sync_commit``) consumes it.
 
-It sits above the save scheduler whose privacy hold it reads; the ticket
+It sits above the disclosure rules whose privacy hold it reads; the ticket
 boundary (``sync_writer``) and the committer sit below it.
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from database import observation_sync_state as state
 from database.schema import get_connection
-from utils.cloud_sync_impl.observation_save_push import privacy_hold
+from utils.cloud_sync_impl.disclosure import privacy_hold
 from utils.cloud_sync_impl.sync_commit import DELETE_INTENT, review_lock
 from utils.cloud_sync_impl.sync_writer import (
     _CHILD_OP_RULES,
@@ -52,7 +52,9 @@ def _local_row_still_bound(cursor, kind: str, local_id: int, observation_id: int
         # row. A first delivery of a metadata write before it exposes
         # nothing; a redelivery after a restart is not made for it.
         return not require
-    return int(row[0] or 0) == observation_id and str(row[1] or '').strip() == cloud_id
+    # A create's row (``<kind>:local:<id>``) is still unlinked.
+    expected = '' if cloud_id.startswith('local:') else cloud_id
+    return int(row[0] or 0) == observation_id and str(row[1] or '').strip() == expected
 
 
 def authorize_child(*, observation_id: int, cloud_observation_id: str, link_generation: int, kind: str,
@@ -72,7 +74,10 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
     is stale)."""
     if (kind, op) not in _CHILD_OP_RULES:
         raise WriteTicketError(f'no child operation {kind}.{op}')
-    if not str(precondition or '').strip():
+    if op == 'create':
+        if not str(sync_key or '').strip() or ':local:' not in unit_key:
+            raise WriteTicketError(f'{unit_key}: a child create names its unlinked row and sync key')
+    elif not str(precondition or '').strip():
         raise ChildOpHeld(f'{unit_key}: a child write needs the version or timestamp it expects',
                           reason='precondition', units=[unit_key])
     conn = get_connection()
@@ -118,7 +123,7 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             cursor, observation_id=int(observation_id), kind=kind, unit_key=unit_key, op=op,
             authority=authority, link_generation=int(link_generation),
             expected_row_version=expected_row_version, sent=record, before=dict(before or {}),
-            sync_key=sync_key,
+            sync_key=sync_key, state='authorized' if op == 'create' else 'sending',
         )
         # The row stays pending while its operation is outstanding (a crash
         # before the acknowledgement leaves it for the next sync's settle).

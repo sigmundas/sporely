@@ -53,7 +53,6 @@ LEGACY_PATHS: dict[str, str] = {
     'observation.delete': 'W21: account-bound delete of a cloud observation and its photos',
     'observation.reference_use': 'W21: sync_observation_reference_use RPC',
     # Photo rows.
-    'photo.create': 'W9/W10/W17: create a photo row (create_child_row)',
     'photo.anchor_metadata': 'W10: PATCH an existing metadata-only anchor row',
     'photo.storage_keys': 'W17: set a photo row storage_path / original_storage_path',
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
@@ -61,7 +60,6 @@ LEGACY_PATHS: dict[str, str] = {
     'photo.upload_rollback': 'byte pipeline: hard-delete a photo row after a failed upload (S4 removes it)',
     'photo.measurement_parent_repair': 'W15: measurement reconcile PATCH of a photo row',
     # Measurement rows.
-    'measurement.create': 'W1/W15: create a measurement row (create_child_row)',
     'measurement.delete_for_photo': 'W16: delete the measurements of a photo',
     # Derived rows and media.
     'mosaic.row': 'W13: spore_measurement_mosaics and tiles rows',
@@ -95,14 +93,12 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.cover_keys_restore': (frozenset({'PATCH'}), r'rest/v1/observations'),
     'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
-    'photo.create': (frozenset({'POST'}), r'rest/v1/observation_images'),
     'photo.anchor_metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.tombstone': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.upload_rollback': (frozenset({'DELETE'}), r'rest/v1/observation_images'),
     'photo.measurement_parent_repair': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
-    'measurement.create': (frozenset({'POST'}), r'rest/v1/spore_measurements'),
     'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),
@@ -295,6 +291,8 @@ def send_once(request, ticket: WriteTicket, method: str, url: str, *, account,
 
 #: (kind, op) -> (method, cloud table) of the request an operation sends.
 _CHILD_OP_RULES = {
+    ('photo', 'create'): ('POST', 'observation_images'),
+    ('measurement', 'create'): ('POST', 'spore_measurements'),
     ('photo', 'patch'): ('PATCH', 'observation_images'),
     ('photo', 'attach_bytes'): ('PATCH', 'observation_images'),
     ('photo', 'tombstone'): ('PATCH', 'observation_images'),
@@ -363,6 +361,8 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
         raise WriteTicketError(f'child operation {op.op_id} ({op.kind}.{op.op}) does not cover '
                                f'{verb} {_resource(url)}')
     query = urlsplit(str(url)).query
+    if op.op == 'create':
+        return _create_ticket(op, account=account, verb=verb, url=url, query=query, json_body=json_body)
     row_id = op.unit_key.split(':', 1)[1] if ':' in op.unit_key else ''
     if not row_id or row_id.startswith('local:') or f'id=eq.{row_id}' not in query.split('&'):
         raise WriteTicketError(f'child operation {op.op_id}: the request does not name row {op.unit_key}')
@@ -391,6 +391,37 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
     if not persisted.precondition:
         raise WriteTicketError(f'child operation {op.op_id}: a child write needs its precondition')
     ticket = WriteTicket(path=f'child.{op.kind}.{op.op}', account=account, method=verb, target=_target(url),
+                         digest=_body_digest(json_body, None, None), delivery=int(op.delivery))
+    _ISSUED.add(ticket)
+    return ticket
+
+
+def _create_ticket(op: ChildOp, *, account: str, verb: str, url: str, query: str, json_body) -> WriteTicket:
+    """The ticket of a child create: one INSERT of exactly the recorded
+    body, which names the row's ``sync_key`` and the signed-in account, while
+    the record is outstanding and ``sending`` at this delivery."""
+    account = str(account or '').strip()
+    if not account:
+        raise WriteTicketError(f'child operation {op.op_id}: no signed-in account')
+    if query:
+        raise WriteTicketError(f'child operation {op.op_id}: a create carries no filter')
+    body = json_body if isinstance(json_body, dict) else {}
+    if not op.sync_key or body.get('sync_key') != op.sync_key:
+        raise WriteTicketError(f'child operation {op.op_id}: the create does not carry its sync key')
+    if str(body.get('user_id') or '').strip() != account:
+        raise WriteTicketError(f'child operation {op.op_id}: the create is not for its account')
+    conn = get_connection()
+    try:
+        record = state.load_child_op(conn.cursor(), op.kind, op.unit_key)
+        conn.commit()
+    finally:
+        conn.close()
+    if record is None or int(record['op_id']) != int(op.op_id) or record['state'] != 'sending' \
+            or int(record['delivery'] or 0) != int(op.delivery) or record.get('sync_key') != op.sync_key:
+        raise WriteTicketError(f'child operation {op.op_id}: not outstanding at delivery {op.delivery}')
+    if json_body != op.sent or json_body != ChildOp.from_record(record).sent:
+        raise WriteTicketError(f'child operation {op.op_id}: the body differs from the persisted authorization')
+    ticket = WriteTicket(path=f'child.{op.kind}.create', account=account, method=verb, target=_target(url),
                          digest=_body_digest(json_body, None, None), delivery=int(op.delivery))
     _ISSUED.add(ticket)
     return ticket

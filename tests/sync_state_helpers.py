@@ -126,3 +126,28 @@ def linked_observation_for(cloud_id: str) -> int:
         return observation_id
     finally:
         conn.close()
+
+
+def stub_child_create_records(monkeypatch) -> list:
+    """For payload-shaping unit tests that drive ``create_child_row`` with a
+    fake transport and no linked local observation: the create's operation
+    record (S4b) is replaced by a stand-in, so the test sees only the request
+    it shapes. Returns the stand-in operations created."""
+    from utils.cloud_sync_impl import child_identity
+    from utils.cloud_sync_impl.sync_writer import ChildOp
+
+    made: list = []
+
+    def authorize(table, local_row, body, sync_key):
+        kind = child_identity._CREATE_KINDS[child_identity._spec(table).cloud_table]
+        op = ChildOp(op_id=len(made) + 1, observation_id=0, kind=kind,
+                     unit_key=f"{kind}:local:{(local_row or {}).get('id')}", op="create",
+                     authority="automatic", link_generation=0, expected_row_version=None,
+                     sent=dict(body), before={}, sync_key=sync_key)
+        made.append(op)
+        return op
+
+    monkeypatch.setattr(child_identity, "_authorize_create", authorize)
+    for name in ("mark_child_op_sending", "acknowledge_child_op", "abandon_child_op", "hold_child_op_uncertain"):
+        monkeypatch.setattr(child_identity, name, lambda *a, **k: True)
+    return made

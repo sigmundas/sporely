@@ -50,6 +50,9 @@ def test_portable_observation_guard_forces_new_cloud_identity(monkeypatch):
 
 
 def test_portable_image_guard_applies_to_child_identity(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
@@ -82,6 +85,9 @@ def test_portable_image_guard_applies_to_child_identity(monkeypatch):
 def test_portable_measurement_guard_ignores_desktop_cache_and_posts_without_reverse_id(
     monkeypatch,
 ):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(client, "_measurement_supports_media_keys", lambda: False)
     monkeypatch.setattr(cloud_sync, "committed_parent_cloud_id", lambda table, row: "new-cloud-image")
@@ -131,6 +137,9 @@ def test_portable_image_guard_selects_only_verified_direct_cache_identity():
 
 
 def test_portable_image_guard_applies_to_public_spore_metadata_anchor(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(
         cloud_sync, "microscope_image_requires_public_spore_anchor", lambda _id: True

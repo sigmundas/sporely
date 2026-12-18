@@ -1032,18 +1032,22 @@ def observation_child_ops(cursor, observation_id: int) -> list[dict]:
 
 def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op: str, authority: str,
                     link_generation: int, expected_row_version: int | None, sent: dict, before: dict,
-                    sync_key: str | None = None, token_id: int | None = None) -> int:
-    """Persist a child operation (only ``sync_writer.authorize_child``, in
+                    sync_key: str | None = None, token_id: int | None = None, state: str = "sending") -> int:
+    """Persist a child operation (only ``child_writer.authorize_child``, in
     its authorization transaction). Raises ``sqlite3.IntegrityError`` when
-    the row already has one outstanding."""
+    the row already has one outstanding. A create starts ``authorized``
+    (not sent yet) and turns ``sending`` in its own commit just before its
+    one request, so a crash before that commit proves it was never sent."""
+    if state not in CHILD_OP_STATES:
+        raise ValueError(f"unknown child operation state {state!r}")
     cursor.execute(
         "INSERT INTO observation_sync_child_ops "
         "(observation_id, kind, unit_key, op, authority, token_id, link_generation, expected_row_version, "
         "sync_key, sent, before, delivery, state, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'sending', ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
         (int(observation_id), str(kind), str(unit_key), str(op), str(authority), token_id,
          int(link_generation), None if expected_row_version is None else int(expected_row_version),
-         sync_key, _value_text(sent or {}), _value_text(before or {}), _now()),
+         sync_key, _value_text(sent or {}), _value_text(before or {}), str(state), _now()),
     )
     return int(cursor.lastrowid)
 
@@ -2087,7 +2091,9 @@ def delete_create_marker(cursor, observation_id: int) -> None:
 
 @_self_healing
 def create_uncertain_observation_ids(cursor) -> list[int]:
-    """Unlinked rows whose create is uncertain (looked up, not found)."""
+    """Unlinked rows whose create is uncertain (looked up, not found), and
+    rows with an uncertain child create (S4b: a photo or measurement INSERT
+    whose ``sync_key`` lookup found nothing)."""
     cursor.execute(
         "SELECT m.observation_id FROM observation_sync_create_markers m "
         "JOIN observations o ON o.id = m.observation_id "
@@ -2095,7 +2101,36 @@ def create_uncertain_observation_ids(cursor) -> list[int]:
         "AND (o.cloud_id IS NULL OR TRIM(o.cloud_id) = '') ORDER BY m.observation_id",
         (CREATE_UNCERTAIN, CREATE_KEYED_COPY),
     )
-    return [int(row[0]) for row in cursor.fetchall()]
+    ids = [int(row[0]) for row in cursor.fetchall()]
+    return sorted(set(ids) | set(uncertain_child_create_observation_ids(cursor)))
+
+
+def uncertain_child_create_observation_ids(cursor) -> list[int]:
+    try:
+        rows = cursor.execute(
+            "SELECT DISTINCT observation_id FROM observation_sync_child_ops "
+            "WHERE op = 'create' AND state = 'uncertain' ORDER BY observation_id"
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return []
+    return [int(row[0]) for row in rows]
+
+
+def end_uncertain_child_creates(cursor, observation_id: int) -> int:
+    """The user's "Upload again" for an observation's uncertain child
+    creates: their records end, and the next sync creates each row once
+    more under the same ``sync_key`` (an earlier INSERT that lands after all
+    is caught by the unique key and adopted, never duplicated)."""
+    cursor.execute(
+        "DELETE FROM observation_sync_child_ops WHERE observation_id = ? AND op = 'create' AND state = 'uncertain'",
+        (int(observation_id),),
+    )
+    ended = cursor.rowcount or 0
+    if ended:
+        refresh_sync_status(cursor, int(observation_id))
+    return ended
 
 
 _SAVE_PAUSE_KEY = "save_budget_paused_until"

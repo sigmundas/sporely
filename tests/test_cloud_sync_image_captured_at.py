@@ -28,6 +28,9 @@ def test_image_capture_time_is_in_explicit_sync_contract():
 
 
 def test_push_serializes_capture_time_without_touching_created_at(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client = _client(monkeypatch, existing_id=None)
     posts = []
     monkeypatch.setattr(

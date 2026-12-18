@@ -195,6 +195,9 @@ class _MemorySyncClient(cloud_sync.SporelyCloudClient):
 
 
 def test_explicit_tombstone_restore_inserts_new_cloud_identity(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     patches: list[tuple[str, dict]] = []
     posts: list[tuple[str, dict]] = []

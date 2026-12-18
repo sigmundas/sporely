@@ -291,6 +291,9 @@ def test_unchecked_microscope_without_measurements_has_no_bytes_no_anchor(
 def test_unchecked_microscope_with_public_measurements_keeps_anchor(
     monkeypatch, tmp_path
 ):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     db_path = _init_db(tmp_path)
     _patch_db(monkeypatch, db_path)
     _seed_observation(db_path)

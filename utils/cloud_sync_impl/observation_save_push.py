@@ -46,6 +46,15 @@ from database.schema import get_connection
 from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVED, TaxonIdentity
 
 from utils.cloud_sync_impl import observation_save as wire
+from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (owner of the disclosure rules)
+    NARROWING_SAVED,
+    _SPORE_DATA_RANK,
+    _VISIBILITY_RANK,
+    _cloud_visibility,
+    _narrower_disclosure_fields,
+    _narrowing_target,
+    privacy_hold,
+)
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
 from utils.cloud_sync_impl.observation_identity import (  # the create comparator shares them
     _requested_identity_columns,
@@ -2077,16 +2086,7 @@ def _open_review_units(observation_id: int, *, except_reason: str | None = None)
 
 SCOPE_VISIBILITY_ONLY = 'visibility_only'
 NARROWING_STOPPED = 'privacy_narrowing_stopped'
-NARROWING_SAVED = 'privacy_narrowing_saved'
 _VISIBILITY_UNIT = 'visibility'
-_VISIBILITY_RANK = {'private': 0, 'friends': 1, 'public': 2}
-
-
-def _cloud_visibility(value) -> str | None:
-    text = str(value or '').strip().lower()
-    return text if text in _VISIBILITY_RANK else None
-
-
 def _narrowing_intent_marker(observation_id: int) -> str:
     """The user's visibility edit the narrowing carries (its intent id):
     a stopped narrowing is never restarted for the same edit."""
@@ -2161,18 +2161,6 @@ class NarrowingOutcome:
     status: str                      # 'saved', 'stopped', 'pending', 'failed'
     detail: str = ''
     audience: str | None = None      # the cloud audience last observed
-
-
-def _narrowing_target(local: dict, remote: dict) -> tuple[str | None, str | None]:
-    """``(target, observed)``: the local audience when it is strictly
-    narrower than the cloud audience read, else ``(None, observed)``."""
-    from utils.cloud_sync_impl.push_payloads import _observation_push_payload
-
-    target = _cloud_visibility(_observation_push_payload(local, local=True).get('visibility'))
-    observed = _cloud_visibility(remote.get('visibility'))
-    if target is None or observed is None or _VISIBILITY_RANK[target] >= _VISIBILITY_RANK[observed]:
-        return None, observed
-    return target, observed
 
 
 def _send_visibility_only(client, guard: SyncGuard, local: dict, remote: dict, target: str,
@@ -2335,74 +2323,6 @@ def child_writes_held_for_privacy(observation_id: int) -> bool:
     finally:
         conn.close()
     return bool(held)
-
-
-def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -> str | None:
-    """Why a child write of this observation must wait for a narrower
-    disclosure to reach the cloud (owner decision 2026-12-17, V8), read on
-    the caller's transaction; ``None`` when nothing holds it: an outstanding
-    save, a local audience, Public GPS or spore-data visibility narrower
-    than the stored baseline's (a narrowing not yet acknowledged), or,
-    without a baseline, an open review.
-
-    S4 bridge: a user's resolution sends only the audience narrowing first
-    (``_narrow_resolution_first``), so for ``authority='resolution'`` only
-    the audience holds; S5 narrows all three first in every resolution."""
-    observation_id = int(observation_id)
-    if state.load_save_attempt(cursor, observation_id) is not None:
-        return 'an outstanding save'
-    cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
-    row = cursor.fetchone()
-    if row is None:
-        return None
-    local = dict(zip([d[0] for d in cursor.description], row))
-    cloud_id = str(local.get('cloud_id') or '').strip()
-    baseline_obs = None
-    if cloud_id:
-        try:
-            baseline_obs = (json.loads(state.load_baseline(cursor, cloud_id) or '{}') or {}).get('observation')
-        except (TypeError, ValueError, AttributeError):
-            baseline_obs = None
-    if not baseline_obs:
-        reviewed = cursor.execute(
-            'SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1', (observation_id,),
-        ).fetchone() is not None
-        return 'a review of an observation without a baseline' if reviewed else None
-    target, _observed = _narrowing_target(local, baseline_obs)
-    if target is not None:
-        return 'an unacknowledged privacy narrowing'
-    if authority == 'resolution':
-        return None
-    narrower = _narrower_disclosure_fields(local, baseline_obs, cursor=cursor, observation_id=observation_id)
-    return f'an unacknowledged narrowing of {", ".join(narrower)}' if narrower else None
-
-
-_SPORE_DATA_RANK = {'private': 0, 'friends': 1, 'public': 2}
-
-
-def _narrower_disclosure_fields(local: dict, baseline_obs: dict, *, cursor=None,
-                                observation_id: int | None = None) -> list[str]:
-    """Public GPS or spore-data visibility locally strictly narrower than the
-    acknowledged cloud value (V8: each is a narrowing as the audience is). A
-    baseline that does not record the spore-data visibility reads it as the
-    cloud's default (public) when the user recorded an edit of it."""
-    from utils.cloud_sync_impl.push_payloads import _observation_push_payload
-
-    mine = _observation_push_payload(local, local=True)
-    cloud = _observation_push_payload(baseline_obs, local=False)
-    fields = []
-    if cloud.get('location_public') is True and mine.get('location_public') is False:
-        fields.append('Public GPS')
-    known = bool(str(baseline_obs.get('spore_data_visibility') or '').strip())
-    if not known and cursor is not None and observation_id is not None:
-        known = cursor.execute(
-            "SELECT 1 FROM observation_sync_intents WHERE observation_id = ? AND unit = 'spore_data_visibility'",
-            (int(observation_id),),
-        ).fetchone() is not None
-    if known and _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) < \
-            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
-        fields.append('spore-data visibility')
-    return fields
 
 
 def needs_identity_phase(local: dict) -> bool:
