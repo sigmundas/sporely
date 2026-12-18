@@ -55,11 +55,3 @@ def _format_size(size_bytes: int) -> str:
     if size_bytes < 1024: return f"{size_bytes} B"
     if size_bytes < 1024 * 1024: return f"{size_bytes/1024:.1f} KB"
     return f"{size_bytes/(1024*1024):.1f} MB"
-
-
-# The photo fields the conflict dialog compares and offers.
-DIALOG_IMAGE_METADATA_FIELDS = (
-    'image_type', 'micro_category', 'objective_name',
-    'scale_microns_per_pixel', 'mount_medium', 'stain', 'sample_type', 'sample_source',
-    'contrast', 'notes', 'gps_source', 'crop_mode',
-)

@@ -10,7 +10,6 @@ in Stage S7 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import math
 
 from database import observation_sync_state
 
@@ -20,6 +19,7 @@ from database.models import (
     ObservationDB,
 )
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.baseline import (
     _load_cloud_observation_snapshot,
     _parse_cloud_observation_snapshot,
@@ -33,7 +33,6 @@ from utils.cloud_sync_impl.conflict_plan import (
     build_conflict_plan_baseline,
 )
 from utils.cloud_sync_impl.errors import CloudSyncError
-from utils.cloud_sync_impl.common import DIALOG_IMAGE_METADATA_FIELDS
 from utils.cloud_sync_impl.image_payloads import (
     _deleted_remote_image_identity_keys,
     _remote_image_payload,
@@ -72,7 +71,6 @@ from utils.cloud_sync_impl.reconciliation.images import (
 from utils.cloud_sync_impl.reconciliation.measurements import (
     _baseline_measurement_compare_payload,
     _local_measurement_snapshot_payload,
-    _measurement_field_values_match,
     _measurement_payloads_match,
     _measurement_push_diff_fields,
     _remote_measurement_snapshot_payload,
@@ -85,7 +83,6 @@ from utils.cloud_sync_impl.reconciliation.fields import (
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
     _normalize_sync_key_value,
-    _observation_field_values_match,
 )
 from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
 
@@ -355,7 +352,7 @@ def _apply_location_bundle_to_conflict_rows(
                 'field': field,
                 'label': CONFLICT_FIELD_LABELS.get(field, field),
                 **values,
-                'local_changed': not _observation_field_values_match(field, values['local'], values['baseline']),
+                'local_changed': not compare.same_observation(field, values['local'], values['baseline']),
                 'remote_changed': True,
                 'bundle': 'location',
             })
@@ -413,7 +410,7 @@ def _add_secondary_field_rows(
     for unit, fields in units.items():
         differing = [
             field for field in fields
-            if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field))
+            if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field))
         ]
         if not differing:
             continue
@@ -628,10 +625,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         r_val = remote_payload.get(field)
         b_val = baseline_obs.get(field)
         # (a) already converged — no work.
-        if _observation_field_values_match(field, l_val, r_val):
+        if compare.same_observation(field, l_val, r_val):
             continue
-        local_changed = not _observation_field_values_match(field, l_val, b_val)
-        remote_changed = not _observation_field_values_match(field, r_val, b_val)
+        local_changed = not compare.same_observation(field, l_val, b_val)
+        remote_changed = not compare.same_observation(field, r_val, b_val)
         # (b) only local changed → push local automatically.
         if local_changed and not remote_changed:
             automatic_field_decisions.append({
@@ -659,7 +656,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             elif not local_is_draft and not remote_is_draft:
                 # Both flipped to Published — treat as converged Published.
                 # (This can only happen if the values reported by
-                # _observation_field_values_match differ despite both being
+                # compare.same_observation differ despite both being
                 # falsy; extremely unlikely but handled defensively.)
                 chosen_side = 'local'
             automatic_field_decisions.append({
@@ -1003,11 +1000,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if baseline is None:
             return 'Current geometry' if _geometry_available(current) else 'No geometry'
         changed_length = any(
-            not _measurement_field_values_match(field, (current or {}).get(field), baseline.get(field))
+            not compare.same_measurement(field, (current or {}).get(field), baseline.get(field))
             for field in ('p1_x', 'p1_y', 'p2_x', 'p2_y')
         )
         changed_width = any(
-            not _measurement_field_values_match(field, (current or {}).get(field), baseline.get(field))
+            not compare.same_measurement(field, (current or {}).get(field), baseline.get(field))
             for field in ('p3_x', 'p3_y', 'p4_x', 'p4_y')
         )
         if changed_length and changed_width:
@@ -1060,7 +1057,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             and local_geometry == remote_geometry
             and local_geometry not in {'Unchanged', 'No geometry'}
             and any(
-                not _measurement_field_values_match(
+                not compare.same_measurement(
                     field, local_values.get(field), remote_values.get(field)
                 )
                 for field in geometry_fields
@@ -1092,7 +1089,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                     'automatic_policy': 'local_desktop',
                 }
                 for field in _MEASUREMENT_PRESENTATION_FIELDS
-                if local_values and remote_values and not _measurement_field_values_match(
+                if local_values and remote_values and not compare.same_measurement(
                     field, local_values.get(field), remote_values.get(field)
                 )
             ],
@@ -1115,13 +1112,13 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 result['change_origin'] = 'baseline_unavailable'
             else:
                 local_changed = any(
-                    not _measurement_field_values_match(
+                    not compare.same_measurement(
                         field, local_values.get(field), baseline_values.get(field)
                     )
                     for field in diff_fields
                 )
                 remote_changed = any(
-                    not _measurement_field_values_match(
+                    not compare.same_measurement(
                         field, remote_values.get(field), baseline_values.get(field)
                     )
                     for field in diff_fields
@@ -1239,14 +1236,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         image_id = str(row.get('image_id') or '').strip()
         remote_measurement_counts[image_id] = remote_measurement_counts.get(image_id, 0) + 1
 
-    image_metadata_fields = DIALOG_IMAGE_METADATA_FIELDS
-    def _review_image_values_match(left, right) -> bool:
-        if left in (None, '') and right in (None, ''):
-            return True
-        try:
-            return math.isclose(float(left), float(right), rel_tol=1e-6, abs_tol=1e-6)
-        except (TypeError, ValueError):
-            return _normalize_snapshot_value(left) == _normalize_snapshot_value(right)
+    image_metadata_fields = compare.PHOTO_REVIEW_FIELDS
 
     for pair in image_pairs:
         local_image = pair.get('local') or {}
@@ -1269,8 +1259,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                     'remote': remote_image.get('sort_order'),
                     'automatic_policy': 'local_desktop',
                 }
-            ] if not _review_image_values_match(
-                local_image.get('sort_order'), remote_image.get('sort_order')
+            ] if not compare.same_photo(
+                'sort_order', local_image.get('sort_order'), remote_image.get('sort_order')
             ) else []
             # As for measurements: an unlinked local image is reviewed
             # without a baseline row against its keyed cloud copy.
@@ -1307,12 +1297,12 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             else:
                 metadata_diff = [
                     field for field in image_metadata_fields
-                    if not _review_image_values_match(local_image.get(field), remote_image.get(field))
+                    if not compare.same_photo(field, local_image.get(field), remote_image.get(field))
                 ]
                 for field in metadata_diff:
                     baseline_value = baseline_image.get(field)
-                    local_changed = not _review_image_values_match(local_image.get(field), baseline_value)
-                    cloud_changed = not _review_image_values_match(remote_image.get(field), baseline_value)
+                    local_changed = not compare.same_photo(field, local_image.get(field), baseline_value)
+                    cloud_changed = not compare.same_photo(field, remote_image.get(field), baseline_value)
                     metadata_details.append({
                         'field': field,
                         'baseline': baseline_value,

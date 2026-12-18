@@ -33,6 +33,7 @@ import pytest
 
 from database import schema
 from database.models import ObservationDB
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 from utils.cloud_sync_impl.reconciliation import fields as registry
 from utils.cloud_sync_impl.reconciliation import identity, location_provenance, values
@@ -273,7 +274,7 @@ def _sides(field: str, obs_id: int, cloud, obs_cloud_id: str) -> tuple:
 
 
 def _agree(field: str, *values_) -> bool:
-    return all(cloud_sync._observation_field_values_match(field, values_[0], v) for v in values_[1:])
+    return all(compare.same_observation(field, values_[0], v) for v in values_[1:])
 
 
 def _plan(client, obs_id, obs_cloud_id, items: list[dict]) -> dict:

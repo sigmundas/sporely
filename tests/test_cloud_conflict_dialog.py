@@ -11,6 +11,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from tests.sync_state_helpers import committing, patch_commit
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QCloseEvent
@@ -652,9 +653,9 @@ def test_closing_invalidates_active_workers_without_waiting(dialog):
 
 
 def test_near_identical_gps_drift_is_not_a_conflict():
-    assert cloud_sync._observation_field_values_match("gps_latitude", 59.9139001, 59.9139007)
-    assert cloud_sync._observation_field_values_match("gps_longitude", 10.7522001, 10.7522007)
-    assert not cloud_sync._observation_field_values_match("gps_latitude", 59.9139, 59.913905)
+    assert compare.same_observation("gps_latitude", 10 + 1e-7, 10 + 7e-7)
+    assert compare.same_observation("gps_longitude", 20 + 1e-7, 20 + 7e-7)
+    assert not compare.same_observation("gps_latitude", 10, 10 + 5e-6)
 
 
 def test_duplicate_local_cloud_identity_is_reported_and_disables_actions(monkeypatch, dialog):
@@ -784,7 +785,7 @@ def test_changed_cell_colors_have_readable_contrast(app, dialog, dark):
 def test_every_displayed_coordinate_difference_is_visible():
     local = 59.9139000
     cloud = 59.9139050
-    assert not cloud_sync._observation_field_values_match("gps_latitude", local, cloud)
+    assert not compare.same_observation("gps_latitude", local, cloud)
     assert conflict_ui._format_compare_value("gps_latitude", local) != conflict_ui._format_compare_value("gps_latitude", cloud)
 
 

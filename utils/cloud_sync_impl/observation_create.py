@@ -42,6 +42,7 @@ import requests
 from database import observation_sync_state as state
 from database.schema import get_connection
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.errors import CloudSyncError
 
@@ -364,18 +365,13 @@ def _normalized(column: str, value):
     return normalized
 
 
-def _same(column: str, expected, actual) -> bool:
-    from utils.cloud_sync_impl.reconciliation.values import _observation_field_values_match
-
-    return _observation_field_values_match(column, _normalized(column, expected), _normalized(column, actual))
-
-
 def differing_columns(expected: dict, row: dict) -> list[str]:
     """Columns of ``expected`` the row does not hold (a column the row does
     not carry is never proven equal)."""
     return [
         column for column, value in expected.items()
-        if column not in _COMPARE_SKIPPED and (column not in row or not _same(column, value, row.get(column)))
+        if column not in _COMPARE_SKIPPED and (column not in row or not compare.same_observation(
+            column, _normalized(column, value), _normalized(column, row.get(column))))
     ]
 
 

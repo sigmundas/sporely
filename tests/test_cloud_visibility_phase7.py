@@ -7,6 +7,7 @@ import pytest
 
 from database import models, schema
 from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 
 
@@ -878,7 +879,7 @@ def test_observation_push_diff_fields_normalize_bool_float_json_and_visibility()
         "spore_statistics",
         "auto_threshold",
     ):
-        assert cloud_sync._observation_field_values_match(field, local_payload[field], remote_payload[field])
+        assert compare.same_observation(field, local_payload[field], remote_payload[field])
 
 
 def test_push_observation_skips_noop_patch_when_remote_matches_after_normalization(env):

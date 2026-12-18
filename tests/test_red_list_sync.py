@@ -22,12 +22,12 @@ import json
 
 import pytest
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 from utils.cloud_sync import (
     _analyze_observation_field_changes,
     _cloud_identification_prediction_taxon,
     _normalize_observation_field_value,
-    _observation_field_values_match,
     _remote_observation_extra_values,
     SNAPSHOT_OBSERVATION_FIELDS,
 )
@@ -268,7 +268,7 @@ def test_field_diff_does_not_flag_conflict_when_local_and_remote_agree():
 def test_red_list_categories_json_string_and_dict_compare_equal():
     string_form = '{"no": "LC"}'
     dict_form = {"no": "LC"}
-    assert _observation_field_values_match(
+    assert compare.same_observation(
         "red_list_categories_json",
         _normalize_observation_field_value("red_list_categories_json", string_form),
         _normalize_observation_field_value("red_list_categories_json", dict_form),
@@ -276,7 +276,7 @@ def test_red_list_categories_json_string_and_dict_compare_equal():
 
 
 def test_red_list_categories_json_none_matches_missing():
-    assert _observation_field_values_match(
+    assert compare.same_observation(
         "red_list_categories_json",
         _normalize_observation_field_value("red_list_categories_json", None),
         _normalize_observation_field_value("red_list_categories_json", ""),

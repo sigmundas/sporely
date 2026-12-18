@@ -166,8 +166,47 @@ from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     sanitize_image_too_large_for_plan_error_message,
     summarize_image_too_large_for_plan_error,
 )
+import utils.cloud_sync_impl.reconciliation.compare as _compare
+from utils.cloud_sync_impl.reconciliation.compare import (  # noqa: F401  (facade re-export)
+    COORDINATE_ABS_TOL,
+    FieldDiff,
+    KINDS,
+    MEASUREMENT,
+    MEASUREMENT_FIELDS,
+    MEASUREMENT_FLOAT_ABS_TOL,
+    MEASUREMENT_FLOAT_REL_TOL,
+    MEASUREMENT_MEDIA_FIELDS,
+    MEASUREMENT_PRESENTATION_FIELDS,
+    OBSERVATION,
+    PHOTO,
+    PHOTO_FIELDS,
+    PHOTO_PRESENTATION_FIELDS,
+    PHOTO_REVIEW_FIELDS,
+    PhotoContext,
+    _COORDINATE_FIELDS,
+    _MEAS_FLOAT_FIELDS,
+    _OBS_FLOAT_ABS_TOL,
+    _OBS_FLOAT_REL_TOL,
+    _PHOTO_FLAG_FIELDS,
+    _PHOTO_FLOAT_FIELDS,
+    _blank_to_none,
+    _coordinate,
+    _float8,
+    _instant,
+    _is_number,
+    _photo_values_same,
+    diff,
+    differing,
+    row_sets_same,
+    rows_same,
+    same,
+    same_coordinate,
+    same_measurement,
+    same_observation,
+    same_photo,
+    same_point,
+)
 from utils.cloud_sync_impl.common import (  # noqa: F401  (facade re-export)
-    DIALOG_IMAGE_METADATA_FIELDS,
     _CLOUD_SYNC_IN_BATCH_SIZE,
     _format_size,
     _join_select_columns,
@@ -355,10 +394,7 @@ from utils.cloud_sync_impl.logs import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.reconciliation.values import (  # noqa: F401  (facade re-export)
     _keep_remote_null_for_blank_text,
     _normalize_sync_key_value,
-    _OBSERVATION_FLOAT_ABS_TOL,
     _OBSERVATION_FLOAT_FIELDS,
-    _OBSERVATION_FLOAT_REL_TOL,
-    _OBSERVATION_GPS_ABS_TOL,
     _OBSERVATION_INT_FIELDS,
     _OBSERVATION_TIMESTAMP_FIELDS,
     _SNAPSHOT_IMG_FIELDS,
@@ -369,10 +405,8 @@ from utils.cloud_sync_impl.reconciliation.values import (  # noqa: F401  (facade
     _normalize_observation_float_value,
     _normalize_observation_int_value,
     _normalize_observation_json_value,
-    _normalize_observation_timestamp_value,
     _normalize_sharing_scope,
     _normalize_snapshot_value,
-    _observation_field_values_match,
     _parse_sync_timestamp,
     _sharing_scope_to_cloud_visibility,
 )
@@ -459,7 +493,6 @@ from utils.cloud_sync_impl.reconciliation.location_provenance import (  # noqa: 
     MANUAL_LOCATION_PAIR,
     _ABSENT_SOURCES,
     _ACQUIRED_SOURCES,
-    _COORDINATE_ABS_TOL,
     _coordinate,
     attribute_coordinate_edit,
     cloud_only_bundle_changed,
@@ -498,17 +531,12 @@ from utils.cloud_sync_impl.reconciliation.images import (  # noqa: F401  (facade
     _image_metadata_payload,
 )
 from utils.cloud_sync_impl.reconciliation.measurements import (  # noqa: F401  (facade re-export)
-    _MEASUREMENT_FLOAT_ABS_TOL,
-    _MEASUREMENT_FLOAT_FIELDS,
-    _MEASUREMENT_FLOAT_REL_TOL,
-    _MEASUREMENT_SYNC_FIELDS,
-    _MEASUREMENT_SYNC_MEDIA_FIELDS,
     _analyze_measurement_changes,
     _baseline_measurement_compare_payload,
     _local_measurement_snapshot_payload,
+    _measurement_compare_fields,
     _measurement_compare_key,
     _measurement_compare_payload,
-    _measurement_field_values_match,
     _measurement_payloads_match,
     _measurement_push_diff_fields,
     _measurement_sync_payload,
@@ -528,15 +556,9 @@ from utils.cloud_sync_impl.sample_source import (  # noqa: F401  (facade re-expo
     _split_legacy_sample_type_into_source,
 )
 from utils.cloud_sync_impl.image_payloads import (  # noqa: F401  (facade re-export)
-    _IMAGE_CLOUD_FLOAT8_FIELDS,
     _apply_pushed_sample_fields,
-    _cloud_float8_equal,
     _deleted_remote_image_identity_keys,
-    _image_field_same,
-    _image_payloads_same,
-    _image_value_equivalent,
     _is_metadata_only_anchor_row,
-    _no_baseline_image_values_equivalent,
     _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
@@ -918,7 +940,6 @@ from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (faca
     recreate_uncertain_creates,
     marker_is_current,
     _normalized,
-    _same,
     differing_columns,
     phase_one_image,
     _derived_guess,
@@ -2508,33 +2529,6 @@ def ensure_database_linked_to_cloud_user(client: "SporelyCloudClient") -> str:
     if linked_user_id != current_user_id:
         raise AccountMismatchError(ACCOUNT_MISMATCH_MESSAGE)
     return current_user_id
-
-
-def _coords_match(
-    local_lat, local_lon, baseline_lat, baseline_lon,
-) -> bool:
-    """Return True when local coords equal the sync baseline within float tolerance.
-
-    Uses the same tolerances as observation float diff detection so harmless
-    JSON serialization drift does not spuriously flag a coordinate change.
-    """
-    left_lat = _normalize_observation_float_value(local_lat)
-    left_lon = _normalize_observation_float_value(local_lon)
-    right_lat = _normalize_observation_float_value(baseline_lat)
-    right_lon = _normalize_observation_float_value(baseline_lon)
-    if left_lat is None and right_lat is None and left_lon is None and right_lon is None:
-        return True
-    if (left_lat is None) != (right_lat is None) or (left_lon is None) != (right_lon is None):
-        return False
-    return math.isclose(
-        float(left_lat), float(right_lat),
-        rel_tol=_OBSERVATION_FLOAT_REL_TOL,
-        abs_tol=_OBSERVATION_GPS_ABS_TOL,
-    ) and math.isclose(
-        float(left_lon), float(right_lon),
-        rel_tol=_OBSERVATION_FLOAT_REL_TOL,
-        abs_tol=_OBSERVATION_GPS_ABS_TOL,
-    )
 
 
 def _create_payload_with_pair(client, payload: dict, obs: dict) -> dict:
@@ -5039,11 +5033,14 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
         # The identity's provider tuple (sent with the identity, no payload
         # column) is missing in the cloud: not identical.
         return False
-    # Every paired child, value by value as the snapshot compares them (the
-    # dialog's comparison leaves some columns out and reads text as numbers).
+    # Every paired child, field by field, with the one comparator and its
+    # field lists (the dialog shows exactly these differences). A
+    # measurement's parent link is the photo pairing itself.
     baseline = detail.get('plan_baseline') or {}
-    for local_key, remote_key in (('local_images', 'remote_images'),
-                                  ('local_measurements', 'remote_measurements')):
+    for kind, fields, local_key, remote_key in (
+            (_compare.PHOTO, _compare.PHOTO_FIELDS, 'local_images', 'remote_images'),
+            (_compare.MEASUREMENT, tuple(f for f in _compare.MEASUREMENT_FIELDS if f != 'image_id'),
+             'local_measurements', 'remote_measurements')):
         remote_by_id = {str(row.get('__cloud_id') or ''): row for row in baseline.get(remote_key) or []}
         for local_row in baseline.get(local_key) or []:
             remote_row = remote_by_id.get(str(local_row.get('__cloud_id') or ''))
@@ -5051,29 +5048,10 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
                 if str(local_row.get('__cloud_id') or '').strip():
                     return False        # linked, and gone from the cloud
                 continue
-            for column in set(local_row) & set(remote_row):
-                if column.startswith('__') or column in _CHILD_COMPARE_SKIPPED:
-                    continue
-                if not _same_child_value(local_row[column], remote_row[column]):
-                    return False
+            shared = [field for field in fields if field in local_row and field in remote_row]
+            if _compare.differing(kind, shared, local_row, remote_row):
+                return False
     return True
-
-
-# Links, and file facts the upload owns or only fills (never a user's edit).
-_CHILD_COMPARE_SKIPPED = frozenset({
-    'id', 'image_id', 'sync_key', 'original_filename', 'storage_path', 'upload_mode', 'source_width',
-    'source_height', 'stored_width', 'stored_height', 'stored_bytes', 'storage_exif_safe',
-    'observation_id', 'user_id', 'deleted_at',
-})
-
-
-def _same_child_value(a, b) -> bool:
-    if a == b:
-        return True
-    numbers = (int, float)
-    if isinstance(a, numbers) and isinstance(b, numbers) and not isinstance(a, bool) and not isinstance(b, bool):
-        return float(a) == float(b)       # 1 and 1.0; never a tolerance
-    return False
 
 
 def _unlinked_copies_identical(client, local_id: int, cloud_id: str) -> bool:
@@ -6118,27 +6096,31 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             _conflict_plan_remote_measurement_fingerprint as _remote_measurement_fp,
         )
 
-        def _same(rows, expected, fingerprint):
-            return sorted(json.dumps(fingerprint(row), sort_keys=True, default=str) for row in rows or []) == sorted(
-                json.dumps(row, sort_keys=True, default=str) for row in expected or [])
+        def _same(rows, expected, fingerprint, kind):
+            return _compare.row_sets_same(kind, [fingerprint(row) for row in rows or []], expected)
 
         from utils.cloud_sync_impl.conflict_plan import (
             _conflict_plan_local_observation_fingerprint as _local_obs_fp,
             _conflict_plan_remote_observation_fingerprint as _remote_obs_fp,
         )
         raw_expected = baseline.get('local_observation_raw')
-        if _remote_obs_fp(remote_obs) != baseline.get('remote_observation') or (
-                _local_obs_fp(local_obs) != raw_expected if raw_expected is not None
-                else (_local_obs_fp(_guard_local_location_precision(local_obs, remote_obs))
-                      != baseline.get('local_observation')
-                      and _local_obs_fp(local_obs) != baseline.get('local_observation'))):
+        def _obs_differs(current, expected):
+            return not _compare.rows_same(_compare.OBSERVATION, current, expected)
+
+        if _obs_differs(_remote_obs_fp(remote_obs), baseline.get('remote_observation')) or (
+                _obs_differs(_local_obs_fp(local_obs), raw_expected) if raw_expected is not None
+                else (_obs_differs(_local_obs_fp(_guard_local_location_precision(local_obs, remote_obs)),
+                                   baseline.get('local_observation'))
+                      and _obs_differs(_local_obs_fp(local_obs), baseline.get('local_observation')))):
             # (The stored row, not only its precision-guarded view: a
             # precision changed since the detail is drift.)
             raise CloudSyncError(_plan_drift_message())
-        if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp)
-                and _same(remote_images, baseline.get('remote_images'), _remote_image_fp)
-                and _same(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp)
-                and _same(remote_measurements, baseline.get('remote_measurements'), _remote_measurement_fp)):
+        if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp, _compare.PHOTO)
+                and _same(remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
+                and _same(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp,
+                          _compare.MEASUREMENT)
+                and _same(remote_measurements, baseline.get('remote_measurements'), _remote_measurement_fp,
+                          _compare.MEASUREMENT)):
             raise CloudSyncError(_plan_drift_message())
 
     # Validation is done: from here on the plan writes (B2: a failure no
@@ -6784,10 +6766,11 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         # (Local children are held by the edit guards of the save.) The
         # observation row is read again after the children too: the no-write
         # acknowledgement must not baseline a row that changed meanwhile.
-        if not (_same(reconciled_remote_images, baseline.get('remote_images'), _remote_image_fp)
+        if not (_same(reconciled_remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
                 and _same(reconciled_remote_measurements, baseline.get('remote_measurements'),
-                          _remote_measurement_fp)) \
-                or _remote_obs_fp(client.get_observation(resolved_cloud_id)) != baseline.get('remote_observation'):
+                          _remote_measurement_fp, _compare.MEASUREMENT)) \
+                or _obs_differs(_remote_obs_fp(client.get_observation(resolved_cloud_id)),
+                                baseline.get('remote_observation')):
             raise CloudSyncError(_plan_drift_message())
     # Counterparts pair by a local cloud_id link or a shared sync_key, never
     # by a cloud desktop_id.

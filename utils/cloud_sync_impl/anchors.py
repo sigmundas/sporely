@@ -9,7 +9,6 @@ in Stage S5 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import math
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +17,7 @@ from database.models import ImageDB, get_image_tombstones_by_local_image_id
 from database.schema import get_connection
 from utils.r2_storage import media_variant_key
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.capabilities import (
     METADATA_PURPOSE_OWNER_SYNC,
     METADATA_PURPOSE_PUBLIC_MICROSCOPY,
@@ -247,22 +247,7 @@ def _remote_image_row_matches_anchor_payload(
     for field in _METADATA_ONLY_IMG_FIELDS:
         if field not in payload:
             continue
-        remote_value = remote.get(field)
-        payload_value = payload.get(field)
-        if (
-            isinstance(remote_value, (int, float))
-            and not isinstance(remote_value, bool)
-            and isinstance(payload_value, (int, float))
-            and not isinstance(payload_value, bool)
-        ):
-            if math.isclose(
-                float(remote_value),
-                float(payload_value),
-                rel_tol=1e-9,
-                abs_tol=1e-12,
-            ):
-                continue
-        if _normalize_snapshot_value(remote_value) != _normalize_snapshot_value(payload_value):
+        if not compare.same_photo(field, payload.get(field), remote.get(field)):
             return False
     if str(remote.get('image_type') or '').strip().lower() != 'microscope':
         return False

@@ -31,6 +31,7 @@ import sqlite3
 
 import pytest
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 from utils.cloud_sync import (
     _local_media_signatures_match,
@@ -1059,19 +1060,19 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
 def test_ai_selected_at_z_suffix_matches_offset_form():
     """'...Z' (desktop) and '...+00:00' (PostgREST) are the same instant and
     must not register as a local-only change (live obs 580 dirty loop)."""
-    assert cloud_sync._observation_field_values_match(
+    assert compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40Z', '2026-07-26T20:08:40+00:00'
     )
-    assert cloud_sync._observation_field_values_match(
+    assert compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40+00:00', '2026-07-26T20:08:40Z'
     )
     # Genuinely different instants still diff.
-    assert not cloud_sync._observation_field_values_match(
+    assert not compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40Z', '2026-07-26T20:08:41+00:00'
     )
     # None/empty semantics preserved.
-    assert cloud_sync._observation_field_values_match('ai_selected_at', None, '')
-    assert not cloud_sync._observation_field_values_match(
+    assert compare.same_observation('ai_selected_at', None, '')
+    assert not compare.same_observation(
         'ai_selected_at', None, '2026-07-26T20:08:40Z'
     )
 

@@ -19,6 +19,7 @@ from utils.cloud_sync_impl.baseline import (
     _load_cloud_observation_snapshot,
     _parse_cloud_observation_snapshot,
 )
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
@@ -27,8 +28,7 @@ from utils.cloud_sync_impl.exif import _captured_at_is_pull_injected
 from utils.cloud_sync_impl.image_payloads import (
     _apply_pushed_sample_fields,
     _deleted_remote_image_identity_keys,
-    _image_payloads_same,
-    _no_baseline_image_values_equivalent,
+    _is_metadata_only_anchor_row,
     _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
@@ -75,7 +75,6 @@ from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_F
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
     _normalize_snapshot_value,
-    _observation_field_values_match,
 )
 from utils.cloud_sync_impl.sync_state import _load_local_cloud_media_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
@@ -87,7 +86,7 @@ def _observation_push_diff_fields(local_obs: dict | None, remote_obs: dict | Non
     remote_payload = _observation_compare_payload(remote_obs, local=False)
     diff_fields: list[str] = []
     for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
+        if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field)):
             diff_fields.append(field)
     return diff_fields
 
@@ -173,14 +172,16 @@ def _no_baseline_image_differences(
     _apply_pushed_sample_fields(local_meta, local_img)
     remote_meta = dict(remote_meta)
     _apply_pushed_sample_fields(remote_meta, remote_meta)
-    anchor_source = _local_image_is_metadata_only_anchor_source(local_img)
+    context = compare.PhotoContext(
+        baseline_present=False,
+        local_is_anchor_source=_local_image_is_metadata_only_anchor_source(local_img),
+        remote_is_anchor=_is_metadata_only_anchor_row(remote_payload),
+    )
     return {
         key: (local_meta.get(key), remote_meta.get(key))
-        for key in sorted(set(local_meta) | set(remote_meta))
-        if key not in local_meta or key not in remote_meta
-        or not _no_baseline_image_values_equivalent(
-            key, local_meta[key], remote_meta[key], remote_row=remote_payload,
-            local_is_anchor_source=anchor_source,
+        for key in compare.differing(
+            compare.PHOTO, sorted(set(local_meta) | set(remote_meta)), local_meta, remote_meta,
+            context=context, missing_differs=True,
         )
     }
 
@@ -291,9 +292,9 @@ def _analyze_observation_push_conflicts(
         _apply_pushed_sample_fields(local_meta, local_images_by_cloud_id.get(cloud_image_id))
         for meta in (baseline_meta, remote_meta):
             _apply_pushed_sample_fields(meta, dict(meta))
-        local_changed = not _image_payloads_same(local_meta, baseline_meta)
-        remote_changed = not _image_payloads_same(remote_meta, baseline_meta)
-        if local_changed and remote_changed and not _image_payloads_same(local_meta, remote_meta):
+        local_changed = not compare.rows_same(compare.PHOTO, local_meta, baseline_meta)
+        remote_changed = not compare.rows_same(compare.PHOTO, remote_meta, baseline_meta)
+        if local_changed and remote_changed and not compare.rows_same(compare.PHOTO, local_meta, remote_meta):
             image_conflict_keys.append(f'cloud:{cloud_image_id}')
 
     # A linked image with no baseline row whose local and cloud values differ:
@@ -377,7 +378,7 @@ def _local_has_real_changes_since_snapshot(
     local_obs = _guard_local_location_precision(local_obs, baseline_obs)
     local_payload = _observation_compare_payload(local_obs, local=True)
     for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if not _observation_field_values_match(field, local_payload.get(field), baseline_obs.get(field)):
+        if not compare.same_observation(field, local_payload.get(field), baseline_obs.get(field)):
             return True
     # A proven identity is the one local identity push can assert (through
     # the RPC); if the baseline does not record it, it still has to go out,

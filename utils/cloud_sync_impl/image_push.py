@@ -63,13 +63,10 @@ from utils.cloud_sync_impl.baseline import (
     _parse_cloud_observation_snapshot,
 )
 from utils.cloud_sync_impl.exif import _captured_at_is_pull_injected, _record_pull_injected_captured_at
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.image_payloads import (
-    _IMAGE_CLOUD_FLOAT8_FIELDS,
     _apply_pushed_sample_fields,
-    _cloud_float8_equal,
-    _image_field_same,
-    _image_value_equivalent,
-    _no_baseline_image_values_equivalent,
+    _is_metadata_only_anchor_row,
     _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
@@ -282,13 +279,7 @@ def _image_create_content_matches(client, img: dict, remote: dict) -> bool:
     for key in _IMAGE_CREATE_COMPARE_EXCLUDED_KEYS:
         expected.pop(key, None)
         actual.pop(key, None)
-    # The cloud returns a float8 at its own precision; equal in that
-    # representation is the value the create sent.
-    return set(expected) == set(actual) and all(
-        _image_value_equivalent(key, expected[key], actual[key])
-        if key in _IMAGE_CLOUD_FLOAT8_FIELDS else expected[key] == actual[key]
-        for key in expected
-    )
+    return set(expected) == set(actual) and not compare.differing(compare.PHOTO, expected, expected, actual)
 
 
 # Image rows the upload-preparation step should skip because a remote-first
@@ -446,13 +437,9 @@ def _image_patch_matches_remote(payload: dict, remote_row: dict | None) -> bool:
             return False
         remote = remote_row.get(key)
         if key == 'captured_at':
-            if _normalize_image_captured_at_for_cloud(value, local=False) != \
-                    _normalize_image_captured_at_for_cloud(remote, local=False):
-                return False
-        elif key in _IMAGE_CLOUD_FLOAT8_FIELDS:
-            if not _cloud_float8_equal(value, remote):
-                return False
-        elif value != remote and (value is None or remote is None or str(value) != str(remote)):
+            value = _normalize_image_captured_at_for_cloud(value, local=False)
+            remote = _normalize_image_captured_at_for_cloud(remote, local=False)
+        if not compare.same_photo(key, value, remote):
             return False
     return True
 
@@ -470,20 +457,13 @@ def _baseline_images_by_cloud_id(obs_cloud_id: str) -> dict[str, dict]:
 # changed it, and that the push then adopts locally (same name in the compare
 # payload and the local images table). Protection and adoption use this one
 # list, so the baseline never moves past a stale local value.
-_ADOPTABLE_IMAGE_FIELDS = (
-    'notes', 'objective_name', 'measure_color', 'mount_medium', 'stain',
-    'sample_type', 'sample_source', 'contrast', 'crop_mode', 'micro_category',
-    'captured_at', 'sort_order', 'image_type', 'scale_microns_per_pixel',
-    'resample_scale_factor', 'gps_source',
-    'ai_crop_x1', 'ai_crop_y1', 'ai_crop_x2', 'ai_crop_y2',
-    'ai_crop_source_w', 'ai_crop_source_h', 'ai_crop_is_custom',
-)
+_ADOPTABLE_IMAGE_FIELDS = tuple(f for f in compare.PHOTO_FIELDS if f != 'calibration_uuid')
 
 
 # Every column an existing-row image PATCH can carry, classified once. The
 # three-way fields are protected (cloud-only edits kept) and adopted locally;
 # the rest are never descriptive desktop edits of a web value.
-_IMAGE_THREE_WAY_FIELDS = (*_ADOPTABLE_IMAGE_FIELDS, 'calibration_uuid')
+_IMAGE_THREE_WAY_FIELDS = compare.PHOTO_FIELDS
 _IMAGE_FILL_ONLY_FIELDS = ('original_filename',)  # never replaces a cloud value
 _IMAGE_UPLOAD_OWNED_FIELDS = (
     'storage_path', 'upload_mode', 'source_width', 'source_height',
@@ -513,15 +493,15 @@ def _image_patch_three_way(
         _apply_pushed_sample_fields(local, img)
         remote_payload = dict(remote_payload)
         _apply_pushed_sample_fields(remote_payload, remote_payload)
-        anchor_source = _local_image_is_metadata_only_anchor_source(img)
-        differing = {
-            key for key in _IMAGE_THREE_WAY_FIELDS
-            if key in local and key in remote_payload
-            and not _no_baseline_image_values_equivalent(
-                key, local[key], remote_payload[key], remote_row=remote_row,
-                local_is_anchor_source=anchor_source,
-            )
-        }
+        context = compare.PhotoContext(
+            baseline_present=False,
+            local_is_anchor_source=_local_image_is_metadata_only_anchor_source(img),
+            remote_is_anchor=_is_metadata_only_anchor_row(remote_row),
+        )
+        differing = set(compare.differing(
+            compare.PHOTO, [key for key in _IMAGE_THREE_WAY_FIELDS if key in local and key in remote_payload],
+            local, remote_payload, context=context,
+        ))
         return set(), differing
     edits = _remote_only_image_edits(local_payload, img, baseline_row, remote_payload, **include)
     return {key for key in edits if key in _IMAGE_THREE_WAY_FIELDS}, set()
@@ -588,16 +568,14 @@ def _remote_only_image_edits(
     edits = {
         key for key, remote_value in remote_payload.items()
         if key in local and key in baseline_payload
-        and _image_field_same(key, local[key], baseline_payload[key])
-        and not _image_field_same(key, remote_value, baseline_payload[key])
+        and compare.same_photo(key, local[key], baseline_payload[key])
+        and not compare.same_photo(key, remote_value, baseline_payload[key])
     }
     if chosen:
         # The user chose this device's metadata for the photo (a conflict
         # plan): for the fields the dialog showed, nothing of the cloud's is
         # kept or adopted; a cloud edit of any other field is kept.
-        from utils.cloud_sync_impl.common import DIALOG_IMAGE_METADATA_FIELDS
-
-        edits -= set(DIALOG_IMAGE_METADATA_FIELDS)
+        edits -= set(compare.PHOTO_REVIEW_FIELDS)
     return edits
 
 

@@ -37,7 +37,10 @@ OWNER_LAYERS: dict[str, int] = {
     # enforced separately by tests/test_cloud_sync_reconciliation_purity.py.
     "utils.cloud_sync_impl.logs": 0,
     "utils.cloud_sync_impl.local_files": 0,
-    "utils.cloud_sync_impl.reconciliation.values": 0,
+    # Pure value normalizers sit below the one comparator (redesign S1), which
+    # sits below every owner that compares synced values.
+    "utils.cloud_sync_impl.reconciliation.values": -1,
+    "utils.cloud_sync_impl.reconciliation.compare": 0,
     "utils.cloud_sync_impl.reconciliation.location_precision": 0,
     "utils.cloud_sync_impl.reconciliation.report": 0,
     "utils.cloud_sync_impl.sample_source": 0,

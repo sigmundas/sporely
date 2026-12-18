@@ -26,6 +26,7 @@ from datetime import datetime
 from database.schema import get_connection
 from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVED, TaxonIdentity
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.errors import (
     CloudSyncError,
     CloudWriteRejectedError,
@@ -44,7 +45,6 @@ from utils.cloud_sync_impl.push_payloads import (
 from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
-    _observation_field_values_match,
 )
 
 SYNC_KEY_UNIQUE_INDEXES = {
@@ -328,7 +328,7 @@ def observation_create_content_matches(
     for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in create_fields or (phase_one and field in _PHASE_TWO_FIELDS):
             continue
-        if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
+        if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field)):
             return False
     return True
 

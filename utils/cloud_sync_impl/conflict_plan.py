@@ -14,8 +14,8 @@ in Stage S7 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import math
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.errors import CloudSyncError
 from utils.cloud_sync_impl.image_payloads import _remote_image_payload
@@ -49,8 +49,6 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (
 )
 from utils.cloud_sync_impl.reconciliation.measurements import (
     _local_measurement_snapshot_payload,
-    _MEASUREMENT_FLOAT_ABS_TOL,
-    _MEASUREMENT_FLOAT_REL_TOL,
     _measurement_payloads_match,
     _normalize_measurement_float_value,
     _normalize_measurement_type_value,
@@ -58,7 +56,6 @@ from utils.cloud_sync_impl.reconciliation.measurements import (
 )
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
-    _observation_field_values_match,
 )
 
 
@@ -381,10 +378,10 @@ def _verify_plan_baseline(
             # reviewed) before verifying: that link is no drift. Any other
             # link, or a relink, still is.
             current_local['id'] = reviewed_local.get('id')
-        if reviewed_local != current_local:
+        if not compare.rows_same(compare.OBSERVATION, reviewed_local, current_local):
             raise CloudSyncError(_plan_drift_message())
         current_remote = _conflict_plan_remote_observation_fingerprint(remote_obs)
-        if baseline.get('remote_observation') != current_remote:
+        if not compare.rows_same(compare.OBSERVATION, baseline.get('remote_observation'), current_remote):
             raise CloudSyncError(_plan_drift_message())
 
     baseline_local_images = list(baseline.get('local_images') or [])
@@ -446,7 +443,7 @@ def _verify_plan_baseline(
                     current_local_image_by_local.get(local_id) if local_id
                     else current_local_image_by_cloud.get(cloud_id or '')
                 )
-                if current != expected_local:
+                if not compare.rows_same(compare.PHOTO, current, expected_local):
                     raise CloudSyncError(_plan_drift_message())
             local_key = _normalize_sync_key_value((expected_local or {}).get('sync_key'))
             expected_remote = _find_remote_image_fingerprint(
@@ -457,7 +454,7 @@ def _verify_plan_baseline(
                     current_remote_image_by_cloud.get(cloud_id or '') if cloud_id
                     else current_remote_image_by_key.get(local_key or '')
                 )
-                if current != expected_remote:
+                if not compare.rows_same(compare.PHOTO, current, expected_remote):
                     raise CloudSyncError(_plan_drift_message())
         elif kind == 'measurement':
             expected_local = _find_local_measurement_fingerprint(
@@ -468,7 +465,7 @@ def _verify_plan_baseline(
                     current_local_measurement_by_local.get(local_id) if local_id
                     else current_local_measurement_by_cloud.get(cloud_id or '')
                 )
-                if current != expected_local:
+                if not compare.rows_same(compare.MEASUREMENT, current, expected_local):
                     raise CloudSyncError(_plan_drift_message())
             local_key = _normalize_sync_key_value((expected_local or {}).get('sync_key'))
             expected_remote = _find_remote_measurement_fingerprint(
@@ -479,7 +476,7 @@ def _verify_plan_baseline(
                     current_remote_measurement_by_cloud.get(cloud_id or '') if cloud_id
                     else current_remote_measurement_by_key.get(local_key or '')
                 )
-                if current != expected_remote:
+                if not compare.rows_same(compare.MEASUREMENT, current, expected_remote):
                     raise CloudSyncError(_plan_drift_message())
 
 
@@ -1445,7 +1442,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: local image {lid} no longer exists'
                     )
                 current_fp = _material_image_current_state(current_local, side='local')
-                if current_fp != expected_local:
+                if not compare.rows_same(compare.PHOTO, current_fp, expected_local):
                     raise _drift_error(
                         f'{opname}: local image {lid} material content changed since '
                         'the completed operation wrote it'
@@ -1461,7 +1458,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: cloud image {cid} no longer exists'
                     )
                 current_fp_r = _material_image_current_state(current_remote_row, side='remote')
-                if current_fp_r != expected_remote:
+                if not compare.rows_same(compare.PHOTO, current_fp_r, expected_remote):
                     raise _drift_error(
                         f'{opname}: cloud image {cid} material content changed since '
                         'the completed operation wrote it'
@@ -1484,7 +1481,7 @@ def _verify_completed_ops_and_rebase(
                 # Owning-image change is caught here: material_local includes
                 # ``stable.owning_local_image_id``.
                 current_fp = _material_measurement_current_state(current_local, side='local')
-                if current_fp != expected_local:
+                if not compare.rows_same(compare.MEASUREMENT, current_fp, expected_local):
                     raise _drift_error(
                         f'{opname}: local measurement {lid} scientific values or '
                         'owning image changed since the completed operation'
@@ -1500,7 +1497,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: cloud measurement {cid} no longer exists'
                     )
                 current_fp_r = _material_measurement_current_state(current_remote_row, side='remote')
-                if current_fp_r != expected_remote:
+                if not compare.rows_same(compare.MEASUREMENT, current_fp_r, expected_remote):
                     raise _drift_error(
                         f'{opname}: cloud measurement {cid} scientific values or '
                         'owning image changed since the completed operation'
@@ -1519,7 +1516,7 @@ def _verify_completed_ops_and_rebase(
         if field == 'id' and not str(expected_value or '').strip() and remote_obs \
                 and str(current_local_obs_fp.get('id') or '') == str(remote_obs.get('id') or ''):
             continue    # the resolution's own adoption link (``_verify_plan_baseline``)
-        if not _observation_field_values_match(
+        if not compare.same_observation(
             field, current_local_obs_fp.get(field), expected_value
         ):
             raise _drift_error(
@@ -1534,7 +1531,7 @@ def _verify_completed_ops_and_rebase(
         if field in {'visibility', 'sharing_scope'} and str(current_remote_obs_fp.get(field) or '') in narrowed_to:
             # Explained by the plan's own completed narrowing.
             continue
-        if not _observation_field_values_match(
+        if not compare.same_observation(
             field, current_remote_obs_fp.get(field), expected_value
         ):
             raise _drift_error(
@@ -1872,15 +1869,8 @@ def _mosaic_render_state_unverified(
             # cloud side has not agreed to.
             return True
         for field in ('scale_microns_per_pixel', 'resample_scale_factor'):
-            local_value = _normalize_measurement_float_value(image.get(field))
-            remote_value = _normalize_measurement_float_value(remote_image.get(field))
-            if local_value is None or remote_value is None:
-                if local_value != remote_value:
-                    return True
-                continue
-            if not math.isclose(
-                local_value, remote_value,
-                rel_tol=_MEASUREMENT_FLOAT_REL_TOL, abs_tol=_MEASUREMENT_FLOAT_ABS_TOL,
-            ):
+            if not compare.same_photo(
+                    field, _normalize_measurement_float_value(image.get(field)),
+                    _normalize_measurement_float_value(remote_image.get(field))):
                 return True
     return False

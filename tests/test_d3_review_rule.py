@@ -1142,7 +1142,11 @@ def test_r12_11_every_row_under_review_reaches_the_review_list(two_desktops):
 # ── Codex re-challenge round 12 (regressions of rounds 10 and 11) ──────────
 
 
-def test_r13_1_a_chosen_caption_keeps_a_cloud_edit_the_dialog_never_showed(two_desktops, tmp_path):
+def test_r13_1_the_dialog_shows_every_photo_difference_and_the_choice_takes_the_photo(two_desktops, tmp_path):
+    """Rewritten in S1 (single comparator): the dialog now shows every photo
+    content field, so the cloud's colour edit is shown beside the caption, and
+    choosing this device's photo (no automatic photo merge, owner decision
+    2026-12-17) sends the photo the user chose, colour included."""
     from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
 
     cloud = ChildCloud()
@@ -1156,6 +1160,9 @@ def test_r13_1_a_chosen_caption_keeps_a_cloud_edit_the_dialog_never_showed(two_d
     _record(obs_id, ["images"])
     client = cloud.client()
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    [pair] = [p for p in detail["image_pairs"] if p.get("local") and p["local"].get("local_id") == image_id]
+    shown = {row["field"]: row["change_origin"] for row in pair["metadata_diff_details"]}
+    assert shown == {"notes": "both", "measure_color": "cloud"}
 
     cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
         "baseline": detail["plan_baseline"],
@@ -1163,7 +1170,7 @@ def test_r13_1_a_chosen_caption_keeps_a_cloud_edit_the_dialog_never_showed(two_d
     })
 
     [cloud_image] = [row for row in cloud.rows("observation_images") if str(row["id"]) == image_cloud_id]
-    assert (cloud_image.get("notes"), cloud_image.get("measure_color")) == ("desktop", "#eeeeee")
+    assert (cloud_image.get("notes"), cloud_image.get("measure_color")) == ("desktop", "#000000")
 
 
 def test_r13_6_a_photo_gone_from_the_cloud_is_not_identical(two_desktops, tmp_path):
@@ -1181,9 +1188,11 @@ def test_r13_6_a_photo_gone_from_the_cloud_is_not_identical(two_desktops, tmp_pa
 
 
 def test_r13_7_numbers_are_equal_only_when_equal():
-    assert cloud_sync._same_child_value(1, 1.0)
+    import utils.cloud_sync_impl.reconciliation.compare as compare
+
+    assert compare.same_photo("sort_order", 1, 1.0)
     scale = 7 / 200                     # a calibration scale
-    assert not cloud_sync._same_child_value(scale, scale + 3e-10)
+    assert not compare.same_photo("scale_microns_per_pixel", scale, scale + 3e-10)
 
 
 @pytest.mark.parametrize("status,code", [(499, None), (502, "00000")])

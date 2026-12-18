@@ -140,7 +140,7 @@ class ObservationField:
     ``name`` is the registry and baseline key: the cloud column, or the
     virtual field's name. ``value`` names the normalisation (``push_payloads.
     _normalize_observation_field_value``) and ``compare`` the comparison
-    (``values._observation_field_values_match``). ``pull_rule`` names the
+    (``compare.same_observation``). ``pull_rule`` names the
     conversion the pull applies (``utils.cloud_sync._PULL_VALUE_RULES``).
     """
 
