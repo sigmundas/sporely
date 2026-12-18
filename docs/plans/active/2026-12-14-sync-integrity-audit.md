@@ -1537,6 +1537,22 @@ branch as new commits on #125.
   identification clear on a no-baseline row reads as unknown names
   (Stage C, round 2 item 1; an owner question). Fake-cloud and
   in-memory evidence only.
+- **The executor redesign** (from 2026-12-17; branch
+  `claude/desktop-sync-redesign`, design
+  `docs/plans/active/2026-12-17-desktop-sync-executor-redesign.md`). The
+  owner stopped the review-and-patch cycle after round 12 and approved a
+  redesign around a few invariants, each enforced in one place, deleting
+  redundant paths instead of adding guards. Done 2026-12-18: S0 (Codex
+  checks of the design: the parent `updated_at` bracket rejected as a
+  coherent read; D6's version half with a one-snapshot child inventory on
+  the isolated stack, sporely-web draft PR #101, pgTAP and a released-client
+  wire check with a control run), S1 (one comparator, five deleted; Codex
+  review fixed: a photo is one decision shown whole, drift is exact), S2
+  (one write boundary: every cloud write is one `send_once` under a ticket,
+  no transport retry for writes; the incident recovery tool and the direct
+  R2 upload deleted). Next: the S3 SQLite schema (design §10) awaits the
+  owner's approval. Each stage's deletion proof is in the design's §7
+  stage record.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
   (2026-12-16): reads carry `row_version`; `updated`, `replay` with the

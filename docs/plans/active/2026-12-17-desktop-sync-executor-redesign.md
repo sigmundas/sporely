@@ -556,6 +556,105 @@ commits on this branch, a Codex review, the full suite.
 | S5 | the token, `plan_resolution`, `run_resolution`, the narrowing authority and its supersession, refinement of `*` and collective reviews; dialog side effects into the token; plan executor, retry machinery, ambient scope, `local_metadata_chosen`, presentation restore and the gate's automatic plan deleted | V5 AST test (the manual executor's mosaic call goes here); round 12 items 1–5, 9–14; `test_d3_conflict_executor.py`, narrowing suites, create-marker suite; deletion inventory updated |
 | S6 | committer exclusivity (V2), remaining guards and `legacy_ticket` entries removed, contract text in both repositories | V2 AST test; full suite; Codex challenge of the whole redesign |
 
+### Stage record
+
+Each stage eliminates the paths it replaces (owner rule 2026-12-18): the
+symbols removed, the diff stat, a search showing no caller remains, and any
+check added outside the chokepoint.
+
+**S0 (2026-12-18, done).** Codex S0 rounds 1 and 2 (§8): the parent
+`updated_at` bracket was rejected; a coherent read is the one-snapshot RPC.
+sporely-web `claude/d6-child-row-version` (from `claude/d4-release-candidate`;
+draft PR #101, do not merge): migration `20261218120000_child_row_version.sql`
+(child `row_version`, `get_observation_child_inventory`), pgTAP
+`child_row_version_test.sql` 72/72, `save_observation_test.sql` 429/429 with
+the reviewed trigger fingerprint updated, the `--sql-only` suite otherwise
+unchanged. Codex review of the migration: 1 P1 (an unqualified `jsonb` cast
+in a definer function), 5 P2, 2 P3, all fixed in the branch's second commit.
+Wire check on the isolated stack (production guard on three layers, self-
+tested; a control run without the migration): released desktop v1.0.1 pull,
+photo edit and quiet sync, released web child PATCHes and the D2 web save
+behave identically with and without the migration (the one difference
+v1.0.1 reports, "skipped cloud measurement ... because the local copy
+changed" after a web measurement edit, is pre-existing: the control run
+shows it too); version-conditional PATCH, stale version, lost answer
+(dropped response; the late resend after a web revert updates nothing),
+tombstone, RLS, the inventory (foreign parent NULL, anon refused) and the
+inventory under a measurement moved back and forth (every snapshot holds it
+exactly once) pass. Deletions: none (server addition).
+
+**S1 (2026-12-18, done; commits `55b68aa`, `c1c5fa1`).** One comparator,
+`utils/cloud_sync_impl/reconciliation/compare.py` (field rules per kind,
+`PhotoContext`, the photo and measurement field lists, `differing`, `diff`,
+`rows_same`, and the exact drift rule `unchanged`).
+- Removed (no definition or caller left; `git grep -w` finds 0 outside the
+  S1 test's removed-name list): `_observation_field_values_match`,
+  `_measurement_field_values_match`, `_image_value_equivalent`,
+  `_image_field_same`, `_image_payloads_same`, `_cloud_float8_equal`,
+  `_no_baseline_image_values_equivalent`, `_review_image_values_match`,
+  `_same_child_value`, `_CHILD_COMPARE_SKIPPED`,
+  `DIALOG_IMAGE_METADATA_FIELDS`, `_coords_match`, `observation_create._same`,
+  the tolerance constants and measurement field lists, the inline `isclose`
+  comparators of the anchors and the mosaic tile check, the dialog's
+  per-field split of a photo into manual and automatic rows, and the
+  accepted-asymmetry fingerprints' own field lists.
+- Diff stat `utils/` + `tools/`: 19 files, +653 / −602 (compare.py itself
+  is ~300 lines and the facade's re-export block ~40; the comparison logic
+  it replaces is gone). Tests: +290 / −20.
+- Guards added outside the chokepoint: none. The AST tests forbid
+  `math.isclose` and the float8 text form in sync modules outside compare,
+  and the removed names everywhere.
+- Rewritten tests (each asserted the mechanics of a removed comparator):
+  the direct calls of `_observation_field_values_match` (now
+  `compare.same_observation`) in five files, `test_r13_7` (now the photo
+  rule), `test_r13_1` (the dialog shows a photo whole under both review
+  scopes and the device choice takes the photo), the coordinate tolerance
+  literals (fixture values only).
+- Codex S1 review: 5 P1, 6 P2, 1 P3. Fixed: the dialog's photo split (P1 1),
+  drift by tolerance (P1 4), asymmetry fingerprints (P1 5), stuck
+  presentation-only reviews (P2 6), altitude and accuracy (P2 8), offsets
+  (P2 9), raw push dispatch equality (P2 10), test strength (P2 11),
+  integer and crop coercion (P3). Pre-existing and owned by later stages,
+  recorded as their acceptance cases: a measurement's parent link compared
+  as the remote parent on pull (P1 2, S4 `reconcile_child`); NULL clears
+  the legacy executor does not apply (P1 3, S4/S5 acknowledgement of the
+  expected effect); the partial-plan retry's nested fingerprints (P2 7,
+  deleted in S5).
+
+**S2 (2026-12-18, done; commits `9f8e772`, `661ee2d`, `d35b4af`).** One
+write boundary, `utils/cloud_sync_impl/sync_writer.py`: `WriteTicket`,
+`send_once`, `LEGACY_PATHS` (31 inventoried paths: 7 observation, 8 photo,
+3 measurement, 6 derived and media, 6 account-level, 1 operator tool).
+- Removed: `_patch_with_precondition`; every write through the retried
+  transport (`_request_with_refresh` now refuses writes: the reservation,
+  release and avatar calls, `_post`/`_patch`/`_delete`/`_rpc` writes); the
+  direct-session send loops of the frozen INSERT and of
+  `save_observation`/`settle_save_attempt` (both now one `send_once`); the
+  Worker's direct session writes; the direct-R2 calibration upload with
+  admin credentials (`_get_r2`, `_using_default_r2_loader`, the branch);
+  `utils/cloud_media_recovery.py`, `scripts/recover_cloud_media.py` and
+  their tests (owner decision).
+- Diff stat `utils/` + `tools/` + `scripts/`: 16 files, +477 / −739 (the
+  recovery tool −512). Tests: +492 / −538 (the recovery tests −326; the
+  rest is test doubles accepting the write path).
+- `git grep -w`: `_patch_with_precondition`, `_get_r2`,
+  `_using_default_r2_loader`, `cloud_media_recovery`, `recover_cloud_media`
+  have no caller (the operator tool `tools/repair_supabase_storage_media.py`
+  keeps its own admin `_get_r2`, outside the app). The AST test finds no
+  `.request(<mutating verb>)`, no `requests.post/put/patch/delete` and no
+  mutating `_request_with_refresh` outside `sync_writer` in the sync
+  modules.
+- Guards added outside the chokepoint: none. The retried transport's
+  refusal of writes and the read-only client's `_send_write` refusal are
+  the boundary itself (the only two transports a client has).
+- Behaviour changes: a write is sent once (a lost answer or a gateway's
+  transient answer is a temporary error; the next sync decides); a child
+  INSERT without an answer is settled by its `sync_key`; calibration images
+  always go through the Worker.
+- Rewritten tests (retry mechanics that no longer exist): the 429 write
+  retry, "the helper still retries other posts", the races' delivery count,
+  the child-timeout resend count.
+
 **Before the desktop release** (after D4a is in production):
 1. S0–S6 done; the final Codex challenge's findings are only
    clarifications, or each P1 is answered by the design, not by a new guard.
@@ -721,3 +820,224 @@ soft-deletes its photo lands on a hidden row (§6), accepted as a limit. The
 released web, Android and v1.0.1 desktop keep writing child rows
 unconditionally until a D6 enforcement step; §6 states what the desktop can
 and cannot detect meanwhile.
+
+## 10. Local SQLite schema proposal (for approval before S3)
+
+Not implemented. No schema changed in S0–S2. This is the whole local schema
+the redesign needs, so it is approved once; each table names the stage that
+creates it and the stage whose readers and writers it replaces. All of it is
+created by `database/observation_sync_state.ensure_observation_sync_state_schema`
+(the Python schema helper the app already runs at startup, in one `BEGIN`
+… `COMMIT`: SQLite DDL is transactional, so an interrupted migration leaves
+nothing half-done), marked done by a key in `observation_sync_meta`.
+Nothing is Postgres; nothing goes in `database/sqlite_migrations/`.
+
+### 10.1 S3 tables and changes
+
+**(a) `observation_sync_reviews`, rebuilt with non-reusable review ids.**
+
+```sql
+CREATE TABLE observation_sync_reviews_new (
+    review_id      INTEGER PRIMARY KEY AUTOINCREMENT,   -- never reused (sqlite_sequence)
+    observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    unit           TEXT    NOT NULL,                    -- a field unit, '*', 'images',
+                                                        -- 'measurements', 'photo:<cloud id>',
+                                                        -- 'photo:local:<id>', 'measurement:<cloud id>',
+                                                        -- 'measurement:local:<id>'
+    cloud_read     INTEGER NOT NULL DEFAULT 1 CHECK (cloud_read IN (0, 1)),
+    reasons        TEXT,                                -- JSON list, as today
+    recorded_at    TEXT    NOT NULL,
+    decided_rows   TEXT,                                -- JSON list of child unit keys decided
+                                                        -- under this ('*' or collective) review
+                                                        -- before its final refinement (S5)
+    UNIQUE (observation_id, unit)
+);
+CREATE INDEX idx_observation_sync_reviews_observation ON observation_sync_reviews_new(observation_id);
+```
+
+Migration: copy every row (`review_generation` is dropped; each copied row
+gets a new `review_id`, in `(observation_id, unit)` order), `recorded_at`
+NULL becomes the migration time, drop the old table, rename. Re-recording a
+review (new reason, flipped read bit) deletes and inserts, so it gets a new
+id; re-keying `photo:local:<id>` to `photo:<cloud id>` at link installation
+is an `UPDATE … SET unit` that keeps the id. Existing `images`,
+`measurements` and `*` reviews are kept as they are (collective locks);
+nothing is converted offline.
+
+**(b) `child_sync_baselines`: one baseline per linked photo and measurement.**
+
+```sql
+CREATE TABLE child_sync_baselines (
+    kind            TEXT    NOT NULL CHECK (kind IN ('photo', 'measurement')),
+    cloud_id        TEXT    NOT NULL,
+    observation_id  INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    link_generation INTEGER NOT NULL,               -- the parent's, when stored
+    local_id        INTEGER,                        -- images.id / spore_measurements.id when stored
+    row_version     INTEGER,                        -- the acknowledged cloud row_version
+                                                    -- (NULL before D6 is deployed, or under A')
+    snapshot        TEXT    NOT NULL,               -- JSON: the compare projection of the
+                                                    -- acknowledged row (compare.PHOTO_FIELDS or
+                                                    -- MEASUREMENT_FIELDS, plus id, sync_key,
+                                                    -- storage keys)
+    stored_at       TEXT    NOT NULL,
+    PRIMARY KEY (kind, cloud_id)
+);
+CREATE INDEX idx_child_sync_baselines_observation ON child_sync_baselines(observation_id);
+```
+
+Migration (backfill): for every `observation_sync_baselines` row bound to a
+local observation, each element of its snapshot's `images` and
+`measurements` arrays becomes a row (kind, `id` as `cloud_id`, the
+observation's link generation, `row_version` NULL, the element as
+`snapshot`); the two arrays are then removed from the observation snapshot
+and its `revision` incremented. An element without an `id` (a legacy
+snapshot of an unlinked child) is not migrated and counted in the
+migration's report. Unbound seed rows (no `observation_id`) keep their
+arrays: they are read only by the repair script and tests, and the S3
+readers treat them as absent child baselines.
+
+**(c) Readers and writers migrated in S3 (in the same stage):** the push
+classifier and `_baseline_images_by_cloud_id`, the conflict dialog, the
+gate, the preflight, the baseline store and load helpers (`baseline.py`),
+the publish-exclusion repair SQL in `database/models.py`, the binding reset
+(`forget_cloud_binding` also deletes `child_sync_baselines` rows of the
+observation), the portable export (strips the new tables as it strips the
+B2 tables today) and import (never imports them), and the archive
+inventory list (`utils/archive/inventory.py`).
+
+**(d) An outstanding D3 resolution attempt from the old build** (an
+`observation_sync_baselines.attempt` carrying a resolution's shown units) is
+rewritten by the migration to an `Automatic` attempt: its reviews stay open
+with new ids and the user decides again (its stored unit names never become
+authority over new review ids).
+
+### 10.2 Tables of later stages (same approval)
+
+**S4: `observation_sync_child_ops`**, the child operation record (§2), at
+most one outstanding per child row:
+
+```sql
+CREATE TABLE observation_sync_child_ops (
+    op_id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id       INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    kind                 TEXT    NOT NULL CHECK (kind IN ('photo', 'measurement')),
+    unit_key             TEXT    NOT NULL,          -- photo:<cloud id> | photo:local:<id> | ...
+    op                   TEXT    NOT NULL CHECK (op IN ('create', 'patch', 'tombstone', 'delete', 'attach_bytes')),
+    authority            TEXT    NOT NULL CHECK (authority IN ('automatic', 'resolution', 'converge', 'delete_intent')),
+    token_id             INTEGER REFERENCES observation_sync_tokens(token_id),
+    link_generation      INTEGER NOT NULL,
+    expected_row_version INTEGER,                   -- NULL for a create, and under A'
+    sync_key             TEXT,                      -- a create's key
+    sent                 TEXT    NOT NULL,          -- JSON: the fields sent
+    before               TEXT    NOT NULL,          -- JSON: the cloud row as read before the write
+    delivery             INTEGER NOT NULL DEFAULT 0,
+    state                TEXT    NOT NULL CHECK (state IN ('authorized', 'sending', 'uncertain')),
+    created_at           TEXT    NOT NULL,
+    UNIQUE (kind, unit_key)
+);
+```
+
+**S4: `observation_sync_pending_jobs`** (owner rule 2026-12-18, §2):
+
+```sql
+CREATE TABLE observation_sync_pending_jobs (
+    observation_id  INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    job             TEXT    NOT NULL CHECK (job IN ('mosaic', 'spore_summary', 'statistics',
+                                                    'anchors', 'exif', 'cover_keys', 'repair')),
+    account         TEXT,                           -- the bound account the debt is owed to
+    cloud_id        TEXT,                           -- the target cloud observation
+    link_generation INTEGER NOT NULL,
+    input_digest    TEXT,                           -- the inputs owed; NULL = unknown, owed
+    disclosure      INTEGER NOT NULL DEFAULT 0 CHECK (disclosure IN (0, 1)),  -- holds widening (V8)
+    reason          TEXT,
+    recorded_at     TEXT    NOT NULL,
+    PRIMARY KEY (observation_id, job)
+);
+```
+
+Backfill (owed by default): for every linked observation with a measured
+microscope photo, `mosaic` and `spore_summary` with `disclosure = 1` and
+`input_digest` NULL; the first sync computes the inputs and, when the
+existing output already matches them, acknowledges without a write. Unlink
+keeps the rows; a relink rewrites `account`, `cloud_id` and
+`link_generation` and sets `input_digest` NULL (owed for the new target).
+
+**S4: `sync_pending_file_installs`** (V2 recoverable installs):
+
+```sql
+CREATE TABLE sync_pending_file_installs (
+    install_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_id     INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+    reason       TEXT    NOT NULL CHECK (reason IN ('materialize', 'exif_rewrite')),
+    old_path     TEXT    NOT NULL,
+    old_size     INTEGER,
+    old_mtime_ns INTEGER,
+    old_sha256   TEXT,
+    new_path     TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+```
+
+**S5: `observation_sync_tokens`** (§3.2; the D3 attempt and child operations
+reference it):
+
+```sql
+CREATE TABLE observation_sync_tokens (
+    token_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id  INTEGER NOT NULL UNIQUE REFERENCES observations(id) ON DELETE CASCADE,
+    link_generation INTEGER NOT NULL,
+    account         TEXT    NOT NULL,
+    decisions       TEXT    NOT NULL,               -- JSON list of Decision (§3.2)
+    side_effects    TEXT    NOT NULL,               -- JSON (precision confirmation, asymmetry, recompute)
+    created_at      TEXT    NOT NULL
+);
+```
+
+**S5: `observation_sync_narrowing`** (per-field narrowing intents, V8, §3.3(d)):
+
+```sql
+CREATE TABLE observation_sync_narrowing (
+    observation_id           INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    field                    TEXT    NOT NULL CHECK (field IN ('visibility', 'location_public',
+                                                               'spore_data_visibility', 'is_draft')),
+    intent_value             TEXT,               -- the narrower local value the user recorded
+    acknowledged_cloud_value TEXT,               -- what a landed narrowing left in the cloud
+    state                    TEXT    NOT NULL CHECK (state IN ('pending', 'landed', 'stopped', 'superseded')),
+    recorded_at              TEXT    NOT NULL,
+    PRIMARY KEY (observation_id, field)
+);
+```
+
+Backfill: a live `visibility` intent in `observation_sync_intents` whose
+values are narrower than the baseline becomes one row per narrower field
+(`pending`).
+
+### 10.3 What becomes obsolete
+
+| Item | Replaced by | Removed in |
+|---|---|---|
+| `observation_sync_reviews.review_generation` | `review_id` | S3 (the rebuild) |
+| the `images` / `measurements` arrays of the observation snapshot | `child_sync_baselines` | S3 |
+| `observations.sync_child_pending` (a counter) | `observation_sync_child_ops` and `observation_sync_pending_jobs` | S4 (column kept, unread, until S6; SQLite cannot drop it cheaply on old profiles) |
+| `observations.mosaic_signature` as the mosaic's "done" mark | the `mosaic` pending job's `input_digest` | S4 (kept for the fast path until then) |
+| the plan dict's persisted shape (`shown_reviews`, `explicit_resolution`) | `observation_sync_tokens` | S5 |
+| the `visibility` intent as a narrowing record | `observation_sync_narrowing` | S5 |
+
+### 10.4 Round trip, rollback and tests
+
+- Tests: a fresh database; a copy of a real-profile shape built from
+  synthetic data (linked observations with photo and measurement
+  baselines, reviews of fields, `*`, `images` and `measurements`, an
+  outstanding D3 resolution attempt, an unbound seed); the migration run
+  twice (idempotent); an exception injected between the steps (nothing
+  changes). Assertions: every review kept with a unique, increasing id;
+  every child baseline element present once in `child_sync_baselines` and
+  equal to the old element; the observation snapshots otherwise unchanged;
+  the old attempt rewritten as `Automatic`.
+- On the owner's database: a copy first (release condition 4, §7), then
+  the real migration after the app's own pre-upgrade backup.
+- Rollback: forward-only, as the D3 and B2 migrations are. An older build
+  does not read the new tables or the shortened snapshots (owner decision:
+  no downgrade compatibility for the single desktop user, audit §0); going
+  back means restoring the pre-upgrade backup. The migration's report
+  (counts per table, skipped elements) is written to the log.
