@@ -742,6 +742,18 @@ def _sync_existing_remote_image_to_local(
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def _photos_with_unsettled_writes(observation_id: int) -> set[str]:
+    from database.observation_sync_state import observation_child_ops
+
+    conn = get_connection()
+    try:
+        records = observation_child_ops(conn.cursor(), int(observation_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return {str(record['unit_key']) for record in records if record}
+
+
 def _apply_remote_images_to_local(
     client: "SporelyCloudClient",
     local_id: int,
@@ -773,8 +785,17 @@ def _apply_remote_images_to_local(
         if str(img.get('id') or '').strip()
     }
     tombstoned_cloud_ids = _local_tombstoned_cloud_image_ids(remote_map.keys())
+    # A photo with an unsettled write of this desktop is applied by nothing
+    # until a sync settles it from its record (S4): a pull, Download from
+    # Cloud included, could otherwise replace a newer local edit with what
+    # that write sent.
+    held_units = _photos_with_unsettled_writes(int(local_id))
 
     for cloud_image_id, remote_image in remote_map.items():
+        if f'photo:{cloud_image_id}' in held_units and cloud_image_id in local_cloud_map:
+            warnings.append(f'obs {int(local_id)}: cloud image {cloud_image_id} has an unsettled write; '
+                            f'not applied until a sync settles it')
+            continue
         if cloud_image_id in tombstoned_cloud_ids:
             warning = _tombstoned_cloud_image_warning(local_id, cloud_image_id)
             warnings.append(warning)

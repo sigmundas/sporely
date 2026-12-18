@@ -150,24 +150,12 @@ def _cloud_observation_snapshot(
     if include_images:
         images_part = []
         filtered_images = [
-            dict(row or {})
+            row if isinstance(row, _PreviousElement) else dict(row or {})
             for row in (remote_images or [])
-            if should_pull_cloud_image_to_desktop(row)
+            if isinstance(row, _PreviousElement) or should_pull_cloud_image_to_desktop(row)
         ]
         for image in sorted(filtered_images, key=lambda row: (int(row.get('sort_order') or 0), str(row.get('id') or ''))):
-            image_payload = {
-                field: _normalize_snapshot_value(image.get(field))
-                for field in _SNAPSHOT_IMG_FIELDS
-            }
-            image_payload['captured_at'] = _normalize_image_captured_at_for_cloud(
-                image.get('captured_at'), local=False
-            )
-            for field in _SNAPSHOT_IMG_PASSIVE_FIELDS:
-                passive_value = _normalize_cloud_media_key(image.get(field))
-                if passive_value:
-                    image_payload[field] = _normalize_snapshot_value(passive_value)
-            _record_sync_key(image_payload, image)
-            images_part.append(image_payload)
+            images_part.append(dict(image) if isinstance(image, _PreviousElement) else image_snapshot_element(image))
         payload['images'] = images_part
     if include_measurements:
         measurements_part = []
@@ -193,6 +181,63 @@ def _cloud_observation_snapshot(
             accepted_asymmetry
         )
     return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+
+
+def image_snapshot_element(image: dict) -> dict:
+    """One photo's baseline element: the projection the observation snapshot
+    stores and the per-row acknowledgement stores (S4), the same for both."""
+    image_payload = {
+        field: _normalize_snapshot_value(image.get(field))
+        for field in _SNAPSHOT_IMG_FIELDS
+    }
+    image_payload['captured_at'] = _normalize_image_captured_at_for_cloud(
+        image.get('captured_at'), local=False
+    )
+    for field in _SNAPSHOT_IMG_PASSIVE_FIELDS:
+        passive_value = _normalize_cloud_media_key(image.get(field))
+        if passive_value:
+            image_payload[field] = _normalize_snapshot_value(passive_value)
+    _record_sync_key(image_payload, image)
+    return image_payload
+
+
+def _photos_held_by_local_rows(cloud_value: str, rows: list[dict], previous: dict) -> list[dict]:
+    """The cloud photo rows a bulk snapshot may take as their baseline (V6:
+    a classified read of a unit, never a cloud value the local row does not
+    hold): a linked photo whose local row differs from the cloud read, in
+    content or order, keeps its previous baseline element (or none). Its
+    difference is then classified by the next sync against what this
+    desktop last acknowledged, never against the cloud value it skipped."""
+    from utils.cloud_sync_impl.photo_decision import NONE, classify_photo
+
+    local_observation_id = _local_observation_id_by_cloud_id(cloud_value)
+    if not local_observation_id:
+        return rows
+    local_by_cloud_id = {
+        str(img.get('cloud_id') or '').strip(): dict(img)
+        for img in ImageDB.get_images_for_observation(int(local_observation_id))
+        if str(img.get('cloud_id') or '').strip()
+    }
+    previous_by_id = {
+        str(row.get('id') or '').strip(): row
+        for row in (previous.get('images') or []) if isinstance(row, dict)
+    }
+    held: list[dict] = []
+    for row in rows:
+        cloud_id = str(row.get('id') or '').strip()
+        img = local_by_cloud_id.get(cloud_id)
+        if img is not None:
+            decision = classify_photo(img, row, None)
+            if decision.action != NONE or decision.order != NONE:
+                if cloud_id in previous_by_id:
+                    held.append(_PreviousElement(previous_by_id[cloud_id]))
+                continue
+        held.append(row)
+    return held
+
+
+class _PreviousElement(dict):
+    """A previous baseline element carried into a new snapshot unchanged."""
 
 
 def _record_sync_key(part: dict, row: dict | None) -> None:
@@ -556,6 +601,8 @@ def _store_remote_snapshot(
     stored_images = [
         row for row in images if str(row.get('id') or '').strip() not in withheld
     ] if withheld else images
+    if include_images:
+        stored_images = _photos_held_by_local_rows(cloud_value, stored_images, previous)
     snapshot = _cloud_observation_snapshot(
         remote_obs,
         stored_images if include_images else None,

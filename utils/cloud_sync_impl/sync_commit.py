@@ -476,6 +476,9 @@ def commit_sync_result(
                 (str(install_cloud_id), int(guard.observation_id)),
             )
             cloud_id = str(install_cloud_id)
+            # A new link owes its disclosure-relevant jobs to the new target
+            # (owed by default, §2 "pending job").
+            state.rebind_pending_jobs(cursor, int(guard.observation_id), cloud_id, int(guard.link_generation))
         elif cloud_id != guard.cloud_id:
             conn.rollback()
             return CommitResult(False, "cloud_id")
@@ -849,5 +852,215 @@ def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = 
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+# ── The review lock (redesign §2 V3, stage S4) ───────────────────────────────
+
+AUTOMATIC = 'automatic'
+RESOLUTION = 'resolution'
+CONVERGE = 'converge'
+DELETE_INTENT = 'delete_intent'
+
+#: Child unit prefix -> the collective review unit that locks it. A
+#: collective ``images`` review keeps holding the measurements too (S3,
+#: conservative).
+_COLLECTIVE_LOCKS = {
+    'photo': frozenset({'*', 'images'}),
+    'measurement': frozenset({'*', 'images', 'measurements'}),
+}
+
+def _unit_kind(unit_key: str) -> str:
+    return str(unit_key).split(':', 1)[0]
+
+
+def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[str]:
+    """The open reviews that lock any of ``unit_keys`` against ``authority``
+    (V3), read on the caller's transaction. A per-row review locks its row;
+    ``*`` locks every unit; a collective child review locks every child of
+    its kind; an adoption review locks the whole row. A ``DeleteIntent`` (an
+    account-bound tombstone of a deleted observation) is locked by nothing.
+    A ``Resolution`` is not locked by the reviews it showed (S4: the legacy
+    resolution scope's capture; S5 replaces it with the token's ids)."""
+    if authority == DELETE_INTENT:
+        return set()
+    reviews = state.review_ids(cursor, int(observation_id))
+    if not reviews:
+        return set()
+    locking: set[str] = set()
+    for unit in unit_keys or ():
+        unit = str(unit)
+        collective = _COLLECTIVE_LOCKS.get(_unit_kind(unit), frozenset({'*'}))
+        for stored in reviews:
+            if stored == unit or stored in collective:
+                locking.add(stored)
+    if state.adoption_review_open(cursor, int(observation_id)):
+        # (An adoption review holds the whole row until its resolution.)
+        locking.update(reviews)
+    if authority == RESOLUTION and locking:
+        shown = _shown_for(int(observation_id), cursor) or {}
+        shown_ids = {int(value) for value in shown.values()}
+        locking = {stored for stored in locking if int(reviews[stored]) not in shown_ids}
+    return locking
+
+
+# ── Child operations (redesign §2, stage S4) ─────────────────────────────────
+
+def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, cloud_id: str,
+                         local_id: int | None, apply: Callable[[sqlite3.Cursor], object] | None = None,
+                         pending_jobs=()) -> CommitResult:
+    """Commit the acknowledgement of one child operation ``op``
+    (``sync_writer.ChildOp``), or nothing: the operation record must still
+    be outstanding and the binding it was authorized under unchanged. The
+    record is consumed; ``apply`` (the local half) runs and the row's
+    baseline becomes ``baseline`` at ``row_version`` only while no review
+    that locks the row opened since the authorization (V3: an operation
+    authorized before a review may complete, but its acknowledgement neither
+    baselines the reviewed row nor ends that review). ``pending_jobs``: jobs
+    this write makes owed (recorded in the same transaction)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        record = state.load_child_op(cursor, op.kind, op.unit_key)
+        if record is None or int(record['op_id']) != int(op.op_id):
+            conn.rollback()
+            return CommitResult(False, 'operation_settled')
+        state.delete_child_op(cursor, op.op_id)
+        row = cursor.execute(
+            'SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?', (int(op.observation_id),),
+        ).fetchone()
+        bound = row is not None and int(row[1] or 0) == int(op.link_generation)
+        locked = review_lock(cursor, op.observation_id, [op.unit_key], op.authority)
+        applied = None
+        if bound and not locked:
+            if apply is not None:
+                applied = apply(cursor)
+            if baseline is not None and str(cloud_id or '').strip():
+                state.write_child_baseline(
+                    cursor, kind=op.kind, cloud_id=str(cloud_id).strip(), observation_id=op.observation_id,
+                    link_generation=op.link_generation, local_id=local_id, row_version=row_version,
+                    snapshot=baseline,
+                )
+        if bound:
+            for job in pending_jobs or ():
+                state.record_pending_job(cursor, op.observation_id, job, reason=f'{op.kind}.{op.op}')
+        state.refresh_sync_status(cursor, op.observation_id)
+        conn.commit()
+        return CommitResult(bool(bound), '' if bound else 'binding_changed', applied)
+    finally:
+        conn.close()
+
+
+def abandon_child_op(op, *, review_reasons=None) -> CommitResult:
+    """End child operation ``op`` without an acknowledgement (a definite
+    refusal, or a lost answer the evidence settles against it). With
+    ``review_reasons`` the row is put under review in the same transaction
+    (its own unit: the next sync never sends around it)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        record = state.load_child_op(cursor, op.kind, op.unit_key)
+        if record is None or int(record['op_id']) != int(op.op_id):
+            conn.rollback()
+            return CommitResult(False, 'operation_settled')
+        state.delete_child_op(cursor, op.op_id)
+        row = cursor.execute(
+            'SELECT sync_link_generation FROM observations WHERE id = ?', (int(op.observation_id),),
+        ).fetchone()
+        if review_reasons and row is not None and int(row[0] or 0) == int(op.link_generation):
+            state.record_review(cursor, op.observation_id, [op.unit_key], reasons=list(review_reasons))
+        state.refresh_sync_status(cursor, op.observation_id)
+        conn.commit()
+        return CommitResult(True)
+    finally:
+        conn.close()
+
+
+def hold_child_op_uncertain(op) -> bool:
+    """A lost answer the evidence cannot settle (option A': a row that
+    shows the old values may have been reverted): the record stays,
+    ``uncertain``; nothing resends it and the row is reported."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        changed = state.set_child_op_state(conn.cursor(), op.op_id, 'uncertain')
+        conn.commit()
+        return changed
+    finally:
+        conn.close()
+
+
+def record_child_review(observation_id: int, unit_keys, *, reasons) -> None:
+    """Open a review of these child rows (each its own unit)."""
+    keys = sorted({str(unit) for unit in (unit_keys or ()) if state.is_child_unit(unit)})
+    if not keys:
+        return
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), int(observation_id), keys, reasons=list(reasons or ()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_generation: int, kind: str,
+                       unit_key: str, cloud_id: str, local_id: int | None, row_version: int | None,
+                       baseline: dict, apply: Callable[[sqlite3.Cursor], object] | None,
+                       authority: str = 'automatic', edit_seq: int | None = None,
+                       expected_baseline=UNSET) -> CommitResult:
+    """Commit a cloud value of one child row into its local row and its
+    baseline (a one-sided cloud change: no cloud write), or nothing: the
+    binding must be the one read, the local row must not have been edited
+    since the decision was read (``edit_seq``, the observation's local
+    revision, which a child edit moves) and must still be this
+    observation's row of that cloud id, the row's baseline must still be
+    ``expected_baseline`` (the one the decision was read against, ``None``
+    for none; a later commit of the row wins), no review may lock the row,
+    and the row may have no outstanding operation (its own write decides
+    first)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        row = cursor.execute(
+            'SELECT cloud_id, sync_link_generation, sync_edit_seq FROM observations WHERE id = ?',
+            (int(observation_id),),
+        ).fetchone()
+        if row is None or (str(row[0] or '').strip() != str(cloud_observation_id or '').strip()) \
+                or int(row[1] or 0) != int(link_generation):
+            conn.rollback()
+            return CommitResult(False, 'binding_changed')
+        if edit_seq is not None and int(row[2] or 0) != int(edit_seq):
+            conn.rollback()
+            return CommitResult(False, 'edit_seq')
+        if local_id is not None and kind == 'photo':
+            image = cursor.execute('SELECT observation_id, cloud_id FROM images WHERE id = ?',
+                                   (int(local_id),)).fetchone()
+            if image is None or int(image[0] or 0) != int(observation_id) \
+                    or str(image[1] or '').strip() != str(cloud_id):
+                conn.rollback()
+                return CommitResult(False, 'binding_changed')
+        if review_lock(cursor, observation_id, [unit_key], authority):
+            conn.rollback()
+            return CommitResult(False, 'reviewed')
+        if expected_baseline is not UNSET:
+            current = state.child_baseline_row(cursor, observation_id, kind, str(cloud_id))
+            if (current[0] if current is not None else None) != (
+                    dict(expected_baseline) if expected_baseline is not None else None):
+                conn.rollback()
+                return CommitResult(False, 'baseline_moved')
+        if state.load_child_op(cursor, kind, unit_key) is not None:
+            conn.rollback()
+            return CommitResult(False, 'operation_outstanding')
+        applied = apply(cursor) if apply is not None else None
+        state.write_child_baseline(
+            cursor, kind=kind, cloud_id=str(cloud_id), observation_id=int(observation_id),
+            link_generation=int(link_generation), local_id=local_id, row_version=row_version, snapshot=baseline,
+        )
+        conn.commit()
+        return CommitResult(True, '', applied)
     finally:
         conn.close()

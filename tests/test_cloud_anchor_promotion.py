@@ -645,7 +645,7 @@ def test_pending_marker_blocks_metadata_only_fast_path(tmp_path, monkeypatch):
     ]
     client = _PromotionSyncClient(remote_rows)
 
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
+    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
         client, {"id": 465}, "762", remote_rows,
     )
 

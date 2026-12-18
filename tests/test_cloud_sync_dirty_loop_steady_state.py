@@ -636,13 +636,16 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
         def get_observation(self, cloud_id):
             return {"id": str(cloud_id), "desktop_id": 389}
 
+        _patched: dict = {}
+
         def pull_image_metadata(self, cloud_id, **kwargs):
             return [{
-                "id": "3124", "desktop_id": 871, "observation_id": "cloud-631",
+                "id": "3124", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 871, "observation_id": "cloud-631",
                 "image_type": "microscope", "sort_order": 3,
                 "storage_path": None,           # metadata-only anchor
                 "sample_type": "Not_set", "sample_source": None,
                 "mount_medium": "Not_set", "stain": "Not_set", "contrast": "DIC",
+                **self._patched,                # what the PATCHes wrote
             }]
 
         # Capability probes — everything except sample_source is off in the
@@ -655,7 +658,7 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
         def _set_observation_media_keys(self, *a, **kw): return None
 
         _img_store = [
-            {"id": "3124", "desktop_id": 871, "user_id": "user-obs-631",
+            {"id": "3124", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 871, "user_id": "user-obs-631",
              "observation_id": "cloud-631", "deleted_at": None},
         ]
 
@@ -680,7 +683,8 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
 
         def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
-            return []
+            self._patched.update(payload)
+            return [self.pull_image_metadata("cloud-631")[0]]   # the updated row
 
         def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})
@@ -914,14 +918,14 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
                     "storage_path": "user-obs-389/cloud-obs-389/839.webp",
                 },
                 {
-                    "id": "3124", "desktop_id": 871, "observation_id": "cloud-obs-389",
+                    "id": "3124", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 871, "observation_id": "cloud-obs-389",
                     "image_type": "microscope", "sort_order": 2,
                     "storage_path": None,
                     "sample_type": "Not_set", "sample_source": None,
                     "mount_medium": "Not_set", "stain": "Not_set", "contrast": "DIC",
                 },
                 {
-                    "id": "3125", "desktop_id": 872, "observation_id": "cloud-obs-389",
+                    "id": "3125", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 872, "observation_id": "cloud-obs-389",
                     "image_type": "microscope", "sort_order": 3,
                     "storage_path": None,
                     "sample_type": "Not_set", "sample_source": None,
@@ -940,8 +944,8 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
         _img_store = [
             {"id": "2317", "desktop_id": 838, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
             {"id": "2318", "desktop_id": 839, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
-            {"id": "3124", "desktop_id": 871, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
-            {"id": "3125", "desktop_id": 872, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
+            {"id": "3124", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 871, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
+            {"id": "3125", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": 872, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
         ]
 
         def _get(self, path):
@@ -968,7 +972,7 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
 
         def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
-            return []
+            return None  # no representation (S4: the PATCH is acknowledged with the row read)
 
         def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})

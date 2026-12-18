@@ -2,7 +2,7 @@
 
 Observed 2026-10-18: every new image was created in the cloud, but the
 confirming metadata step compared it with no baseline and raised
-``ImageBaselineMissingError`` over representation-only differences, so the
+the no-baseline refusal over representation-only differences, so the
 local ``cloud_id`` stayed NULL and the observation stayed dirty:
 
 * field photo, local ``sample_type='Not_set'`` (the push sends NULL);
@@ -287,12 +287,15 @@ def _no_baseline_push(two_desktops, tmp_path, *, local: dict, cloud_edit: dict, 
     ({"sample_type": "Spore_print"}, {"sample_type": None, "sample_source": None}),
 ])
 def test_no_baseline_real_difference_is_refused_by_the_push(local, cloud_edit, two_desktops, tmp_path):
-    from utils.cloud_sync_impl.errors import ImageBaselineMissingError
+    # S4: the photo is reviewed on its own row; nothing is sent.
+    from database import observation_sync_state as state
+    from tests.test_d3_review_rule import _reviews
     client, img, obs_cloud, cloud, row = _no_baseline_push(two_desktops, tmp_path, local=local, cloud_edit=cloud_edit)
     cloud.requests.clear()
-    with pytest.raises(ImageBaselineMissingError):
+    with pytest.raises(cloud_sync.ChildOpHeld):
         client.push_image_metadata(img, obs_cloud, str(row["storage_path"]))
     assert cloud.writes("observation_images", "PATCH") == []
+    assert state.photo_unit(row["id"]) in _reviews(img["observation_id"])
 
 
 @pytest.mark.parametrize("local, cloud_edit", [
@@ -308,23 +311,24 @@ def test_no_baseline_representation_only_difference_is_not_refused(local, cloud_
 def test_cleared_capture_time_on_a_byte_desired_bare_microscope_row_is_refused(two_desktops, tmp_path):
     # A bare microscope row whose bytes this desktop still wants is not the
     # anchor this desktop creates: a web clear is not silently refilled.
-    from utils.cloud_sync_impl.image_push import _image_patch_three_way
+    from utils.cloud_sync_impl.reconcile_child import REVIEW, SEND, classify_photo
     client, img, obs_cloud, _cloud, row = _no_baseline_push(
         two_desktops, tmp_path, local={"captured_at": CAPTURED_LOCAL}, cloud_edit={},
         image_type="microscope",
     )
     remote = dict(row, storage_path=None, captured_at=None)
-    assert _image_patch_three_way(client, img, obs_cloud, str(row["id"]), remote)[1] == {"captured_at"}
+    decision = classify_photo(img, remote, None)
+    assert (decision.action, decision.fields) == (REVIEW, ("captured_at",))
     _add_cloud_image_storage_excluded_image_id(img["observation_id"], img["id"])
-    assert _image_patch_three_way(client, img, obs_cloud, str(row["id"]), remote)[1] == set()
+    # This desktop's anchor: the cloud NULL is a fill, sent, never reviewed.
+    decision = classify_photo(img, remote, None)
+    assert (decision.action, decision.fields) == (SEND, ("captured_at",))
 
 
 def test_float8_noop_check():
-    from utils.cloud_sync_impl.image_push import _image_patch_matches_remote
-    assert _image_patch_matches_remote({"scale_microns_per_pixel": SCALE_LOCAL},
-                                       {"scale_microns_per_pixel": SCALE_CLOUD})
-    assert not _image_patch_matches_remote({"scale_microns_per_pixel": SCALE_LOCAL},
-                                           {"scale_microns_per_pixel": 0.0534937320902})
+    from utils.cloud_sync_impl.reconciliation import compare
+    assert compare.same_photo("scale_microns_per_pixel", SCALE_LOCAL, SCALE_CLOUD)
+    assert not compare.same_photo("scale_microns_per_pixel", SCALE_LOCAL, 0.0534937320902)
 
 
 # ── Baselined three-way: the push's sample normalization on every side ───

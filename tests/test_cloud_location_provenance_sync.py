@@ -298,7 +298,8 @@ def test_image_reads_include_ingest_method_and_drop_it_on_a_pre_migration_target
     assert client.pull_image_metadata("obs-1") == [{"id": "img-1", "deleted_at": None}]
     assert ",ingest_method" in paths[0]
     assert "ingest_method" not in paths[1]
-    assert paths[1].endswith(",sync_key"), "the key column is kept"
+    assert ",sync_key," in paths[1], "the key column is kept"
+    assert paths[1].endswith(",updated_at,row_version"), "what pins a photo write (S4)"
 
 
 # ── Three-way bundle rules ──────────────────────────────────────────────────

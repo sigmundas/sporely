@@ -65,7 +65,7 @@ def test_push_omits_null_capture_time_instead_of_falling_back_or_erasing(monkeyp
         {"id": 7, "image_type": "microscope", "captured_at": None},
         "cloud-observation-1",
         "",
-        remote_row={"id": "cloud-image-1", "observation_id": "cloud-observation-1"},
+        remote_row={"id": "cloud-image-1", "updated_at": "2026-10-16T00:00:00+00:00", "observation_id": "cloud-observation-1"},
     )
 
     assert "captured_at" not in patches[0]
@@ -229,7 +229,7 @@ def test_existing_linked_image_backfill_uses_normal_metadata_patch(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
     monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
 
-    skipped = cloud_sync._reconcile_metadata_only_linked_images(
+    skipped = cloud_sync._push_linked_photos_without_new_bytes(
         Client(),
         {"id": 42},
         "cloud-observation",
@@ -276,8 +276,10 @@ def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
     existing rows take the three-way path, not the no-baseline refusal."""
     import json
+    from tests.sync_state_helpers import linked_observation_for
     from utils.cloud_sync_impl import baseline as _baseline_mod
 
+    linked_observation_for(str(obs_cloud_id))
     _baseline_mod._store_cloud_observation_snapshot(str(obs_cloud_id), json.dumps({
         "schema_version": 2, "observation": {"id": str(obs_cloud_id)},
         "images": [{"id": str(i)} for i in image_ids], "measurements": [],

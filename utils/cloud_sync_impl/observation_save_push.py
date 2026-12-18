@@ -2319,40 +2319,90 @@ def narrow_resolution_visibility(client, local_id: int, cloud_id: str, remote: d
 
 def child_writes_held_for_privacy(observation_id: int) -> bool:
     """Whether the repair passes of a push (measurement and spore-summary
-    reconciliation) must leave this observation's children alone because a
-    narrower audience may not have reached the cloud yet (owner decision
-    2026-12-17): an outstanding save, a local visibility narrower than the
-    stored baseline's (a narrowing not yet acknowledged by a resolution or
-    a clean push), or, without a baseline, an open review. Its media then
-    waits for that save, the push's narrowing or the resolution."""
-    from utils.cloud_sync_impl.baseline import _load_cloud_observation_snapshot, _parse_cloud_observation_snapshot
-
+    reconciliation) must leave this observation's children alone: a review
+    holding them (the review rule), or :func:`privacy_hold`. (S4: the
+    remaining legacy callers; the child writer checks ``privacy_hold`` in
+    its own authorization transaction.)"""
     observation_id = int(observation_id)
-    if load_outstanding_save_attempt(observation_id) is not None:
-        return True
     if children_locked(observation_id):
         # A review holding the children (an adoption, a media conflict, the
         # whole row): no automatic path writes any of them (the review rule).
         return True
-    local = _local_row(observation_id)
-    if not local:
-        return False
+    conn = get_connection()
+    try:
+        held = privacy_hold(conn.cursor(), observation_id)
+        conn.commit()
+    finally:
+        conn.close()
+    return bool(held)
+
+
+def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -> str | None:
+    """Why a child write of this observation must wait for a narrower
+    disclosure to reach the cloud (owner decision 2026-12-17, V8), read on
+    the caller's transaction; ``None`` when nothing holds it: an outstanding
+    save, a local audience, Public GPS or spore-data visibility narrower
+    than the stored baseline's (a narrowing not yet acknowledged), or,
+    without a baseline, an open review.
+
+    S4 bridge: a user's resolution sends only the audience narrowing first
+    (``_narrow_resolution_first``), so for ``authority='resolution'`` only
+    the audience holds; S5 narrows all three first in every resolution."""
+    observation_id = int(observation_id)
+    if state.load_save_attempt(cursor, observation_id) is not None:
+        return 'an outstanding save'
+    cursor.execute('SELECT * FROM observations WHERE id = ?', (observation_id,))
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    local = dict(zip([d[0] for d in cursor.description], row))
     cloud_id = str(local.get('cloud_id') or '').strip()
-    baseline_obs = _parse_cloud_observation_snapshot(
-        _load_cloud_observation_snapshot(cloud_id)
-    ).get('observation') if cloud_id else None
-    if not baseline_obs:
-        conn = get_connection()
+    baseline_obs = None
+    if cloud_id:
         try:
-            reviewed = conn.execute(
-                "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1", (observation_id,),
-            ).fetchone() is not None
-            conn.commit()
-        finally:
-            conn.close()
-        return reviewed
+            baseline_obs = (json.loads(state.load_baseline(cursor, cloud_id) or '{}') or {}).get('observation')
+        except (TypeError, ValueError, AttributeError):
+            baseline_obs = None
+    if not baseline_obs:
+        reviewed = cursor.execute(
+            'SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1', (observation_id,),
+        ).fetchone() is not None
+        return 'a review of an observation without a baseline' if reviewed else None
     target, _observed = _narrowing_target(local, baseline_obs)
-    return target is not None
+    if target is not None:
+        return 'an unacknowledged privacy narrowing'
+    if authority == 'resolution':
+        return None
+    narrower = _narrower_disclosure_fields(local, baseline_obs, cursor=cursor, observation_id=observation_id)
+    return f'an unacknowledged narrowing of {", ".join(narrower)}' if narrower else None
+
+
+_SPORE_DATA_RANK = {'private': 0, 'friends': 1, 'public': 2}
+
+
+def _narrower_disclosure_fields(local: dict, baseline_obs: dict, *, cursor=None,
+                                observation_id: int | None = None) -> list[str]:
+    """Public GPS or spore-data visibility locally strictly narrower than the
+    acknowledged cloud value (V8: each is a narrowing as the audience is). A
+    baseline that does not record the spore-data visibility reads it as the
+    cloud's default (public) when the user recorded an edit of it."""
+    from utils.cloud_sync_impl.push_payloads import _observation_push_payload
+
+    mine = _observation_push_payload(local, local=True)
+    cloud = _observation_push_payload(baseline_obs, local=False)
+    fields = []
+    if cloud.get('location_public') is True and mine.get('location_public') is False:
+        fields.append('Public GPS')
+    known = bool(str(baseline_obs.get('spore_data_visibility') or '').strip())
+    if not known and cursor is not None and observation_id is not None:
+        known = cursor.execute(
+            "SELECT 1 FROM observation_sync_intents WHERE observation_id = ? AND unit = 'spore_data_visibility'",
+            (int(observation_id),),
+        ).fetchone() is not None
+    if known and _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) < \
+            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
+        fields.append('spore-data visibility')
+    return fields
 
 
 def needs_identity_phase(local: dict) -> bool:

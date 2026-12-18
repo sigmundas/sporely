@@ -11,6 +11,7 @@ in Stage S6 of the cloud-sync extraction.
 from __future__ import annotations
 
 import contextvars
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -49,7 +50,6 @@ from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     CloudImageBytesNotDesiredError,
     CloudSyncError,
-    ImageBaselineMissingError,
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
     is_image_too_large_for_plan_error,
@@ -59,22 +59,13 @@ from utils.cloud_sync_impl.image_files import (
     _build_worker_storage_path,
     _file_content_signature,
 )
-from utils.cloud_sync_impl.baseline import (
-    _load_cloud_observation_snapshot,
-    _parse_cloud_observation_snapshot,
-)
-from utils.cloud_sync_impl.exif import _captured_at_is_pull_injected, _record_pull_injected_captured_at
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.image_payloads import (
-    _apply_pushed_sample_fields,
-    _is_metadata_only_anchor_row,
-    _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
 from utils.cloud_sync_impl.image_policy import (
     _ensure_cloud_image_storage_intent_initialized,
     _is_generated_cloud_image,
-    _local_image_is_metadata_only_anchor_source,
     cloud_image_bytes_desired,
 )
 from utils.cloud_sync_impl.media_signature import (
@@ -82,7 +73,6 @@ from utils.cloud_sync_impl.media_signature import (
     _path_stat_signature,
 )
 from utils.cloud_sync_impl.preflight import _image_calibration_uuid
-from utils.cloud_sync_impl.calibrations import _local_calibration_id_for_image
 from utils.cloud_sync_impl.progress import (
     _advance_progress,
     _cloud_sync_current_profiler,
@@ -93,7 +83,6 @@ from utils.cloud_sync_impl.progress import (
 )
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
-    _cloud_image_captured_at_to_local,
     _normalize_snapshot_value,
     _parse_sync_timestamp,
 )
@@ -421,103 +410,9 @@ def _local_image_source_bytes_unchanged(
     return _cmp_key(stored_sig) == _cmp_key(current_sig)
 
 
-_NOOP_CHECK_UNREAD_KEYS = frozenset({'user_id'})
-
-
-def _image_patch_matches_remote(payload: dict, remote_row: dict | None) -> bool:
-    """True when an existing-row PATCH body would change nothing in the cloud
-    row: the choke point then sends no PATCH (no updated_at / cursor bump)."""
-    if not remote_row:
-        return False
-    for key, value in payload.items():
-        if key not in remote_row:
-            # The PATCH URL filters on user_id. Any other unread column
-            # (e.g. storage_exif_safe) is read by the caller first.
-            if key in _NOOP_CHECK_UNREAD_KEYS:
-                continue
-            return False
-        remote = remote_row.get(key)
-        if key == 'captured_at':
-            value = _normalize_image_captured_at_for_cloud(value, local=False)
-            remote = _normalize_image_captured_at_for_cloud(remote, local=False)
-        if not compare.same_photo(key, value, remote):
-            return False
-    return True
-
-
-def _baseline_images_by_cloud_id(obs_cloud_id: str) -> dict[str, dict]:
-    snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(str(obs_cloud_id or '')))
-    return {
-        str(row.get('id') or '').strip(): dict(row)
-        for row in (snapshot.get('images') or [])
-        if str((row or {}).get('id') or '').strip()
-    }
-
-
-# Every image field the push keeps at the cloud value when only the cloud
-# changed it, and that the push then adopts locally (same name in the compare
-# payload and the local images table). Protection and adoption use this one
-# list, so the baseline never moves past a stale local value.
-_ADOPTABLE_IMAGE_FIELDS = tuple(f for f in compare.PHOTO_FIELDS if f != 'calibration_uuid')
-
-
-# Every column an existing-row image PATCH can carry, classified once. The
-# three-way fields are protected (cloud-only edits kept) and adopted locally;
-# the rest are never descriptive desktop edits of a web value.
-_IMAGE_THREE_WAY_FIELDS = compare.PHOTO_FIELDS
-_IMAGE_FILL_ONLY_FIELDS = ('original_filename',)  # never replaces a cloud value
-_IMAGE_UPLOAD_OWNED_FIELDS = (
-    'storage_path', 'upload_mode', 'source_width', 'source_height',
-    'stored_width', 'stored_height', 'stored_bytes', 'storage_exif_safe',
-)
-_IMAGE_STRUCTURAL_FIELDS = ('observation_id', 'user_id', 'deleted_at')
-
-
-def _image_patch_three_way(
-    client, img: dict, obs_cloud_id: str, cloud_image_id: str, remote_row: dict,
-) -> tuple[set[str], set[str]]:
-    """(fields to keep at the cloud, differing fields with no baseline)."""
-    include = {'include_ai_crop': client._observation_images_support_ai_crop(), 'include_upload_meta': False}
-    local_payload = _prepared_item_remote_payload(img, str(img.get('filepath') or ''), '', **include)
-    remote_payload = _remote_image_compare_payload(remote_row, **include)
-    baseline_row = _baseline_images_by_cloud_id(obs_cloud_id).get(str(cloud_image_id or '').strip())
-    if baseline_row is None:
-        local = dict(local_payload)
-        _preserve_unedited_remote_image_values(
-            local, img, remote_row, captured_at_pull_injected=_captured_at_is_pull_injected(img),
-        )
-        if not _image_calibration_uuid(img):
-            local.pop('calibration_uuid', None)  # a local NULL calibration is never sent
-        # Compare what the push sends with what the cloud holds, in the
-        # cloud's representation: a row this client just created (or created
-        # in an interrupted run) must equal its own payload.
-        _apply_pushed_sample_fields(local, img)
-        remote_payload = dict(remote_payload)
-        _apply_pushed_sample_fields(remote_payload, remote_payload)
-        context = compare.PhotoContext(
-            baseline_present=False,
-            local_is_anchor_source=_local_image_is_metadata_only_anchor_source(img),
-            remote_is_anchor=_is_metadata_only_anchor_row(remote_row),
-        )
-        differing = set(compare.differing(
-            compare.PHOTO, [key for key in _IMAGE_THREE_WAY_FIELDS if key in local and key in remote_payload],
-            local, remote_payload, context=context,
-        ))
-        return set(), differing
-    edits = _remote_only_image_edits(local_payload, img, baseline_row, remote_payload, **include)
-    return {key for key in edits if key in _IMAGE_THREE_WAY_FIELDS}, set()
-
-
-def _image_fields_to_keep_at_cloud(
-    client, img: dict, obs_cloud_id: str, cloud_image_id: str, remote_row: dict,
-) -> set[str]:
-    """Cloud-only edits since the stored baseline that a PATCH must not send
-    (see ``_image_patch_three_way``)."""
-    return _image_patch_three_way(client, img, obs_cloud_id, cloud_image_id, remote_row)[0]
-
-
 # Local image ids whose metadata the running conflict plan chose from this
-# device (``local_metadata_chosen``).
+# device (``local_metadata_chosen``). S4 bridge: S5 replaces it with the
+# resolution token.
 _LOCAL_METADATA_CHOSEN: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
     'local_metadata_chosen', default=frozenset(),
 )
@@ -538,134 +433,30 @@ class local_metadata_chosen:
         return False
 
 
-def _remote_only_image_edits(
-    local_payload: dict, img: dict | None, baseline_row: dict | None, remote_payload: dict, **include,
-) -> set[str]:
-    """Fields only the cloud changed since the baseline (the preflight's
-    three-way rule): local still holds the baseline value, the cloud does not.
-
-    ``local_payload`` is the unshaped local compare payload. As in the
-    preflight, it is normalized against the BASELINE (blank text over a NULL
-    baseline, a pull-injected capture time) before comparing; a value that
-    normalization withholds equals the baseline. A metadata push must leave
-    these fields at the cloud value.
-    """
-    if not baseline_row:
-        return set()
-    chosen = _safe_int((img or {}).get('id')) in _LOCAL_METADATA_CHOSEN.get()
-    baseline_payload = _remote_image_compare_payload(baseline_row, **include)
-    local = dict(local_payload)
-    _preserve_unedited_remote_image_values(
-        local, img, baseline_row, captured_at_pull_injected=_captured_at_is_pull_injected(img),
-    )
-    for key in set(local_payload) - set(local):
-        local[key] = baseline_payload.get(key)
-    # The push's sample normalization on every side, as in the no-baseline rule.
-    _apply_pushed_sample_fields(local, img)
-    baseline_payload = dict(baseline_payload)
-    _apply_pushed_sample_fields(baseline_payload, dict(baseline_payload))
-    remote_payload = dict(remote_payload)
-    _apply_pushed_sample_fields(remote_payload, dict(remote_payload))
-    edits = {
-        key for key, remote_value in remote_payload.items()
-        if key in local and key in baseline_payload
-        and compare.same_photo(key, local[key], baseline_payload[key])
-        and not compare.same_photo(key, remote_value, baseline_payload[key])
-    }
-    if chosen:
-        # The user chose this device's photo in the dialog, which shows a
-        # photo whole (every differing content field, none automatic): what
-        # it showed is decided, nothing of the cloud's is kept or adopted.
-        edits -= set(compare.PHOTO_REVIEW_FIELDS)
-    return edits
+def local_metadata_chosen_ids() -> frozenset:
+    return _LOCAL_METADATA_CHOSEN.get()
 
 
-
-
-def _adopt_remote_image_edits_before_baseline(
-    client, obs_cloud_id: str, obs_local_id: int, remote_rows: list[dict],
-) -> bool:
-    """Copy cloud-only image edits into the local rows before the post-push
-    baseline is stored, without marking the observation dirty.
-
-    Returns True when a local row was changed.
-
-    Without this the stored baseline moves to the cloud value while the local
-    row keeps the old one, and the next push sends the stale local value over
-    the cloud edit. ``remote_rows`` are the post-push rows the baseline
-    records (``_store_remote_snapshot(before_store_images=...)``).
-    """
-    from utils.cloud_sync_impl.sync_commit import children_locked
-
-    if children_locked(int(obs_local_id)):
-        return False        # reviewed children: no automatic apply (the review rule)
-    baseline_by_id = _baseline_images_by_cloud_id(obs_cloud_id)
-    remote_by_id = {str(r.get('id') or '').strip(): r for r in remote_rows}
-    if not (set(baseline_by_id) & set(remote_by_id)):
-        return False
-    adopted = False
-    include = {'include_ai_crop': client._observation_images_support_ai_crop(), 'include_upload_meta': False}
-    for image_row in ImageDB.get_images_for_observation(obs_local_id):
-        img = dict(image_row or {})
-        cloud_id = str(img.get('cloud_id') or '').strip()
-        if cloud_id not in remote_by_id:
-            continue
-        local_payload = _prepared_item_remote_payload(img, str(img.get('filepath') or ''), '', **include)
-        remote_payload = _remote_image_compare_payload(remote_by_id[cloud_id], **include)
-        if cloud_id not in baseline_by_id:
-            continue
-        edits = _remote_only_image_edits(
-            local_payload, img, baseline_by_id[cloud_id], remote_payload, **include,
-        )
-        fields = [f for f in _IMAGE_THREE_WAY_FIELDS if f in edits]
-        if not fields:
-            continue
-        values = [remote_payload.get(f) for f in fields]
-        if 'captured_at' in fields:
-            values[fields.index('captured_at')] = _cloud_image_captured_at_to_local(remote_payload.get('captured_at'))
-        columns = list(fields)
-        if 'calibration_uuid' in fields:
-            # Local rows link calibrations by id; an unknown uuid links none
-            # (a local NULL calibration is never sent).
-            i = columns.index('calibration_uuid')
-            columns[i] = 'calibration_id'
-            values[i] = _local_calibration_id_for_image({'calibration_uuid': values[i]})
-        conn = get_connection()
-        try:
-            conn.execute('BEGIN IMMEDIATE')
-            if not child_write_allowed(conn.cursor(), obs_local_id):
-                conn.rollback()
-                continue     # the observation moved since this push read it (B2)
-            conn.execute(
-                f"UPDATE images SET {', '.join(f'{f} = ?' for f in columns)} WHERE id = ?",
-                values + [_safe_int(img.get('id'))],
-            )
-            conn.commit()
-        finally:
-            conn.close()
-        if 'captured_at' in fields:
-            # The local capture time is now the cloud's, not a pull-injected one.
-            _record_pull_injected_captured_at(img.get('id'), remote_payload.get('captured_at'))
-        adopted = True
-        print(f'[cloud_sync] Observation {obs_local_id}: adopted cloud image edits {fields} for cloud image {cloud_id}')
-    return adopted
-
-
-def _reconcile_metadata_only_linked_images(
+def _push_linked_photos_without_new_bytes(
     client: SporelyCloudClient,
     obs: dict,
     obs_cloud_id: str,
     existing_rows: list[dict],
+    *,
+    include_image_ids: set[int] | None = None,
+    held: list[str] | None = None,
 ) -> set[int]:
-    """Skip WebP prep for linked images whose bytes haven't changed.
+    """Linked photos whose bytes have not changed since the last sync need
+    no WebP preparation: each is reconciled on its own
+    (``push_image_metadata`` -> ``reconcile_child.push_linked_photo``), and
+    their ids are returned so the prepare callback skips them.
 
-    When an observation is re-dirtied for a *different* image (e.g. a new
-    local image that still has ``cloud_id IS NULL``), the sibling images that are already
-    correctly linked and whose local source file hasn't changed should not be
-    re-encoded to WebP just to end up as a metadata-only patch. This pass
-    applies any pending metadata delta directly and returns their ids so the
-    prepare callback skips them.
-    """
+    ``include_image_ids``: only these photos are visited (a resolution's
+    selection; the others are not written). A photo that is reviewed or
+    held (``ChildOpHeld``) is skipped too, its bytes wait with it, and its
+    outcome is appended to ``held`` (it was not synced)."""
+    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
+
     skip_ids: set[int] = set()
     try:
         obs_local_id = int(obs.get('id'))
@@ -673,49 +464,28 @@ def _reconcile_metadata_only_linked_images(
         return skip_ids
     if not existing_rows:
         return skip_ids
-
     existing_by_id = {
         str(row.get('id') or '').strip(): row
         for row in existing_rows
         if str(row.get('id') or '').strip()
     }
-
-    include_ai_crop = client._observation_images_support_ai_crop()
-    include_upload_meta = client._observation_images_support_upload_metadata()
-    upload_derived_keys = {
-        'id',
-        'storage_path',
-        'original_filename',
-        'source_width',
-        'source_height',
-        'stored_width',
-        'stored_height',
-        'stored_bytes',
-        'upload_mode',
-    }
-
     stored_stats = _stored_local_media_signature_image_stats(obs_local_id)
-    baseline_by_id = _baseline_images_by_cloud_id(obs_cloud_id)
-
     for image_row in ImageDB.get_images_for_observation(obs_local_id):
         img = dict(image_row or {})
         local_image_id = _safe_int(img.get('id'))
         if local_image_id <= 0 or not should_push_local_image_to_cloud(img):
             continue
-        local_cloud_id = str(img.get('cloud_id') or '').strip()
-        if not local_cloud_id:
+        if include_image_ids is not None and local_image_id not in include_image_ids:
             continue
-        if not str(img.get('synced_at') or '').strip():
+        local_cloud_id = str(img.get('cloud_id') or '').strip()
+        if not local_cloud_id or not str(img.get('synced_at') or '').strip():
             continue
         if _load_pending_image_promotion_key(obs_local_id, local_image_id):
             # An anchor promotion reserved a byte key on this row but the
-            # upload was never confirmed. The remote storage_path may be
-            # non-NULL without any bytes behind it — this row must go
-            # through the upload path, never the metadata-only fast path.
+            # upload was never confirmed: it goes through the upload path.
             continue
         remote_row = _select_remote_image_identity_candidate(
-            local_cloud_id=local_cloud_id,
-            existing_by_id=existing_by_id,
+            local_cloud_id=local_cloud_id, existing_by_id=existing_by_id,
         )
         if not remote_row:
             continue
@@ -724,101 +494,59 @@ def _reconcile_metadata_only_linked_images(
             continue
         source_role = str(img.get('source_role') or '').strip().lower()
         file_purpose = str(img.get('file_purpose') or '').strip().lower()
-        is_cloud_recovery_cache = (
-            source_role == 'cloud_recovery_cache' or file_purpose == 'cache'
-        )
+        is_cloud_recovery_cache = source_role == 'cloud_recovery_cache' or file_purpose == 'cache'
         if not is_cloud_recovery_cache and not _local_image_source_bytes_unchanged(stored_stats, img):
             continue
-
-        # Detect metadata drift without any WebP encoding.
-        expected_payload = _prepared_item_remote_payload(
-            img,
-            str(img.get('filepath') or ''),
-            remote_storage_path,
-            include_ai_crop=include_ai_crop,
-            include_upload_meta=include_upload_meta,
-        )
-        remote_payload = _remote_image_compare_payload(
-            remote_row,
-            include_ai_crop=include_ai_crop,
-            include_upload_meta=include_upload_meta,
-        )
-        if not _image_calibration_uuid(img):
-            expected_payload.pop('calibration_uuid', None)
-            remote_payload.pop('calibration_uuid', None)
-        for key in upload_derived_keys:
-            expected_payload.pop(key, None)
-            remote_payload.pop(key, None)
-        # Compare what push_image_metadata would actually send: values it
-        # keeps at the cloud's (blank text over NULL, a recovery copy's
-        # derived file facts) are not drift.
-        keys_before = set(expected_payload)
-        unshaped_local = dict(expected_payload)
-        _preserve_unedited_remote_image_values(
-            expected_payload, img, remote_row,
-            captured_at_pull_injected=_captured_at_is_pull_injected(img),
-        )
-        for key in keys_before - set(expected_payload):
-            remote_payload.pop(key, None)
-        remote_only = _remote_only_image_edits(
-            unshaped_local, img, baseline_by_id.get(local_cloud_id), remote_payload,
-            include_ai_crop=include_ai_crop, include_upload_meta=include_upload_meta,
-        )
-        for key in remote_only:
-            expected_payload.pop(key, None)
-            remote_payload.pop(key, None)
-
-        if not compare.rows_same(compare.PHOTO, expected_payload, remote_payload):
-            try:
-                extra = {'keep_remote_fields': remote_only} if remote_only else {}
-                client.push_image_metadata(
-                    img, obs_cloud_id, remote_storage_path, remote_row=remote_row, **extra,
-                )
-            except Exception as exc:
-                if (
-                    is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc)
-                    or isinstance(exc, ImageBaselineMissingError)
-                ):
-                    raise
-                if is_cloud_recovery_cache:
-                    # Recovery-cache bytes came from this cloud row. Never
-                    # feed them back through WebP preparation/upload merely
-                    # because a local metadata patch failed.
-                    print(
-                        f'[cloud_sync] Observation {obs_local_id}: metadata-only patch '
-                        f'for recovery-cache image {local_cloud_id} failed ({exc}); '
-                        f'skipping byte upload'
-                    )
-                    skip_ids.add(local_image_id)
-                    continue
-                # Fall back to the normal path if the direct patch failed.
-                print(
-                    f'[cloud_sync] Observation {obs_local_id}: metadata-only patch '
-                    f'for cloud image {local_cloud_id} failed ({exc}); using the '
-                    f'prepare/upload path as fallback'
-                )
+        try:
+            # The row keeps its own key (equal to the read: never sent).
+            client.push_image_metadata(img, obs_cloud_id, remote_storage_path, remote_row=remote_row)
+        except ChildOpHeld as exc:
+            print(f'[cloud_sync] Observation {obs_local_id}: cloud image {local_cloud_id} held ({exc.reason}): {exc}')
+            if isinstance(held, list):
+                held.append(f'Image {local_image_id}: {exc}')
+            skip_ids.add(local_image_id)
+            continue
+        except Exception as exc:
+            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
+                raise
+            if is_cloud_recovery_cache:
+                # Recovery-cache bytes came from this cloud row: never fed back
+                # through WebP preparation because a metadata write failed.
+                print(f'[cloud_sync] Observation {obs_local_id}: metadata write for recovery-cache '
+                      f'image {local_cloud_id} failed ({exc}); skipping byte upload')
+                if isinstance(held, list):
+                    # Not synced: the image push fails, so nothing after it
+                    # (a resolution's finalization) treats the write as done.
+                    held.append(f'Image {local_image_id}: {type(exc).__name__}: {exc}')
+                skip_ids.add(local_image_id)
                 continue
-            print(
-                f'[cloud_sync] Observation {obs_local_id}: metadata patch for cloud image '
-                f'actual_upload=False image_id={local_image_id} cloud_image_id={local_cloud_id} '
-                f'storage_path={remote_storage_path} '
-                f'(source bytes unchanged since last sync)'
-            )
-        else:
-            reason = (
-                'cloud recovery cache is remote-owned'
-                if is_cloud_recovery_cache
-                else 'source bytes unchanged since last sync, metadata matches'
-            )
-            print(
-                f'[cloud_sync] Observation {obs_local_id}: skipped already synced cloud image '
-                f'actual_upload=False image_id={local_image_id} cloud_image_id={local_cloud_id} '
-                f'storage_path={remote_storage_path} '
-                f'reason=already_synced_unchanged ({reason})'
-            )
-
+            print(f'[cloud_sync] Observation {obs_local_id}: metadata write for cloud image '
+                  f'{local_cloud_id} failed ({exc}); using the prepare/upload path as fallback')
+            continue
+        print(
+            f'[cloud_sync] Observation {obs_local_id}: reconciled already synced cloud image '
+            f'actual_upload=False image_id={local_image_id} cloud_image_id={local_cloud_id} '
+            f'storage_path={remote_storage_path} (source bytes unchanged since last sync)'
+        )
         skip_ids.add(local_image_id)
     return skip_ids
+
+
+def _outstanding_child_units(observation_id: int) -> set[str]:
+    """The child units of an observation with an outstanding operation."""
+    from database.observation_sync_state import observation_child_ops
+
+    conn = get_connection()
+    try:
+        records = observation_child_ops(conn.cursor(), int(observation_id))
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' not in str(exc):
+            raise                   # a failed read never releases the hold
+        return set()                # a database without the sync state has none
+    finally:
+        conn.close()
+    return {str(record['unit_key']) for record in records if record}
 
 
 def _push_images_for_observation(
@@ -896,6 +624,8 @@ def _push_images_for_observation(
     # that lost its cloud_id is never matched here: its create finds its own
     # cloud row by sync_key.
     prepass_existing_rows: list[dict] | None = None
+    # Photos the per-row reconciliation held (reviewed, uncertain): not synced.
+    held_photos: list[str] = []
     skip_prepare_image_ids: set[int] = set()
     if include_image_ids is not None:
         allowed_ids = {_safe_int(value) for value in include_image_ids if _safe_int(value) > 0}
@@ -919,8 +649,13 @@ def _push_images_for_observation(
             # and whose local bytes haven't changed since last sync. Their
             # metadata delta (if any) is patched in place here so the
             # prepare_images_cb can focus on images that actually need bytes.
-            metadata_only_ids = _reconcile_metadata_only_linked_images(
-                client, obs, obs_cloud_id, prepass_existing_rows
+            metadata_only_ids = _push_linked_photos_without_new_bytes(
+                client, obs, obs_cloud_id, prepass_existing_rows,
+                include_image_ids=(
+                    None if include_image_ids is None
+                    else {_safe_int(value) for value in include_image_ids if _safe_int(value) > 0}
+                ),
+                held=held_photos,
             )
             skip_prepare_image_ids = skip_prepare_image_ids | metadata_only_ids
     if callable(prepare_images_cb):
@@ -1060,6 +795,7 @@ def _push_images_for_observation(
         for row in existing_rows
         if str(row.get('id') or '').strip()
     }
+    outstanding_units = _outstanding_child_units(_safe_int(obs.get('id')))
     try:
         processed_items = 0
         total_items = len(prepared_items)
@@ -1085,6 +821,11 @@ def _push_images_for_observation(
                 continue
             local_image_id = _safe_int(img.get('id'))
             local_cloud_id = str(img.get('cloud_id') or '').strip()
+            if local_cloud_id and f'photo:{local_cloud_id}' in outstanding_units:
+                # An unsettled write of this photo holds it, bytes included.
+                held_photos.append(f'Image {local_image_id}: an earlier write of cloud image '
+                                   f'{local_cloud_id} is unsettled; held')
+                continue
             pending_promotion_key = (
                 _load_pending_image_promotion_key(obs.get('id'), local_image_id)
                 if local_image_id > 0
@@ -1649,7 +1390,9 @@ def _push_images_for_observation(
                 _advance_progress(progress_state, 1)
         if total_items > processed_items:
             _advance_progress(progress_state, total_items - processed_items)
-        return not (had_failures or anchor_had_failures)
+        for message in held_photos:
+            _record_original_upload_warning(message)
+        return not (had_failures or anchor_had_failures or held_photos)
     finally:
         if callable(cleanup):
             try:

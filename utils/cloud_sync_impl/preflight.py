@@ -9,9 +9,7 @@ owners may not use dynamic import machinery.
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
-from database.models import CalibrationDB
 from database.schema import get_connection
 from utils.taxon_identity import TaxonIdentity
 
@@ -39,6 +37,12 @@ from utils.cloud_sync_impl.image_policy import (
     should_pull_cloud_image_to_desktop,
 )
 from utils.cloud_sync_impl.local_files import _resolve_existing_local_image_asset_path
+from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (owner re-export: callers import them here)
+    REVIEW,
+    _image_calibration_uuid,
+    _local_image_snapshot_payload,
+    classify_photo,
+)
 from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
 from utils.cloud_sync_impl.media_signature import (
     _local_cloud_media_signature,
@@ -50,7 +54,6 @@ from utils.cloud_sync_impl.push_payloads import (
     _baseline_observation_compare_payload,
     _observation_compare_payload,
 )
-from utils.cloud_sync_impl.reconciliation.calibrations import _normalize_calibration_uuid
 from utils.cloud_sync_impl.reconciliation.identity import (
     _baseline_identity_key,
     _IDENTITY_BASELINE_UNKNOWN,
@@ -72,10 +75,6 @@ from utils.cloud_sync_impl.reconciliation.report import (
     ObservationPushConflictReport,
 )
 from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
-from utils.cloud_sync_impl.reconciliation.values import (
-    _normalize_image_captured_at_for_cloud,
-    _normalize_snapshot_value,
-)
 from utils.cloud_sync_impl.sync_state import _load_local_cloud_media_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
 
@@ -89,48 +88,6 @@ def _observation_push_diff_fields(local_obs: dict | None, remote_obs: dict | Non
         if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field)):
             diff_fields.append(field)
     return diff_fields
-
-
-def _local_image_snapshot_payload(image_row: dict | None) -> dict:
-    row = dict(image_row or {})
-    payload = {
-        'id': _normalize_snapshot_value(str(row.get('cloud_id') or '').strip() or None),
-        'sort_order': _normalize_snapshot_value(row.get('sort_order')),
-        'image_type': _normalize_snapshot_value(row.get('image_type')),
-        'micro_category': _normalize_snapshot_value(row.get('micro_category')),
-        'captured_at': _normalize_image_captured_at_for_cloud(
-            row.get('captured_at'), local=True
-        ),
-        'calibration_uuid': _normalize_snapshot_value(_image_calibration_uuid(row)),
-        'objective_name': _normalize_snapshot_value(row.get('objective_name')),
-        'scale_microns_per_pixel': _normalize_snapshot_value(row.get('scale_microns_per_pixel')),
-        'resample_scale_factor': _normalize_snapshot_value(row.get('resample_scale_factor')),
-        'mount_medium': _normalize_snapshot_value(row.get('mount_medium')),
-        'stain': _normalize_snapshot_value(row.get('stain')),
-        'sample_type': _normalize_snapshot_value(row.get('sample_type')),
-        'sample_source': _normalize_snapshot_value(row.get('sample_source')),
-        'contrast': _normalize_snapshot_value(row.get('contrast')),
-        'measure_color': _normalize_snapshot_value(row.get('measure_color')),
-        'crop_mode': _normalize_snapshot_value(row.get('crop_mode')),
-        'notes': _normalize_snapshot_value(row.get('notes')),
-        'gps_source': _normalize_snapshot_value(
-            None if row.get('gps_source') is None else bool(row.get('gps_source'))
-        ),
-        'storage_path': None,
-        'original_filename': _normalize_snapshot_value(
-            Path(str(row.get('filepath') or '')).name or None
-        ),
-        'ai_crop_x1': _normalize_snapshot_value(row.get('ai_crop_x1')),
-        'ai_crop_y1': _normalize_snapshot_value(row.get('ai_crop_y1')),
-        'ai_crop_x2': _normalize_snapshot_value(row.get('ai_crop_x2')),
-        'ai_crop_y2': _normalize_snapshot_value(row.get('ai_crop_y2')),
-        'ai_crop_source_w': _normalize_snapshot_value(row.get('ai_crop_source_w')),
-        'ai_crop_source_h': _normalize_snapshot_value(row.get('ai_crop_source_h')),
-        'ai_crop_is_custom': _normalize_snapshot_value(
-            None if row.get('ai_crop_is_custom') is None else bool(row.get('ai_crop_is_custom'))
-        ),
-    }
-    return payload
 
 
 def _locally_tombstoned_snapshot_image_identity_keys(
@@ -168,7 +125,7 @@ def _no_baseline_image_differences(
     for key in set(remote_meta) - set(local_meta):
         local_meta[key] = remote_meta[key]
     # The push gate's normalization: what the push sends, in the cloud's
-    # representation (``image_push._image_patch_three_way``).
+    # representation (``photo_decision.classify_photo``).
     _apply_pushed_sample_fields(local_meta, local_img)
     remote_meta = dict(remote_meta)
     _apply_pushed_sample_fields(remote_meta, remote_meta)
@@ -243,69 +200,29 @@ def _analyze_observation_push_conflicts(
     )
     remote_removed_image_keys = list(remote_image_changes.get('removed_keys') or [])
 
-    # ---- Image metadata: three-way conflict on shared cloud image rows ----
-    # Normalize each side to a canonical snapshot payload before comparing so
-    # that representation differences (e.g. cloud lowercase sample_source vs
-    # desktop Title_Case, calibration_id vs calibration_uuid, naive local
-    # captured_at vs UTC timestamptz) do not produce false conflicts.
-    baseline_by_cloud_id = {
-        str(row.get('id') or '').strip(): _remote_image_payload(row)
+    # ---- Image metadata: one decision per linked photo (reconcile_child) ----
+    # A photo changed on both sides, in any fields, or one without a baseline
+    # whose sides differ, is a review of that photo (no automatic merge).
+    baseline_rows_by_cloud_id = {
+        str(row.get('id') or '').strip(): row
         for row in baseline_images
         if str(row.get('id') or '').strip()
     }
-    remote_by_cloud_id = {
-        str(row.get('id') or '').strip(): row
-        for row in remote_image_payloads
-        if str(row.get('id') or '').strip()
-    }
-    local_by_cloud_id = {
-        str((img or {}).get('cloud_id') or '').strip(): _local_image_snapshot_payload(dict(img or {}))
-        for img in (local_images or [])
-        if str((img or {}).get('cloud_id') or '').strip()
-    }
-    local_images_by_cloud_id = {
-        str((img or {}).get('cloud_id') or '').strip(): dict(img or {})
-        for img in (local_images or [])
-        if str((img or {}).get('cloud_id') or '').strip()
+    remote_rows_by_cloud_id = {
+        str(row.get('id') or '').strip(): dict(row or {})
+        for row in remote_images
+        if str((row or {}).get('id') or '').strip()
     }
     image_conflict_keys: list[str] = []
-    shared_cloud_ids = sorted(
-        set(baseline_by_cloud_id) & set(remote_by_cloud_id) & set(local_by_cloud_id)
-    )
-    for cloud_image_id in shared_cloud_ids:
-        baseline_meta = _image_metadata_payload(baseline_by_cloud_id[cloud_image_id])
-        remote_meta = _image_metadata_payload(remote_by_cloud_id[cloud_image_id])
-        local_meta = _image_metadata_payload(local_by_cloud_id[cloud_image_id])
-        # Values the push keeps at the cloud's (blank text over NULL, a
-        # pull-injected capture time) are not local edits.
-        _preserve_unedited_remote_image_values(
-            local_meta,
-            local_images_by_cloud_id.get(cloud_image_id),
-            baseline_meta,
-            captured_at_pull_injected=_captured_at_is_pull_injected(
-                local_images_by_cloud_id.get(cloud_image_id)
-            ),
-        )
-        if 'captured_at' not in local_meta and 'captured_at' in baseline_meta:
-            local_meta['captured_at'] = baseline_meta['captured_at']
-        # The push's sample normalization on every side, as in the no-baseline rule.
-        _apply_pushed_sample_fields(local_meta, local_images_by_cloud_id.get(cloud_image_id))
-        for meta in (baseline_meta, remote_meta):
-            _apply_pushed_sample_fields(meta, dict(meta))
-        local_changed = not compare.rows_same(compare.PHOTO, local_meta, baseline_meta)
-        remote_changed = not compare.rows_same(compare.PHOTO, remote_meta, baseline_meta)
-        if local_changed and remote_changed and not compare.rows_same(compare.PHOTO, local_meta, remote_meta):
+    for img in local_images or []:
+        cloud_image_id = str((img or {}).get('cloud_id') or '').strip()
+        remote_row = remote_rows_by_cloud_id.get(cloud_image_id)
+        if not cloud_image_id or remote_row is None:
+            continue
+        decision = classify_photo(dict(img or {}), remote_row, baseline_rows_by_cloud_id.get(cloud_image_id))
+        if decision.action == REVIEW and f'cloud:{cloud_image_id}' not in image_conflict_keys:
             image_conflict_keys.append(f'cloud:{cloud_image_id}')
-
-    # A linked image with no baseline row whose local and cloud values differ:
-    # which copy changed is unknown, so it is reviewed, never pushed.
-    for cloud_image_id in sorted((set(remote_by_cloud_id) & set(local_by_cloud_id)) - set(baseline_by_cloud_id)):
-        if _no_baseline_image_differences(
-            local_by_cloud_id[cloud_image_id],
-            local_images_by_cloud_id.get(cloud_image_id),
-            remote_by_cloud_id[cloud_image_id],
-        ):
-            image_conflict_keys.append(f'cloud:{cloud_image_id}')
+    image_conflict_keys.sort()
 
     # ---- Measurements: mirror pull-side conflict detection (no apply) ----
     remote_measurements = list(remote_measurements or [])
@@ -434,25 +351,6 @@ def _is_spore_measurement_source_image(image_row: dict | None) -> bool:
     if _normalize_cloud_media_key(row.get('storage_path')):
         return True
     return _resolve_existing_local_image_asset_path(str(row.get('filepath') or '')) is not None
-
-
-def _image_calibration_uuid(image_row: dict | None) -> str | None:
-    row = dict(image_row or {})
-    uuid_value = _normalize_calibration_uuid(row.get('calibration_uuid'))
-    if uuid_value:
-        return uuid_value
-
-    calibration_id = _safe_int(row.get('calibration_id'))
-    if calibration_id <= 0:
-        return None
-
-    try:
-        calibration = CalibrationDB.get_calibration(calibration_id)
-    except Exception:
-        return None
-    if not calibration:
-        return None
-    return _normalize_calibration_uuid(calibration.get('calibration_uuid'))
 
 
 def _load_local_measurement_lookup(observation_id: int) -> tuple[dict[str, dict], dict[int, dict]]:

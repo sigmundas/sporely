@@ -3398,9 +3398,8 @@ def test_operation_log_records_every_dispatch(monkeypatch):
 
 
 def test_local_image_choice_finalizes_through_the_adoption_hook(monkeypatch):
-    """Resolving an image row as 'local' while the web alone changed another
-    field (captured_at): the plan's baseline is stored through the same hook
-    as push_all, so the cloud-only field reaches the local row first."""
+    """Resolving an image row as 'local': the plan's baseline is stored
+    through the same per-photo reconciliation hook as push_all."""
     local_obs = {"id": 1, "cloud_id": "obs-cloud"}
     remote_obs = {"id": "obs-cloud"}
     local_images = [{"id": 5, "cloud_id": "c5", "image_type": "field", "sort_order": 0,
@@ -3413,7 +3412,8 @@ def test_local_image_choice_finalizes_through_the_adoption_hook(monkeypatch):
                             local_images=local_images, remote_images=remote_images,
                             store_remote_snapshot=snapshots)
     adopted = []
-    monkeypatch.setattr(cloud_sync, "_adopt_remote_image_edits_before_baseline",
+    # S4: the hook reconciles each photo on its own (reconcile_child).
+    monkeypatch.setattr(cloud_sync, "reconcile_cloud_photos",
                         lambda client, cloud_id, local_id, rows: adopted.append((cloud_id, local_id, rows)))
 
     resolve_conflict_plan(_RecordingClient(remote_obs=remote_obs), 1, plan={

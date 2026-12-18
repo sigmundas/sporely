@@ -113,6 +113,14 @@ OWNER_LAYERS: dict[str, int] = {
     # The frozen create marker and the single-send INSERT (D0 §10) build the
     # create's phase 2 with the save scheduler, one layer below.
     "utils.cloud_sync_impl.observation_create": 7,
+    # Redesign S4: the one decision per linked photo sits below the baseline
+    # store (a bulk snapshot never baselines a photo whose local row differs)
+    # and the push preflight that classify with it; the writer's child authorization
+    # reads the save scheduler's privacy hold; per-row reconciliation acts on
+    # both, above the baseline and calibration owners.
+    "utils.cloud_sync_impl.photo_decision": 3,
+    "utils.cloud_sync_impl.child_writer": 7,
+    "utils.cloud_sync_impl.reconcile_child": 8,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

@@ -106,3 +106,23 @@ def record_review_like_the_push(client, obs_id: int, obs_cloud_id: str, extra_un
     units = set(cloud_sync._review_units_for_conflict_fields(changes.get("conflict_fields") or ())) | set(extra_units)
     cloud_sync._record_observation_review(int(obs_id), units)
     return units
+
+
+def linked_observation_for(cloud_id: str) -> int:
+    """The local observation linked to ``cloud_id`` in the test database,
+    created when there is none (S4: a child write is authorized against the
+    binding of its observation)."""
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT id FROM observations WHERE cloud_id = ?", (str(cloud_id),)).fetchone()
+        if row is None:
+            cursor = conn.execute("INSERT INTO observations (cloud_id, date) VALUES (?, ?)", (str(cloud_id), "2026-01-01"))
+            observation_id = int(cursor.lastrowid)
+        else:
+            observation_id = int(row[0])
+        conn.commit()
+        return observation_id
+    finally:
+        conn.close()

@@ -36,6 +36,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from database import observation_sync_state as state
+from database.schema import get_connection
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudTemporarilyUnavailableError
 
 #: The reviewed inventory of write paths that hold a legacy ticket. Keys are
@@ -52,7 +54,6 @@ LEGACY_PATHS: dict[str, str] = {
     'observation.reference_use': 'W21: sync_observation_reference_use RPC',
     # Photo rows.
     'photo.create': 'W9/W10/W17: create a photo row (create_child_row)',
-    'photo.metadata': 'W9/W11/W17: PATCH a photo row (push_image_metadata)',
     'photo.anchor_metadata': 'W10: PATCH an existing metadata-only anchor row',
     'photo.storage_keys': 'W17: set a photo row storage_path / original_storage_path',
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
@@ -96,7 +97,6 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
     'photo.create': (frozenset({'POST'}), r'rest/v1/observation_images'),
-    'photo.metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.anchor_metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
@@ -282,3 +282,117 @@ def send_once(request, ticket: WriteTicket, method: str, url: str, *, account,
         if 300 <= status < 400:
             raise WriteTicketError(f'{method} {_target(url)}: HTTP {status} redirect; not followed')
         return response
+
+
+# ── Child operations (redesign §2, stage S4) ─────────────────────────────────
+#
+# A write of one child row (a photo or a measurement) is authorized here, in
+# one SQLite IMMEDIATE transaction that checks the binding, the review lock
+# of the row's unit (V3) and the privacy hold (V8), refuses while the row has
+# an outstanding operation, and persists the operation record (expected
+# version, sent fields, the cloud row as read, authority) before anything is
+# sent. Its ticket is minted from that record and names its precondition; the
+# commit that acknowledges or abandons it (``sync_commit``) consumes it.
+
+
+#: (kind, op) -> (method, cloud table) of the request an operation sends.
+_CHILD_OP_RULES = {
+    ('photo', 'patch'): ('PATCH', 'observation_images'),
+    ('photo', 'attach_bytes'): ('PATCH', 'observation_images'),
+    ('photo', 'tombstone'): ('PATCH', 'observation_images'),
+    ('measurement', 'patch'): ('PATCH', 'spore_measurements'),
+}
+
+
+class ChildOpHeld(CloudSyncError):
+    """The child write may not start: a review locks its row, a privacy
+    narrowing is not acknowledged yet, or the binding moved. Nothing was
+    recorded or sent."""
+
+    def __init__(self, message: str, *, reason: str, units=()):
+        super().__init__(message)
+        self.reason = reason
+        self.units = tuple(units)
+
+
+class ChildOpOutstanding(ChildOpHeld):
+    """The row already has an outstanding operation: it is settled first."""
+
+
+@dataclass(frozen=True)
+class ChildOp:
+    op_id: int
+    observation_id: int
+    kind: str
+    unit_key: str
+    op: str
+    authority: str
+    link_generation: int
+    expected_row_version: int | None
+    sent: dict
+    before: dict
+    delivery: int = 1
+    sync_key: str | None = None
+    precondition: str = ''
+    local_id: int | None = None
+
+    @classmethod
+    def from_record(cls, record: dict) -> 'ChildOp':
+        sent = dict(record.get('sent') or {})
+        return cls(
+            op_id=int(record['op_id']), observation_id=int(record['observation_id']),
+            kind=str(record['kind']), unit_key=str(record['unit_key']), op=str(record['op']),
+            authority=str(record['authority']), link_generation=int(record['link_generation'] or 0),
+            expected_row_version=(None if record.get('expected_row_version') is None
+                                  else int(record['expected_row_version'])),
+            sent=sent.get('fields') if isinstance(sent.get('fields'), dict) else sent,
+            before=dict(record.get('before') or {}), delivery=int(record.get('delivery') or 0),
+            sync_key=record.get('sync_key'), precondition=str(sent.get('precondition') or ''),
+            local_id=(int(sent['local_id']) if sent.get('local_id') not in (None, '') else None),
+        )
+
+
+def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_body=None) -> WriteTicket:
+    """The ticket of one delivery of a persisted child operation: the record
+    must still be outstanding at this delivery, the request must be its
+    method on its table, name its row and carry its precondition, and the
+    body must be exactly the sent fields."""
+    rule = _CHILD_OP_RULES.get((op.kind, op.op))
+    if rule is None:
+        raise WriteTicketError(f'no child operation {op.kind}.{op.op}')
+    verb = str(method).upper()
+    if verb != rule[0] or _resource(url) != f'rest/v1/{rule[1]}':
+        raise WriteTicketError(f'child operation {op.op_id} ({op.kind}.{op.op}) does not cover '
+                               f'{verb} {_resource(url)}')
+    query = urlsplit(str(url)).query
+    row_id = op.unit_key.split(':', 1)[1] if ':' in op.unit_key else ''
+    if not row_id or row_id.startswith('local:') or f'id=eq.{row_id}' not in query.split('&'):
+        raise WriteTicketError(f'child operation {op.op_id}: the request does not name row {op.unit_key}')
+    if op.precondition and op.precondition not in query.split('&'):
+        raise WriteTicketError(f'child operation {op.op_id}: the request lacks its precondition')
+    if json_body != op.sent:
+        raise WriteTicketError(f'child operation {op.op_id}: the body differs from the recorded fields')
+    conn = get_connection()
+    try:
+        record = state.load_child_op(conn.cursor(), op.kind, op.unit_key)
+        conn.commit()
+    finally:
+        conn.close()
+    if record is None or int(record['op_id']) != int(op.op_id) or record['state'] != 'sending' \
+            or int(record['delivery'] or 0) != int(op.delivery):
+        raise WriteTicketError(f'child operation {op.op_id}: not outstanding at delivery {op.delivery}')
+    persisted = ChildOp.from_record(record)
+    if json_body != persisted.sent or persisted.precondition != op.precondition \
+            or (persisted.precondition and persisted.precondition not in query.split('&')):
+        raise WriteTicketError(f'child operation {op.op_id}: the request differs from the persisted authorization')
+    account = str(account or '').strip()
+    if not account:
+        raise WriteTicketError(f'child operation {op.op_id}: no signed-in account')
+    if f'user_id=eq.{account}' not in query.split('&'):
+        raise WriteTicketError(f'child operation {op.op_id}: the request does not filter by its account')
+    if not persisted.precondition:
+        raise WriteTicketError(f'child operation {op.op_id}: a child write needs its precondition')
+    ticket = WriteTicket(path=f'child.{op.kind}.{op.op}', account=account, method=verb, target=_target(url),
+                         digest=_body_digest(json_body, None, None), delivery=int(op.delivery))
+    _ISSUED.add(ticket)
+    return ticket

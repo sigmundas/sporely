@@ -120,6 +120,7 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     _resource,
     _target,
     _verify,
+    child_op_ticket,
     file_digest,
     legacy_ticket,
     payload_digest,
@@ -141,7 +142,6 @@ from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     CloudWriteRejectedError,
     raise_if_upload_refused,
     ImageIdentityConflictError,
-    ImageBaselineMissingError,
     ObservationAdoptionConflictError,
     ObservationIdentityConflictError,
     PRIVACY_SLOT_LIMIT_USER_MESSAGE,
@@ -635,6 +635,9 @@ from utils.cloud_sync_impl.local_files import (  # noqa: F401  (facade re-export
 )
 from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _record_sync_key,
+    image_snapshot_element,
+    _photos_held_by_local_rows,
+    _PreviousElement,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
     _clear_cloud_observation_snapshot,
     _cloud_observation_snapshot,
@@ -1075,6 +1078,7 @@ from utils.cloud_sync_impl.original_recovery import (  # noqa: F401  (facade re-
 )
 from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
     _keep_pulled_capture_time_precision,
+    _photos_with_unsettled_writes,
     _adopt_remote_ingest_method,
     _apply_remote_image_metadata_only_to_local,
     _apply_remote_images_to_local,
@@ -1136,20 +1140,10 @@ from utils.cloud_sync_impl.observation_delete import (  # noqa: F401  (facade re
     retry_pending_observation_deletes,
 )
 from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
+    _outstanding_child_units,
     _LOCAL_METADATA_CHOSEN,
     local_metadata_chosen,
-    _ADOPTABLE_IMAGE_FIELDS,
-    _adopt_remote_image_edits_before_baseline,
-    _baseline_images_by_cloud_id,
-    _remote_only_image_edits,
-    _image_fields_to_keep_at_cloud,
-    _image_patch_three_way,
-    _IMAGE_THREE_WAY_FIELDS,
-    _IMAGE_FILL_ONLY_FIELDS,
-    _IMAGE_UPLOAD_OWNED_FIELDS,
-    _IMAGE_STRUCTURAL_FIELDS,
-    _image_patch_matches_remote,
-    _NOOP_CHECK_UNREAD_KEYS,
+    local_metadata_chosen_ids,
     _IMAGE_CREATE_COMPARE_EXCLUDED_KEYS,
     _image_create_content_matches,
     _upload_outcome_uncertain,
@@ -1158,11 +1152,90 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _lookup_unlisted_remote_image_storage_path,
     _prepared_item_remote_payload,
     _push_images_for_observation,
-    _reconcile_metadata_only_linked_images,
+    _push_linked_photos_without_new_bytes,
     _select_remote_image_identity_candidate,
     _stored_local_media_signature_image_stats,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
     should_push_local_image_to_cloud,
+)
+from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
+    AUTOMATIC,
+    CONVERGE,
+    DELETE_INTENT,
+    RESOLUTION,
+    _COLLECTIVE_LOCKS,
+    _unit_kind,
+    abandon_child_op,
+    acknowledge_child_op,
+    commit_child_apply,
+    hold_child_op_uncertain,
+    record_child_review,
+    review_lock,
+)
+from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401  (facade re-export)
+    _SPORE_DATA_RANK,
+    _narrower_disclosure_fields,
+    privacy_hold,
+)
+from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (facade re-export)
+    APPLY,
+    NONE,
+    REVIEW,
+    SEND,
+    _ORDER,
+    PhotoDecision,
+    _order_decision,
+    _projections,
+    classify_photo,
+)
+from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-export)
+    _RESOLUTION_PHOTOS,
+    _sent_unchanged,
+    _send,
+    resolution_photos,
+    PHOTO_CONTENT_FIELDS,
+    PHOTO_FILL_ONLY_FIELDS,
+    PHOTO_STRUCTURAL_FIELDS,
+    _PHOTO_ATTACH_FIELDS,
+    _STRUCTURE,
+    _hook_authority,
+    _pin_unmoved,
+    _acknowledge,
+    _acknowledged_baseline,
+    _review_and_hold,
+    _same_text,
+    _versioned,
+    _content_unchanged,
+    _deliver,
+    _link_generation,
+    _linked_observation_id,
+    _obs_cloud_id,
+    _photo_apply,
+    _precondition,
+    _read_row,
+    _returned_row,
+    _row_path,
+    _same_raw,
+    _sent_landed,
+    _table,
+    baseline_photos,
+    photo_baseline_of,
+    push_linked_photo,
+    reconcile_cloud_photos,
+    send_child_patch,
+    settle_child_ops,
+    settle_outstanding,
+)
+from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export)
+    ChildOp,
+    ChildOpHeld,
+    ChildOpOutstanding,
+    _CHILD_OP_RULES,
+)
+from utils.cloud_sync_impl.child_writer import (  # noqa: F401  (facade re-export)
+    _binding_now,
+    _local_row_still_bound,
+    authorize_child,
 )
 from utils.cloud_sync_impl.measurements import (  # noqa: F401  (facade re-export)
     _build_remote_measurement_identity_cache,
@@ -4686,6 +4759,12 @@ _MISSING_SYNC_KEY_COLUMN_PATTERN = re.compile(
     r"column \S*sync_key does not exist"
     r"|could not find the '?sync_key'? column"
 )
+#: The D6 child version (redesign option B): read when the server has it;
+#: without it the precondition of a photo write is its ``updated_at`` (A').
+_MISSING_ROW_VERSION_COLUMN_PATTERN = re.compile(
+    r"column \S*row_version does not exist"
+    r"|could not find the '?row_version'? column"
+)
 
 
 class _ObservationEditedDuringSync(CloudSyncError):
@@ -5384,7 +5463,7 @@ def _store_post_push_snapshot(
     _store_snapshot_then_commit(
         commit, client, cloud_id, **kwargs,
         before_store_images=lambda rows: adopted.append(bool(
-            _adopt_remote_image_edits_before_baseline(client, cloud_id, int(local_id), rows)
+            reconcile_cloud_photos(client, cloud_id, int(local_id), rows)
         )),
     )
     return any(adopted)
@@ -5559,6 +5638,11 @@ def resolve_conflict(
     cloud lacks), ``merge`` (this device's fields, both sides' media) and
     ``plan`` (the dialog's per-item plan, ``resolve_conflict_plan``).
     """
+    # S4: a child write left outstanding by an earlier sync is settled from
+    # its record first; while one remains (uncertain, or under review now),
+    # the legacy resolver does not start (every writer of a row refuses
+    # while its operation is outstanding).
+    _settle_child_ops_before_resolution(client, int(local_id))
     if preset == 'plan':
         return _resolve_conflict_plan(
             client, local_id, cloud_id=cloud_id, plan=plan,
@@ -5573,7 +5657,9 @@ def resolve_conflict(
             )
         _plans_in_progress.add(int(local_id))
     try:
-        with resolution_scope(local_id):        # the user's preset
+        # A preset decides every photo of the observation.
+        with resolution_scope(local_id), resolution_photos(
+                [row['id'] for row in ImageDB.get_images_for_observation(int(local_id))]):
             return _resolve_conflict_preset(
                 client, local_id, preset, cloud_id=cloud_id, prepare_images_cb=prepare_images_cb,
                 allow_delete=allow_delete, progress_cb=progress_cb,
@@ -5581,6 +5667,30 @@ def resolve_conflict(
     finally:
         with _plans_in_progress_lock:
             _plans_in_progress.discard(int(local_id))
+
+
+def _settle_child_ops_before_resolution(client, local_id: int) -> None:
+    conn = get_connection()
+    try:
+        row = conn.execute('SELECT cloud_id FROM observations WHERE id = ?', (int(local_id),)).fetchone()
+        outstanding = observation_sync_state.observation_child_ops(conn.cursor(), int(local_id))
+        conn.commit()
+    finally:
+        conn.close()
+    if not outstanding or row is None or not str(row[0] or '').strip():
+        return
+    held = settle_child_ops(client, int(local_id), str(row[0]).strip())
+    conn = get_connection()
+    try:
+        left = observation_sync_state.observation_child_ops(conn.cursor(), int(local_id))
+        conn.commit()
+    finally:
+        conn.close()
+    if left:
+        raise CloudSyncError(
+            f'Observation {int(local_id)}: an earlier photo write is unsettled '
+            f'({"; ".join(held) or ", ".join(str(r["unit_key"]) for r in left if r)}); sync again, then reopen the conflict'
+        )
 
 
 def _resolve_conflict_preset(client, local_id, preset, *, cloud_id, prepare_images_cb, allow_delete,
@@ -5638,7 +5748,7 @@ def _resolve_conflict_preset(client, local_id, preset, *, cloud_id, prepare_imag
             client, local_obs, resolved_cloud_id, remote_images_raw, preset=preset,
             prepare_images_cb=prepare_images_cb, progress_cb=progress_cb,
         )
-        snapshot = {'before_store_images': lambda rows: _adopt_remote_image_edits_before_baseline(
+        snapshot = {'before_store_images': lambda rows: reconcile_cloud_photos(
             client, resolved_cloud_id, int(local_id), rows,
         )}
         # Merge sends images (with a callback) but never measurements, so it
@@ -5701,11 +5811,16 @@ def _push_resolution_media(
                     or remote_image_changes.get('metadata_changed_keys')
                 )
     if should_push_images:
-        images_ok = _push_images_for_observation(
-            client, local_obs, cloud_id,
-            prepare_images_cb=prepare_images_cb, progress_cb=progress_cb,
-            progress_state={'done': 0, 'total': 0}, observation_index=1, observation_total=1,
-        )
+        # Keep local chose this device's copy of every photo (S4 bridge
+        # until S5's token): each is written whole; merge chooses none.
+        chosen = [row['id'] for row in ImageDB.get_images_for_observation(local_id)] \
+            if preset == 'keep_local' else []
+        with local_metadata_chosen(chosen):
+            images_ok = _push_images_for_observation(
+                client, local_obs, cloud_id,
+                prepare_images_cb=prepare_images_cb, progress_cb=progress_cb,
+                progress_state={'done': 0, 'total': 0}, observation_index=1, observation_total=1,
+            )
         if not images_ok:
             mark_observation_dirty(local_id)
             raise CloudSyncError(f'Could not fully upload images for observation {local_id}')
@@ -5985,6 +6100,12 @@ def _resolve_conflict_plan(
         if isinstance(item, dict) and item.get('kind') == 'image_metadata' and item.get('choice') == 'local'
         and not item.get('automatic')
     ))
+    # (The photos the user decided, either side: only their post-push apply
+    # runs with the resolution's authority.)
+    decided_photos = resolution_photos(() if selected_plan.get('automatic_plan') else (
+        _safe_int(item.get('local_id')) for item in (selected_plan.get('items') or [])
+        if isinstance(item, dict) and item.get('kind') == 'image_metadata' and not item.get('automatic')
+    ))
     # One scope for the adoption link and the plan: the link too decides
     # only what the comparison showed.
     try:
@@ -5998,7 +6119,7 @@ def _resolve_conflict_plan(
         if adoption_status is not None:
             _plan_adoption_links[int(local_id)] = adoption_status.cloud_id
         try:
-            with chosen_local:
+            with chosen_local, decided_photos:
                 return _resolve_conflict_plan_linked(
                     client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb,
                 )
@@ -6977,7 +7098,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
                 'remote_measurements': reconciled_remote_measurements,
                 'accepted_asymmetry': merged_asymmetry,
                 'withhold_image_ids': undecided_image_cloud_ids,
-                'before_store_images': lambda rows: _adopt_remote_image_edits_before_baseline(
+                'before_store_images': lambda rows: reconcile_cloud_photos(
                     client, resolved_cloud_id, int(local_id), rows,
                 ),
             }},
@@ -7651,6 +7772,10 @@ class SporelyCloudClient(
             columns.append(INGEST_METHOD_FIELD)
         if not getattr(self, '_sync_key_column_unsupported', False):
             columns.append('sync_key')
+        # S4: what pins the row a photo write expects (row_version, else updated_at).
+        columns.append('updated_at')
+        if not getattr(self, '_observation_image_row_version_unsupported', False):
+            columns.append('row_version')
         return _join_select_columns(*columns)
 
     def _read_with_optional_columns(self, read, path_for, select_columns, optional_groups):
@@ -7681,6 +7806,7 @@ class SporelyCloudClient(
             (
                 ('_observation_image_ingest_method_unsupported', _MISSING_INGEST_METHOD_COLUMN_PATTERN),
                 ('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),
+                ('_observation_image_row_version_unsupported', _MISSING_ROW_VERSION_COLUMN_PATTERN),
             ),
         )
 
@@ -8124,16 +8250,20 @@ class SporelyCloudClient(
             raise CloudSyncError(f'GET {path}: {resp.text}')
         return resp.json()
 
-    def _send_write(self, write: str, method: str, url: str, *, json_body=None, data=None,
-                    headers: dict | None = None, timeout=None, raw: bool = False):
+    def _send_write(self, write: str | None, method: str, url: str, *, json_body=None, data=None,
+                    headers: dict | None = None, timeout=None, raw: bool = False, op=None):
         """The client's only write: one request under a ticket of the
-        inventoried write path ``write`` (``sync_writer.LEGACY_PATHS``),
+        inventoried write path ``write`` (``sync_writer.LEGACY_PATHS``), or
+        of the persisted child operation ``op`` (``sync_writer.ChildOp``),
         sent once. An unsuccessful answer that proves nothing (a gateway's
         429 or 5xx without a SQLSTATE) is a temporary failure the next sync
         retries from its own read; nothing here resends. ``raw`` returns every
         answer to a caller that classifies it itself (the D3 wire)."""
-        ticket = legacy_ticket(write, account=self.user_id, method=method, url=url,
-                               json_body=json_body, data=data)
+        if op is not None:
+            ticket = child_op_ticket(op, account=self.user_id, method=method, url=url, json_body=json_body)
+        else:
+            ticket = legacy_ticket(write, account=self.user_id, method=method, url=url,
+                                   json_body=json_body, data=data)
         resp = send_once(
             self._s.request, ticket, method, url, account=lambda: self.user_id, json_body=json_body,
             data=data, headers=headers, timeout=timeout or _SUPABASE_REST_TIMEOUT,
@@ -8492,18 +8622,19 @@ class SporelyCloudClient(
         )
 
     def _patch(self, path: str, payload: dict, *, write: str | None = None,
-               returning: bool = False) -> list[dict] | None:
-        """PATCH under a ticket of ``write``. With ``returning`` the rows
-        PostgREST reports as updated are returned: a ``path`` that carries a
-        precondition filter (``...&storage_path=is.null``) matched nothing
-        when the list is empty, which is an ordinary 200, never an error, so
-        such a caller must inspect it."""
+               returning: bool = False, op=None) -> list[dict] | None:
+        """PATCH under a ticket of ``write`` (or of the child operation
+        ``op``). With ``returning`` the rows PostgREST reports as updated are
+        returned: a ``path`` that carries a precondition filter
+        (``...&row_version=eq.N``) matched nothing when the list is empty,
+        which is an ordinary 200, never an error, so such a caller must
+        inspect it."""
         self._check_upload_refusal()
-        if write is None:
+        if write is None and op is None:
             raise WriteTicketError(f'PATCH {path}: a write names its write path')
         resp = self._send_write(
             write, 'PATCH', f'{SUPABASE_URL}/rest/v1/{path}', json_body=payload,
-            headers={'Prefer': 'return=representation' if returning else 'return=minimal'},
+            headers={'Prefer': 'return=representation' if returning else 'return=minimal'}, op=op,
         )
         if not resp.ok:
             self._raise_write_rejection(f'PATCH {path}', resp)
@@ -9055,9 +9186,11 @@ class SporelyCloudClient(
 
     def push_image_metadata(
         self, img: dict, obs_cloud_id: str, storage_path: str, *,
-        remote_row: dict | None = None, keep_remote_fields: set[str] | frozenset = frozenset(),
+        remote_row: dict | None = None,
     ) -> str:
-        """Upsert image metadata row. Returns cloud UUID."""
+        """Create the photo's cloud row, or reconcile its linked row
+        (``reconcile_child.push_linked_photo``: one decision per row, at most
+        one version-conditional PATCH). Returns the cloud UUID."""
         payload = {col: img.get(col) for col in _IMG_PUSH_COLS}
         captured_at = _normalize_image_captured_at_for_cloud(
             img.get('captured_at'), local=True
@@ -9141,7 +9274,8 @@ class SporelyCloudClient(
             payload['storage_exif_safe'] = True
 
         existing_id = self._resolve_existing_image_for_push(img, obs_cloud_id, remote_row=remote_row)
-        if existing_id and str((remote_row or {}).get('id') or '').strip() != str(existing_id):
+        if existing_id and (str((remote_row or {}).get('id') or '').strip() != str(existing_id) or str(
+                (remote_row or {}).get('observation_id') or obs_cloud_id).strip() != str(obs_cloud_id).strip()):
             # Every existing-row PATCH is shaped against the live cloud row:
             # a caller without it (Refresh, recovery) gets it fetched here.
             rows = self._get(
@@ -9158,41 +9292,19 @@ class SporelyCloudClient(
                 payload, img, remote_row,
                 captured_at_pull_injected=_captured_at_is_pull_injected(img),
             )
-            # The three-way check (choke point): fields only the cloud changed
-            # since the baseline stay at the cloud, whichever caller sent us.
-            keep_at_cloud, no_baseline_diff = _image_patch_three_way(
-                self, img, obs_cloud_id, existing_id, remote_row,
-            )
-            if no_baseline_diff and not getattr(self, '_explicit_conflict_resolution', False):
-                # No stored baseline: which copy changed is unknown. Send no
-                # descriptive field; the caller routes this to review.
-                raise ImageBaselineMissingError(
-                    f'image {img.get("id")} (cloud {existing_id}) has no sync baseline and differs '
-                    f'from the cloud in {sorted(no_baseline_diff)}; not sending either copy'
-                )
-            keep = set(keep_remote_fields) | keep_at_cloud
-            if remote_row.get('original_filename') is not None:
-                # Fill-only: an existing cloud file name is never replaced.
-                keep.add('original_filename')
-            for key in keep:
-                payload.pop(key, None)
         restore_source_id = _explicit_image_restore_source(img['id'])
+        sent_body: dict = {}
         if existing_id:
-            unread = [k for k in payload if k not in remote_row and k not in _NOOP_CHECK_UNREAD_KEYS]
-            if unread == ['storage_exif_safe'] and _image_patch_matches_remote(
-                {k: v for k, v in payload.items() if k not in unread}, remote_row,
-            ):
-                # Otherwise identical: read the unread columns (the pull select
-                # omits storage_exif_safe) before deciding the PATCH is a no-op.
-                rows = self._get(
-                    f'observation_images?id=eq.{existing_id}&user_id=eq.{self.user_id}'
-                    f'&select={",".join(unread)}&limit=1'
-                )
-                if rows:
-                    remote_row = {**remote_row, **dict(rows[0])}
-            if not _image_patch_matches_remote(payload, remote_row):
-                self._patch(f'observation_images?id=eq.{existing_id}&user_id=eq.{self.user_id}', payload, write='photo.metadata')
-            cloud_id = existing_id
+            # One decision for this row; a reviewed or held row raises
+            # ChildOpHeld (the review is recorded on the row).
+            # The resolution's authority only for a photo its user chose
+            # (S4 bridge until S5's token); every other photo is automatic.
+            chosen = bool(getattr(self, '_explicit_conflict_resolution', False)) and in_resolution_scope() \
+                and _safe_int(img.get('id')) in local_metadata_chosen_ids()
+            cloud_id, sent_body = push_linked_photo(
+                self, img, obs_cloud_id, payload, remote_row,
+                authority=RESOLUTION if chosen else AUTOMATIC, chosen_local=chosen,
+            )
         else:
             # State L0: POST with the committed key, or link this database's
             # own copy without a write (recorded for the caller, which then
@@ -9227,7 +9339,11 @@ class SporelyCloudClient(
         normalized_key = _normalize_cloud_media_key(payload.get('storage_path'))
         if cloud_id and normalized_key:
             self._cloud_image_storage_key_cache[str(cloud_id)] = normalized_key
-            self._set_observation_media_keys(obs_cloud_id, normalized_key, img.get('sort_order'))
+            if not existing_id or {'storage_path', 'sort_order'} & set(sent_body):
+                # A key this push created or attached, or a photo it moved
+                # to the front: the parent's cover follows it. A linked row
+                # this push did not write gets no cover write.
+                self._set_observation_media_keys(obs_cloud_id, normalized_key, img.get('sort_order'))
         return cloud_id
 
     def set_image_original_storage_path(self, cloud_image_id: str, original_storage_path: str) -> None:
@@ -11232,6 +11348,11 @@ def _push_all_once(
             work_failed: list[str] = []
             cloud_id = str(obs.get('cloud_id') or '').strip()
             had_existing_cloud = bool(cloud_id)
+            if cloud_id and remote_lookup.get(cloud_id) is not None:
+                # S4: an outstanding child write is settled from its record
+                # before anything of the observation is read for a decision
+                # or sent (its acknowledgement moves the photo's baseline).
+                errors.extend(settle_child_ops(client, int(obs['id']), cloud_id))
             stored_snapshot = _load_cloud_observation_snapshot(cloud_id) if cloud_id else ''
             # The stored sync baseline, independent of whether the cloud has
             # diverged from it. Needed even on the no-cloud-change fast path:
@@ -11350,11 +11471,26 @@ def _push_all_once(
                             # The units in conflict are reviewed (the review
                             # rule protects exactly them); media categories
                             # review the media.
+                            # A photo or measurement in conflict is reviewed on
+                            # its own row (S4); a photo the cloud removed keeps
+                            # the collective media review.
                             review_units = set(_review_units_for_conflict_fields(conflict_report.conflict_fields))
-                            if {'images', 'remote_removed_media'} & set(conflict_report.categories):
+                            review_units.update(
+                                observation_sync_state.photo_unit(key[len('cloud:'):])
+                                for key in conflict_report.image_conflict_keys if key.startswith('cloud:')
+                            )
+                            if 'remote_removed_media' in conflict_report.categories:
                                 review_units.add('images')
-                            if 'measurements' in conflict_report.categories:
-                                review_units.add('measurements')
+                            local_measurement_cloud_ids = {
+                                _safe_int(row.get('id')): str(cloud_measurement_id)
+                                for cloud_measurement_id, row in local_measurements_by_cloud_id.items()
+                            }
+                            for measurement_id in conflict_report.measurement_conflict_ids:
+                                cloud_measurement_id = local_measurement_cloud_ids.get(_safe_int(measurement_id))
+                                review_units.add(
+                                    observation_sync_state.measurement_unit(cloud_measurement_id)
+                                    if cloud_measurement_id else 'measurements'
+                                )
                             _record_observation_review(obs_local_id, review_units)
                         # The privacy exception (audit §7.1.6, finding P1):
                         # a narrower visibility is not held back by the
@@ -12050,7 +12186,6 @@ def _push_all_once(
                         except Exception as patch_exc:
                             if (
                                 is_cloud_auth_error(patch_exc) or is_cloud_temporary_unavailable_error(patch_exc)
-                                or isinstance(patch_exc, ImageBaselineMissingError)
                             ):
                                 raise
                             images_metadata_synced = False
@@ -12252,15 +12387,14 @@ def _push_all_once(
             if isinstance(e, CloudUploadRefusedError):
                 mark_observation_dirty(int(obs['id']))
                 raise
-            if isinstance(e, ImageBaselineMissingError):
-                # Fails safe: no baseline is stored, the observation goes to
-                # the ordinary conflict review (its resolutions store one).
+            if isinstance(e, ChildOpHeld):
+                # One child row is reviewed or held (its own review is
+                # recorded on the row): the observation stays pending.
                 errors.append(_format_review_needed_error(
                     int(obs['id']), str(obs.get('cloud_id') or ''), ['push_blocked', str(e)],
-                ))
-                _record_observation_review(int(obs['id']))
-                print(f"[cloud_sync] conflict push blocked: obs={obs['id']} categories=['images_no_baseline'] "
-                      f"action=review_required", flush=True)
+                ) if e.reason in ('review', 'stale') else f"obs {obs['id']}: {e}")
+                print(f"[cloud_sync] child row held: obs={obs['id']} reason={e.reason} units={list(e.units)}",
+                      flush=True)
                 _advance_progress(progress_state, 1)
                 continue
             if _is_reviewable_child_adoption_conflict(e):

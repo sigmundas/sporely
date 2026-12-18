@@ -522,7 +522,7 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}),
     )
     monkeypatch.setattr(
         client,
@@ -546,7 +546,7 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
         # No storage_path — metadata-only anchor. push_image_metadata still
         # emits the PATCH; the caller is responsible for gating byte upload.
         "",
-        remote_row={"id": "cloud-3124", "observation_id": "cloud-obs-631"},
+        remote_row={"id": "cloud-3124", "updated_at": "2026-10-16T00:00:00+00:00", "observation_id": "cloud-obs-631"},
     )
 
     assert cloud_id == "cloud-3124"
@@ -555,7 +555,7 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     assert len(posted) == 0
 
     body = patched[0]["payload"]
-    assert body["deleted_at"] is None
+    assert "deleted_at" not in body        # S4: a live row only; never restored by a metadata write
     assert body["sample_type"] == "Fresh"
     assert body["sample_source"] == "hymenium", (
         f"PATCH must carry lowercase cloud canonical; got {body.get('sample_source')!r}"
@@ -581,14 +581,14 @@ def test_push_image_metadata_drops_sample_source_when_cloud_lacks_column(monkeyp
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}),
     )
 
     client.push_image_metadata(
         {"id": 871, "filepath": "/tmp/x.jpg", "sort_order": 0, "sample_source": "Hymenium"},
         "cloud-obs-631",
         "",
-        remote_row={"id": "cloud-3124", "observation_id": "cloud-obs-631"},
+        remote_row={"id": "cloud-3124", "updated_at": "2026-10-16T00:00:00+00:00", "observation_id": "cloud-obs-631"},
     )
     assert len(patched) == 1
     assert "sample_source" not in patched[0]["payload"]
@@ -597,8 +597,10 @@ def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
     existing rows take the three-way path, not the no-baseline refusal."""
     import json
+    from tests.sync_state_helpers import linked_observation_for
     from utils.cloud_sync_impl import baseline as _baseline_mod
 
+    linked_observation_for(str(obs_cloud_id))
     _baseline_mod._store_cloud_observation_snapshot(str(obs_cloud_id), json.dumps({
         "schema_version": 2, "observation": {"id": str(obs_cloud_id)},
         "images": [{"id": str(i)} for i in image_ids], "measurements": [],

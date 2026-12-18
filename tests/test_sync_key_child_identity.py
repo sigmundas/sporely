@@ -47,6 +47,24 @@ from tests.test_sync_key_observation_identity import (
 )
 
 _TABLES = ("observations", "observation_images", "spore_measurements")
+#: The D6 child version (redesign option B, approved 2026-12-18): photo and
+#: measurement rows carry a ``row_version`` that every content write moves;
+#: media keys, upload facts and ``updated_at`` leave it alone.
+_CHILD_TABLES = ("observation_images", "spore_measurements")
+_CHILD_UNVERSIONED = frozenset({
+    "updated_at", "media_version", "storage_path", "original_storage_path", "image_key", "thumb_key",
+    "storage_exif_safe", "upload_mode", "source_width", "source_height", "stored_width", "stored_height",
+    "stored_bytes", "row_version",
+})
+
+
+def bump_child_version(before: dict | None, after: dict) -> None:
+    if before is None:
+        after["row_version"] = 1
+        return
+    changed = any(before.get(c) != after.get(c) for c in set(before) | set(after) if c not in _CHILD_UNVERSIONED)
+    previous = int(before.get("row_version") or 1)
+    after["row_version"] = previous + 1 if changed else previous
 _PARENTS = {"observation_images": ("observation_id", "observations"),
             "spore_measurements": ("image_id", "observation_images")}
 _MEDIA_PREFIX = "/upload/"
@@ -54,6 +72,9 @@ _MEDIA_PREFIX = "/upload/"
 
 class ChildCloud:
     """Observations, images and measurements, plus media objects, for every client."""
+
+    #: Whether child rows carry the D6 version (False: option A', no column).
+    child_row_version = True
 
     def __init__(self):
         self.tables: dict[str, list[dict]] = {name: [] for name in _TABLES}
@@ -106,12 +127,16 @@ class ChildCloud:
                 row["updated_at"] = _now()
                 if table == "observations":
                     bump_row_version(before, row)
+                elif table in _CHILD_TABLES and self.child_row_version:
+                    bump_child_version(before, row)
 
     def insert_legacy_row(self, table: str, **values) -> dict:
         """A row written by a released desktop: ``desktop_id``, no key."""
         row = self._new_row({"user_id": USER_ID, **values})
         if table == "observations":
             bump_row_version(None, row)
+        elif table in _CHILD_TABLES and self.child_row_version:
+            bump_child_version(None, row)
         self.tables[table].append(row)
         return copy.deepcopy(row)
 
@@ -249,6 +274,8 @@ class ChildCloud:
             return refusal
         if table == "observations":
             bump_row_version(None, row)
+        elif table in _CHILD_TABLES and self.child_row_version:
+            bump_child_version(None, row)
         self.tables[table].append(row)
         if table in self.timeout_after_next_insert:
             self.timeout_after_next_insert.discard(table)
@@ -267,6 +294,8 @@ class ChildCloud:
             row["updated_at"] = _now()
             if table == "observations":
                 bump_row_version(before, row)
+            elif table in _CHILD_TABLES and self.child_row_version:
+                bump_child_version(before, row)
             updated.append(copy.deepcopy(row))
         prefer = str(headers.get("Prefer") or "")
         return _FakeResponse(200, updated) if "representation" in prefer else _FakeResponse(204)

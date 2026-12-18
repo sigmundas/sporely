@@ -231,7 +231,7 @@ def test_progress_bar_never_clamps_to_previous_value_within_run():
 # --- Issue 2: only the image that needs bytes is prepared ---------------------
 
 
-def test_reconcile_metadata_only_linked_images_skips_unchanged_siblings(monkeypatch, tmp_path):
+def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypatch, tmp_path):
     """3 images: 2 already linked & unchanged, 1 cloud_id NULL.
 
     The metadata-only prepass should:
@@ -335,26 +335,23 @@ def test_reconcile_metadata_only_linked_images_skips_unchanged_siblings(monkeypa
 
     client = _StubClient()
     obs = {"id": 481}
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
+    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
         client, obs, "cloud-obs-481", existing_rows
     )
 
     # Both already-linked images are skipped for WebP prep.
     assert skip_ids == {1825, 1826}
-    # Only the drifted-metadata image triggered a push_image_metadata call —
-    # the already-matching one is a true no-op.
-    assert len(client.push_image_metadata_calls) == 1
-    patched = client.push_image_metadata_calls[0]
-    assert int(patched["id"]) == 1825
-    assert patched.get("notes") == "old note"  # local wins for the local push
+    # S4: each linked row is reconciled on its own (push_image_metadata ->
+    # reconcile_child.push_linked_photo decides whether anything is sent),
+    # with the row read and the row's own storage key.
+    assert sorted(int(c["id"]) for c in client.push_image_metadata_calls) == [1825, 1826]
+    patched = next(c for c in client.push_image_metadata_calls if int(c["id"]) == 1825)
     assert patched["_storage_path"] == "user-1/cloud-obs-481/cloud-image-1825.webp"
-    # The drifted remote row was actually supplied to the metadata-patch call,
-    # not silently dropped by the fake's signature.
     assert patched["_remote_row"] is existing_rows[0]
     assert patched["_remote_row"]["notes"] == "cloud-updated note"
 
 
-def test_reconcile_metadata_only_linked_images_leaves_changed_bytes_alone(monkeypatch, tmp_path):
+def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeypatch, tmp_path):
     """If the local source bytes changed, keep the image in the prepare path.
 
     Guards against a stale WebP being kept when the user replaces a file:
@@ -420,7 +417,7 @@ def test_reconcile_metadata_only_linked_images_leaves_changed_bytes_alone(monkey
         def _observation_images_support_original_storage_path(self) -> bool:
             return False
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             self.push_image_metadata_calls.append(dict(img))
             return "cloud-image-701"
 
@@ -437,7 +434,7 @@ def test_reconcile_metadata_only_linked_images_leaves_changed_bytes_alone(monkey
     ]
 
     client = _StubClient()
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
+    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
         client, {"id": 91}, "cloud-obs-91", existing_rows
     )
 
@@ -511,10 +508,10 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
         def _observation_images_support_original_storage_path(self):
             return False
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             return "cloud-image-703"
 
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
+    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
         _StubClient(),
         {"id": 93},
         "cloud-obs-93",
@@ -533,7 +530,7 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
     assert skip_ids == ({703} if expect_skipped else set())
 
 
-def test_reconcile_metadata_only_linked_images_never_prepares_recovery_cache_bytes(
+def test_push_linked_photos_without_new_bytes_never_prepares_recovery_cache_bytes(
     monkeypatch, tmp_path
 ):
     """Downloaded cloud cache bytes are remote-owned, even without a baseline."""
@@ -585,7 +582,7 @@ def test_reconcile_metadata_only_linked_images_never_prepares_recovery_cache_byt
         def _observation_images_support_original_storage_path(self) -> bool:
             return False
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             return str(img.get("cloud_id"))
 
     existing_rows = [
@@ -599,7 +596,7 @@ def test_reconcile_metadata_only_linked_images_never_prepares_recovery_cache_byt
         }
     ]
 
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
+    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
         _StubClient(), {"id": 92}, "cloud-obs-92", existing_rows
     )
 
