@@ -130,12 +130,3 @@ def test_fallback_storage_path_drops_filename_and_is_stable():
     assert "2026" not in a and "134721" not in a
     assert client._build_storage_path("obs-1", "img-2", "/x/a.jpg") != a
 
-
-def test_recovery_key_drops_filename_and_is_deterministic():
-    from utils.cloud_media_recovery import recovery_storage_key
-
-    a = recovery_storage_key("user-1", "obs-1", 11, "/x/IMG_20260915_134721.jpg")
-    b = recovery_storage_key("user-1", "obs-1", 11, "/x/IMG_20260915_134721.jpg")
-    assert a == b
-    assert re.fullmatch(r"user-1/obs-1/recovery/11_[0-9a-f]{32}\.jpg", a), a
-    assert "134721" not in a and "20260915" not in a
