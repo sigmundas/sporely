@@ -432,9 +432,6 @@ class _StubClient:
                 return {"id": cloud_id, "deleted_at": None} if cloud_id else None
         return None
 
-    def _using_default_r2_loader(self):
-        return False
-
     # ── Stage D spore-summary sync stubs ────────────────────────────────
     #
     # `_push_summary_for_current_observation` (utils/cloud_sync.py) uses

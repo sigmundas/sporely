@@ -448,9 +448,6 @@ class _MinimalStubClient:
     def _observation_images_support_original_storage_path(self):
         return False
 
-    def _using_default_r2_loader(self):
-        return False
-
     def _get(self, path):
         return []
 

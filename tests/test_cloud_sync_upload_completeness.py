@@ -306,9 +306,6 @@ class _StubClient:
                 return {"id": str(row.get("id") or ""), "deleted_at": None}
         return None
 
-    def _using_default_r2_loader(self):
-        return False
-
     def _get(self, path):
         return []
 

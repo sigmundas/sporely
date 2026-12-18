@@ -435,9 +435,6 @@ class _StubClient:
                 return str(row.get("id") or "")
         return ""
 
-    def _using_default_r2_loader(self):
-        return False
-
     # --- summary endpoints (no-op) --------------------------------------------
     def _get(self, path):
         return []

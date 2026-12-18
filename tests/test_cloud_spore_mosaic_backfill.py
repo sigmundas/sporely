@@ -621,9 +621,6 @@ class _RecordingClient:
         self.calls.append(('upload_image_file', (a, kw)))
         raise AssertionError('upload_image_file must not be called for metadata-only rows')
 
-    def _get_r2(self):  # pragma: no cover — must never be called
-        raise AssertionError('R2 client must not be used for metadata-only rows')
-
 
 def test_ensure_metadata_only_creates_row_with_null_storage_path(db, monkeypatch, capfd):
     """The helper posts a row with storage_path=None and image_type=microscope,

@@ -464,9 +464,6 @@ class _ChainClient:
     def _storage_remove(self, keys, **_write_kw):
         return None
 
-    def _using_default_r2_loader(self):
-        return False
-
     # ── measurements ──────────────────────────────────────────────────────
     def pull_measurements_for_images(self, image_cloud_ids):
         wanted = {str(value or "").strip() for value in (image_cloud_ids or [])}

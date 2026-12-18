@@ -458,7 +458,7 @@ def accept_observation_saves(monkeypatch, calls: list | None = None):
 
 
 def make_versioned_fake(fake, rows, *, user_id: str | None = None,
-                        writers=("_post", "_patch", "_patch_with_precondition", "_rpc",
+                        writers=("_post", "_patch", "_rpc",
                                  "edit_from_other_device", "edit_elsewhere")) -> SaveRpcDouble:
     """Give an in-memory fake client (rows held as dicts with ``id``) the D3
     server behaviour: the save RPCs, and ``row_version`` maintained by every

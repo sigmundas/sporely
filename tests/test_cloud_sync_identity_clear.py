@@ -100,7 +100,9 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         return []
 
     # ── writes ───────────────────────────────────────────────────────────
-    def _patch(self, path, payload, **_write_kw):
+    def _patch(self, path, payload, *, returning=False, **_write_kw):
+        if returning:
+            return self._precondition_patch(path, payload)
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         self.patches.append(copy.deepcopy(payload))
         row = self.rows[cloud_id]
@@ -109,7 +111,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         row["updated_at"] = _now_text()
         bump_row_version(before, row)
 
-    def _patch_with_precondition(self, path, payload):
+    def _precondition_patch(self, path, payload):
         """Real-shaped equivalent of a PostgREST precondition PATCH with
         `Prefer: return=representation`: every `field=eq.value` filter in
         the query string (besides `id`) must match the row's CURRENT value
