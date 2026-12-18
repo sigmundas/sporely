@@ -314,13 +314,10 @@ Plain English comes first; technical terms are in parentheses.
     an identification outright.
 
     **The identification is ONE write.** For the released web app before
-    D4a (and Android builds older than the D4a release)
-    `set_observation_identification_v2` is its authoritative writer. Desktop
-    v1.0.1 does not meet this rule: it writes the name in its observation
-    PATCH and then the identity through the identity RPC pair
-    (`set_observation_selected_taxon_v2`, or
-    `set_observation_identification_v2` for a clear): two writes (audit W2),
-    until the desktop release. The
+    D4a `set_observation_identification_v2` is its authoritative writer.
+    Desktop v1.0.1 and older Android builds do not meet this rule: they can
+    write the name in an observation PATCH and the identity in a separate
+    identity RPC call (audit W2), until they are replaced. The
     bound concept, the identity provenance and the accepted
     `genus`/`species`/`common_name` are a single coupled change. Writing them in separate statements leaves a boundary at every join
     where the row can describe one taxon by name and another by identity, and
@@ -985,8 +982,9 @@ sporely-web `docs/deployments/2026-12-17-sync-integrity-d4a-rollout.md`,
 - a v1.0.1 write carries no version, so it is last-writer-wins against a
   web or Android save that lands between its read and its PATCH (audit
   finding D1), and it baselines from a read after the write (D2); the D2
-  web and Android notice the newer version and never overwrite the
-  desktop, but the desktop can overwrite them;
+  web and Android notice the newer version, and a save of theirs from a
+  stale version is a `conflict`, not an overwrite of the desktop's
+  versioned fields, but the desktop can overwrite them;
 - v1.0.1 has no receipts and no attempt record: a lost answer is resent
   (a creation by the same POST, adopted by `sync_key` on `23505`);
 - v1.0.1's name and identity are two writes (W2), and a privacy narrowing
