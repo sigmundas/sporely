@@ -6,7 +6,18 @@ from types import SimpleNamespace
 import pytest
 
 from database import models, schema
+from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 from utils import cloud_sync
+
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
 
 
 @pytest.fixture(autouse=True)
@@ -762,39 +773,45 @@ def test_push_observation_sends_private_visibility_for_local_private(monkeypatch
     assert "desktop_id" not in posted_payloads[0][1]
 
 
-def test_push_observation_preserves_public_visibility(monkeypatch):
-    client = cloud_sync.SporelyCloudClient("token", "user-123")
-    patched_payloads = []
+def _observation_saves(cloud) -> list[dict]:
+    return [params for name, params in cloud.rpcs if name == "save_observation"]
 
-    monkeypatch.setattr(client, "get_observation", lambda cloud_id: {"id": cloud_id})
 
-    def fake_patch(path, payload):
-        patched_payloads.append((path, dict(payload)))
+def _write_local_raw(local_id, **fields):
+    conn = schema.get_connection()
+    try:
+        sets = ", ".join(f"{column} = ?" for column in fields)
+        conn.execute(f"UPDATE observations SET {sets} WHERE id = ?", (*fields.values(), local_id))
+        conn.commit()
+    finally:
+        conn.close()
 
-    monkeypatch.setattr(client, "_patch", fake_patch)
 
-    cloud_id = client.push_observation(
-        {
-            "id": 8,
-            "cloud_id": "cloud-obs-2",
-            "sharing_scope": "public",
-            "location_public": 1,
-            "is_draft": False,
-            "location_precision": "exact",
-            "uncertain": 1,
-            "unspontaneous": 0,
-            "interesting_comment": 0,
-        }
+def test_push_observation_preserves_public_visibility(env):
+    """D3: a linked row's sharing travels in ``save_observation``'s
+    ``p_changes`` with the cloud names and types; never an identity column."""
+    from tests.test_cloud_sync_remote_only_adoption import _sync
+
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(
+        cloud_id, visibility="private", location_public=False, is_draft=True, location_precision="exact",
     )
+    assert _sync(cloud)["errors"] == []
+    cloud.rpcs.clear()
+    models.ObservationDB.update_observation(local_id, sharing_scope="public", location_public=1, is_draft=0)
 
-    assert cloud_id == "cloud-obs-2"
-    assert patched_payloads[0][0] == "observations?id=eq.cloud-obs-2"
-    assert patched_payloads[0][1]["visibility"] == "public"
-    assert patched_payloads[0][1]["location_public"] is True
-    assert patched_payloads[0][1]["is_draft"] is False
-    assert patched_payloads[0][1]["location_precision"] == "exact"
-    assert "desktop_id" not in patched_payloads[0][1]
-    assert "sync_key" not in patched_payloads[0][1]
+    assert _sync(cloud)["errors"] == []
+
+    [save] = _observation_saves(cloud)
+    changes = save["p_changes"]
+    assert changes["visibility"] == "public"
+    assert changes["location_public"] is True
+    assert changes["is_draft"] is False
+    assert changes.get("location_precision", "exact") == "exact"
+    assert not {"desktop_id", "sync_key", "sharing_scope"} & set(changes)
+    row = cloud.rows[cloud_id]
+    assert (row["visibility"], row["location_public"], row["is_draft"]) == ("public", True, False)
+    assert row["location_precision"] == "exact"
 
 
 def test_observation_push_diff_fields_normalize_bool_float_json_and_visibility():
@@ -861,62 +878,42 @@ def test_observation_push_diff_fields_normalize_bool_float_json_and_visibility()
         assert cloud_sync._observation_field_values_match(field, local_payload[field], remote_payload[field])
 
 
-def test_push_observation_skips_noop_patch_when_remote_matches_after_normalization(monkeypatch):
-    client = cloud_sync.SporelyCloudClient("token", "user-123")
-    patched_payloads = []
+def test_push_observation_skips_noop_patch_when_remote_matches_after_normalization(env):
+    """D3: a dirty row whose local values equal the cloud's after
+    normalization sends no save (the read is acknowledged instead)."""
+    from tests.test_cloud_sync_remote_only_adoption import _is_dirty, _sync
 
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patched_payloads.append((path, dict(payload))))
-    monkeypatch.setattr(client, "_post", lambda *args, **kwargs: pytest.fail("no-op observation sync should not POST"))
-    summary = cloud_sync._new_sync_summary()
-    with cloud_sync._cloud_sync_summary_scope(summary):
-        cloud_id = client.push_observation(
-            {
-                "id": 7,
-                "cloud_id": "cloud-obs-1",
-                "date": "2026-05-01T12:34:56Z",
-                "genus": "Agaricus",
-                "species": "campestris",
-                "species_guess": "Agaricus campestris",
-                "sharing_scope": "public",
-                "location_public": "1",
-                "is_draft": "0",
-                "uncertain": "0",
-                "unspontaneous": "1",
-                "interesting_comment": "0",
-                "location_precision": "Exact",
-                "spore_data_visibility": "Public",
-                "gps_latitude": "63.0000000001",
-                "gps_longitude": "10.0",
-                "ai_selected_probability": "0.9700000001",
-                "spore_statistics": '{"b": 2, "a": 1}',
-                "auto_threshold": "0.25",
-            },
-            remote_obs={
-                "id": "cloud-obs-1",
-                "desktop_id": 7,
-                "date": "2026-05-01",
-                "genus": "Agaricus",
-                "species": "campestris",
-                "species_guess": "Agaricus campestris",
-                "visibility": "public",
-                "location_public": True,
-                "is_draft": False,
-                "uncertain": False,
-                "unspontaneous": True,
-                "interesting_comment": False,
-                "location_precision": "exact",
-                "spore_data_visibility": "public",
-                "gps_latitude": 63.0,
-                "gps_longitude": 10.0,
-                "ai_selected_probability": 0.97,
-                "spore_statistics": {"a": 1, "b": 2},
-                "auto_threshold": 0.25,
-            },
-        )
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(
+        cloud_id, visibility="public", location_public=True, is_draft=False, uncertain=False,
+        unspontaneous=True, interesting_comment=False, location_precision="exact",
+        spore_data_visibility="public", gps_latitude=63.0, gps_longitude=10.0,
+        ai_selected_service="artsorakel", ai_selected_taxon_id="1", ai_selected_scientific_name="Agaricus",
+        ai_selected_probability=0.97, ai_selected_at="2026-05-01T00:00:00Z",
+        auto_threshold=0.25,
+    )
+    assert _sync(cloud)["errors"] == []
+    assert not _is_dirty(local_id)
+    version = cloud.rows[cloud_id]["row_version"]
+    cloud.rpcs.clear()
+    cloud.patches.clear()
+    cloud.posts.clear()
+    # A dirty row holding the same values in their local spellings.
+    models.ObservationDB.update_observation(local_id, notes="tmp")
+    models.ObservationDB.update_observation(local_id, notes="notes A")
+    _write_local_raw(
+        local_id, location_precision="Exact", spore_data_visibility="Public",
+        gps_latitude=63.0 + 1e-10, ai_selected_probability=0.97 + 1e-10,
+        location_public="1", is_draft="0", unspontaneous="1",
+    )
+    assert _is_dirty(local_id)
 
-    assert cloud_id == "cloud-obs-1"
-    assert patched_payloads == []
-    assert summary["observations_skipped_noop"] == 1
+    assert _sync(cloud)["errors"] == []
+
+    assert _observation_saves(cloud) == []
+    assert cloud.patches == [] and cloud.posts == []
+    assert cloud.rows[cloud_id]["row_version"] == version
+    assert not _is_dirty(local_id)
 
 
 def test_narrow_select_projection_constants_match_live_schema():
@@ -5589,170 +5586,138 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
 
 
 def test_resolve_conflict_keep_local_records_deleted_cloud_images_before_push(
+    env,
     monkeypatch,
     tmp_path,
 ):
-    db_path = _init_tombstone_sync_db(tmp_path)
+    """Keep this device: the cloud's deleted image is recorded as a tombstone
+    before the media step, so the local copy is kept and never re-uploaded;
+    then one ``save_observation`` carries the local fields (D3)."""
+    cloud, local_id, cloud_id = env
     images_root = tmp_path / "images"
     images_root.mkdir()
     image_path = images_root / "image.jpg"
     image_path.write_bytes(b"image-bytes")
-
-    conn = sqlite3.connect(db_path)
+    conn = schema.get_connection()
     try:
-        conn.execute(
-            "INSERT INTO observations (id, cloud_id, sync_status, synced_at) VALUES (?, ?, ?, ?)",
-            (1, "cloud-obs-1", "dirty", "2026-05-01T00:00:00Z"),
-        )
-        conn.execute(
+        image_id = conn.execute(
             """
             INSERT INTO images (
-                id, observation_id, cloud_id, filepath, image_type, sort_order, created_at, synced_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                observation_id, cloud_id, filepath, image_type, sort_order, created_at, synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (11, 1, "cloud-image-1", str(image_path), "field", 0, "2026-05-01T10:00:00Z", "2026-05-01T10:00:00Z"),
-        )
+            (local_id, "cloud-image-1", str(image_path), "field", 0,
+             "2026-05-01T10:00:00Z", "2026-05-01T10:00:00Z"),
+        ).lastrowid
         conn.commit()
     finally:
         conn.close()
+    models.ObservationDB.update_observation(local_id, notes="local notes")
 
     pull_calls: list[bool] = []
     push_calls: list[tuple[str, str, str]] = []
     uploaded_paths: list[str] = []
-    set_desktop_calls: list[tuple[str, int]] = []
     progress_messages: list[str] = []
     resolution_steps: list[str] = []
 
-    class DummyClient:
-        def push_observation(self, local_obs, remote_obs=None, **kwargs):
-            return "cloud-obs-1"
+    def pull_image_metadata(obs_cloud_id, include_deleted_for_sync=False):
+        pull_calls.append(include_deleted_for_sync)
+        if include_deleted_for_sync:
+            return [{
+                "id": "cloud-image-1",
+                "observation_id": obs_cloud_id,
+                "deleted_at": "2026-05-02 10:00:00",
+                "storage_path": f"user/{obs_cloud_id}/cloud-image-1.jpg",
+            }]
+        return []
 
-        def get_observation(self, cloud_id):
-            return {"id": cloud_id}
+    def soft_delete_image(cloud_image_id, deleted_at):
+        push_calls.append(("soft_delete", cloud_image_id, deleted_at))
 
-        def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
-            pull_calls.append(include_deleted_for_sync)
-            if include_deleted_for_sync:
-                return [
-                    {
-                        "id": "cloud-image-1",
-                        "deleted_at": "2026-05-02 10:00:00",
-                        "storage_path": "user/cloud-obs-1/cloud-image-1.jpg",
-                    }
-                ]
-            return []
+    def push_image_metadata(*args, **kwargs):
+        push_calls.append(("push_metadata", str(args[0].get("id")), str(args[1])))
+        return "cloud-image-1"
 
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            push_calls.append(("soft_delete", cloud_image_id, deleted_at))
+    def upload_image_file(local_path, obs_cloud_id, img_cloud_id, storage_path=None, *args, **kwargs):
+        uploaded_paths.append(str(local_path))
+        return storage_path
 
-        def push_image_metadata(self, *args, **kwargs):
-            push_calls.append(("push_metadata", str(args[0].get("id")), str(args[1])))
-            return "cloud-image-1"
+    real_save = cloud.save_observation_rpc
 
-        def upload_image_file(
-            self,
-            local_path,
-            obs_cloud_id,
-            img_cloud_id,
-            storage_path=None,
-            upload_meta=None,
-            result_meta=None,
-            *,
-            observation_id=None,
-            image_id=None,
-            recovery_authorized=False,
-        ):
-            uploaded_paths.append(str(local_path))
-            return storage_path
+    def save_observation_rpc(request):
+        resolution_steps.append("save")
+        return real_save(request)
 
-        def set_image_desktop_id(self, cloud_image_id, desktop_id):
-            set_desktop_calls.append((cloud_image_id, desktop_id))
-
-        def _observation_images_support_ai_crop(self):
-            return False
-
-        def _observation_images_support_upload_metadata(self):
-            return False
+    monkeypatch.setattr(cloud, "pull_image_metadata", pull_image_metadata)
+    monkeypatch.setattr(cloud, "soft_delete_image", soft_delete_image)
+    monkeypatch.setattr(cloud, "push_image_metadata", push_image_metadata)
+    monkeypatch.setattr(cloud, "upload_image_file", upload_image_file)
+    monkeypatch.setattr(cloud, "save_observation_rpc", save_observation_rpc)
+    monkeypatch.setattr(cloud, "_observation_images_support_ai_crop", lambda: False, raising=False)
+    monkeypatch.setattr(cloud, "_observation_images_support_upload_metadata", lambda: False, raising=False)
 
     def prepare_images_cb(obs, progress_cb):
         return (
-            [
-                {
-                    "image_row": {
-                        "id": 11,
-                        "cloud_id": "cloud-image-1",
-                        "filepath": str(image_path),
-                        "image_type": "field",
-                        "sort_order": 0,
-                    },
-                    "upload_path": str(image_path),
-                }
-            ],
+            [{
+                "image_row": {
+                    "id": image_id, "cloud_id": "cloud-image-1", "filepath": str(image_path),
+                    "image_type": "field", "sort_order": 0,
+                },
+                "upload_path": str(image_path),
+            }],
             None,
             [],
         )
 
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(
-        cloud_sync,
-        "_ensure_metadata_anchors_for_public_spore_observation",
+        cloud_sync, "_ensure_metadata_anchors_for_public_spore_observation",
         lambda *args, **kwargs: resolution_steps.append("anchors"),
     )
     monkeypatch.setattr(
-        cloud_sync,
-        "_push_measurements_for_observation",
+        cloud_sync, "_push_measurements_for_observation",
         lambda *args, **kwargs: resolution_steps.append("measurements"),
     )
     monkeypatch.setattr(
-        cloud_sync,
-        "_push_spore_mosaic_for_observation",
+        cloud_sync, "_push_spore_mosaic_for_observation",
         lambda *args, **kwargs: resolution_steps.append("mosaic"),
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_store_remote_snapshot",
-        lambda *args, **kwargs: resolution_steps.append("snapshot"),
-    )
 
-    result = cloud_sync.resolve_conflict_keep_local(
-        DummyClient(),
-        1,
+    result = cloud_sync.resolve_conflict(
+        cloud,
+        local_id,
+        "keep_local",
         prepare_images_cb=prepare_images_cb,
         progress_cb=lambda message, current, total: progress_messages.append(str(message)),
     )
 
-    conn = sqlite3.connect(db_path)
+    conn = schema.get_connection()
     try:
         tombstone = conn.execute(
-            """
-            SELECT deleted_cloud_id, delete_synced_at
-            FROM image_tombstones
-            WHERE deleted_cloud_id = ?
-            """,
+            "SELECT deleted_cloud_id, delete_synced_at FROM image_tombstones WHERE deleted_cloud_id = ?",
             ("cloud-image-1",),
         ).fetchone()
-        image_row = conn.execute(
-            "SELECT COUNT(*) FROM images WHERE id = ?",
-            (11,),
-        ).fetchone()[0]
+        image_count = conn.execute("SELECT COUNT(*) FROM images WHERE id = ?", (image_id,)).fetchone()[0]
     finally:
         conn.close()
 
-    assert result["cloud_id"] == "cloud-obs-1"
+    assert result["cloud_id"] == cloud_id
+    assert result["settled"] is True
     assert pull_calls and pull_calls[0] is True
     assert tombstone is not None
     assert tombstone[0] == "cloud-image-1"
     assert tombstone[1] is not None
-    assert image_row == 1
+    assert image_count == 1
     assert push_calls == [("soft_delete", "cloud-image-1", "2026-05-02 10:00:00")]
     assert uploaded_paths == []
-    assert set_desktop_calls == []
     assert image_path.exists()
     assert not any("Uploading cloud image" in message for message in progress_messages)
-    assert resolution_steps == ["anchors", "measurements", "mosaic", "snapshot"]
+    # Media first, then the one save with the local fields.
+    assert resolution_steps == ["anchors", "measurements", "mosaic", "save"]
+    [save] = _observation_saves(cloud)
+    assert save["p_changes"] == {"notes": "local notes"}
+    assert cloud.rows[cloud_id]["notes"] == "local notes"
 
 
 def test_sync_existing_remote_field_image_preserves_local_file(monkeypatch, tmp_path):

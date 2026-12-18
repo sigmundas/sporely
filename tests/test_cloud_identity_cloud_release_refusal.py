@@ -60,6 +60,8 @@ class ScopedReleaseCloud(ChildCloud):
     def __init__(self, release: set[int]):
         super().__init__()
         self.release = set(release)
+        # D3: save_observation applies the same release decision (D0 §4.2).
+        self.saves.release_taxa = self.release
 
     def handle(self, method, url, *, headers, payload):
         path = next((p for p in _IDENTITY_RPCS if f"/rest/v1/{p}" in url), None)
@@ -97,7 +99,15 @@ class ScopedReleaseCloud(ChildCloud):
         return _FakeResponse(200, None)
 
     def identity_rpcs(self) -> list[dict]:
-        return [r["payload"] for r in self.requests if r["path"] in _IDENTITY_RPCS]
+        """Identity writes: D3's save_observation identity operations, in
+        the old RPCs' argument names for these assertions."""
+        found = [r["payload"] for r in self.requests if r["path"] in _IDENTITY_RPCS]
+        for request in self.requests:
+            identity = (request.get("payload") or {}).get("p_identity") if request["path"] == "rpc/save_observation" else None
+            if identity:
+                found.append({"p_sporely_taxon_id": identity.get("sporely_taxon_id"), "action": identity["action"],
+                              **{f"p_{k}": v for k, v in (identity.get("provider") or {}).items()}})
+        return found
 
     def cloud_writes(self) -> list[dict]:
         return [r for r in self.requests if r["method"] in {"POST", "PATCH", "DELETE"}]
@@ -164,7 +174,9 @@ def test_a_resolution_the_cloud_release_refuses_settles_after_one_push(
     assert cloud_row["taxon_identity_state"] == "external_unresolved"
     assert (cloud_row["taxon_identity_source_system"], cloud_row["taxon_identity_namespace"],
             cloud_row["taxon_identity_external_id"]) == _TUPLE
-    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [_DESKTOP_ONLY_ID, None]
+    # D3: one identity operation with the fallback; the server preserves
+    # the tuple in the same call (D0 §4.2 case 2), not a second RPC.
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [_DESKTOP_ONLY_ID]
 
     # Any cloud change makes the pull compare the row field by field. Before
     # the fix that comparison read the preserved tuple as a pending local
@@ -220,16 +232,12 @@ def test_a_picker_pick_the_cloud_release_refuses_settles_after_one_push(two_desk
     assert _push(cloud.client())["errors"] == []
     cloud_row = cloud.rows("observations")[0]
     assert cloud_row["selected_sporely_taxon_id"] is None
-    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [625621]
-    # The create path reads no cloud row, so nothing proves the cloud identity
-    # is empty yet: no record, and the first full pull still flags the pick.
-    assert _refusal_record(cloud_row["id"]) == ""
-    cloud.edit_elsewhere("observations", cloud_row["id"], notes="checked on the web")
-    assert _download_from_cloud(cloud.client()) == []
-    assert _status(obs_id) == "dirty"
-    # That push reads the row, is refused again and records it; from then on
-    # full pulls leave the row alone.
-    assert _push(cloud.client())["errors"] == []
+    # D3: the refused set_sporely, then the reduced save with the name only
+    # (the cloud holds no concept, so nothing is cleared, D0 §4.3).
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()] == [625621, None]
+    assert (cloud_row["genus"], cloud_row["species"]) == ("Mycena", "sp.")
+    # D3: phase 2 is a versioned save against the INSERT's own row, which
+    # proves the cloud identity is empty: the refusal is recorded at once.
     assert _refusal_record(cloud_row["id"])
 
     cloud.edit_elsewhere("observations", cloud_row["id"], notes="checked again")
@@ -291,24 +299,37 @@ def test_reset_cloud_link_forgets_refusal_records():
     assert "sporely_cloud_identity_release_refusal_" in db_models._CLOUD_SQLITE_SETTING_PREFIXES
 
 
+@pytest.mark.parametrize("with_notes", [True, False], ids=["with-a-notes-edit", "identity-only"])
 def test_a_push_without_a_proven_local_identity_drops_the_refusal(
-    two_desktops, installed_release_maps_the_tuple,
+    two_desktops, installed_release_maps_the_tuple, with_notes,
 ):
     """Codex 2026-12-13: a cleared local identity leaves no refusal behind, so
-    a later pick of the same ID is a new attempt, not a settled difference."""
+    a later pick of the same ID is a new attempt, not a settled difference.
+
+    D3: driven through the real push. The deleted selected-taxon push used to
+    drop the record when the local identity was not proven; the behaviour
+    that matters is that the later pick reaches the server again."""
     from utils.taxon_identity import IDENTITY_COLUMNS
 
     cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
     obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
     assert _push(cloud.client())["errors"] == []
-    cloud_row = copy.deepcopy(cloud.rows("observations")[0])
-    assert _refusal_record(cloud_row["id"])
+    cloud_id = cloud.rows("observations")[0]["id"]
+    assert _refusal_record(cloud_id)
 
-    cleared = dict(_row("observations", obs_id), sporely_taxon_id=None)
-    cleared.update({column: None for column in IDENTITY_COLUMNS})
-    writes_before = len(cloud.cloud_writes())
-    cloud.client()._sync_observation_selected_taxon(
-        str(cloud_row["id"]), cleared, remote_obs=cloud_row, baseline_obs={},
-    )
-    assert _refusal_record(cloud_row["id"]) == ""
-    assert len(cloud.cloud_writes()) == writes_before
+    # The owner clears the identity (names kept) and syncs.
+    cleared = {column: None for column in IDENTITY_COLUMNS}
+    # Codex D3-S2 finding 14: also without any other edit (nothing to send).
+    notes = {"notes": "cleared"} if with_notes else {}
+    _set("observations", obs_id, sporely_taxon_id=None, sync_status="dirty", **notes, **cleared)
+    assert _push(cloud.client())["errors"] == []
+    assert not _refusal_record(cloud_id)
+
+    # Then picks the same concept again: a new attempt, sent to the server.
+    repick = TaxonIdentity.from_prefixed_external_id(
+        "NBIC:52330", scientific_name="Panaeolina foenisecii",
+    ).resolved_to(_DESKTOP_ONLY_ID)
+    _set("observations", obs_id, notes="picked again", sync_status="dirty", **repick.to_row())
+    sent_before = len(cloud.identity_rpcs())
+    assert _push(cloud.client())["errors"] == []
+    assert [rpc["p_sporely_taxon_id"] for rpc in cloud.identity_rpcs()[sent_before:]] == [_DESKTOP_ONLY_ID]

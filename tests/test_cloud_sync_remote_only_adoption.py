@@ -58,6 +58,11 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self._next_id = 900
 
     # ── reads ────────────────────────────────────────────────────────────
+        # D3: save_observation over these rows; writes keep row_version.
+        from tests.save_observation_server import make_versioned_fake
+
+        make_versioned_fake(self, lambda: list(self.rows.values()), user_id=USER_ID)
+
     def fetch_current_user_id(self):
         return USER_ID
 
@@ -290,17 +295,20 @@ def test_both_sides_changed_is_still_a_blocked_review_not_a_cloud_win(env, monke
 
 
 def test_failed_push_after_adoption_converges_on_the_next_sync(env, monkeypatch):
-    """Adoption commits before the PATCH. If the PATCH fails, local and cloud
-    already agree on the adopted value, which three-way reads as shared."""
+    """D3: the save fails (a refusal that records no receipt); nothing was
+    written. The pull applies the cloud-only note; the local habitat edit
+    stays pending and the next sync sends it."""
     cloud, local_id, cloud_id = env
     cloud.edit_from_other_device(cloud_id, notes="notes B")
     _edit_locally(local_id, habitat="Habitat A2")
-    real_patch = cloud._patch
+    real_save = cloud.save_observation_rpc
 
-    def _failing_patch(path, payload):
-        raise cloud_sync.CloudSyncError("PATCH observations failed: 500")
+    def _failing_save(request):
+        raise cloud_sync.CloudWriteRejectedError(
+            "RPC save_observation: 500", status_code=500, code="XX000", message="internal error",
+        )
 
-    monkeypatch.setattr(cloud, "_patch", _failing_patch)
+    monkeypatch.setattr(cloud, "save_observation_rpc", _failing_save)
     result = _sync(cloud)
     assert result["errors"], "the failure is reported"
     assert cloud.rows[cloud_id]["habitat"] == "Habitat A"
@@ -309,7 +317,7 @@ def test_failed_push_after_adoption_converges_on_the_next_sync(env, monkeypatch)
     assert _is_dirty(local_id), "the local habitat edit is still pending"
     assert _local(local_id)["habitat"] == "Habitat A2"
 
-    monkeypatch.setattr(cloud, "_patch", real_patch)
+    monkeypatch.setattr(cloud, "save_observation_rpc", real_save)
     result = _sync(cloud)
     assert result["errors"] == []
     assert cloud.rows[cloud_id]["notes"] == "notes B"
@@ -375,4 +383,6 @@ def test_ordinary_adoption_leaves_a_proven_local_identity_alone(env):
     identity = TaxonIdentity.from_row(local)
     assert identity.is_proven_sporely and identity.sporely_taxon_id == 83668
     assert {k: local[k] for k in proven.to_row()} == proven.to_row()
-    assert len(cloud.rpcs) == rpcs_before, "matching cloud selection: no RPC"
+    assert not [p for _n, p in cloud.rpcs[rpcs_before:] if "p_identity" in p], (
+        "matching cloud selection: no identity operation"
+    )

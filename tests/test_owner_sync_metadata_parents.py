@@ -40,6 +40,16 @@ from tests.test_cloud_media_measurement_mosaic_chain import (
     db,  # noqa: F401  (fixture)
 )
 
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
 CHEILOCYSTIDIA = [
     # Observation 917's three rows on image 7305 (local ids 7683-7685).
     (7683, 31.673798209905865, 8.36010427786138, 2308.675419687702, 2883.823745237539),

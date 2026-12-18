@@ -24,7 +24,6 @@ import pytest
 
 from utils import cloud_sync
 from tests.sync_state_helpers import under_review
-from utils.cloud_sync_impl.conflict_plan import _unsettled_observation_fields_after_plan
 from utils.taxon_identity import TaxonIdentity
 from tests.test_cloud_identity_cloud_release_refusal import (
     _DESKTOP_ONLY_ID,
@@ -230,20 +229,22 @@ def test_cloud_only_change_left_out_of_a_plan_still_reaches_the_desktop(two_desk
 # ── The rule itself ───────────────────────────────────────────────────────────
 
 def test_a_location_bundle_member_left_undecided_keeps_the_whole_bundle():
+    """D3: the plan's save decides by unit. An undecided point conflict stays
+    a conflict for the whole point (its baseline is kept, the review open);
+    a choice for one coordinate decides the whole point."""
     baseline = {"id": "1", "gps_latitude": 60.0, "gps_longitude": 10.0, "notes": "b"}
     local = {"id": 1, "cloud_id": "1", "gps_latitude": 61.0, "gps_longitude": 10.0, "notes": "b"}
-    remote = {"id": "1", "gps_latitude": 62.0, "gps_longitude": 10.0, "notes": "b"}
+    remote = {"id": "1", "gps_latitude": 62.0, "gps_longitude": 10.0, "notes": "b", "row_version": 3}
 
-    undecided = _unsettled_observation_fields_after_plan(
-        [], local_obs=local, remote_obs=remote, baseline_obs=baseline,
-    )
-    decided = _unsettled_observation_fields_after_plan(
-        [{"kind": "field", "field": "gps_latitude", "choice": "local"}],
-        local_obs=local, remote_obs=remote, baseline_obs=baseline,
+    undecided, open_review = cloud_sync.resolution_classification(local, remote, baseline, {})
+    decided, decided_review = cloud_sync.resolution_classification(
+        local, remote, baseline, {cloud_sync.field_unit("gps_latitude"): cloud_sync.CHOICE_LOCAL},
     )
 
-    assert {"gps_latitude", "gps_longitude", "gps_altitude", "gps_accuracy"} <= undecided["conflict"]
-    assert decided == {"conflict": set(), "remote_only": set(), "local_only": set()}
+    assert undecided.decisions == {"point": cloud_sync.DECISION_CONFLICT}
+    assert open_review == {"point"}
+    assert decided.decisions == {"point": cloud_sync.DECISION_SEND}
+    assert decided_review == set()
 
 
 # ── Automatic work the manual field depends on ────────────────────────────────
@@ -323,34 +324,39 @@ def test_a_field_item_without_a_choice_decides_nothing(two_desktops):
     assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
 
 
-def test_a_cloud_row_gone_before_the_final_read_is_a_partial_failure(two_desktops, monkeypatch):
+def test_a_cloud_row_gone_before_the_save_is_a_partial_failure(two_desktops, monkeypatch):
+    """D3: the plan reads the row once, before its media step, and never
+    after its write. A row deleted before the save is refused by the server
+    (``not_owner``): the plan fails as a partial failure, stores no baseline
+    and leaves the row pending."""
+    from utils.cloud_sync_impl.errors import CloudWriteRejectedError
+
     cloud, obs_id, obs_cloud_id = _linked_observation(notes="first note", habitat="first habitat")
     _set("observations", obs_id, notes="desktop note", sync_status="dirty")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     client = cloud.client()
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     stored = cloud_sync._load_cloud_observation_snapshot(obs_cloud_id)
-    gone = {"now": False}
-    real_get = client.get_observation
-    monkeypatch.setattr(client, "get_observation", lambda cid: None if gone["now"] else real_get(cid))
-    real_restore = cloud_sync._restore_local_presentation
 
-    def restore_then_lose_the_row(*args, **kwargs):
-        gone["now"] = True
-        return real_restore(*args, **kwargs)
+    def gone(_request):
+        raise CloudWriteRejectedError(
+            "RPC save_observation failed", status_code=403, code="42501",
+            message="not the owner", hint="not_owner",
+        )
 
-    monkeypatch.setattr(cloud_sync, "_restore_local_presentation", restore_then_lose_the_row)
+    monkeypatch.setattr(client, "save_observation_rpc", gone)
 
     with pytest.raises(cloud_sync.PartialConflictPlanError) as raised:
         cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
             "baseline": detail["plan_baseline"],
             "derived_statistics": "unchanged",
-            "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+            "items": [{"kind": "field", "field": "notes", "choice": "local"}],
         })
 
-    assert raised.value.partial_result["operations"][-1]["op"] == "store_snapshot"
+    assert raised.value.partial_result["operations"][-1]["op"] == "save_observation"
     assert cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) == stored
     assert _row("observations", obs_id)["sync_status"] == "dirty"
+    assert _cloud_row(cloud, obs_cloud_id)["notes"] == "web note"
 
 
 def test_a_kept_guess_does_not_hold_back_the_name_beside_it(two_desktops):

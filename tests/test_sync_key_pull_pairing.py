@@ -287,11 +287,12 @@ def test_keep_device_changes_only_the_paired_rows(two_desktops, monkeypatch, tmp
     copy_cloud_id = str(_row("observations", copy_id)["cloud_id"])
     cloud.requests.clear()
 
-    cloud_sync.resolve_conflict_keep_local(cloud.client(), copy_id, prepare_images_cb=_prepare_all)
+    cloud_sync.resolve_conflict(cloud.client(), copy_id, "keep_local", prepare_images_cb=_prepare_all)
 
-    obs_patches = cloud.writes("observations", "PATCH")
-    assert obs_patches and all(p["params"][0] == ("id", f"eq.{copy_cloud_id}") for p in obs_patches)
-    assert cloud.writes("observations", "POST") == []
+    # D3: the paired row is written by its verified id, in one save.
+    assert cloud.writes("observations") == []
+    saves = [r for r in cloud.requests if r["path"] == "rpc/save_observation"]
+    assert saves and all(str(r["payload"]["p_observation_id"]) == copy_cloud_id for r in saves)
     rows = {str(row["id"]): row for row in cloud.rows("observations")}
     assert rows[copy_cloud_id]["notes"] == "B's version"
     _b_row_unchanged(cloud, before, str(b_own["cloud_id"]))
@@ -305,8 +306,8 @@ def test_take_cloud_changes_only_the_paired_local_row(two_desktops, monkeypatch,
     b_images = [dict(r) for r in _local_rows("images")]
     cloud.requests.clear()
 
-    cloud_sync.resolve_conflict_keep_cloud(
-        cloud.client(), copy_id, cloud_id=str(_row("observations", copy_id)["cloud_id"]),
+    cloud_sync.resolve_conflict(
+        cloud.client(), copy_id, "keep_cloud", cloud_id=str(_row("observations", copy_id)["cloud_id"]),
     )
 
     assert _row("observations", copy_id)["notes"] == "A's version"
@@ -570,7 +571,7 @@ def test_whole_observation_take_cloud_links_key_paired_children(two_desktops, tm
         _lost_link_child_conflict(tmp_path)
     )
     cloud.requests.clear()
-    cloud_sync.resolve_conflict_keep_cloud(cloud.client(), obs_id)
+    cloud_sync.resolve_conflict(cloud.client(), obs_id, "keep_cloud")
     assert str(_row("images", image_id)["cloud_id"]) == str(cloud_image["id"])
     assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(cloud_measurement["id"])
     assert _row("spore_measurements", measurement_id)["length_um"] == 14.0
@@ -582,7 +583,7 @@ def test_whole_observation_keep_device_patches_key_paired_children(two_desktops,
         _lost_link_child_conflict(tmp_path)
     )
     cloud.requests.clear()
-    cloud_sync.resolve_conflict_keep_local(cloud.client(), obs_id, prepare_images_cb=_prepare_all)
+    cloud_sync.resolve_conflict(cloud.client(), obs_id, "keep_local", prepare_images_cb=_prepare_all)
     assert str(_row("images", image_id)["cloud_id"]) == str(cloud_image["id"])
     assert cloud.rows("spore_measurements")[0]["length_um"] == 12.0
     assert cloud.rows("observation_images")[0]["notes"] == "local note"

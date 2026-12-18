@@ -855,14 +855,14 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
 
 ## Version-checked observation saves (`save_observation`, sync-integrity D1)
 
-**Status (2026-12-15).** Keep the two columns apart: what the server can do
-is not what released clients do.
+**Status (2026-12-16).** Keep the columns apart: what the server can do is
+not what released clients do.
 
-| | Server capability | Used by released clients |
-|---|---|---|
-| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it |
-| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none |
-| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none |
+| | Server capability | Used by released clients | Unreleased client work |
+|---|---|---|---|
+| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it | desktop D3 (sporely-py, PR open) reads it on every observation read |
+| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none | desktop D3 (push of a linked observation's own fields; create phase 2); web D2 (draft) |
+| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none | desktop D3 (unknown outcomes) |
 | `public.get_active_taxonomy_release()` | implemented, not deployed | none |
 | Hourly receipt-image purge and its admin warnings (`20261214130000`) | implemented, not deployed | not client-visible |
 | Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged | **yes**: every released desktop and web build |
@@ -907,6 +907,125 @@ revision 4.1); the rules below are its client-visible summary.
   removed with it or with the account. The acknowledged row image is served
   for 30 days, then cleared by the hourly purge. Backups keep a cleared image
   for as long as the backup itself is kept.
+
+### The desktop on `save_observation` (D3, unreleased)
+
+The desktop build of sporely-py D3 (not released; it must not ship before
+D4 deploys the server) writes a linked observation's own fields only
+through `save_observation`. Child rows (images, measurements) keep their
+direct writes and their own baselines until D6.
+
+- **One save per observation and sync**, carrying only the units the user
+  changed against the baseline: scalar inputs in `p_changes`, the identity
+  as one `p_identity` operation, the point and country as one
+  `p_location` operation. `species_guess`, `region_id`, `row_version` and
+  server-owned columns are never sent. A taxon replacement carries the
+  assessment (the user's, or an explicit clear). A `clear` that would drop a
+  concept the cloud holds is sent only when the baseline proves the
+  desktop's own Sporely selection and the name changed since; otherwise the
+  identity is not sent. After a `refused` identity the rest is sent at the
+  same expected version, and the name alone (a `clear` with the name) only
+  where the cloud holds no concept.
+- **Attempt record.** Before dispatch the desktop persists the attempt (id,
+  request, expected version, the classified read, each unit's decision and
+  its local projection) on the observation's baseline row. A transport
+  failure, `40P01` or `40001` resends the identical request, at most 3
+  times; then the sync stops as for any outage and the next sync settles the
+  id. A 429 is never slept on: `taxon_rate` (or a gateway 429) waits for
+  that observation, `save_budget` pauses every save of the owner (persisted)
+  while the other rows stay pending.
+- **Acknowledgement.** The answer's row (or the receipt's image, or for a
+  replayed `no_change` the classified read) is the baseline, applied unit by
+  unit in the same local transaction that consumes the attempt: a unit the
+  user edited during the save keeps its local value and stays pending; a
+  cloud-only unit is applied locally only if the user did not edit it. No
+  observation baseline is ever taken from a read after the write. While an
+  attempt is outstanding no pull, Download from Cloud or other commit
+  advances that observation's baseline.
+- **Conflict.** A `conflict` answer is classified once more against its
+  row; a change on both sides of one unit goes to review.
+- **Creation.** The INSERT's own returned row is the first baseline. When
+  the identity needs an operation (a proven concept or an external tuple),
+  the INSERT carries neither the identity nor the assessment, and a versioned
+  save at version 1 writes them (D0 §10). A keyed row exactly as the INSERT
+  left it (version 1, identity and assessment empty) is adopted after a
+  lost answer.
+- **Pull.** A linked row is a candidate when its `row_version` differs from
+  the baseline's (or either is unknown), or the child-change cursor names
+  it. `updated_at` is no longer compared with the local `synced_at`.
+- **Download from Cloud** never calls `save_observation` or
+  `settle_save_attempt`; an outstanding attempt stays pending for the next
+  sync that may write.
+- **Against a server without D1** every observation read fails (the
+  `row_version` column is selected) and the RPC is reported missing; the
+  desktop writes nothing and never falls back to a PATCH.
+- **Conflict resolution: one executor** (`resolve_conflict`; presets
+  `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). Media
+  operations run first and keep their retries. Then one save carries every
+  observation field decision at the version the resolution read: a local
+  choice is sent, a cloud choice is applied locally from the acknowledged
+  row, in the transaction that consumes the attempt and ends the review.
+  Members of one unit are never chosen from different sides (the plan is
+  refused before any write). A unit the resolution did not choose keeps its
+  baseline: a conflict leaves the review open, a one-sided change waits for
+  ordinary sync. A choice of the gate's automatic plan (no user saw it)
+  never decides a unit changed on both sides. A recomputed
+  `spore_statistics` is a local choice of the same save. With nothing to
+  send, the read itself is acknowledged.
+- **The user chose:** the explicit-clear identity rule and the unread-review
+  block do not apply to a resolution; an unknown base still needs the read,
+  and with one every difference is a conflict only a user choice decides.
+  A resolution that links an unlinked row to its own keyed copy decides on
+  the linked (judged) row, so a cloud change since makes the save conflict.
+  The local state is captured before the media step: a local edit during
+  the resolution refuses it (nothing decided, reopen), a child edit stays
+  pending, and a row with an outstanding save is refused before any media
+  write. An assessment is never sent for an identity, nor a country for a
+  point, the save does not send (that pair stays in review). The same
+  concept keeps the cloud's provider tuple and assessment. What a later
+  settle needs to finish the resolution (the review it leaves, the plan's
+  media decisions, the guess choice, the child work read) is persisted with
+  the attempt.
+- **A `conflict` answer during a resolution** means the cloud changed after
+  the resolution read it: nothing more is written, the review stays open,
+  and the user is told to reopen the conflict. A save failure after the
+  media step is a partial failure (the media operations are carried for a
+  retry; a field choice is never a completed operation). A privacy quota
+  refusal blocks the row as before.
+- **Visibility narrowing under review** (the no-baseline identity
+  contradiction, "Case F"): a versioned save of `visibility` alone at the
+  classified version (D0 §8), only for a recorded visibility edit of the
+  user. It writes no baseline and never ends the review. Landing ends it
+  for that edit (a later web widening is not narrowed again); `conflict` or
+  a privacy quota refusal stops it, recorded in the transaction that ends
+  the attempt (also after a resend or settle): the visibility unit is
+  reviewed with the audience found, and the same edit is never sent again
+  automatically (a new visibility edit is a new attempt).
+- **Guesses and refusals.** `species_guess` is never sent; a guess the
+  desktop changed is not overwritten when the cloud's identity is applied,
+  and a guess both sides changed keeps the identity review open until a
+  choice for the identity or the guess itself (a cloud guess choice is
+  applied locally through the pull's guess rule; C3 derives the guess).
+  The gate's automatic plan leaves out a unit whose fields moved on
+  different sides (it stays in review). The dialog keeps a conflict whose
+  save is still pending or was refused. A local identity that asserts no concept drops the refusal
+  record, so a later pick is a new attempt. A desktop-resolved provider
+  tuple is sent once to a same-concept row that lacks one (with the cloud's
+  own assessment restated); an `enrichment_refused` answer is recorded and
+  not resent for the same pair. An unknown local country at a point the
+  desktop did not move takes the cloud's country, never clears it.
+- **Removed (audit §8):** the whole-observation PATCH resolvers and their
+  read-backs (8), observation-field withholding by the plan (9), the AI and
+  Red List gap-fill (11), the plan's final read and the media
+  materializer's live observation read (12), the identity RPC pair and its
+  verification read (14), the location RPC (15) and the observation-field
+  part of the partial-plan bookkeeping (16). `push_observation` only creates;
+  a linked row is never PATCHed.
+
+The paragraphs of this document that still name `set_observation_location`,
+`set_observation_selected_taxon_v2`, `set_observation_identification_v2`, a
+desktop observation PATCH or the gap-fill describe the pre-D3 desktop (and
+the web before D2). For a D3 desktop this section takes precedence.
 
 ## Observation field registry (sync-integrity C1)
 

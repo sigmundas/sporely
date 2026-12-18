@@ -7,12 +7,14 @@ desktop push NULLed the image's upload metadata (``stored_bytes``,
 ``captured_at`` the cloud never held, and turned NULL ``habitat_host_*`` into
 ``''``.
 
-These tests run the real ``SporelyCloudClient`` push code; only the HTTP
-transport (``_get`` / ``_patch``) is replaced.
+The image tests run the real ``SporelyCloudClient`` push code; only the HTTP
+transport (``_get`` / ``_patch``) is replaced. The observation tests drive the
+real sync with the ``save_observation`` double (D3).
 """
 
 from __future__ import annotations
 
+from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 from utils import cloud_sync
 
 
@@ -142,64 +144,70 @@ def test_new_image_create_payload_unchanged_for_desktop_rows():
     assert payload == {"objective_name": "", "captured_at": "x", "original_filename": "a.jpg"}
 
 
-def test_observation_patch_keeps_cloud_null_for_blank_local_text(monkeypatch):
-    remote_obs = {
-        "id": "366",
-        "user_id": USER_ID,
-        "date": "2026-10-13",
-        "habitat_host_genus": None,
-        "habitat_host_species": None,
-        "open_comment": None,
-        "notes": None,
-        "visibility": "public",
-        "is_draft": True,
-        "location_precision": "exact",
-    }
-    client, patches = _client(
-        monkeypatch, {"observations?id=eq.366": [remote_obs]},
-    )
-    local_obs = {
-        "id": 201,
-        "cloud_id": "366",
-        "date": "2026-10-13",
-        "habitat_host_genus": "",
-        "habitat_host_species": "",
-        "open_comment": "desktop edit",
-        "notes": "",
-        "sharing_scope": "public",
-        "is_draft": 1,
-        "location_precision": "exact",
-    }
-
-    client.push_observation(local_obs, remote_obs=remote_obs)
-
-    obs_patches = [body for path, body in patches if path.startswith("observations?id=eq.366")]
-    assert len(obs_patches) == 1
-    body = obs_patches[0]
-    assert body["open_comment"] == "desktop edit"
-    assert body["habitat_host_genus"] is None
-    assert body["habitat_host_species"] is None
-    assert body["notes"] is None
+# D3: a linked observation's fields travel only in ``save_observation``. The
+# two observation tests drive the real ``sync_all`` against the real schema
+# with the shared in-memory cloud and its save double.
 
 
-def test_observation_patch_still_clears_a_cloud_value_to_blank(monkeypatch):
+def _write_local_raw(local_id, **fields):
+    from database import schema
+
+    conn = schema.get_connection()
+    try:
+        sets = ", ".join(f"{column} = ?" for column in fields)
+        conn.execute(f"UPDATE observations SET {sets} WHERE id = ?", (*fields.values(), local_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _observation_saves(cloud) -> list[dict]:
+    return [params for name, params in cloud.rpcs if name == "save_observation"]
+
+
+def test_observation_patch_keeps_cloud_null_for_blank_local_text(env):
+    from database import models
+    from tests.test_cloud_sync_remote_only_adoption import _sync
+
+    cloud, local_id, cloud_id = env
+    blank_columns = ("habitat_host_genus", "habitat_host_species", "notes")
+    cloud.edit_from_other_device(cloud_id, open_comment=None, **{column: None for column in blank_columns})
+    assert _sync(cloud)["errors"] == []
+    cloud.rpcs.clear()
+    # The edit dialog persists blank text where the cloud holds NULL.
+    models.ObservationDB.update_observation(local_id, open_comment="desktop edit")
+    _write_local_raw(local_id, **{column: "" for column in blank_columns})
+
+    assert _sync(cloud)["errors"] == []
+
+    [save] = _observation_saves(cloud)
+    assert save["p_changes"]["open_comment"] == "desktop edit"
+    for column in blank_columns:
+        assert save["p_changes"].get(column) is None, column
+    row = cloud.rows[cloud_id]
+    assert row["open_comment"] == "desktop edit"
+    for column in blank_columns:
+        assert row[column] is None, f"{column}: a blank local text is not an edit of a cloud NULL"
+
+
+def test_observation_patch_still_clears_a_cloud_value_to_blank(env):
     # A real edit (cloud value -> blank) is still sent.
-    remote_obs = {
-        "id": "366", "user_id": USER_ID, "date": "2026-10-13",
-        "habitat_host_genus": "Betula", "visibility": "public",
-        "is_draft": True, "location_precision": "exact",
-    }
-    client, patches = _client(monkeypatch, {"observations?id=eq.366": [remote_obs]})
-    local_obs = {
-        "id": 201, "cloud_id": "366", "date": "2026-10-13",
-        "habitat_host_genus": "", "sharing_scope": "public",
-        "is_draft": 1, "location_precision": "exact",
-    }
+    from database import models
+    from tests.test_cloud_sync_remote_only_adoption import _sync
 
-    client.push_observation(local_obs, remote_obs=remote_obs)
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(cloud_id, habitat_host_genus="Betula")
+    assert _sync(cloud)["errors"] == []
+    assert models.ObservationDB.get_observation(local_id)["habitat_host_genus"] == "Betula"
+    cloud.rpcs.clear()
+    models.ObservationDB.update_observation(local_id, notes="edit")
+    _write_local_raw(local_id, habitat_host_genus="")
 
-    body = [b for p, b in patches if p.startswith("observations?id=eq.366")][0]
-    assert body["habitat_host_genus"] == ""
+    assert _sync(cloud)["errors"] == []
+
+    [save] = _observation_saves(cloud)
+    assert save["p_changes"]["habitat_host_genus"] == ""
+    assert cloud.rows[cloud_id]["habitat_host_genus"] == ""
 
 
 def test_metadata_only_drift_ignores_values_the_push_keeps_at_cloud(monkeypatch):

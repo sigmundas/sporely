@@ -139,6 +139,47 @@ def interrupted_identity_step(obs: dict, remote: dict) -> bool:
     )
 
 
+#: What a D3 phase-1 INSERT leaves empty when the identity needs phase 2.
+_PHASE_TWO_FIELDS = frozenset({
+    'genus', 'species', 'common_name', 'species_guess',
+    'red_list_category', 'red_list_categories_json',
+})
+_PHASE_TWO_IDENTITY_COLUMNS = (
+    'selected_sporely_taxon_id', 'taxon_identity_state', 'taxon_identity_source_system',
+    'taxon_identity_namespace', 'taxon_identity_external_id', 'taxon_identity_raw_external_id',
+)
+
+
+def needs_identity_phase_two(obs: dict) -> bool:
+    """The create's identity needs its own operation (D0 §10): a proven
+    concept or an external tuple (the save scheduler's rule)."""
+    identity = TaxonIdentity.from_row(obs)
+    if identity.is_proven_sporely:
+        return True
+    return bool(
+        identity.state == 'external_unresolved' and identity.source_system
+        and identity.namespace and identity.external_id
+    )
+
+
+def interrupted_phase_one(obs: dict, remote: dict) -> bool:
+    """A D3 create interrupted between its INSERT and phase 2: the row is
+    exactly as phase 1 left it (version 1, never updated, identity and
+    assessment empty). Adopted at version 1; phase 2 then runs as the
+    ordinary versioned save of a local change (D0 §10 point 3)."""
+    if not needs_identity_phase_two(obs):
+        return False
+    version = remote.get('row_version')
+    if version is not None and _normalize_observation_int_value(version) != 1:
+        return False
+    if not remote_row_never_updated(remote):
+        return False
+    for column in (*_PHASE_TWO_FIELDS, *_PHASE_TWO_IDENTITY_COLUMNS):
+        if remote.get(column) not in (None, ''):
+            return False
+    return True
+
+
 def observation_create_content_matches(
     obs: dict,
     remote: dict,
@@ -159,9 +200,10 @@ def observation_create_content_matches(
     by older desktops that never uploaded it.
     """
     identity = TaxonIdentity.from_row(obs)
+    phase_one = bool(allow_interrupted_identity and interrupted_phase_one(obs, remote))
     expected_taxon_id = identity.sporely_taxon_id if identity.is_proven_sporely else None
     remote_taxon_id = _normalize_observation_int_value(remote.get('selected_sporely_taxon_id'))
-    if remote_taxon_id != expected_taxon_id and not (
+    if remote_taxon_id != expected_taxon_id and not phase_one and not (
         allow_interrupted_identity and interrupted_identity_step(obs, remote)
     ):
         return False
@@ -173,7 +215,7 @@ def observation_create_content_matches(
     local_payload = _observation_compare_payload(obs, local=True)
     remote_payload = _observation_compare_payload(remote, local=False)
     for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if field not in create_fields:
+        if field not in create_fields or (phase_one and field in _PHASE_TWO_FIELDS):
             continue
         if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
             return False

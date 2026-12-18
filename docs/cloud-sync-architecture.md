@@ -275,12 +275,16 @@ Inside `push_all` / `pull_all`:
 ```
 finalize_sync_candidates()          (facade)
 build_conflict_plan_baseline()      (utils/cloud_sync_impl/conflict_plan.py)
-resolve_conflict_plan()             (facade)
-resolve_conflict_keep_local()       (facade)
-resolve_conflict_keep_cloud()       (facade)
-resolve_conflict_merge()            (facade)
+resolve_conflict()                  (facade: the one executor; presets keep_local/keep_cloud/merge/plan)
+resolve_conflict_plan()             (facade: the plan preset)
+save_resolution()                   (utils/cloud_sync_impl/observation_save_push.py: the one field save)
 get_conflict_detail()               (utils/cloud_sync_impl/conflict_detail.py)
 ```
+
+D3 (sync-integrity audit §7.3): every resolution runs its media step, then
+one `save_observation` (`save_resolution`) with every observation field
+choice; its acknowledgement ends the review. The narrowing under review is
+`save_visibility_narrowing` in the same owner.
 
 Conflict *execution* (`resolve_conflict_*`, `finalize_sync_candidates`) stays
 in the facade with the observation-completion and conflict-review marker
@@ -326,7 +330,7 @@ writers; it calls the read-only detail and plan-model owners downward.
 | Observation push | `SporelyCloudClient.push_observation` (L15120) | PATCH existing / create new observation row | Raw transport | Identity via `_resolve_existing_observation_for_push`; a row without `cloud_id` goes to `_create_observation`. Payloads never carry `desktop_id`; only the create carries `sync_key` |
 | Pull identity | `_find_local_observation_for_remote_cached` (`utils/cloud_sync.py`), `classify_remote_sync_key` / `remote_sync_key` (`utils/cloud_sync_impl/pull_identity.py`) | Pair a cloud row with a local row by cloud id, else by `sync_key`; never by an integer. A key held by an unlinked local row is left to the upload state machine (no second local row); a key held by a row linked elsewhere is skipped as an identity conflict. Pulled rows store the cloud key (NULL stays NULL) | Matching on `desktop_id`; writing an identity onto a cloud row | Read columns carry `sync_key` as an optional group, dropped on a server without the key schema so pull keeps working |
 | Observation pull | `pull_all` per-candidate loop (L22251+) | Apply remote updates to clean local rows; import new | — | Conflicted rows are skipped, not overwritten |
-| Taxonomy identity sync | `_remote_identity_claim`, `_classify_identity_sync_change` (`utils/cloud_sync_impl/reconciliation/identity.py`), `_local_identity_columns_for_remote_claim`, `_apply_remote_identity_to_local` (`utils/cloud_sync_impl/identity_state.py`); push (with a provider-resolved identity's tuple through `set_observation_identification`) and explicit clear via `SporelyCloudClient._sync_observation_selected_taxon` / `_maybe_clear_stale_cloud_identity` / `_verify_identity_clear_landed` (`CloudSyncTaxonIdentityMixin`, `utils/cloud_sync_impl/identity_push.py`); the cloud release's refusals of a desktop identity, per cloud observation (`record_identity_release_refusal`, `identity_refused_by_cloud_release`, `utils/cloud_sync_impl/identity_refusals.py`) | Map the cloud identity to one conservative local identity (`cloud_selected_unverified`, or `external_id_resolution` when the cloud's provider tuple resolves locally to the same concept: `_verified_cloud_selection`); three-way identity change/conflict detection as the virtual field `taxon_identity` | Copying identity columns as ordinary snapshot fields; PATCHing identity | Contract: "Cloud → desktop taxonomy identity" and "Identity in change detection" |
+| Taxonomy identity sync | `_remote_identity_claim`, `_classify_identity_sync_change` (`utils/cloud_sync_impl/reconciliation/identity.py`), `_local_identity_columns_for_remote_claim`, `_apply_remote_identity_to_local` (`utils/cloud_sync_impl/identity_state.py`); push as the identity operation of `save_observation` (`build_identity_operation`, `identity_clear_allowed`, `tuple_enrichment_due`, `utils/cloud_sync_impl/observation_save_push.py`, D3); the cloud release's refusals of a desktop identity, per cloud observation (`record_identity_release_refusal`, `identity_refused_by_cloud_release`, `utils/cloud_sync_impl/identity_refusals.py`) | Map the cloud identity to one conservative local identity (`cloud_selected_unverified`, or `external_id_resolution` when the cloud's provider tuple resolves locally to the same concept: `_verified_cloud_selection`); three-way identity change/conflict detection as the virtual field `taxon_identity` | Copying identity columns as ordinary snapshot fields; PATCHing identity | Contract: "Cloud → desktop taxonomy identity" and "Identity in change detection" |
 | Measurement push/pull | `push_measurement` (L15968), `pull_measurements_for_images` (L15812), `delete_cloud_measurements_for_image` (L16063) | Linked: verify by `cloud_id` under the parent image and PATCH only on a semantic difference; unlinked: child create path; paginated pull | Re-creating a linked row whose cloud copy is gone; re-parenting | Measurements may reference metadata-only anchors. `_push_measurements_for_observation` raises after the loop when any row failed, so the observation stays dirty |
 | Calibration push/pull | `push_calibrations` (`utils/cloud_sync_impl/calibrations.py`), `pull_calibrations` (`utils/cloud_sync_impl/calibrations.py`), `push_calibration_metadata` (L15086), `push_calibration_reference_image` (L14955) | Calibration identity, data, reference image | — | Local-wins repair: `repair_calibrations_local_wins` (`utils/cloud_sync_impl/calibrations.py`) |
 | Bulk PostgREST pagination | `SporelyCloudClient._get_paginated` (L14703) | Exhaustively page past the server `db-max-rows` cap | Any bulk `_get` without paging | Callers MUST pass a deterministic `order=` with `id.asc` tie-breaker; page failure propagates; **partial results are never returned** |
@@ -850,7 +854,7 @@ Owners never import the facade. Layers (enforced by
 |---|---|---|
 | `common.py` [0] | Pure shared helpers | `_safe_int`, `_normalize_cloud_media_key` |
 | `capabilities.py` [0] | Remote capability probes | `_owner_sync_parents_supported`, `_remote_metadata_purpose`, `METADATA_PURPOSE_*` |
-| `errors.py` [1] | Error classes; issue classification and formatting | `CloudSyncError` and subclasses, `CloudImageBytesNotDesiredError`, `is_identity_clear_verification_failed_error`, `_collect_sync_error_details`, image-too-large and privacy-slot helpers |
+| `errors.py` [1] | Error classes; issue classification and formatting | `CloudSyncError` and subclasses, `CloudImageBytesNotDesiredError`, `_collect_sync_error_details`, image-too-large and privacy-slot helpers |
 | `sync_state.py` [1] | Local sync-state settings keys and stores; pending markers | metadata-only ids, pending promotion keys, explicit restore source, file/media signature stores (`_load_`/`_store_`/`_clear_cloud_image_file_signature`, `_load_`/`_store_`/`_clear_local_cloud_media_signature`), `mark_observation_dirty` (sync-owned hold), `mark_observation_child_pending`, `mark_observation_media_dirty` (the user's media edit) |
 | `sync_commit.py` [1] | Sync-integrity B2: the one guarded, transactional commit of a sync result and guarded link installation, over `database/observation_sync_state.py` | `SyncGuard`, `guard_from_row`, `read_guard`, `commit_sync_result`, `install_link`, `CommitResult` |
 | `remote_reads.py` [1] | Shared remote reads | `_pull_remote_images_for_sync`, `_pull_remote_measurements_for_images`, `_group_remote_measurements_by_observation` |
@@ -887,7 +891,6 @@ and nothing pure imports them.
 | `push_payloads.py` [2] | Observation push payload serializer and observation compare payloads (stateless; not pure because they use `database.reverse_location_lookup.normalize_country_code`) | `_observation_push_payload`, `_observation_compare_payload`, `_baseline_observation_compare_payload`, `_analyze_observation_field_changes` |
 | `image_payloads.py` [2] | Remote image compare payload (stateless; not pure via `sample_source`) | `_remote_image_payload`, `_deleted_remote_image_identity_keys` |
 | `identity_state.py` [2] | Applying a remote taxonomy identity locally | `_installed_taxon_concept`, `_local_identity_columns_for_remote_claim`, `_apply_remote_identity_to_local` |
-| `identity_push.py` [2] | Taxonomy identity push and explicit verified clear, mixed into the client | `CloudSyncTaxonIdentityMixin` |
 | `baseline.py` [4] | Snapshot codec, load/store/clear, storing the remote snapshot | `_CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION`, `_cloud_observation_snapshot`, `_parse_cloud_observation_snapshot`, `_load_`/`_store_`/`_clear_cloud_observation_snapshot`, `_local_observation_id_by_cloud_id`, `_store_remote_snapshot` |
 | `media_signature.py` [4] | Observation local media signature | `_local_cloud_media_signature`, `_local_media_signatures_match`, `_store_local_media_signature_if_equivalent`, `_refresh_local_cloud_media_signature` |
 | `location_precision.py` [5] | Location-precision confirmation, guard and legacy repair | `record_confirmed_location_precision`, `consume_confirmed_location_precision`, `_guard_local_location_precision`, `repair_legacy_location_precision` |
@@ -898,9 +901,8 @@ and nothing pure imports them.
 with their hint constants, which calibration repair needs.
 
 The observation completion writers, `_apply_remote_observation_fields`, the
-Red List application (`_remote_observation_extra_values`,
-`_merge_cloud_selected_ai_fields`, `_adopt_merge_filled_ai_fields_locally`)
-and conflict execution stay in the facade. Conflict detail and the
+Red List application (`_remote_observation_extra_values`) and conflict
+execution stay in the facade (the AI and Red List gap-fill was removed in D3). Conflict detail and the
 conflict-plan model moved in Stage S7 (see below).
 
 Kept in the facade although their responsibility is listed here:
@@ -966,9 +968,8 @@ binding.
 | `conflict_detail.py` [8] | Read-only conflict detail for the review dialog (no cloud or local write), with the image-change summary helpers only it uses (the compared fields and their labels come from the field registry) | `get_conflict_detail`, `_observation_display_name`, `_MEASUREMENT_PRESENTATION_FIELDS`, `_summarize_image_changes`, `_image_label`, `_pluralize_image_count`, `_image_metadata_group_for_field` |
 
 The baseline owner (`baseline.py` [4]) sits below the conflict-plan model and
-never imports it. Conflict execution stays in the facade: `resolve_conflict_plan`,
-`resolve_conflict_keep_local`, `resolve_conflict_keep_cloud`,
-`resolve_conflict_merge`, `finalize_sync_candidates` and their local-state and
+never imports it. Conflict execution stays in the facade: `resolve_conflict`
+(with `resolve_conflict_plan`, its plan preset), `finalize_sync_candidates` and their local-state and
 result helpers (`_capture_local_presentation`, `_restore_local_presentation`,
 `_assign_downloaded_image_order`, `_format_recomputed_spore_statistics`), with
 every observation-completion writer, both conflict-review marker writers and

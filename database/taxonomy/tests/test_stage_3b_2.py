@@ -702,14 +702,13 @@ def test_backfill_does_not_promote_a_colliding_legacy_integer(tmp_path: Path, mo
     An earlier draft of this module promoted exactly that to
     ``taxonomy_v2_artifact`` proof, which handed the collision a proof token
     and would have waved it through the cloud gate — the one residual risk the
-    deployed release-membership check in ``set_observation_selected_taxon_v2``
+    deployed release-membership check of the guarded identity write
     cannot catch either, since ``54995`` genuinely is in the active release.
 
     The row must stay legacy-unverified: the integer is kept (it is real
     persisted data) but no proof is written, so cloud sync keeps refusing it.
     """
     from database.migrate_observations_sporely_id import backfill
-    from utils.cloud_sync import SporelyCloudClient
     from utils.taxon_identity import TaxonIdentity, proven_sporely_taxon_id
 
     tax = tmp_path / "tax.sqlite3"
@@ -740,27 +739,40 @@ def test_backfill_does_not_promote_a_colliding_legacy_integer(tmp_path: Path, mo
     assert identity.is_proven_sporely is False
     assert proven_sporely_taxon_id(row) is None
 
-    # End-to-end: the cloud gate refuses to emit it. The push also keeps
-    # app settings (location precision); give it its own app database, never
-    # whichever one an earlier test or the developer's profile left current.
-    from database import schema
-    monkeypatch.setattr(schema, "get_database_path", lambda: tmp_path / "app" / "mushrooms.db")
-    monkeypatch.setattr(schema, "get_reference_database_path", lambda: tmp_path / "app" / "ref.db")
-    monkeypatch.setattr(schema, "get_bundled_reference_database_path", lambda: tmp_path / "app" / "bundled.db")
-    monkeypatch.setattr(schema, "_migrate_reference_values", lambda *a, **k: None)
-    monkeypatch.setattr(schema, "_migrate_reference_mounts_and_stains", lambda *a, **k: None)
-    schema.init_database()
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "1184"
-    client._patch = lambda *_a, **_k: None
-    calls: list = []
-    client._rpc = lambda name, payload: calls.append((name, payload))
-    remote = {"id": 1184, "selected_sporely_taxon_id": None}
-    client.push_observation(
-        {"id": 1, "cloud_id": "1184", **row}, remote_obs=remote,
-    )
-    assert calls == []
+    # The desktop's identity operation (D3, D0 §4.1) never asserts an
+    # unproven concept: the legacy integer becomes a plain-name ``clear``.
+    from utils.cloud_sync_impl.observation_save_push import build_identity_operation
+
+    operation = build_identity_operation(row)
+    assert operation["action"] == "clear" and "sporely_taxon_id" not in operation
+
+    # End-to-end through the real sync (D0 server fake): neither the create
+    # nor a later save of the linked row emits it, and the cloud row never
+    # holds it. The sync keeps its own app database, never whichever one an
+    # earlier test or the developer's profile left current.
+    from database import models
+    from tests.test_live_provider_identity_resolution import _cloud_class, run_sync, sync_profile
+
+    app_db = sync_profile(tmp_path, monkeypatch, name="app")
+    local_id = models.ObservationDB.create_observation(date="2026-09-20", genus="Conocybe", species="rugosa")
+    # The backfilled legacy row as persisted (no proof, the integer kept).
+    conn = sqlite3.connect(str(app_db))
+    conn.execute("UPDATE observations SET sporely_taxon_id = ?, taxon_identity_state = NULL, "
+                 "taxon_identity_proof = NULL WHERE id = ?", (row["sporely_taxon_id"], local_id))
+    conn.commit()
+    conn.close()
+    stored = models.ObservationDB.get_observation(local_id)
+    assert stored["sporely_taxon_id"] == 54995
+    assert TaxonIdentity.from_row(stored).is_legacy_unverified is True
+    cloud = _cloud_class()(first_id=1184)
+    assert run_sync(cloud)["errors"] == []
+    models.ObservationDB.update_observation(local_id, notes="a later edit")
+    assert run_sync(cloud)["errors"] == []
+
+    assert cloud.rows["1184"]["notes"] == "a later edit"  # the linked save ran
+    assert cloud.rows["1184"]["selected_sporely_taxon_id"] is None
+    assert all((save.get("p_identity") or {}).get("sporely_taxon_id") is None for save in cloud.sent_saves())
+    assert "54995" not in json.dumps([cloud.posts, cloud.patches, cloud.rpcs], default=str)
 
 
 def test_backfill_promotes_only_when_the_provider_identifier_agrees(tmp_path: Path) -> None:

@@ -11,6 +11,16 @@ from utils.cloud_sync_impl import child_identity
 
 
 @pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
+
+@pytest.fixture(autouse=True)
 def _isolate_spore_summary_sync(monkeypatch):
     """Observation metadata tests do not exercise spore-summary networking."""
     from utils import reference_cloud_sync
@@ -248,7 +258,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
     monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
+    # D3: the acknowledgement stores the baseline itself (not stubbed).
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
@@ -260,6 +270,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     baseline_remote = {
         "id": "cloud-obs-1",
         "desktop_id": 1,
+        "row_version": 1,
         "date": "2026-05-01",
         "genus": "Agaricus",
         "species": "campestris",
@@ -325,16 +336,12 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         def set_desktop_id(self, *args, **kwargs):
             return None
 
-        def push_observation(self, obs, remote_obs=None, **kwargs):
-            payload = dict(obs)
-            push_calls.append(payload)
-            for key, value in payload.items():
-                if key in {"id", "user_id", "desktop_id"}:
-                    continue
-                remote_state[key] = value
-            remote_state["id"] = "cloud-obs-1"
-            remote_state["desktop_id"] = 1
-            return "cloud-obs-1"
+    # D3: the real save scheduler, against a save_observation double over
+    # the one remote row (not this module's accepting stub).
+    from tests.save_observation_server import install_save_rpc
+
+    client = DummyClient()
+    install_save_rpc(client, lambda: [remote_state], user_id="user-123")
 
     models.ObservationDB.update_observation(
         1,
@@ -347,10 +354,11 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: _snapshot_observation(baseline_remote))
 
     result = cloud_sync.sync_all(
-        DummyClient(),
+        client,
         sync_images=False,
         materialize_remote_images=False,
     )
+    push_calls.extend(call["params"] for call in client.saves.calls if call["rpc"] == "save_observation")
 
     conn = sqlite3.connect(db_path)
     try:
@@ -361,10 +369,14 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         conn.close()
 
     assert len(list_calls) == 2
-    assert push_calls and push_calls[0]["genus"] == "Agaricus"
-    assert push_calls[0]["species"] == "arvensis"
-    assert push_calls[0]["species_guess"] == "Agaricus arvensis"
-    assert push_calls[0]["notes"] == "cloud note"
+    # One versioned save carries the local identity unit (the name; the
+    # server derives species_guess) and never echoes the cloud-only note.
+    assert len(push_calls) == 1
+    assert push_calls[0]["p_identity"]["genus"] == "Agaricus"
+    assert push_calls[0]["p_identity"]["species"] == "arvensis"
+    assert "notes" not in push_calls[0]["p_changes"]
+    assert remote_state["species_guess"] == "Agaricus arvensis"
+    assert remote_state["notes"] == "cloud note"
     assert row == ("Agaricus", "arvensis", "cloud note", "synced")
     assert result["pushed"] == 1
     assert result["pulled"] == 1
@@ -785,6 +797,7 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     baseline_remote = {
         "id": "cloud-obs-1",
         "desktop_id": 1,
+        "row_version": 1,
         "date": "2026-05-01",
         "genus": "Agaricus",
         "species": "campestris",

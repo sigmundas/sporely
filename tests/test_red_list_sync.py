@@ -26,7 +26,6 @@ from utils import cloud_sync
 from utils.cloud_sync import (
     _analyze_observation_field_changes,
     _cloud_identification_prediction_taxon,
-    _merge_cloud_selected_ai_fields,
     _normalize_observation_field_value,
     _observation_field_values_match,
     _remote_observation_extra_values,
@@ -289,45 +288,36 @@ def test_red_list_categories_json_none_matches_missing():
 # ---------------------------------------------------------------------------
 
 
+def _units_sent(local_obs, remote_obs, baseline_obs):
+    changes = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
+    classification = cloud_sync.classify_units(changes)
+    return classification, classification.units(cloud_sync.DECISION_SEND)
+
+
 def test_push_preserves_cloud_red_list_when_local_null():
-    """`_merge_cloud_selected_ai_fields` is the forward-compatible guard: if
-    red-list ever becomes a pushable field, a local NULL must never overwrite
-    a cloud-populated value on an unrelated desktop edit."""
-    local_obs = {
-        "id": 1,
-        "notes": "edited on desktop",
-        "red_list_category": None,
-        "red_list_categories_json": None,
-    }
-    remote_obs = {
-        "id": "cloud-abc",
-        "red_list_category": "LC",
-        "red_list_categories_json": {"no": "LC"},
-    }
-    merged = _merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged["red_list_category"] == "LC"
-    assert merged["red_list_categories_json"] == {"no": "LC"}
-    # And unrelated fields on the local edit are preserved.
-    assert merged["notes"] == "edited on desktop"
+    """D3 (deletion item 11): a save carries only the units the user changed,
+    so a local NULL Red List the desktop never edited is no edit and never
+    overwrites a cloud-populated value on an unrelated desktop edit; the
+    cloud's value is applied locally instead."""
+    baseline = {"id": "cloud-abc", "notes": "before", "red_list_category": None,
+                "red_list_categories_json": None}
+    local_obs = {"id": 1, "notes": "edited on desktop", "red_list_category": None,
+                 "red_list_categories_json": None}
+    remote_obs = {"id": "cloud-abc", "notes": "before", "red_list_category": "LC",
+                  "red_list_categories_json": {"no": "LC"}}
+    classification, send = _units_sent(local_obs, remote_obs, baseline)
+    assert send == {"notes"}
+    assert classification.decisions["assessment"] == cloud_sync.DECISION_APPLY_REMOTE
 
 
 def test_push_keeps_desktop_red_list_when_local_populated():
-    """When the desktop DOES have a red-list value (e.g. from a local
-    Artsorakel guess), the merge must not clobber it with the remote."""
-    local_obs = {
-        "id": 1,
-        "red_list_category": "NT",
-        "red_list_categories_json": '{"no": "NT"}',
-    }
-    remote_obs = {
-        "id": "cloud-abc",
-        "red_list_category": "LC",
-        "red_list_categories_json": {"no": "LC"},
-    }
-    merged = _merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged["red_list_category"] == "NT"
-    # local_obs kept as-is; merge only fills gaps.
-    assert merged["red_list_categories_json"] == '{"no": "NT"}'
+    """A Red List the desktop set (e.g. from a local Artsorakel guess) is its
+    own edit and is sent whole."""
+    baseline = {"id": "cloud-abc", "red_list_category": None, "red_list_categories_json": None}
+    local_obs = {"id": 1, "red_list_category": "NT", "red_list_categories_json": '{"no": "NT"}'}
+    remote_obs = {"id": "cloud-abc", "red_list_category": None, "red_list_categories_json": None}
+    classification, send = _units_sent(local_obs, remote_obs, baseline)
+    assert send == {"assessment"}
 
 
 # ---------------------------------------------------------------------------
@@ -344,9 +334,8 @@ def test_snapshot_obs_fields_include_red_list_columns():
 def test_red_list_columns_are_pushable_with_null_safe_merge():
     """Red-list is now pushable so desktop-derived values (e.g. from a local
     AI-selection fallback) round-trip to cloud. A local NULL cannot wipe the
-    cloud value because `_merge_cloud_selected_ai_fields` fills in the remote
-    value first — verified in `test_push_preserves_cloud_red_list_when_local_null`
-    above. Keeping the fields pull-only was a source of the obs 368 dirty loop:
+    cloud value because a save carries only the units the user changed (D3)
+    — verified in `test_push_preserves_cloud_red_list_when_local_null` above. Keeping the fields pull-only was a source of the obs 368 dirty loop:
     a local `LC` never left the desktop, so pull kept flagging it as
     local_only_field on every sync."""
     assert "red_list_category" in cloud_sync.PUSH_PAYLOAD_COLUMNS

@@ -43,6 +43,16 @@ from utils.cloud_sync import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
+
 # ---------------------------------------------------------------------------
 # Push payload — red_list is now pushable so LC on desktop reaches cloud
 # ---------------------------------------------------------------------------
@@ -1080,58 +1090,7 @@ def test_analyze_field_changes_ignores_timestamp_format_drift():
     assert 'ai_selected_at' not in changes['conflict_fields']
 
 
-def test_adopt_merge_filled_fields_writes_local_row(monkeypatch, tmp_path):
-    """When the push payload fills red_list_category from the cloud row, the
-    local row must adopt the value so it stops diffing against the snapshot
-    (live obs 673/742 dirty loop)."""
-    db_path = tmp_path / 'adopt.sqlite'
-    conn = sqlite3.connect(db_path)
-    conn.execute(
-        "CREATE TABLE observations (id INTEGER PRIMARY KEY, genus TEXT, species TEXT, "
-        "ai_selected_at TEXT, red_list_category TEXT, red_list_categories_json TEXT, "
-        "ai_selected_service TEXT, ai_selected_taxon_id TEXT, "
-        "ai_selected_scientific_name TEXT, ai_selected_probability REAL)"
-    )
-    conn.execute(
-        "INSERT INTO observations (id, genus, species, red_list_category) "
-        "VALUES (673, 'Hygrocybe', 'conica', NULL)"
-    )
-    conn.commit()
-    conn.close()
-
-    def _conn():
-        c = sqlite3.connect(db_path)
-        c.row_factory = sqlite3.Row
-        return c
-
-    monkeypatch.setattr(cloud_sync, 'get_connection', _conn)
-
-    local_obs = {'id': 673, 'genus': 'Hygrocybe', 'species': 'conica',
-                 'red_list_category': None}
-    remote_obs = {'id': '996', 'red_list_category': 'LC',
-                  'red_list_categories_json': {'artsorakel': 'LC'}}
-    merged = cloud_sync._merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged['red_list_category'] == 'LC'
-
-    cloud_sync._adopt_merge_filled_ai_fields_locally(673, local_obs, merged)
-
-    check = sqlite3.connect(db_path)
-    row = check.execute(
-        "SELECT red_list_category, red_list_categories_json FROM observations WHERE id=673"
-    ).fetchone()
-    check.close()
-    assert row[0] == 'LC'
-    assert json.loads(row[1]) == {'artsorakel': 'LC'}
-
-
-def test_adopt_merge_filled_fields_noop_when_nothing_filled(monkeypatch):
-    """No DB write when local already has values (or merge filled nothing)."""
-    calls = []
-    monkeypatch.setattr(
-        cloud_sync, 'get_connection',
-        lambda: calls.append(1) or (_ for _ in ()).throw(AssertionError('must not connect')),
-    )
-    local_obs = {'id': 1, 'red_list_category': 'VU'}
-    merged = dict(local_obs)
-    cloud_sync._adopt_merge_filled_ai_fields_locally(1, local_obs, merged)
-    assert calls == []
+# The live obs 673/742 dirty loop (a cloud-filled Red List never adopted
+# locally) has no counterpart under D3 (deletion item 11): nothing is filled
+# into a payload, and a cloud-only Red List is applied locally by the save's
+# acknowledgement (D0 §7.3, apply_remote).
