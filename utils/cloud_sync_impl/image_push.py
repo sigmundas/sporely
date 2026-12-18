@@ -490,11 +490,14 @@ def _push_linked_photos_without_new_bytes(
         if not remote_row:
             continue
         remote_storage_path = _normalize_cloud_media_key(remote_row.get('storage_path'))
-        if not remote_storage_path:
-            continue
         source_role = str(img.get('source_role') or '').strip().lower()
         file_purpose = str(img.get('file_purpose') or '').strip().lower()
         is_cloud_recovery_cache = source_role == 'cloud_recovery_cache' or file_purpose == 'cache'
+        if not remote_storage_path and not is_cloud_recovery_cache:
+            continue
+        # (A recovery copy without a cloud object, a pulled metadata-only
+        # row, is reconciled here too: its bytes are never prepared, so no
+        # later step writes its metadata.)
         if not is_cloud_recovery_cache and not _local_image_source_bytes_unchanged(stored_stats, img):
             continue
         try:
@@ -795,8 +798,10 @@ def _push_images_for_observation(
         for row in existing_rows
         if str(row.get('id') or '').strip()
     }
-    outstanding_units = _outstanding_child_units(_safe_int(obs.get('id')))
     try:
+        # (Inside the cleanup scope: a failed read still releases the
+        # prepared files, and never the hold.)
+        outstanding_units = _outstanding_child_units(_safe_int(obs.get('id')))
         processed_items = 0
         total_items = len(prepared_items)
         had_failures = False
@@ -1004,6 +1009,7 @@ def _push_images_for_observation(
                     storage_path = _normalize_cloud_media_key(
                         (remote_row or {}).get('storage_path')
                     )
+                attached_object = False
                 if not file_matches:
                     # Private Worker writes require a server-known image
                     # identity. Reserve/upsert the metadata row before bytes
@@ -1045,6 +1051,10 @@ def _push_images_for_observation(
                             img_cloud_id,
                             storage_path,
                         )
+                        # The conditional reservation is the evidence of the
+                        # row's key now: the confirmation below is decided
+                        # against it, never against the bare anchor it replaced.
+                        remote_row = {**dict(remote_row or {}), 'storage_path': promotion_reserved_key}
                         print(
                             f'[cloud_sync] Observation {obs["id"]}: promoted '
                             f'metadata anchor to byte-backed image '
@@ -1086,6 +1096,7 @@ def _push_images_for_observation(
                                 observation_id=_safe_int(obs.get('id')),
                                 image_id=local_image_id,
                             )
+                            attached_object = bool(uploaded_key)
                     except Exception as upload_exc:
                         if (
                             reserved_image_row
@@ -1175,7 +1186,10 @@ def _push_images_for_observation(
                     if img_cloud_id:
                         # Confirm by the verified id, never by a second create.
                         img['cloud_id'] = img_cloud_id
-                    img_cloud_id = client.push_image_metadata(img, obs_cloud_id, storage_path, remote_row=remote_row)
+                    img_cloud_id = client.push_image_metadata(
+                        img, obs_cloud_id, storage_path, remote_row=remote_row,
+                        **({'attached': True} if attached_object else {}),
+                    )
                     adopted_row = take_adopted_child(
                         client, 'observation_images', img_cloud_id,
                     )

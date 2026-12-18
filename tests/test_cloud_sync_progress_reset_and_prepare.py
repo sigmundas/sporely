@@ -304,7 +304,7 @@ def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypat
         def _observation_images_support_original_storage_path(self) -> bool:
             return False
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
             record = dict(img)
             record["_obs_cloud_id"] = obs_cloud_id
             record["_storage_path"] = storage_path

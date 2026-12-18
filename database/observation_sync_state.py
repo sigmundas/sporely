@@ -374,6 +374,10 @@ S3_MIGRATION_MARKER = "s3_review_ids_child_baselines"
 CHILD_PARTS = {"images": "photo", "measurements": "measurement"}
 #: Key of the observation snapshot naming the child parts stored separately.
 CHILD_PARTS_KEY = "child_parts"
+#: A bulk snapshot's held child rows (``{kind: [cloud ids]}``), consumed by
+#: the store and never persisted: each keeps the baseline it has at commit
+#: time, or none (V6; ``baseline.held_child_rows``).
+HELD_CHILDREN_KEY = "held_children"
 CHILD_UNIT_PREFIXES = ("photo:", "measurement:")
 
 _REVIEWS_TABLE_SQL = """
@@ -670,6 +674,8 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
     ``row_version`` when the element carries one; the backfill records
     neither (§10.1: unknown before D6)."""
     document = dict(data)
+    held = _held_children(cursor, int(observation_id), document.pop(HELD_CHILDREN_KEY, None),
+                          backfill=backfill)
     parts = []
     stored_keys: set[tuple[str, str]] = set()
     local_ids: dict[str, dict[str, int]] = {}
@@ -683,16 +689,27 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
             "WHERE observation_id = ? AND row_version IS NOT NULL", (int(observation_id),),
         ).fetchall()
     }
-    cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
+    existing = cursor.execute(
+        "SELECT kind, cloud_id FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),),
+    ).fetchall()
+    for kind, cloud_id in existing:
+        # A held row keeps its baseline (read now, in this transaction).
+        if (kind, str(cloud_id)) not in held:
+            cursor.execute("DELETE FROM child_sync_baselines WHERE kind = ? AND cloud_id = ?", (kind, cloud_id))
+    kept_kinds = {kind for kind, cloud_id in existing if (kind, str(cloud_id)) in held}
     for part, kind in CHILD_PARTS.items():
         elements = document.pop(part, None)
         if not isinstance(elements, list):
+            if kind in kept_kinds:
+                parts.append(part)          # (the held rows stay readable)
             continue
         parts.append(part)
         for element in elements:
             cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
             if not cloud_id:
                 skipped += 1
+                continue
+            if (kind, cloud_id) in held:
                 continue
             version = None if backfill else element.get("row_version")
             if version is None and (kind, cloud_id) in kept_versions:
@@ -714,6 +731,32 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
     stored = len(stored_keys)
     document[CHILD_PARTS_KEY] = parts
     return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":")), stored, skipped
+
+
+def _held_children(cursor, observation_id: int, named, *, backfill: bool) -> set[tuple[str, str]]:
+    """The child rows a baseline write leaves as they are: the ones the
+    snapshot names as held, and every row with an outstanding operation of
+    this desktop (its own acknowledgement decides its baseline)."""
+    held: set[tuple[str, str]] = set()
+    if isinstance(named, dict):
+        for kind, ids in named.items():
+            if kind in CHILD_OP_KINDS and isinstance(ids, list):
+                held.update((kind, str(cloud_id).strip()) for cloud_id in ids if str(cloud_id).strip())
+    if backfill:
+        return held
+    try:
+        rows = cursor.execute(
+            "SELECT kind, unit_key FROM observation_sync_child_ops WHERE observation_id = ?", (int(observation_id),),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        rows = []
+    for kind, unit_key in rows:
+        cloud_id = str(unit_key).split(":", 1)[1] if ":" in str(unit_key) else ""
+        if cloud_id and not cloud_id.startswith("local:"):
+            held.add((str(kind), cloud_id))
+    return held
 
 
 def _same_child_content(stored: str, element: dict) -> bool:

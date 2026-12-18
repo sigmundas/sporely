@@ -399,7 +399,7 @@ class _StubClient:
     def pull_measurements_for_images(self, image_cloud_ids):
         return [dict(row) for row in self.remote_measurements]
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         record = dict(img)
         record["_obs_cloud_id"] = obs_cloud_id
         record["_storage_path"] = storage_path

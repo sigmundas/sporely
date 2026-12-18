@@ -276,7 +276,7 @@ class _StubClient:
     def pull_measurements_for_images(self, image_cloud_ids):
         return []
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         record = dict(img)
         self.push_image_metadata_calls.append(record)
         return str(record.get("cloud_id") or "cloud-image-new")

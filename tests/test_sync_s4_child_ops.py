@@ -594,8 +594,157 @@ def test_a_bulk_snapshot_never_baselines_a_cloud_value_the_local_photo_does_not_
     cloud.edit_elsewhere("observation_images", row["id"], notes="web note")
     remote = cloud.rows("observation_images")
     # The web note was not applied locally (a resolution's undecided photo,
-    # or a replay without the apply hook): the snapshot keeps the old element.
-    snapshot = json.loads(cloud_sync._cloud_observation_snapshot(
-        cloud.client().get_observation(obs_cloud_id),
-        cloud_sync._photos_held_by_local_rows(obs_cloud_id, remote, {"images": [before]}), []))
-    assert [image["notes"] for image in snapshot["images"]] == [before.get("notes")]
+    # or a replay without the apply hook): the stored baseline keeps the old
+    # element, read in the commit's own transaction.
+    cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id, remote_images=remote)
+    assert cloud_sync.baseline_photos(obs_cloud_id)[str(row["id"])] == before
+    assert _child_baseline(obs_id, row["id"])[0] == before
+
+
+# ── Codex re-review of the round-3 fixes (S4b step 1) ───────────────────────
+
+
+def _lost_answer_then_newer_edit(tmp_path, cloud):
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _edit_locally(image_id, notes="B")
+    cloud.lose_next_patch_answer = True
+    _push_without_answer(cloud.client())          # B landed, its answer lost
+    _edit_locally(image_id, notes="C")            # a newer local edit
+    return obs_id, image_id, row
+
+
+def test_materializing_never_applies_a_photo_with_an_unsettled_write(two_desktops, tmp_path, monkeypatch):
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _lost_answer_then_newer_edit(tmp_path, cloud)
+    applied = []
+    monkeypatch.setattr(cloud_sync, "_ensure_local_metadata_only_microscope_anchor",
+                        lambda *a, **k: applied.append(a))
+    monkeypatch.setattr(cloud_sync, "_sync_existing_remote_image_to_local",
+                        lambda *a, **k: applied.append(a))
+    from pathlib import Path as _P
+
+    _P(_row("images", image_id)["filepath"]).unlink()      # the repair path
+
+    summary = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+
+    assert applied == []
+    assert _row("images", image_id)["notes"] == "C"
+    assert any("unsettled" in w for w in summary["warnings"])
+
+
+def test_order_normalization_never_moves_a_photo_with_an_unsettled_write(two_desktops, tmp_path):
+    from utils.cloud_sync_impl import image_pull
+
+    obs_id = _observation()
+    field = _image(obs_id, tmp_path, image_type="field", name="f.jpg")
+    micro = _image(obs_id, tmp_path, image_type="microscope", name="m.jpg")
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE images SET sort_order = 0, cloud_id = 'c-micro', source_role = 'cloud_recovery_cache' "
+                     "WHERE id = ?", (micro,))
+        conn.execute("UPDATE images SET sort_order = 1, cloud_id = 'c-field' WHERE id = ?", (field,))
+        conn.execute("UPDATE observations SET cloud_id = 'c-obs' WHERE id = ?", (obs_id,))
+        conn.commit()
+        state.insert_child_op(conn.cursor(), observation_id=obs_id, kind="photo", unit_key="photo:c-micro",
+                              op="patch", authority="automatic", link_generation=0, expected_row_version=1,
+                              sent={"fields": {"sort_order": 0}}, before={})
+        conn.commit()
+    finally:
+        conn.close()
+
+    image_pull._normalize_cloud_pulled_image_order(obs_id)
+
+    assert _row("images", micro)["sort_order"] == 0, "held until its write is settled"
+
+
+def test_a_bulk_commit_keeps_a_newer_per_row_acknowledgement_of_a_held_photo(two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    cloud.edit_elsewhere("observation_images", row["id"], notes="web note")
+    snapshot = cloud_sync._cloud_observation_snapshot(
+        cloud.client().get_observation(obs_cloud_id), [], [])
+    snapshot = cloud_sync.with_held_children(snapshot, {"photo": [str(row["id"])]})
+    acknowledged = {**cloud_sync.baseline_photos(obs_cloud_id)[str(row["id"])], "notes": "B"}
+    # An acknowledgement committed between the bulk read and its commit.
+    conn = get_connection()
+    try:
+        state.write_child_baseline(conn.cursor(), kind="photo", cloud_id=str(row["id"]), observation_id=obs_id,
+                                   link_generation=_row("observations", obs_id)["sync_link_generation"],
+                                   local_id=image_id, row_version=5, snapshot=acknowledged)
+        conn.commit()
+    finally:
+        conn.close()
+
+    cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, snapshot)
+
+    assert _child_baseline(obs_id, row["id"]) == (acknowledged, 5)
+
+
+def test_a_bulk_commit_never_baselines_a_photo_with_an_outstanding_write_even_when_values_match(
+        two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    before = _child_baseline(obs_id, row["id"])
+    _edit_locally(image_id, notes="B")
+    cloud.lose_next_patch_answer = True
+    _push_without_answer(cloud.client())          # both copies now show B
+
+    cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id)
+
+    assert _child_baseline(obs_id, row["id"]) == before, "its own acknowledgement decides"
+
+
+def test_a_failed_binding_read_never_stores_an_unprotected_baseline(two_desktops, tmp_path, monkeypatch):
+    import sqlite3
+
+    from utils.cloud_sync_impl import baseline
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(baseline, "get_connection", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        baseline.held_child_rows("c-obs", [{"id": 1}], None)
+
+
+def test_upload_facts_are_written_only_onto_the_key_they_describe():
+    from utils.cloud_sync_impl import reconcile_child
+
+    op = ChildOp(op_id=1, observation_id=1, kind="photo", unit_key="photo:7", op="patch", authority=AUTOMATIC,
+                 link_generation=0, expected_row_version=3, sent={"stored_width": 640},
+                 before={"observation_id": "9", "storage_path": "u/k1.jpg"}, precondition="row_version=eq.3")
+
+    class _Client:
+        user_id = "u"
+
+    path = reconcile_child._row_path(_Client(), op, "7")
+    assert "storage_path=eq.u%2Fk1.jpg" in path
+
+
+def test_a_recovery_copy_without_a_cloud_object_is_reconciled_in_the_prepass(two_desktops, tmp_path):
+    from utils.cloud_sync_impl import image_push
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE images SET source_role = 'cloud_recovery_cache', synced_at = '2026-01-01' "
+                     "WHERE id = ?", (image_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    for stored in cloud.tables["observation_images"]:
+        stored["storage_path"] = None
+    _edit_locally(image_id, notes="device note")
+    cloud.requests.clear()
+    held: list[str] = []
+
+    skipped = image_push._push_linked_photos_without_new_bytes(
+        cloud.client(), _row("observations", obs_id), _row("observations", obs_id)["cloud_id"],
+        cloud.rows("observation_images"), held=held,
+    )
+
+    assert image_id in skipped
+    assert [p["payload"].get("notes") for p in _photo_patches(cloud)] == ["device note"]

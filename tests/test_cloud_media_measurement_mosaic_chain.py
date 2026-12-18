@@ -392,7 +392,7 @@ class _ChainClient:
         self._image_seq += 1
         return f"cloud-image-{self._image_seq}"
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         row = self._row_for_cloud_id(img.get("cloud_id")) or self._row_for_cloud_id(
             (remote_row or {}).get("id")
         )

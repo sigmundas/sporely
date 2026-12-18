@@ -361,7 +361,7 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
         def pull_image_metadata(self, cloud_id, **kwargs):
             return []
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             # This test only exercises the observation-level signature-refresh
             # contract; accept image metadata PATCH calls as a no-op so the
             # new metadata-only branch doesn't error out here.

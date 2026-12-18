@@ -321,7 +321,7 @@ class _RecordingCloudClient:
         self.pushed_observations.append(dict(obs))
         return str(obs.get("id") or "cloud-obs-new")
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
         self.pushed_image_metadata.append((dict(img), str(obs_cloud_id), str(storage_path)))
         return "cloud-image-new"
 

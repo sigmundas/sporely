@@ -214,7 +214,7 @@ class _PushAllImageClient(cloud_sync.SporelyCloudClient):
             raise cloud_sync.CloudSyncError(cloud_sync.IMAGE_TOO_LARGE_FOR_PLAN_MESSAGE)
         return storage_path or self._build_storage_path(obs_cloud_id, img_cloud_id, local_path)
 
-    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None) -> str:
+    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None, **_kw) -> str:
         cloud_id = str(img.get("cloud_id") or "").strip() or f"cloud-image-{len(self.push_metadata_calls) + 1}"
         self.push_metadata_calls.append(
             {

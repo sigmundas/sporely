@@ -8,6 +8,7 @@ in Stage S4 of the cloud-sync extraction.
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from database.models import (
     ImageDB,
@@ -150,12 +151,12 @@ def _cloud_observation_snapshot(
     if include_images:
         images_part = []
         filtered_images = [
-            row if isinstance(row, _PreviousElement) else dict(row or {})
+            dict(row or {})
             for row in (remote_images or [])
-            if isinstance(row, _PreviousElement) or should_pull_cloud_image_to_desktop(row)
+            if should_pull_cloud_image_to_desktop(row)
         ]
         for image in sorted(filtered_images, key=lambda row: (int(row.get('sort_order') or 0), str(row.get('id') or ''))):
-            images_part.append(dict(image) if isinstance(image, _PreviousElement) else image_snapshot_element(image))
+            images_part.append(image_snapshot_element(image))
         payload['images'] = images_part
     if include_measurements:
         measurements_part = []
@@ -167,12 +168,7 @@ def _cloud_observation_snapshot(
                 str(row.get('id') or ''),
             ),
         ):
-            measurement_payload = {
-                field: _normalize_snapshot_value(measurement.get(field))
-                for field in _SNAPSHOT_MEAS_FIELDS
-            }
-            _record_sync_key(measurement_payload, measurement)
-            measurements_part.append(measurement_payload)
+            measurements_part.append(measurement_snapshot_element(measurement))
         payload['measurements'] = measurements_part
     # ── Accepted-asymmetry section ────────────────────────────────────────
     # Only include the section when meaningful; older readers ignore it.
@@ -201,43 +197,78 @@ def image_snapshot_element(image: dict) -> dict:
     return image_payload
 
 
-def _photos_held_by_local_rows(cloud_value: str, rows: list[dict], previous: dict) -> list[dict]:
-    """The cloud photo rows a bulk snapshot may take as their baseline (V6:
-    a classified read of a unit, never a cloud value the local row does not
-    hold): a linked photo whose local row differs from the cloud read, in
-    content or order, keeps its previous baseline element (or none). Its
-    difference is then classified by the next sync against what this
-    desktop last acknowledged, never against the cloud value it skipped."""
+def measurement_snapshot_element(measurement: dict) -> dict:
+    """One measurement's baseline element: the projection the observation
+    snapshot stores and the per-row acknowledgement stores (S4b)."""
+    measurement_payload = {
+        field: _normalize_snapshot_value(measurement.get(field))
+        for field in _SNAPSHOT_MEAS_FIELDS
+    }
+    _record_sync_key(measurement_payload, measurement)
+    return measurement_payload
+
+
+def _linked_observation_id_strict(cloud_value: str) -> int:
+    """The local observation linked to ``cloud_value`` (0 for none); a
+    failed read raises (a baseline is never stored unprotected)."""
+    conn = get_connection()
+    try:
+        row = conn.execute('SELECT id FROM observations WHERE cloud_id = ? LIMIT 1', (cloud_value,)).fetchone()
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' not in str(exc):
+            raise
+        row = None              # a database without observations links none
+    finally:
+        conn.close()
+    return int(row[0]) if row else 0
+
+
+def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: list[dict] | None
+                    ) -> tuple[list[dict] | None, list[dict] | None, dict[str, list[str]]]:
+    """Split the cloud child rows a bulk snapshot read into the ones it may
+    take as their baseline and the held ones (V6: a classified read of a
+    unit, never a cloud value the local row does not hold): a linked photo
+    or measurement whose local row differs from the cloud read, in content
+    or (a photo) order. A held row keeps the baseline it has when the
+    snapshot is committed (``observation_sync_state.HELD_CHILDREN_KEY``,
+    read in the commit's own transaction, which also holds every row with an
+    outstanding operation), or none. Its difference is then classified by
+    the next sync against what this desktop last acknowledged."""
     from utils.cloud_sync_impl.photo_decision import NONE, classify_photo
 
-    local_observation_id = _local_observation_id_by_cloud_id(cloud_value)
-    if not local_observation_id:
-        return rows
-    local_by_cloud_id = {
-        str(img.get('cloud_id') or '').strip(): dict(img)
-        for img in ImageDB.get_images_for_observation(int(local_observation_id))
-        if str(img.get('cloud_id') or '').strip()
-    }
-    previous_by_id = {
-        str(row.get('id') or '').strip(): row
-        for row in (previous.get('images') or []) if isinstance(row, dict)
-    }
-    held: list[dict] = []
-    for row in rows:
-        cloud_id = str(row.get('id') or '').strip()
-        img = local_by_cloud_id.get(cloud_id)
-        if img is not None:
-            decision = classify_photo(img, row, None)
-            if decision.action != NONE or decision.order != NONE:
-                if cloud_id in previous_by_id:
-                    held.append(_PreviousElement(previous_by_id[cloud_id]))
-                continue
-        held.append(row)
-    return held
+    held: dict[str, list[str]] = {'photo': [], 'measurement': []}
+    observation_id = _linked_observation_id_strict(cloud_value)
+    if not observation_id:
+        return images, measurements, held
+    kept_images = None
+    if images is not None:
+        local_by_cloud_id = {
+            str(img.get('cloud_id') or '').strip(): dict(img)
+            for img in ImageDB.get_images_for_observation(int(observation_id))
+            if str(img.get('cloud_id') or '').strip()
+        }
+        kept_images = []
+        for row in images:
+            cloud_id = str(row.get('id') or '').strip()
+            img = local_by_cloud_id.get(cloud_id)
+            if img is not None:
+                decision = classify_photo(img, row, None)
+                if decision.action != NONE or decision.order != NONE:
+                    held['photo'].append(cloud_id)
+                    continue
+            kept_images.append(row)
+    kept_measurements = measurements
+    return kept_images, kept_measurements, held
 
 
-class _PreviousElement(dict):
-    """A previous baseline element carried into a new snapshot unchanged."""
+def with_held_children(snapshot: str, held: dict[str, list[str]]) -> str:
+    """``snapshot`` naming the held child rows for the committer."""
+    if not any(held.values()):
+        return snapshot
+    data = json.loads(snapshot)
+    data[observation_sync_state.HELD_CHILDREN_KEY] = {kind: sorted(ids) for kind, ids in held.items() if ids}
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
 def _record_sync_key(part: dict, row: dict | None) -> None:
@@ -601,8 +632,11 @@ def _store_remote_snapshot(
     stored_images = [
         row for row in images if str(row.get('id') or '').strip() not in withheld
     ] if withheld else images
-    if include_images:
-        stored_images = _photos_held_by_local_rows(cloud_value, stored_images, previous)
+    stored_images, measurements, held = held_child_rows(
+        cloud_value, stored_images if include_images else None, measurements if include_measurements else None,
+    )
+    stored_images = stored_images or []
+    measurements = measurements or []
     snapshot = _cloud_observation_snapshot(
         remote_obs,
         stored_images if include_images else None,
@@ -629,6 +663,7 @@ def _store_remote_snapshot(
             keep_images=not include_images,
             keep_measurements=not include_measurements,
         )
+    snapshot = with_held_children(snapshot, held)
     if commit is not None:
         return commit(snapshot)
     _store_cloud_observation_snapshot(cloud_value, snapshot)

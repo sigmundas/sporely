@@ -202,6 +202,15 @@ def _normalize_cloud_pulled_image_order(local_id: int) -> None:
     current_ids = [image_id for image_id in current_ids if image_id is not None]
     if ordered_ids == current_ids:
         return
+    held = _photos_with_unsettled_writes(int(obs_id))
+    if held:
+        current_order = {_safe_int(row.get('id')): row.get('sort_order') for row in image_rows}
+        for index, row in enumerate(ordered_rows):
+            if f"photo:{str(row.get('cloud_id') or '').strip()}" in held \
+                    and current_order.get(_safe_int(row.get('id'))) != index:
+                # A photo with an unsettled write keeps its position until a
+                # sync settles it (its order may be what that write sent).
+                return
 
     for index, image_id in enumerate(ordered_ids):
         _update_image_columns_without_touching_observation(int(image_id), {'sort_order': index})

@@ -257,7 +257,7 @@ def test_unchecked_microscope_without_measurements_has_no_bytes_no_anchor(
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
             return []
 
-        def push_image_metadata(self, image_row, obs_cloud_id, storage_path):
+        def push_image_metadata(self, image_row, obs_cloud_id, storage_path, **_kw):
             self.pushed_meta.append(dict(image_row or {}))
             return "cloud-img-new"
 
@@ -824,7 +824,7 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
             return []
 
         def push_image_metadata(
-            self, image_row, obs_cloud_id, storage_path, remote_row=None
+            self, image_row, obs_cloud_id, storage_path, remote_row=None, **_kw
         ):
             image_id = int(dict(image_row or {}).get("id") or 0)
             return f"cloud-img-{image_id}"

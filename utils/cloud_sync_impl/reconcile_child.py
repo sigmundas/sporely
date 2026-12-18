@@ -189,14 +189,20 @@ def _row_path(client, op: ChildOp, cloud_id: str) -> str:
     path = f'{_table(op.kind)}?id=eq.{cloud_id}&user_id=eq.{client.user_id}'
     if op.precondition:
         path += f'&{op.precondition}'
+    if op.kind == 'measurement':
+        parent = str((op.before or {}).get('image_id') or '').strip()
+        if parent:
+            path += f'&image_id=eq.{parent}'        # never written after a move
     if op.kind == 'photo':
         parent = str((op.before or {}).get('observation_id') or '').strip()
         if parent:
             path += f'&observation_id=eq.{parent}'
         path += '&deleted_at=is.null'
-        if 'storage_path' in (op.sent or {}) and 'storage_path' in (op.before or {}):
-            # A storage key is unversioned: an attachment replaces only the
-            # key it read (a newer key written meanwhile matches nothing).
+        if set(op.sent or {}) & _PHOTO_ATTACH_FIELDS and 'storage_path' in (op.before or {}):
+            # A storage key is unversioned: an attachment, and every upload
+            # fact of an object (its size, dimensions, EXIF flag), writes
+            # only onto the key it read (a newer key written meanwhile
+            # matches nothing).
             old_key = str((op.before or {}).get('storage_path') or '').strip()
             path += f'&storage_path=eq.{quote(old_key, safe="")}' if old_key else '&storage_path=is.null'
     return path
@@ -460,7 +466,7 @@ PHOTO_STRUCTURAL_FIELDS = ('observation_id', 'user_id', 'deleted_at')
 
 
 def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remote_row: dict, *,
-                      authority: str, chosen_local: bool = False) -> tuple[str, dict]:
+                      authority: str, chosen_local: bool = False, attached: bool = False) -> tuple[str, dict]:
     """The existing-row write of one linked photo (``push_image_metadata``):
     per-row reconciliation, then at most one version-conditional PATCH.
     Returns ``(cloud id, the body sent)`` (``{}`` when nothing was sent).
@@ -468,6 +474,8 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
     ``payload`` is the full push payload in the cloud's representation.
     ``chosen_local``: a user's resolution chose this photo's device values
     (S4 bridge until S5's token): every differing content field is sent.
+    ``attached``: the caller uploaded the object the row's key names in
+    this push (its EXIF-safe flag may be sent).
     Raises :class:`ChildOpHeld` when the row is reviewed or held, or the
     row read is not this observation's live photo."""
     observation_id = _safe_int(img.get('observation_id')) or _linked_observation_id(obs_cloud_id)
@@ -506,9 +514,12 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
         if key in remote_row and _same_raw(value, remote_row.get(key)):
             continue
         body[key] = value           # differs, or the read did not return it
-    if 'storage_path' in body and 'storage_exif_safe' in payload:
-        # The flag describes the object this push attaches, never one it did
-        # not upload.
+    if ('storage_path' in body or attached) and 'storage_exif_safe' in payload \
+            and not ('storage_path' not in body and _same_raw(payload['storage_exif_safe'],
+                                                              remote_row.get('storage_exif_safe'))):
+        # The flag describes the object this push attaches (``attached``: the
+        # caller uploaded it, onto a key the row already holds), never one it
+        # did not upload.
         body['storage_exif_safe'] = payload['storage_exif_safe']
     if not body:
         return cloud_id, {}

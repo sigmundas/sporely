@@ -636,8 +636,10 @@ from utils.cloud_sync_impl.local_files import (  # noqa: F401  (facade re-export
 from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _record_sync_key,
     image_snapshot_element,
-    _photos_held_by_local_rows,
-    _PreviousElement,
+    measurement_snapshot_element,
+    held_child_rows,
+    with_held_children,
+    _linked_observation_id_strict,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
     _clear_cloud_observation_snapshot,
     _cloud_observation_snapshot,
@@ -9186,7 +9188,7 @@ class SporelyCloudClient(
 
     def push_image_metadata(
         self, img: dict, obs_cloud_id: str, storage_path: str, *,
-        remote_row: dict | None = None,
+        remote_row: dict | None = None, attached: bool = False,
     ) -> str:
         """Create the photo's cloud row, or reconcile its linked row
         (``reconcile_child.push_linked_photo``: one decision per row, at most
@@ -9303,7 +9305,7 @@ class SporelyCloudClient(
                 and _safe_int(img.get('id')) in local_metadata_chosen_ids()
             cloud_id, sent_body = push_linked_photo(
                 self, img, obs_cloud_id, payload, remote_row,
-                authority=RESOLUTION if chosen else AUTOMATIC, chosen_local=chosen,
+                authority=RESOLUTION if chosen else AUTOMATIC, chosen_local=chosen, attached=attached,
             )
         else:
             # State L0: POST with the committed key, or link this database's
@@ -14528,6 +14530,14 @@ def materialize_cloud_media_for_observation(
         )
 
         local_image = local_images_by_cloud_id.get(cloud_image_id)
+
+        if local_image is not None and f'photo:{cloud_image_id}' in _photos_with_unsettled_writes(local_id):
+            # An unsettled write of this desktop holds the photo: no cached
+            # metadata or bytes are applied until a sync settles it (S4).
+            summary['warnings'].append(f'obs {local_id}: cloud image {cloud_image_id} has an unsettled write; '
+                                       f'not materialized until a sync settles it')
+            _advance_progress(progress_state, 1)
+            continue
 
         if local_image is not None:
             if _is_metadata_only_microscope_cloud_image(remote_image):
