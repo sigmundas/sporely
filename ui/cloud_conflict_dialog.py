@@ -1257,6 +1257,7 @@ class CloudConflictDialog(QDialog):
                 layout.addWidget(warning)
             if pair.get('metadata_diff_details'):
                 layout.addWidget(self._metadata_widget(pair.get('metadata_diff_details') or [], group))
+                layout.addWidget(self._photo_consequences_widget(pair.get('metadata_diff_details') or [], group))
                 identity = str((pair.get('local') or {}).get('local_id') or (pair.get('remote') or {}).get('cloud_id') or '')
                 layout.addWidget(self._choice_widget(
                     f'image_metadata:{identity}',
@@ -1310,9 +1311,43 @@ class CloudConflictDialog(QDialog):
             self._queue_thumbnail(generation, local_card)
             self._queue_thumbnail(generation, remote_card)
 
-    def _metadata_widget(self, details: list[dict], parent: QWidget) -> QWidget:
-        box = QGroupBox(self.tr('Photo metadata differences'), parent)
+    def _photo_consequences_widget(self, details: list[dict], parent: QWidget) -> QWidget:
+        """What each whole-photo choice does: the photo is decided whole, so
+        every field shown above moves to the chosen side, including the
+        fields only the other side changed (owner decision 2026-12-18)."""
+        box = QWidget(parent)
+        box.setObjectName('photoChoiceConsequences')
         layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        fields = [str(detail.get('field') or '') for detail in details]
+        origin = {str(detail.get('field') or ''): str(detail.get('change_origin') or '') for detail in details}
+        names = lambda keys: ', '.join(self._photo_field_label(key) for key in keys)  # noqa: E731
+        cloud_changed = [f for f in fields if origin.get(f) in {'cloud', 'both'}]
+        local_changed = [f for f in fields if origin.get(f) in {'local', 'both'}]
+        unknown = any(origin.get(f) not in {'local', 'cloud', 'both'} for f in fields)
+        device = self.tr("Keep this device metadata: Sporely Cloud gets this device's values for {fields}.").format(
+            fields=names(fields))
+        if cloud_changed:
+            device += ' ' + self.tr('This overwrites what was changed in Sporely Cloud: {fields}.').format(
+                fields=names(cloud_changed))
+        cloud = self.tr("Keep Sporely Cloud metadata: this device gets the cloud's values for {fields}.").format(
+            fields=names(fields))
+        if local_changed:
+            cloud += ' ' + self.tr('This replaces what was changed on this device: {fields}.').format(
+                fields=names(local_changed))
+        for text, name in ((device, 'consequenceDevice'), (cloud, 'consequenceCloud')):
+            label = QLabel(text, box)
+            label.setObjectName(name)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        if unknown:
+            note = QLabel(self.tr('No earlier synchronized state: which side changed these fields is unknown.'), box)
+            note.setObjectName('consequenceUnknown')
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        return box
+
+    def _photo_field_label(self, field: str) -> str:
         labels = {
             'sort_order': self.tr('Image order'),
             'image_type': self.tr('Image type'),
@@ -1328,6 +1363,11 @@ class CloudConflictDialog(QDialog):
             'gps_source': self.tr('GPS source'),
             'crop_mode': self.tr('Crop mode'),
         }
+        return labels.get(field, field.replace('_', ' ').title())
+
+    def _metadata_widget(self, details: list[dict], parent: QWidget) -> QWidget:
+        box = QGroupBox(self.tr('Photo metadata differences'), parent)
+        layout = QVBoxLayout(box)
         origins = {
             'local': self.tr('Changed only on this device'),
             'cloud': self.tr('Changed only on Sporely Cloud'),
@@ -1338,7 +1378,7 @@ class CloudConflictDialog(QDialog):
             field = str(detail.get('field') or '')
             line = QLabel(
                 self.tr('• {field}: this device {local} · cloud {remote}\n  {origin}').format(
-                    field=labels.get(field, field.replace('_', ' ').title()),
+                    field=self._photo_field_label(field),
                     local=_format_compare_value(field, detail.get('local')),
                     remote=_format_compare_value(field, detail.get('remote')),
                     origin=origins.get(detail.get('change_origin'), self.tr('Current versions differ')),

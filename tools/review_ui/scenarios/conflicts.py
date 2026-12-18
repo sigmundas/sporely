@@ -366,6 +366,35 @@ def _dependents_choices(context: ReviewContext):
     return _dependents(context)
 
 
+def _whole_photo_detail() -> dict:
+    """One photo changed on both sides, in different fields: one whole-photo
+    choice, with what each side sends or replaces (owner refinement
+    2026-12-18)."""
+    detail = _default_detail(measurement=False)
+    pair = dict(detail["image_pairs"][0])
+    pair["status"] = "metadata_differs"
+    pair["metadata_diff_details"] = [
+        {"field": "notes", "local": "Clamp connections at every septum", "remote": "Clamps present",
+         "baseline": "Clamps present", "change_origin": "local"},
+        {"field": "stain", "local": "Congo red", "remote": "Melzer's reagent", "baseline": "Congo red",
+         "change_origin": "cloud"},
+        {"field": "mount_medium", "local": "Water", "remote": "KOH 3%", "baseline": "Glycerol",
+         "change_origin": "both"},
+    ]
+    detail["image_pairs"] = [pair]
+    return detail
+
+
+def _whole_photo(context: ReviewContext):
+    dialog = _dialog(context, _whole_photo_detail())
+    # Show the photo's differences, its consequences and its choice.
+    context.app.processEvents()
+    bar = dialog._right_scroll.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    context.app.processEvents()
+    return dialog
+
+
 def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
     scenarios = (
         ReviewScenario(
@@ -503,6 +532,22 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             build=_mixed,
             theme="dark",
         ),
+    )
+    scenarios += tuple(
+        ReviewScenario(
+            id=f"conflict.whole-photo{suffix}",
+            group="conflict",
+            title=f"Whole-photo choice and its consequences{title}",
+            description="One photo changed on both sides in different fields: what each choice sends or replaces.",
+            viewport=size,
+            build=_whole_photo,
+            **extra,
+        )
+        for suffix, title, size, extra in (
+            ("", "", VIEWPORT, {}),
+            ("-nb-dark", " (nb_NO, dark)", VIEWPORT, {"locale": "nb_NO", "theme": "dark"}),
+            ("-de-small", " (de_DE, small window)", (900, 700), {"locale": "de_DE"}),
+        )
     )
     for scenario in scenarios:
         registry.register(scenario)

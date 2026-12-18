@@ -939,3 +939,53 @@ def test_a_statistics_only_review_can_be_applied(dialog):
     assert dialog._choice_specs == {}
     assert dialog._apply_btn.isEnabled()
     assert dialog._build_selected_plan()["derived_statistics"] == "recompute_from_measurements"
+
+
+def _photo_pair_with(details):
+    return {
+        "status": "metadata_differs", "pairing": "authoritative",
+        "local": {"local_id": 1, "cloud_id": "one", "image_type": "microscope", "sort_order": 1, "measurement_count": 0},
+        "remote": {"cloud_id": "one", "local_id": 1, "image_type": "microscope", "sort_order": 1, "measurement_count": 0},
+        "metadata_diff_details": details,
+    }
+
+
+def test_a_whole_photo_choice_shows_what_each_side_overwrites(dialog):
+    """Owner refinement 2026-12-18: the photo is decided whole, so the
+    dialog says what each choice sends or replaces, including the fields
+    only the other side changed."""
+    detail = _detail(measurement=False)
+    detail["image_pairs"] = [_photo_pair_with([
+        {"field": "notes", "local": "dev", "remote": "base", "baseline": "base", "change_origin": "local"},
+        {"field": "stain", "local": "Congo red", "remote": "Melzer", "baseline": "Congo red", "change_origin": "cloud"},
+        {"field": "mount_medium", "local": "Water", "remote": "KOH", "baseline": "Glycerol", "change_origin": "both"},
+    ])]
+    dialog._populate_detail(detail)
+    device = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceDevice")
+    cloud = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceCloud")
+    assert device is not None and cloud is not None
+    assert device.text() == (
+        "Keep this device metadata: Sporely Cloud gets this device's values for Notes, Stain, Mount medium. "
+        "This overwrites what was changed in Sporely Cloud: Stain, Mount medium."
+    )
+    assert cloud.text() == (
+        "Keep Sporely Cloud metadata: this device gets the cloud's values for Notes, Stain, Mount medium. "
+        "This replaces what was changed on this device: Notes, Mount medium."
+    )
+    assert dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceUnknown") is None
+    # The choice itself is still one selector for the whole photo.
+    buttons = dialog._choice_groups["image_metadata:1"].buttons()
+    assert sorted(str(b.property("choice_value")) for b in buttons) == ["cloud", "local"]
+    dialog._set_choice("image_metadata:1", "local")
+    assert dialog._choice_groups["image_metadata:1"].checkedButton().property("choice_value") == "local"
+
+
+def test_a_photo_without_an_earlier_state_says_the_origin_is_unknown(dialog):
+    detail = _detail(measurement=False)
+    detail["image_pairs"] = [_photo_pair_with([
+        {"field": "notes", "local": "a", "remote": "b", "baseline": None, "change_origin": "baseline_unavailable"},
+    ])]
+    dialog._populate_detail(detail)
+    device = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceDevice")
+    assert device.text() == "Keep this device metadata: Sporely Cloud gets this device's values for Notes."
+    assert dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceUnknown") is not None
