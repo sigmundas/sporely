@@ -179,6 +179,9 @@ def commit_sync_result(
     expected_baseline_revision: int | None = None,
     retry_remote_media: bool = False,
     keep_intent_units: frozenset[str] | set[str] = frozenset(),
+    acknowledge_attempt: str | None = None,
+    settle_through: int | None = None,
+    create_attempt: dict | None = None,
 ) -> CommitResult:
     """Commit one sync result for ``guard.observation_id``, or nothing.
 
@@ -202,6 +205,22 @@ def commit_sync_result(
     - ``expected_baseline_revision``: also refuse when another writer stored
       a baseline since this one read it (a slow media materializer must not
       restore an older baseline, D0 §13.7).
+    - ``acknowledge_attempt``: this commit consumes the row's outstanding
+      ``save_observation`` attempt with that mutation id (D3, D0 §7.2), in
+      the same transaction; refused when the row holds no such attempt, so
+      an attempt is consumed exactly once. ``settle_through`` then names the
+      revision the attempt classified: a settle retires only intents up to
+      it, so a unit edited since stays pending (unit-by-unit
+      acknowledgement, D0 §7.3).
+    - ``create_attempt`` (with ``install_cloud_id``): the create's phase-2
+      ``save_observation`` attempt, handed over from the create marker
+      (D0 §10) in the transaction that installs the link. Installing a link
+      always ends the row's create marker.
+
+    **Serialisation (D0 §7.2).** While a row has an outstanding attempt, no
+    other commit may store its baseline or settle it: such a commit is
+    refused (reason ``attempt``) and the row stays pending until the
+    attempt is resolved by its answer, a replay or a settle.
 
     Returns a falsy result when the guard refused the commit.
     """
@@ -247,25 +266,56 @@ def commit_sync_result(
             # older baseline or review over it (D0 §13.7).
             conn.rollback()
             return CommitResult(False, "baseline_revision")
+        outstanding = state.load_save_attempt(cursor, obs_id)
+        if acknowledge_attempt is not None:
+            if outstanding is None or str(outstanding.get("mutation_id") or "") != str(acknowledge_attempt):
+                conn.rollback()
+                return CommitResult(False, "attempt")
+        elif outstanding is not None and (not isinstance(baseline, _Unset) or settle or apply is not None):
+            # An unresolved save: no other baseline writer advances the row.
+            state.hold_for_sync(cursor, obs_id)
+            conn.commit()
+            return CommitResult(False, "attempt")
+        if edit_seq != guard.edit_seq and acknowledge_attempt is not None:
+            # The acknowledgement's own pre-read moved: keep the attempt, it
+            # is consumed by the next resolution (a replay or settle).
+            state.hold_for_sync(cursor, obs_id)
+            conn.commit()
+            return CommitResult(False, "edit_seq")
         if edit_seq != guard.edit_seq:
             # A user edit landed after the read: commit only what does not
             # depend on the read (the link, and for a link the judged
             # baseline, which the edit is then a local change against).
             if install_cloud_id is not None and isinstance(baseline, str) and baseline.strip():
                 state.write_baseline(cursor, obs_id, cloud_id, baseline, generation)
+            if install_cloud_id is not None:
+                _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
             state.hold_for_sync(cursor, obs_id)
             conn.commit()
             return CommitResult(install_cloud_id is not None, "edit_seq")
+        if isinstance(baseline, str) and baseline.strip():
+            stored_version = state.baseline_row_version(cursor, obs_id)
+            new_version = state.snapshot_row_version(baseline)
+            if stored_version is not None and new_version is not None and new_version < stored_version:
+                # An older read never moves the acknowledged version back.
+                state.hold_for_sync(cursor, obs_id)
+                conn.commit()
+                return CommitResult(False, "row_version")
+        if acknowledge_attempt is not None:
+            state.store_save_attempt(cursor, obs_id, None)
         applied = apply(cursor) if apply is not None else None
         if not isinstance(baseline, _Unset):
             if cloud_id:
                 state.write_baseline(cursor, obs_id, cloud_id, baseline or "", generation)
+        if install_cloud_id is not None:
+            _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
         if settle:
             kept = sorted({str(unit) for unit in (keep_intent_units or ())})
             exclusion = (" AND unit NOT IN (" + ",".join("?" for _ in kept) + ")") if kept else ""
+            through = int(settle_through) if settle_through is not None else int(guard.edit_seq)
             cursor.execute(
                 "DELETE FROM observation_sync_intents WHERE observation_id = ? AND intent_id <= ?" + exclusion,
-                (obs_id, int(guard.edit_seq), *kept),
+                (obs_id, through, *kept),
             )
             columns = state._columns(cursor, "observations")
             clears = "".join(f", {name} = NULL" for name in state._ERROR_COLUMNS if name in columns)
@@ -310,6 +360,19 @@ def commit_sync_result(
         conn.close()
 
 
+def _hand_over_create(cursor, obs_id: int, cloud_id: str, generation: int, attempt: dict | None) -> None:
+    """End the create marker; store its phase-2 attempt, if any, bound to the
+    baseline revision this transaction leaves (D0 §10)."""
+    state.delete_create_marker(cursor, obs_id)
+    if attempt is None:
+        return
+    record = dict(attempt)
+    if not state.store_save_attempt(cursor, obs_id, record):
+        state.create_attempt_carrier(cursor, obs_id, cloud_id, generation, record)
+    record["baseline_revision"] = state.baseline_revision(cursor, obs_id)
+    state.store_save_attempt(cursor, obs_id, record)
+
+
 def install_link(
     observation_id: int,
     cloud_id: str,
@@ -320,6 +383,9 @@ def install_link(
     baseline: str | None = None,
     settle: bool = False,
     hold: bool = True,
+    settle_through: int | None = None,
+    create_attempt: dict | None = None,
+    review=UNSET,
 ) -> CommitResult:
     """Install the link a POST or an adoption produced, guarded.
 
@@ -327,7 +393,10 @@ def install_link(
     generation), is linked to another row, or no longer has the ``sync_key``
     the cloud row was created with. ``baseline`` is the judged remote row's
     snapshot: link and baseline commit together (S6). By default the row
-    stays held until the push's final commit settles it.
+    stays held until the push's final commit settles it. ``settle_through``
+    limits a settle to the intents up to that revision (the create marker's:
+    a later edit stays pending); ``create_attempt`` hands the create's
+    phase-2 attempt over with the link (``commit_sync_result``).
     """
     if sync_key is not None:
         conn = get_connection()
@@ -349,4 +418,126 @@ def install_link(
         baseline=baseline if baseline is not None else UNSET,
         settle=settle,
         hold=hold and not settle,
+        settle_through=settle_through,
+        create_attempt=create_attempt,
+        review=review,
     )
+
+
+# ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
+
+def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
+    """Persist an attempt before it is dispatched, in its own commit.
+
+    Refused (nothing recorded, the row held) when the row moved since the
+    classification read it: a user edit, an unlink or reset, another
+    baseline, or an attempt already outstanding (one save per observation,
+    D0 decision b). The request is then never sent; the row is classified
+    again (intent spec §3.3).
+    """
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        row = _read_state_row(cursor, int(guard.observation_id))
+        if row is None:
+            conn.rollback()
+            return CommitResult(False, "missing")
+        edit_seq, cloud_id, generation = _guard_values(row)
+        obs_id = int(guard.observation_id)
+        expected_binding = _SYNC_BINDING_GENERATION.get()
+        reason = ""
+        if expected_binding is not None and state.binding_generation(cursor) != expected_binding:
+            reason = "binding"
+        elif generation != guard.link_generation:
+            reason = "link_generation"
+        elif cloud_id != guard.cloud_id:
+            reason = "cloud_id"
+        elif guard.baseline_revision is not None and state.baseline_revision(cursor, obs_id) != int(guard.baseline_revision):
+            reason = "baseline_revision"
+        elif state.load_save_attempt(cursor, obs_id) is not None:
+            reason = "attempt"
+        elif edit_seq != guard.edit_seq:
+            reason = "edit_seq"
+        if reason:
+            if reason not in {"binding", "link_generation", "cloud_id"}:
+                state.hold_for_sync(cursor, obs_id)
+                conn.commit()
+            else:
+                conn.rollback()
+            return CommitResult(False, reason)
+        if not state.store_save_attempt(cursor, obs_id, attempt):
+            # A linked row without a stored baseline: an empty baseline row
+            # carries the attempt (an empty snapshot is still "no baseline").
+            state.create_attempt_carrier(cursor, obs_id, cloud_id, generation, attempt)
+        state.refresh_sync_status(cursor, obs_id)
+        conn.commit()
+        return CommitResult(True)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def update_save_attempt(observation_id: int, mutation_id: str, **changes) -> bool:
+    """Update fields of the outstanding attempt with ``mutation_id`` (its
+    delivery count, state, next-eligible time). ``False`` when it is gone."""
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        attempt = state.load_save_attempt(cursor, int(observation_id))
+        if attempt is None or str(attempt.get("mutation_id") or "") != str(mutation_id):
+            conn.rollback()
+            return False
+        attempt.update(changes)
+        state.store_save_attempt(cursor, int(observation_id), attempt)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = True,
+                         review: set[str] | frozenset[str] | None = None, review_reasons=None,
+                         only_if_unsent: bool = False, review_unread: bool = False) -> bool:
+    """End an attempt that never applied (``abandoned``, ``conflict``, an
+    input error): the row is held, so it is classified again from its base,
+    and optionally ``review`` units are opened in the same transaction."""
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        attempt = state.load_save_attempt(cursor, int(observation_id))
+        if attempt is None or str(attempt.get("mutation_id") or "") != str(mutation_id):
+            conn.rollback()
+            return False
+        if only_if_unsent and (int(attempt.get("deliveries") or 0) != 0 or attempt.get("state") != "waiting"):
+            # Handed to the transport meanwhile: its id must be settled, never dropped.
+            conn.rollback()
+            return False
+        state.store_save_attempt(cursor, int(observation_id), None)
+        if review:
+            state.record_review(cursor, int(observation_id), review, reasons=review_reasons)
+            if review_unread:
+                # The cloud value cannot be told apart from the base (changed
+                # and changed back): no automatic send decides it, the user does.
+                cursor.executemany(
+                    "UPDATE observation_sync_reviews SET cloud_read = 0 WHERE observation_id = ? AND unit = ?",
+                    [(int(observation_id), str(unit)) for unit in review],
+                )
+        if hold:
+            state.hold_for_sync(cursor, int(observation_id))
+        state.refresh_sync_status(cursor, int(observation_id))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

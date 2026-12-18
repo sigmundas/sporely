@@ -72,6 +72,8 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     # Sync-integrity B2: the local sync state (baselines, intents, reviews):
     # cloud transport state, restored with a backup, never exported.
     "observation_sync_baselines": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # D3: the frozen create marker (D0 §10), the same kind of state.
+    "observation_sync_create_markers": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_intents": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_meta": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_reviews": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

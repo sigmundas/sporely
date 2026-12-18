@@ -261,51 +261,236 @@ def test_live_artsorakel_copy_without_a_bridge_stays_unresolved(
 
 
 # ── Sync consequence of a live resolution ────────────────────────────────────
+#
+# D3: a linked observation's own fields reach the cloud only through the
+# version-checked ``save_observation`` (D0 contract §3, §4). The harness below
+# drives the real ``sync_all`` against one in-memory ``observations`` table
+# whose save RPC has the D0 server semantics (``tests/save_observation_server``):
+# only the network is replaced. Other identity test modules import it.
+
+SYNC_USER = "00000000-0000-4000-8000-000000000001"
+IDENTITY_CLOUD_COLUMNS = (
+    "selected_sporely_taxon_id", "taxon_identity_state", "taxon_identity_source_system",
+    "taxon_identity_namespace", "taxon_identity_external_id", "taxon_identity_raw_external_id",
+)
 
 
-def _push_client():
-    """A real SporelyCloudClient with its network surface captured."""
-    from utils.cloud_sync import SporelyCloudClient
+def _cloud_class():
+    import copy
 
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "917"
-    client.patches, client.rpcs = [], []
-    client._patch = lambda path, payload, *a, **k: client.patches.append((path, dict(payload or {})))
-    client._rpc = lambda name, payload: client.rpcs.append((name, dict(payload)))
-    return client
+    from utils import cloud_sync
+
+    class SaveCloud(cloud_sync.SporelyCloudClient):
+        """One user's cloud ``observations`` table, held in memory."""
+
+        def __init__(self, first_id: int = 4242):
+            from tests.save_observation_server import make_versioned_fake
+
+            self.user_id = SYNC_USER
+            self._sync_identity_ready = True
+            self.rows: dict[str, dict] = {}
+            self.patches: list[dict] = []
+            self.posts: list[dict] = []
+            self.rpcs: list[tuple[str, dict]] = []
+            self._next_id = first_id
+            make_versioned_fake(self, lambda: list(self.rows.values()), user_id=SYNC_USER)
+
+        # reads
+        def fetch_current_user_id(self):
+            return SYNC_USER
+
+        def list_remote_observations(self):
+            return [copy.deepcopy(row) for row in self.rows.values()]
+
+        def get_observation(self, cloud_id):
+            row = self.rows.get(str(cloud_id or "").strip())
+            return copy.deepcopy(row) if row else None
+
+        def _find_cloud_observation(self, desktop_id):
+            for row in self.rows.values():
+                if row.get("desktop_id") == desktop_id:
+                    return row["id"]
+            return None
+
+        def list_remote_calibrations(self):
+            return []
+
+        def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
+            return []
+
+        def pull_bulk_image_metadata(self, obs_cloud_ids):
+            return []
+
+        def pull_measurements_for_images(self, image_cloud_ids):
+            return []
+
+        # writes (any identity write outside save_observation is recorded
+        # and asserted absent by the tests)
+        def _patch(self, path, payload, *args, **kwargs):
+            cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
+            self.patches.append(copy.deepcopy(payload))
+            self.rows[cloud_id].update({k: v for k, v in payload.items() if k != "user_id"})
+
+        def _post(self, path, payload, *args, **kwargs):
+            assert path == "observations", path
+            self.posts.append(copy.deepcopy(payload))
+            cloud_id = str(self._next_id)
+            self._next_id += 1
+            row = {k: v for k, v in payload.items() if k != "user_id"}
+            row.update({"id": cloud_id, "user_id": SYNC_USER})
+            self.rows[cloud_id] = row
+            return [copy.deepcopy(row)]
+
+        def _rpc(self, function_name, payload=None):
+            self.rpcs.append((function_name, dict(payload or {})))
+            return None
+
+        def set_desktop_id(self, cloud_id, desktop_id):
+            self.rows[str(cloud_id)]["desktop_id"] = desktop_id
+
+        def edit_elsewhere(self, cloud_id, **fields):
+            """Another client's write (web, Android, an older desktop)."""
+            self.rows[str(cloud_id)].update(fields)
+
+        # what the desktop sent
+        def sent_saves(self, since: int = 0) -> list[dict]:
+            return [payload for name, payload in self.rpcs[since:] if name == "save_observation"]
+
+        def identity_saves(self, since: int = 0) -> list[dict]:
+            return [payload["p_identity"] for payload in self.sent_saves(since) if payload.get("p_identity")]
+
+        def other_rpcs(self) -> list[str]:
+            return [name for name, _ in self.rpcs if name not in {"save_observation", "settle_save_attempt"}]
+
+        def identity_outside_save(self) -> list[dict]:
+            """Writes that carried an identity column without the save RPC."""
+            return [payload for payload in self.patches + self.posts
+                    if set(IDENTITY_CLOUD_COLUMNS) & set(payload)]
+
+    return SaveCloud
 
 
-def test_an_ai_resolved_identity_replaces_a_different_cloud_concept_only_through_the_rpc():
+def sync_profile(tmp_path, monkeypatch, *, name: str = "desktop", artifact=None, holder=None):
+    """A desktop profile with the network-free sync stubs, its database path
+    switchable through ``holder`` (one list: ``[db_path]``). ``artifact`` is
+    the installed taxonomy release (``None``: none installed)."""
+    from database import schema
+    from utils import cloud_sync, reference_cloud_sync, vernacular_utils
+
+    root = Path(tmp_path) / name
+    root.mkdir(parents=True, exist_ok=True)
+    db_path = root / "sporely.db"
+    holder = holder if holder is not None else [db_path]
+    holder[0] = db_path
+    monkeypatch.setattr(schema, "get_database_path", lambda: holder[0])
+    monkeypatch.setattr(schema, "get_reference_database_path", lambda: root / "ref.db")
+    monkeypatch.setattr(schema, "get_bundled_reference_database_path", lambda: root / "bundled.db")
+    monkeypatch.setattr(schema, "_migrate_reference_values", lambda *a, **k: None)
+    monkeypatch.setattr(schema, "_migrate_reference_mounts_and_stains", lambda *a, **k: None)
+    schema.init_database()
+    release = artifact if artifact is not None else root / "no-taxonomy.sqlite3"
+    monkeypatch.setattr(vernacular_utils, "resolve_vernacular_db_path", lambda *_a, **_k: release)
+    app_settings: dict = {}
+    monkeypatch.setattr(cloud_sync, "get_app_settings", lambda: dict(app_settings))
+    monkeypatch.setattr(cloud_sync, "update_app_settings", lambda values: app_settings.update(values))
+    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
+    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
+    monkeypatch.setattr(reference_cloud_sync, "sync_reference_library",
+                        lambda _client, *, pull_only=False: reference_cloud_sync.ReferenceSyncResult())
+    monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *a, **k: {"pushed": 0, "total": 0, "errors": []})
+    monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
+    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
+    return db_path
+
+
+def run_sync(cloud) -> dict:
+    """The Observations-tab refresh (see .claude/rules/cloud-sync.md)."""
+    from utils import cloud_sync
+
+    return cloud_sync.sync_all(cloud, sync_images=False, materialize_remote_images=True, full_pull=False)
+
+
+def linked_observation(cloud, *, name: str, date: str = "2026-10-31", **cloud_identity) -> tuple[int, str]:
+    """A local observation with a plain name, created in the cloud by a real
+    sync (POST, the INSERT's row as baseline). ``cloud_identity`` is then
+    written to the cloud row by another client and pulled."""
+    from database import models
+
+    genus, species = name.split(" ", 1)
+    local_id = models.ObservationDB.create_observation(date=date, genus=genus, species=species)
+    assert run_sync(cloud)["errors"] == []
+    cloud_id = str(models.ObservationDB.get_observation(local_id)["cloud_id"])
+    assert cloud_id in cloud.rows
+    if cloud_identity:
+        cloud.edit_elsewhere(cloud_id, **cloud_identity)
+        assert run_sync(cloud)["errors"] == []
+    return local_id, cloud_id
+
+
+def commit_identity(local_id: int, identity: TaxonIdentity, *, name: str | None = None) -> None:
+    """The editor's save of one identity (and its name)."""
+    from database import models
+
+    fields = dict(identity.to_row())
+    if name:
+        fields["genus"], fields["species"] = name.split(" ", 1)
+    models.ObservationDB.update_observation(local_id, allow_nulls=True, **fields)
+
+
+def _sync_env(tmp_path, monkeypatch):
+    return _cloud_class()(first_id=917), sync_profile(tmp_path, monkeypatch)
+
+
+def test_an_ai_resolved_identity_replaces_a_different_cloud_concept_only_through_the_rpc(tmp_path, monkeypatch):
     """A live Artsorakel copy that resolves to concept B on a row whose cloud
     identity is concept A is a deliberate re-identification, exactly like a
-    picker selection: it reaches the cloud through
-    set_observation_identification_v2 once (with its provider tuple), and no
-    PATCH carries taxonomy identity columns."""
+    picker selection: it reaches the cloud once, as ``save_observation``'s
+    ``set_sporely`` with its provider tuple and the unresolved fallback, and
+    no other write carries a taxonomy identity column."""
+    cloud, _db = _sync_env(tmp_path, monkeypatch)
+    local_id, cloud_id = linked_observation(cloud, name="Conocybe rugosa", date="2026-09-25")
+    cloud.edit_elsewhere(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
+    assert run_sync(cloud)["errors"] == []
+    since = len(cloud.rpcs)
+
     resolved = _provider("NBIC:53482", "Entoloma conferendum").resolved_to(
         7821, provenance="taxonomy_v2:tax-2026.09.23-01:taxon_external_id_text_min")
-    row = {"id": 1, "cloud_id": "917", "date": "2026-09-25", "genus": "Entoloma",
-           "species": "conferendum", **resolved.to_row()}
-    remote = {"id": 917, "genus": "Conocybe", "species": "rugosa",
-              "selected_sporely_taxon_id": 83668, "taxon_identity_state": "sporely_v2"}
-    client = _push_client()
-    client.push_observation(row, remote_obs=remote)
-    assert client.rpcs == [("set_observation_identification_v2",
-                            {"p_observation_id": 917, "p_sporely_taxon_id": 7821, "p_identity_state": "sporely_v2",
-          "p_source_system": "nortaxa", "p_namespace": "nortaxa_taxon_id", "p_external_id": "53482",
-          "p_raw_external_id": "NBIC:53482", "p_write_name": False,
-          "p_genus": None, "p_species": None, "p_common_name": None})]
-    identity_columns = {"selected_sporely_taxon_id", "taxon_identity_state", "taxon_identity_source_system",
-                        "taxon_identity_namespace", "taxon_identity_external_id"}
-    assert not any(identity_columns & set(payload) for _path, payload in client.patches)
+    commit_identity(local_id, resolved, name="Entoloma conferendum")
+    assert run_sync(cloud)["errors"] == []
+
+    assert cloud.identity_saves(since) == [{
+        "action": "set_sporely", "sporely_taxon_id": 7821,
+        "genus": "Entoloma", "species": "conferendum", "common_name": None,
+        "provider": {"source_system": "nortaxa", "namespace": "nortaxa_taxon_id",
+                     "external_id": "53482", "raw_external_id": "NBIC:53482"},
+        "fallback": "external_unresolved"}]
+    row = cloud.rows[cloud_id]
+    assert (row["selected_sporely_taxon_id"], row["taxon_identity_state"], row["taxon_identity_external_id"],
+            row["genus"], row["species"]) == (7821, "sporely_v2", "53482", "Entoloma", "conferendum")
+    assert cloud.identity_outside_save() == [] and cloud.other_rpcs() == []
+    # Nothing more on the next sync.
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.sent_saves(since) == []
 
 
-def test_an_unresolved_provider_identity_never_touches_the_cloud_concept():
-    unresolved = _provider("NBIC:987654321", "Entoloma imaginarium")
-    row = {"id": 1, "cloud_id": "917", "date": "2026-09-25", "genus": "Entoloma",
-           "species": "imaginarium", **unresolved.to_row()}
-    remote = {"id": 917, "genus": "Conocybe", "species": "rugosa",
-              "selected_sporely_taxon_id": 83668, "taxon_identity_state": "sporely_v2"}
-    client = _push_client()
-    client.push_observation(row, remote_obs=remote)
-    assert client.rpcs == []
+def test_an_unresolved_provider_identity_never_touches_the_cloud_concept(tmp_path, monkeypatch):
+    """A provider id the release cannot resolve, committed without changing
+    the name, never drops or replaces the concept the cloud holds."""
+    cloud, _db = _sync_env(tmp_path, monkeypatch)
+    local_id, cloud_id = linked_observation(cloud, name="Conocybe rugosa", date="2026-09-25")
+    cloud.edit_elsewhere(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
+    assert run_sync(cloud)["errors"] == []
+    since = len(cloud.rpcs)
+
+    commit_identity(local_id, _provider("NBIC:987654321", "Conocybe rugosa"))
+    assert run_sync(cloud)["errors"] == []
+    from database import models
+    assert models.ObservationDB.get_observation(local_id)["sync_status"] == "synced"
+
+    assert cloud.identity_saves(since) == []
+    row = cloud.rows[cloud_id]
+    assert (row["selected_sporely_taxon_id"], row["taxon_identity_state"]) == (83668, "sporely_v2")
+    assert row["taxon_identity_external_id"] is None
+    assert cloud.identity_outside_save() == [] and cloud.other_rpcs() == []

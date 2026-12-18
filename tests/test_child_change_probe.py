@@ -118,7 +118,8 @@ def _seed_synced_observation(
     )
     seed_baseline(
         conn, cloud_id,
-        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp.", "row_version": 3}, '
+        '"images": [], "measurements": []}'
         % cloud_id,
     )
     conn.commit()
@@ -458,8 +459,9 @@ def test_pullonly_allows_probe_methods():
 
 
 def test_convergence_still_fires_for_non_forced(tmp_path, monkeypatch):
-    """An obs NOT in forced_pull_cloud_ids where remote_updated > local_synced
-    but fields match the snapshot should converge (not become a pull candidate)."""
+    """An obs NOT in forced_pull_cloud_ids whose remote updated_at moved (a
+    child touch) but whose row_version equals the baseline's is no pull
+    candidate (D3: row_version candidate selection)."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
 
@@ -474,6 +476,7 @@ def test_convergence_still_fires_for_non_forced(tmp_path, monkeypatch):
     remote_obs = [{
         "id": cloud_id,
         "desktop_id": 777,
+        "row_version": 3,  # the baseline's version (D3)
         "updated_at": "2026-07-15T11:00:00+00:00",  # newer than synced_at
         "genus": "Panaeolus",
         "species": "sp.",

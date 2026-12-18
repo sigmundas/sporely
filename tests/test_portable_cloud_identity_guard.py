@@ -24,6 +24,9 @@ def _client(monkeypatch):
 
 
 def test_portable_observation_guard_forces_new_cloud_identity(monkeypatch):
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     client, calls = _client(monkeypatch)
     observation = {
         "id": 91,

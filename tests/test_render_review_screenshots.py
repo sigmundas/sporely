@@ -189,6 +189,8 @@ PREFERENCES_IDS = {
     "preferences.cloud-login-failed", "preferences.credential-prompt-missing-nb",
     "preferences.credential-prompt-missing-de", "preferences.profile-not-loaded-nb",
     "preferences.profile-not-loaded-de",
+    "preferences.sync-log-upload-again-nb", "preferences.sync-log-upload-again-nb-dark",
+    "preferences.sync-log-upload-again-de",
 }
 RECALIBRATION_IDS = {
     "recalibration.update-existing",

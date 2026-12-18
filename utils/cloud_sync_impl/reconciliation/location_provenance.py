@@ -5,7 +5,7 @@ The cloud stores ``observations.location_source`` / ``location_status``
 current coordinates. On the desktop the pair is a member of the coordinate
 bundle: it is stored as received from the cloud, invalidated locally when
 coordinates change without an attributed origin, and written to the cloud only
-through ``set_observation_location``. Contract:
+with the point, as the ``set_point`` operation of ``save_observation`` (D3). Contract:
 ``docs/supabase-sync-contract.md`` ("Private ingestion and location provenance").
 
 Pure code: no SQLite, settings, cloud client, I/O or Qt.

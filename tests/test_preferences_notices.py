@@ -128,3 +128,30 @@ def test_one_sync_log_builder_for_preferences_and_the_main_window(qtbot):
     built = main_window.MainWindow._build_cloud_sync_details_dialog(window)
     qtbot.addWidget(built)
     assert built.findChild(QPlainTextEdit).toPlainText() == "Blocked observations:\n- 4"
+
+
+def test_the_sync_log_offers_upload_again_for_an_uncertain_create(qtbot, monkeypatch):
+    """D0 §10: a create whose answer was lost and whose cloud copy was not
+    found is never repeated automatically; the Sync log offers the choice."""
+    import utils.cloud_sync as cloud_sync
+
+    recreated: list[tuple] = []
+    monkeypatch.setattr(main_window, "_create_uncertain_observation_ids", lambda: [7])
+    monkeypatch.setattr(cloud_sync, "recreate_uncertain_creates", lambda ids: recreated.append(tuple(ids)) or list(ids))
+    window = QWidget()
+    qtbot.addWidget(window)
+    window._cloud_sync_details_text = lambda: "Blocked observations:\n- Observation 7"
+    window._recreate_uncertain_creates = lambda ids: main_window.MainWindow._recreate_uncertain_creates(window, ids)
+    window.tr = lambda text: text
+    built = main_window.MainWindow._build_cloud_sync_details_dialog(window)
+    qtbot.addWidget(built)
+    box = built.findChild(QDialogButtonBox)
+    [upload_again] = [b for b in box.buttons() if b.text() == "Upload again"]
+    upload_again.click()
+    assert recreated == [(7,)]
+
+    monkeypatch.setattr(main_window, "_create_uncertain_observation_ids", lambda: [])
+    plain = main_window.MainWindow._build_cloud_sync_details_dialog(window)
+    qtbot.addWidget(plain)
+    assert plain.findChild(QDialogButtonBox).standardButtons() == QDialogButtonBox.Ok
+    assert [b.text() for b in plain.findChild(QDialogButtonBox).buttons()] == ["OK"]

@@ -209,9 +209,18 @@ D9 and D10 came from the Codex challenge of the D4 fix.
   desktop's public→private change does not reach the cloud, so the
   observation stays public until the user resolves the conflict. Reproduced:
   the strict xfail in `test_cloud_sync_privacy_narrowing_under_review.py`.
-  Fixing it extends a privacy exception, which is a security-sensitive
-  change, so it waits for the owner (§10). The D0 contract §4 specifies the
-  target.
+  **Fixed 2026-12-17 (branch `claude/d3-privacy-ordering`, on top of
+  #125).** Owner approval, 2026-12-17: "Resolve the media-first privacy
+  exposure and P1 privacy narrowing behind unrelated conflicts. I approve
+  the change in ordering needed to ensure privacy narrowing takes
+  precedence." The push's privacy exception now runs in every review state
+  (the preflight's field or media conflict, the save classifier's unit
+  conflict, unread review and no-baseline review, and Case F) through
+  `_narrow_visibility_under_review`: a versioned save of `visibility` alone
+  at the version that classification read, deciding and baselining no
+  other unit; an outstanding attempt, a 429 and the owner's save pause go
+  first. The xfail is flipped; see the D3 entry for the tests and the Codex
+  challenge.
 
 ### Suspected (mechanism identified, not yet reproduced)
 
@@ -663,6 +672,8 @@ synced_at` prune and the observation-level change predicates.
 their retries across a parent conflict. Then one `save_observation` call
 carries every field decision, the automatic ones included. Keep-local,
 keep-cloud and merge become presets of it.
+Exception (owner decision 2026-12-17): a strictly narrower visibility
+is saved first, alone, and media runs only once it landed (D3 entry, §9).
 
 ### 7.4 Why not an `updated_at` compare-and-set first
 
@@ -1070,6 +1081,318 @@ as it is: no interim precondition and no settlement deadline. The races it
 leaves open (D1, D2, the lost answer and the revert) stay pinned by their
 strict xfails until D3. Decision 3 (comparing the base by value) remains open;
 the recommendation is to accept it.
+
+**D3 status (2026-12-16, sporely-py #125; desktop only, unreleased).**
+D3 is staged; stage 1 and stage 2 (the executor) are both in #125.
+**Owner decision (2026-12-17): keep #125 open; do not merge D3 to `main`
+before D4.** Stage 1 and stage 2 land together just before D4, so `main`
+stays releasable for the desktop meanwhile. Stage 2 is built on the same
+branch as new commits on #125.
+- **Stage 1 (push and pull on `save_observation`), landed in the PR:**
+  - the wire (`utils/cloud_sync_impl/observation_save.py`): send-once
+    `save_observation_rpc` / `settle_save_attempt_rpc`, never retried or
+    slept on by the shared HTTP helper; both blocked in Download from Cloud;
+  - the scheduler (`utils/cloud_sync_impl/observation_save_push.py`): the
+    field classifier lifted to D0 units (a unit changed on both sides is a
+    review), the request builder (`p_changes`, the identity operations with
+    the explicit-clear rule and the refused-name rule, `set_point` /
+    `annotate_point`), the attempt record, delivery (3 resends, then the
+    sync stops and the next sync settles), the per-observation 429 wait and
+    the owner-wide `save_budget` pause, `conflict` reclassified once, the
+    §7.3 unit-by-unit acknowledgement in one `commit_sync_result`
+    transaction, replay and receipt handling (§3.6 rules 1–3);
+  - local schema: `observation_sync_baselines.row_version` and `.attempt`
+    (one attempt per observation; a linked row without a baseline gets an
+    empty carrier row); attempts count as pending; `commit_sync_result`
+    refuses every other baseline writer while an attempt is outstanding
+    (§7.2 serialisation) and consumes the attempt exactly once
+    (`acknowledge_attempt`);
+  - creation: the INSERT's returned row is the first baseline; phase 1
+    omits identity and assessment when phase 2 runs; phase 2 is a versioned
+    save at version 1; adoption recognises an interrupted phase 1. The
+    frozen create marker of D0 §10 was not built in stage 1 (see
+    "Creation marker" below);
+  - pull: candidates by `row_version` (deletion item 13 done: the
+    `updated_at > synced_at` prune, the cheap convergence and the
+    observation part of `_remote_snapshot_has_meaningful_changes`);
+    deletion item 12's push part done (no read-back baseline after the
+    push: the acknowledged row).
+  - Flipped from strict xfails to passing: D1 (both), D2 (snapshot read,
+    fast-pull prune, the unseen web edit, convergence), the lost answer and
+    revert (both), the web edit after a lost answer, the transport retry
+    (both), the §7.3 acknowledgement example (8), the plan-patch
+    convergence; the B2 bounds that pinned the pre-D3 spurious review now
+    assert the D3 result.
+- **Stage 2 (the executor), landed in the PR (2026-12-17):**
+  - one executor, `resolve_conflict(client, local_id, preset)` (`keep_local`,
+    `keep_cloud`, `merge`, `plan`; `resolve_conflict_plan` is the plan
+    preset): media first, then one `save_observation` (`save_resolution`)
+    with every field choice; cloud choices applied from the acknowledged row
+    in the transaction that consumes the attempt and ends the review;
+    `conflict` → `ResolutionConflictError` (nothing more written, review
+    open); explicit-clear rule and unread-review block bypassed; a plan unit
+    chosen from both sides refused before any write; an automatic choice
+    never decides a unit changed on both sides; a recomputed
+    `spore_statistics` is a local choice of the same save;
+  - the narrowing under review is `save_visibility_narrowing`, a versioned
+    save of `visibility` alone (D0 §8);
+  - deletion items 8, 9 (code; the unit acknowledgement keeps a unit's
+    previous baseline through `keep_previous_observation_keys`), 11, 12 (the
+    plan's final read, the materializer's live observation read), 14
+    (`identity_push.py` deleted), 15 and 16 (observation fields) removed;
+    `push_observation` only creates. The B2-era inventory symbols and the
+    identity/location client methods are flipped to `removed`;
+  - strict xfails flipped: the plan's final read (D2), the split-unit
+    bundles (D0 §14.1 item 1: identity, AI selection, assessment), the
+    local-name guess (the server derives it), the Case F narrowing beside a
+    concurrent edit (now stops, D0 §8). C2/C3 xfails untouched (P1, the
+    cloud-name guess, D6, D8);
+  - found by the test migration (three subagents) and fixed: a locally
+    edited guess overwritten by the cloud identity; a cleared local
+    identity keeping its refusal record; the provider-tuple enrichment of a
+    same-concept row never sent; an unknown local country at an unmoved
+    point clearing the cloud country (a stage-1 regression of the old PATCH
+    rule); a case-only name edit clearing the Red List.
+- **Stage 2 Codex challenge (`gpt-6.2-astra`, 2026-12-17): 15 findings,**
+  each checked against the code. Fixed with regression tests:
+  - (1) an automatic choice deciding a unit on an unknown base (a stale
+    `public` published): with an unknown base every difference is now a
+    conflict only a user choice decides;
+  - (3) the resolution's guard read after the media step: the start state is
+    captured before it, a local edit during the resolution refuses it, and
+    an outstanding save refuses before any media write;
+  - (4) acknowledgement settling child work recorded after the read: the
+    child counter read before the media step is persisted and used;
+  - (5) a preset sending an assessment for the cloud's taxon (or a country
+    for the cloud's point): the dependency rule is re-applied after choices;
+  - (6) a same-concept web provider tuple replaced and the Red List cleared
+    by a desktop name edit: the cloud tuple and assessment are restated;
+  - (7) narrowing without a recorded visibility edit, and again after a
+    later web widening: an intent is required, and a landed narrowing ends
+    its edit;
+  - (8) a narrowing resumed after a 429 bypassing its stop, and the crash
+    window: the stop is recorded in the transaction that ends the attempt,
+    on every answer path;
+  - (10) a resolution finished by a later settle losing its media decisions:
+    the review, accepted asymmetry, undecided images, guess choice and child
+    counter are persisted with the attempt;
+  - (11) the dialog removing a pending or refused resolution as "Applied";
+  - (12) the gate's automatic plan failing on a unit whose fields moved on
+    different sides: such a unit is left out and stays in review;
+  - (13) a guess-only choice discarded: it is applied (cloud) or kept
+    (local) and ends the review;
+  - (14) the refusal record kept when nothing was sent: cleared in the
+    acknowledgement itself;
+  - (15) a receipt without its image reviewing a unit the cloud holds as
+    sent: agreed units take the sent value as base (version left unknown so
+    the next pull reads the whole row), later local edits stay pending.
+  - Not changed: (2) media-first can upload a photo under the old audience
+    when the resolution narrows the visibility and the save then fails;
+    audit §7.3 orders media first, so ordering uploads after a narrowing
+    is an owner decision (follow-up); (9) narrowing behind an ordinary
+    field review is P1, the C2 rule (strict xfail kept).
+- **Creation marker (D0 §10), branch `claude/d3-create-marker` (2026-12-17,
+  on top of #125; desktop only, unreleased):** the frozen create marker
+  (`observation_sync_create_markers`, its own table: it exists before the
+  cloud row) holds the exact INSERT payload and, for a two-phase create, the
+  phase-2 request with its mutation id, persisted before the INSERT. The
+  INSERT is sent once (`_post('observations')` bypasses the shared helper's
+  transport retry; redirects are not followed). An ambiguous answer, or a
+  restart with the marker outstanding, looks the row up by `sync_key` and
+  judges it against the marker (`classify_found_row`): one phase as sent is
+  adopted settled; two phases at version 1 are adopted and phase 2 runs with
+  the frozen id; phase-2 values present settle the id and the row settle
+  returns is rechecked and adopted; anything else is review (a local row that
+  now equals the found row converges). Nothing found is **create uncertain**
+  (blocked, `create_uncertain`; Sync log "Upload again"); a failed lookup
+  decides nothing. `install_link` ends the marker and stores phase 2 as the
+  row's attempt in one transaction; an unsent phase 2 is dropped when its
+  units changed locally, or when the row moved (an unread identity review if
+  the units are empty above version 1). A `23505` and rows from older builds
+  keep the pre-marker adoption. Tests: `tests/test_cloud_sync_create_marker.py`
+  (34); the stage-1 tests that pinned the POST retry now pin one POST. No
+  strict xfail covered this. **Codex challenge (`gpt-6.2-astra`): 14
+  findings**, each checked against the code. Fixed with regression tests: (1)
+  phase-1 units changed and changed back above version 1 sent the identity
+  automatically (now an unread identity review); (2) two senders could both
+  freeze a marker (insert-if-absent, replace only by its sender); (3) a
+  phase-2 receipt under a newer adopted baseline looped forever (the settled
+  row is rechecked and adopted); (4) a marker frozen under another account
+  was judged and recreatable (refused); (9) adoption consumed a later
+  location-precision confirmation; (10) the unsent-phase-2 discard did not
+  recheck in its transaction; (11) both sides making the same edit stayed in
+  a review the dialog could not show (converges); (12) redirects; (13) an
+  incomplete marker could authorize adoption. Not changed: (5) a failed
+  keep-cloud resolution that reverts its link loses the marker (pre-existing
+  revert path; the next create meets `23505` unless the cloud copy was
+  deleted meanwhile; follow-up); (6) deleting an unlinked row whose INSERT
+  landed leaves the cloud copy (pre-existing, deletion design D0 §9); (7)
+  identity outcome attribution and the refusal record's release id
+  (pre-existing, already deferred above); (8) downgrade (owner: no
+  compatibility); (14) Upload again acts on every uncertain row listed in
+  the Sync log (a bulk decision on the listed set; per-row choice is a
+  follow-up if wanted). The wire check on the isolated stack belongs to the
+  release-candidate step.
+- **Privacy ordering and P1 (2026-12-17, branch `claude/d3-privacy-ordering`,
+  cut from #125's head `16c1f55`; not merged).** Owner approval, 2026-12-17:
+  "Resolve the media-first privacy exposure and P1 privacy narrowing behind
+  unrelated conflicts. I approve the change in ordering needed to ensure
+  privacy narrowing takes precedence." This answers stage 2 challenge items
+  (2) and (9) above.
+  - **New resolution order** (the contract's "Privacy narrowing comes
+    first" paragraph): when the resolution sends a strictly narrower
+    visibility, (1) `save_observation` of `visibility` alone at the
+    resolution's read (`narrow_resolution_visibility`), acknowledged for
+    that unit only; (2) the media step; (3) one save of every other choice
+    at the version the narrowing returned. Media runs only after `updated`
+    / `no_change` (and a replay whose current row did not move); conflict,
+    quota, 429, the save pause and an unknown outcome stop before media.
+    A widening, or the cloud's visibility chosen, keeps media → one save.
+    The audit §7.3 "media first" rule is amended accordingly.
+  - **P1** as recorded in the finding (§2).
+  - Tests: `tests/test_cloud_sync_resolution_narrowing_order.py` (order on
+    success; no media on conflict, quota, `taxon_rate` and `save_budget`
+    429, outage; a lost answer settled by the next sync; a media failure
+    after the narrowing; widening order; keep-cloud; the plan preset and its
+    conflict; refused-identity round) and
+    `tests/test_cloud_sync_privacy_narrowing_under_review.py` (P1 flipped
+    under a two-sided `notes` conflict, the review left open and nothing
+    baselined; the save classifier's unread review; a later web widening
+    not narrowed again; a lost answer settled, never resent; a `taxon_rate`
+    429 waiting for its time; the save pause).
+  - **Codex challenge (`gpt-6.2-astra`, 2026-12-17): 9 findings**, each
+    checked against the code. Fixed with regression tests: (1) a replayed
+    narrowing whose current row was widened again let media follow (now a
+    conflict before media); (2) the measurement and spore-summary repair
+    passes wrote children of an observation whose narrowing had not landed
+    (now held, `child_writes_held_for_privacy`); (3) the gate's automatic
+    plan restarted a stopped narrowing, and a plan leaving a narrower
+    visibility undecided uploaded media (both refused before any write);
+    (4) a local edit during the resolution's cloud read was missed (the
+    start guard is checked against the row read, and again after the
+    narrowing); (5) the no-baseline adoption of a compatible identity
+    copied the cloud's visibility over a local narrowing (visibility is no
+    longer adopted there; pre-existing); (6, first path) a later review of
+    the visibility unit erased the narrowing's stop record (now kept); (7) a
+    partial plan's retry read its own narrowing as drift (a
+    `narrow_visibility` operation is verified); (9) a narrowing held by the
+    save pause was reported as an error instead of the pause.
+  - Not changed (follow-up, owner or C2 decision): (6, other paths) a
+    landed narrowing writes no baseline, so after the review ends without
+    deciding the visibility, a later web widening reads as unchanged
+    against the old base and the desktop's private is sent again; and a
+    narrowing found already converged leaves its intent live. The D0 §8
+    reading ("a later widening is a new cloud change, classified normally")
+    needs a visibility-unit baseline (row version left unknown, as §3.6
+    rule 3) or a persisted convergence record: a persistence change, left
+    for the owner. (8) A failed child read (image metadata) before the
+    preflight stops the observation before its narrowing in that sync
+    (availability; the next sync retries). Also reported by Codex, outside privacy and
+    not reproduced here: the same no-baseline adoption overwrites other
+    local edits (for example notes) with the cloud's; recorded for C2. Child writes stay held while a
+    landed narrowing's review is open (until the resolution baselines it).
+- **Contract review of the release candidate (2026-12-17, branch
+  `claude/d4-rc-contract-fixes`, cut from the desktop release candidate
+  `2a384f1`; web branch of the same name from `6f9dee8`; not merged).** A
+  read-only Codex review (`gpt-6.2-astra`) compared the reconciled
+  `docs/supabase-sync-contract.md` with the code and the D1 SQL and listed
+  30 discrepancies (rule 28, creation and acknowledgement, location
+  provenance and privacy ordering, other D4 text). Each was checked against
+  the code. Code defects, fixed with regression tests: the create-marker
+  convergence fallback and the keyed adoption compared only the selected
+  ID, so two different unresolved identities converged and phase 2 was
+  dropped (the comparator now follows the classifier: the same selected
+  concept, or without one the same state and provider tuple; a cloud row
+  holding its own unresolved identity is no interrupted identity step); a country-only
+  edit on a cloud row without a point sent a no-point `set_point` with a
+  null pair and erased a recorded `none`/`denied` or `none`/`skipped` (it
+  restates the cloud's pair); the gate's automatic plan passed
+  `explicit=True` and so bypassed the explicit-clear rule (only a user's
+  identity choice does now). The `taxon_rate` 429 of a narrowing under
+  review is not reachable (the taxon-rate trigger fires only on an UPDATE
+  of the taxon columns); a gateway 429 is reported as a pending narrowing,
+  which is accurate. Every other discrepancy was text: the contract now
+  states what the release candidate does, the `D3 create marker` and
+  `privacy ordering` paragraphs are merged into the D3 section without
+  their delimiters, and texts about released clients are labelled. **Codex
+  challenge of the fixes (`gpt-6.2-astra`): 8 findings**, each reproduced
+  or checked. Fixed with regression tests: (2) a never-updated row with its
+  own unresolved identity read as an interrupted identity step; (3) the
+  joined identity key (colon ambiguity, `raw_external_id`); (4) a chosen
+  assessment travelled alone when the plan left its identity undecided
+  (withheld), onto the cloud's other taxon; (5) a cloud-selected
+  unverified ID or a Sporely-namespace tuple compared as asserted; (6) a
+  read without identity columns (fails closed now); (8) a sent country
+  change kept the old region locally (the server's cleared region is now a
+  default of the save). Not changed: (1) after the clear rule withholds an
+  identity its baseline follows the cloud (D3 design, "a pre-identity
+  snapshot reconciles once and is then recorded"), so a later sync may
+  send the rename as a deliberate clear; the automatic plan now behaves as
+  the ordinary push does; (7) a read without location provenance columns
+  happens only against a server that lacks them, never against D1. Open,
+  not regressions of the release candidate: the stored `spore_statistics`
+  is sent without proof that it was recomputed (C2); a one-phase INSERT
+  sends the stored local `species_guess`, not the derived value (C3); the
+  identity operation sends `raw_external_id` filled with the external id
+  when none is stored, which D0 §4.5 forbids (owner decision: fix in the
+  builder, or amend D0). **Second challenge of the fixes: 8 findings.**
+  Fixed with regression tests: (1) a taxon sent by a later plan cleared a
+  local assessment the earlier plan had held (under an automatic choice
+  the taxon and its undecided local assessment now stay in review
+  together; a user's choice decides as D0 §4.4 says); (2) the column
+  comparator refused a v0.9.25 row whose legacy RPC stored the Sporely
+  tuple beside the concept, so legacy recovery would create a duplicate,
+  and (3) refused rows differing only in `raw_external_id`, which the
+  review shows no difference for (the comparator now follows the
+  classifier: the concept decides beside a concept, and the raw value
+  never decides; this also answers (7)); (6) an interrupted phase 1 or
+  identity step accepted a read without the identity columns; (8) a
+  missing facade re-export. Open: (4) a receipt without its image drops a
+  resolution's held review until the next classification reopens it
+  (verified: no overwrite; the fix `5159a2e` was reverted after the third
+  challenge showed it marked an unread review read again); (5) after a
+  receipt without its image a country change can leave the old region
+  locally (display only; the region is never sent). **Third challenge
+  (narrow, regressions of the second-round fixes): 2 findings, both
+  reproduced and fixed:** the review fix above (reverted), and holding the
+  taxon with its undecided assessment left a dialog choice unappliable (the
+  dialog has no assessment row). Carrying the local dependent with a user's
+  choice instead (`9a36237`) drew a fourth, narrow challenge: 3 findings,
+  all reproduced (a refused taxon, an unchanged wire identity and a
+  same-point coordinate choice each sent a dependent nobody chose), so the
+  rule now applies only to the automatic plan (`fix(D3): only an automatic
+  choice holds ...`). Open (D6, C2): the dialog has no assessment row, so
+  a user who chooses a local taxon cannot keep a local assessment change
+  apart from it.
+- Fake-cloud tests are not evidence of the database guarantees. The wire
+  was checked against the real D1 SQL on the isolated DB-test stack
+  (2026-12-16): reads carry `row_version`; `updated`, `replay` with the
+  acknowledged image, `conflict`, `no_change`, an identity `clear` with a
+  `set_point` (server-derived `species_guess`), settle `receipt`, settle
+  `abandoned` then a late delivery answered by replay, `mutation_id_reused`,
+  and a preserve-only key refused. No production access.
+- Codex challenge (`gpt-6.2-astra`, 2026-12-16): 17 findings, each checked
+  against the code. Fixed with regression tests: an unknown base sent stale
+  values (now every difference is reviewed); a pull applied cloud values
+  while an attempt was outstanding (`commit_sync_result` now refuses any
+  non-acknowledging apply); a resend after an unlink or a newer edit during
+  backoff (delivery stops; the next sync settles); a push resolving an
+  unread (stale-editor) review; a country or assessment sent beside a cloud
+  change of its point or taxon (conflict); an identity operation dropping a
+  cloud concept without the explicit-clear proof, or a local Sporely tuple
+  of the cloud's own concept (restated as `set_sporely`); server-default
+  companions (cleared assessment, country after a move) not applied
+  locally; an answer without its row read back (now an unknown outcome);
+  an interrupted external-tuple phase 1 settled; phase 2 ignoring the
+  budget pause; an older read lowering the acknowledged version; media
+  retries starved by the version rule; settle `mutation_id_reused` looping.
+  The test migration also found blank text sent over a cloud NULL and a
+  name-only follow-up clearing the refusal record (fixed). Not changed:
+  the name sent after a refused identity where the cloud has no concept
+  (deliberate, as web D2 `55267b9`); the create marker of D0 §10, the
+  POST's transport retry and the refusal record's release id (pre-existing,
+  follow-up); pair-only edits and the lossless date (pre-existing, C1/C2);
+  downgrade to a B2 build (owner: no compatibility).
 
 **Compatibility:**
 - the B1 scalar diff becomes `p_changes`;

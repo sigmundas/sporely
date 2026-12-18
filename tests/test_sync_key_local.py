@@ -580,7 +580,9 @@ def test_observation_payloads_and_compare_ignore_sync_key():
 
 
 def test_observation_snapshot_ignores_sync_key():
-    remote = {"id": "cloud-obs", "desktop_id": 7, "date": "2026-10-13", "genus": "Amanita"}
+    # Every observation read selects row_version (D3); a snapshot without
+    # it is an unknown baseline, changed by definition.
+    remote = {"id": "cloud-obs", "desktop_id": 7, "date": "2026-10-13", "genus": "Amanita", "row_version": 3}
     stored = cloud_sync._cloud_observation_snapshot(remote, [], [])
     assert "sync_key" not in json.loads(stored)["observation"]
     assert cloud_sync._cloud_observation_snapshot(_keyed(remote), [], []) == stored

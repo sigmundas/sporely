@@ -72,8 +72,8 @@ PUSH_MAPPED = 'mapped'
 #: Serialized for comparison only; removed from every PATCH and POST, and
 #: sent only as the NULL a coordinate move implies (``region_id``).
 PUSH_PRESERVE = 'preserve'
-#: Written only through an RPC: the identity (``set_observation_identification``)
-#: or the location (``set_observation_location``).
+#: Written only through an operation of ``save_observation`` (D3): the
+#: identity (``p_identity``) or the location (``p_location``).
 PUSH_RPC = 'rpc'
 #: Written by the desktop's own record paths, outside field sync: the owner
 #: on every write, ``sync_key`` on create, the cover keys after a lead-image
@@ -123,10 +123,10 @@ BUNDLE_GEOGRAPHY = 'geography'
 BUNDLE_AI_SELECTION = 'ai_selection'
 BUNDLE_ASSESSMENT = 'assessment'
 
-#: Bundles today's desktop already decides as one (the location bundle:
-#: classifier, conflict plan and pull apply). The others are enforced by the
-#: ``save_observation`` RPC and reach the desktop in D3.
-DESKTOP_ENFORCED_BUNDLES = frozenset({BUNDLE_POINT})
+#: Bundles the desktop decides as one: the classifier, the conflict plan's
+#: validation, the save and its acknowledgement (D3; the location bundle
+#: before it).
+DESKTOP_ENFORCED_BUNDLES = frozenset({BUNDLE_POINT, BUNDLE_IDENTITY, BUNDLE_AI_SELECTION, BUNDLE_ASSESSMENT})
 
 #: The virtual identity field's name (``reconciliation.identity.TAXON_IDENTITY_SYNC_FIELD``;
 #: a test keeps the two equal, this module imports nothing from the project).
@@ -263,12 +263,12 @@ OBSERVATION_FIELDS: tuple[ObservationField, ...] = (
            classify=CLASSIFY_FIELD, value='float', compare='gps', apply=APPLY_MODEL,
            pull_rule='float', dialog_order=6, label='Latitude', push=PUSH_VALUE,
            executor_writable=True,
-           note='attributed moves go through set_observation_location, others as a value'),
+           note='sent with the point as one set_point operation of save_observation'),
     _point('gps_longitude', ownership=SYNCED, local_column='gps_longitude',
            classify=CLASSIFY_FIELD, value='float', compare='gps', apply=APPLY_MODEL,
            pull_rule='float', dialog_order=7, label='Longitude', push=PUSH_VALUE,
            executor_writable=True,
-           note='attributed moves go through set_observation_location, others as a value'),
+           note='sent with the point as one set_point operation of save_observation'),
     _scalar('location_public', value='bool', pull_rule='bool_or_none',
             dialog_order=13, label='Public GPS'),
     _scalar('is_draft', value='draft', pull_rule='draft', dialog_order=14, label='Draft state',

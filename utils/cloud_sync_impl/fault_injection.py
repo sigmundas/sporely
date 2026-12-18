@@ -24,7 +24,8 @@ import os
 
 SYNC_FAULT_ENV_VAR = 'SPORELY_SYNC_FAULT'
 SYNC_FAULT_POINTS = frozenset({
-    'before_request', 'after_insert', 'after_upload', 'during_upload', 'between_deletes',
+    'before_request', 'after_create_marker', 'after_insert', 'after_upload', 'during_upload',
+    'between_deletes',
 })
 SYNC_FAULT_EXIT_CODE = 86
 

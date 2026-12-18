@@ -432,17 +432,19 @@ def test_a_refused_plan_does_not_link_an_unlinked_row_first(two_desktops):
 
 # ── Derived ──────────────────────────────────────────────────────────────────
 
+#: 'local' closed in D3 stage 2: the chosen name travels as the identity
+#: operation, and the server derives the guess from it (D0 §1.4).
 _GUESS_GAPS = {
     'cloud': "C3: the plan's partial pull applies genus and species with allow_nulls, "
              "which skips update_observation's guess derivation (models.py:2412), so the "
              "old local guess stays beside the cloud name",
-    'local': "C3: the cloud keeps a guess the web never maintains, and choosing the "
-             "local name does not send the derived guess with it",
 }
 
 
 @pytest.mark.parametrize("choice", [
-    pytest.param(c, marks=pytest.mark.xfail(strict=True, reason=_GUESS_GAPS[c])) for c in ("local", "cloud")
+    pytest.param(c, marks=pytest.mark.xfail(strict=True, reason=_GUESS_GAPS[c])) if c in _GUESS_GAPS
+    else pytest.param(c)
+    for c in ("local", "cloud")
 ])
 def test_species_guess_follows_the_chosen_name(two_desktops, choice):
     """The web never writes the guess (audit §5): only the names move there."""
@@ -560,11 +562,10 @@ def test_choosing_the_cloud_point_brings_the_whole_bundle(two_desktops):
     assert _is_quiet(cloud, client)
 
 
-_NOT_YET_ENFORCED = {
-    registry.BUNDLE_IDENTITY: "the name is decided column by column until D3's identity operation",
-    registry.BUNDLE_AI_SELECTION: "D0 §14.1 item 1: the AI selection is decided field by field until D3",
-    registry.BUNDLE_ASSESSMENT: "D0 §14.1 item 1: the assessment is decided field by field until D3",
-}
+#: Every splittable bundle is enforced since D3 stage 2 (the plan refuses a
+#: unit chosen from both sides; D0 §14.1 item 1). A new bundle the desktop
+#: does not enforce yet gets its reason here.
+_NOT_YET_ENFORCED: dict[str, str] = {}
 
 #: Bundles with two or more members the executor can decide.
 _SPLITTABLE = sorted({

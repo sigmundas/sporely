@@ -313,7 +313,8 @@ def _seed_synced_observation(db_path, *, local_id=555, cloud_id="cloud-555", syn
     )
     seed_baseline(
         conn, cloud_id,
-        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp.", "row_version": 3}, '
+        '"images": [], "measurements": []}'
         % cloud_id,
     )
     conn.commit()
@@ -330,7 +331,8 @@ def test_pull_all_fast_path_returns_early_when_nothing_changed(tmp_path, monkeyp
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        # Remote is OLDER than local synced_at → no work.
+        # D3: the acknowledged row_version → no work.
+        "row_version": 3,
         "updated_at": "2026-07-15T11:00:00+00:00",
     }]
     client = _RecordingClient(remote_obs)
@@ -430,7 +432,7 @@ def test_incomplete_push_result_requires_remote_list_refresh():
 
 
 def test_pull_all_fast_path_still_pulls_when_remote_updated(tmp_path, monkeypatch):
-    """A newer remote updated_at must survive fast-path pruning."""
+    """A newer remote row_version must survive fast-path pruning (D3)."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
     _seed_synced_observation(db_path, local_id=555, cloud_id="cloud-555", synced_at="2026-07-15T12:00:00+00:00")
@@ -438,7 +440,8 @@ def test_pull_all_fast_path_still_pulls_when_remote_updated(tmp_path, monkeypatc
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        # Remote NEWER than local synced_at → must pull.
+        # Content changed since the baseline (D3: row_version) → must pull.
+        "row_version": 4,
         "updated_at": "2026-07-15T13:00:00+00:00",
         "genus": "Panaeolus",
         "species": "reticulatus",
@@ -502,7 +505,8 @@ def test_pull_all_full_pull_fetches_everything(tmp_path, monkeypatch):
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        "updated_at": "2026-07-15T11:00:00+00:00",  # older, would prune under fast path
+        "row_version": 3,  # unchanged, would prune under fast path
+        "updated_at": "2026-07-15T11:00:00+00:00",
     }]
     client = _RecordingClient(remote_obs)
 
@@ -827,6 +831,8 @@ def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
         field: _normalize_snapshot_value(remote.get(field))
         for field in SNAPSHOT_OBSERVATION_FIELDS
     }
+    if "row_version" in remote:
+        obs_part["row_version"] = remote["row_version"]
     snapshot = '{"observation": %s, "images": [], "measurements": []}' % (
         __import__("json").dumps(obs_part, sort_keys=True)
     )
@@ -836,16 +842,13 @@ def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
     conn.close()
 
 
-def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(tmp_path, monkeypatch):
-    """The exact live-log scenario: 119 observations survive prune because
-    their remote updated_at is newer than local synced_at, but the fields
-    haven't actually changed. First fast pull must converge them so the
-    second fast pull sees zero candidates and zero bulk fetches."""
+def test_a_remote_touch_that_keeps_the_row_version_is_no_candidate(tmp_path, monkeypatch):
+    """D3 (deletion item 13): the live-log "119 survivors" pattern (a remote
+    updated_at newer than the local synced_at, the fields unchanged) is no
+    candidate at all: the row_version equals the acknowledged one, so the
+    fast pull skips it without a bulk fetch and writes nothing."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
-
-    # Seed a synced observation whose remote updated_at is newer than local
-    # synced_at (the "119 survivors" pattern).
     cloud_id = "cloud-conv"
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -855,21 +858,18 @@ def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(
     )
     conn.commit()
     conn.close()
-
     remote = {
         "id": cloud_id,
         "desktop_id": 777,
-        "updated_at": "2026-07-15T12:00:00+00:00",  # newer than local synced_at
+        "row_version": 5,
+        "updated_at": "2026-07-15T12:00:00+00:00",  # a child touch: newer than synced_at
         "genus": "Panaeolus",
         "species": "reticulatus",
     }
     _seed_snapshot_matching_remote(db_path, cloud_id, remote)
-
     client = _RecordingClient([remote])
 
-    # First fast pull: candidate survives updated_at prune, cheap-convergence
-    # branch fires (observation fields match) → no bulk fetch.
-    cloud_sync.pull_all(
+    result = cloud_sync.pull_all(
         client,
         remote_obs=[remote],
         sync_calibrations=False,
@@ -877,50 +877,22 @@ def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(
         sync_images=False,
         full_pull=False,
     )
-    assert client.bulk_image_calls == [], (
-        f"Cheap convergence must skip bulk fetch when observation fields match "
-        f"the snapshot; got {client.bulk_image_calls}"
-    )
 
-    # After that pass, synced_at should be bumped to >= remote.updated_at.
+    assert client.bulk_image_calls == []
+    assert result.get("fast_path_used") is True
+    assert result.get("skipped_unchanged") == 1
     row = _connect(db_path).execute(
         "SELECT synced_at, sync_status FROM observations WHERE id = 777"
     ).fetchone()
-    from utils.cloud_sync import _parse_sync_timestamp
-    remote_ts = _parse_sync_timestamp(remote["updated_at"])
-    local_ts = _parse_sync_timestamp(row["synced_at"])
     assert row["sync_status"] == "synced"
-    assert local_ts is not None and remote_ts is not None
-    assert local_ts >= remote_ts, (
-        f"synced_at must be at least as recent as remote updated_at after "
-        f"convergence; got synced_at={row['synced_at']} vs remote={remote['updated_at']}"
-    )
-
-    # Second fast pull: nothing should be a candidate. Zero bulk fetches, and
-    # `fast_path_used=True` in the early-return.
-    client2 = _RecordingClient([remote])
-    result2 = cloud_sync.pull_all(
-        client2,
-        remote_obs=[remote],
-        sync_calibrations=False,
-        materialize_remote_images=False,
-        sync_images=False,
-        full_pull=False,
-    )
-    assert client2.bulk_image_calls == []
-    assert result2.get("fast_path_used") is True, (
-        "Second fast pull must reach the no-op fast path early-return; the "
-        "steady-state convergence goal is that repeated Refresh does no "
-        "network work when nothing changed"
-    )
-    assert result2.get("skipped_unchanged") == 1
+    assert row["synced_at"] == "2026-07-15T10:00:00+00:00", "nothing was written"
 
 
 def test_fast_pull_deep_convergence_when_reconcile_finds_no_change(tmp_path, monkeypatch):
-    """If the fast-path cheap convergence branch can't decide (e.g. missing
-    timestamp on either side) the candidate falls through to the reconcile
-    loop. When that loop finds remote_changed=False, the new else branch
-    must stamp synced so the next pull converges."""
+    """A moved row_version whose fields equal the baseline (a web change and
+    revert) is a candidate; the reconcile loop finds no change and settles
+    the row. (This harness stubs the snapshot store; the stored version is
+    covered by the fake-cloud tests.)"""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
 
@@ -937,11 +909,13 @@ def test_fast_pull_deep_convergence_when_reconcile_finds_no_change(tmp_path, mon
     remote = {
         "id": cloud_id,
         "desktop_id": 778,
+        "row_version": 7,
+        "date": "2026-07-15",
         "updated_at": "2026-07-15T12:00:00+00:00",
         "genus": "Panaeolus",
         "species": "reticulatus",
     }
-    _seed_snapshot_matching_remote(db_path, cloud_id, remote)
+    _seed_snapshot_matching_remote(db_path, cloud_id, dict(remote, row_version=6))
 
     client = _RecordingClient([remote])
     cloud_sync.pull_all(

@@ -61,11 +61,11 @@ from utils.cloud_sync_impl.reconciliation.fields import (
 # - Avoid user-facing conflicts for harmless reduced cloud media copies.
 # The observation columns the push serializes come from the field registry
 # (``reconciliation.fields.PUSH_PAYLOAD_COLUMNS``). Red List is pushable so a
-# desktop-derived value can round-trip; local NULL is protected from wiping
-# the cloud by `_merge_cloud_selected_ai_fields`. `country_code` is normalized
+# desktop-derived value can round-trip; a save sends only the units the user
+# changed (D3), so a local NULL never wipes an unchanged cloud value. `country_code` is normalized
 # to NULL or ^[A-Z]{2}$; `region_id` is preserve-only: serialized for
-# comparison; a write never carries its value, only the NULL a coordinate
-# move implies (`_shape_geography_patch_payload`, and the POST drops it).
+# comparison; a write never carries it (a `set_point` clears it on the
+# server, D0 §5.1, and the POST drops it).
 
 
 def _normalize_observation_field_value(field: str, value):

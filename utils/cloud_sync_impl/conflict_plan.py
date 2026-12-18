@@ -68,58 +68,6 @@ from utils.cloud_sync_impl.reconciliation.values import (
 _LOCATION_BUNDLE_SNAPSHOT_KEYS = LOCATION_BUNDLE_KEYS
 
 
-def _plan_decided_observation_fields(items: list[dict]) -> set[str]:
-    """The observation fields a plan's ``field`` items choose a side for (an
-    item without a valid choice dispatches nothing and decides nothing)."""
-    decided: set[str] = set()
-    for item in items or []:
-        if not isinstance(item, dict) or item.get('kind') != 'field':
-            continue
-        if item.get('choice') not in ('local', 'cloud'):
-            continue
-        field = str(item.get('field') or '').strip()
-        if field:
-            decided.add('visibility' if field == 'sharing_scope' else field)
-    if decided & set(LOCATION_COORDINATE_FIELDS):
-        decided |= _LOCATION_BUNDLE_SNAPSHOT_KEYS
-    return decided
-
-
-def _unsettled_observation_fields_after_plan(
-    items: list[dict],
-    *,
-    local_obs: dict | None,
-    remote_obs: dict | None,
-    baseline_obs: dict | None,
-) -> dict[str, set[str]]:
-    """Observation fields an applied plan left as they were: no choice, and
-    the two sides still differ.
-
-    ``baseline_obs`` is the stored snapshot observation from before the plan.
-    The comparison is ordinary sync's three-way analysis of the state after
-    the plan. Returns ``{'conflict', 'remote_only', 'local_only'}`` sets of
-    snapshot keys; a location bundle member brings the whole bundle.
-
-    The plan's new baseline must keep the old value of every such field: a
-    fresh cloud value would read a two-sided difference the plan never
-    decided as a local-only change (pushed over the cloud edit without
-    review), and a cloud-only change as already seen (never applied).
-    """
-    analysis = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
-    decided = _plan_decided_observation_fields(items)
-    result: dict[str, set[str]] = {}
-    for key, category in (
-        ('conflict', 'conflict_fields'),
-        ('remote_only', 'remote_only_fields'),
-        ('local_only', 'local_only_fields'),
-    ):
-        fields = set(analysis.get(category) or []) - decided
-        if fields & _LOCATION_BUNDLE_SNAPSHOT_KEYS:
-            fields |= _LOCATION_BUNDLE_SNAPSHOT_KEYS - decided
-        result[key] = fields
-    return result
-
-
 def _build_plan_from_automatic_decisions(detail: dict) -> dict:
     """Translate ``detail['automatic_decisions']`` into a resolve_conflict_plan.
 
@@ -136,13 +84,28 @@ def _build_plan_from_automatic_decisions(detail: dict) -> dict:
         field = entry.get('field')
         if not field:
             continue
+        # ``automatic``: no user saw it. The executor never lets such a
+        # choice decide a unit changed on both sides (D3, rule 7.1.6).
         if action == 'push_local':
-            items.append({'kind': 'field', 'field': field, 'choice': 'local'})
+            items.append({'kind': 'field', 'field': field, 'choice': 'local', 'automatic': True})
         elif action == 'pull_cloud':
-            items.append({'kind': 'field', 'field': field, 'choice': 'cloud'})
+            items.append({'kind': 'field', 'field': field, 'choice': 'cloud', 'automatic': True})
         elif action == 'auto_draft_wins':
             side = entry.get('chosen_side') or 'local'
-            items.append({'kind': 'field', 'field': field, 'choice': side})
+            items.append({'kind': 'field', 'field': field, 'choice': side, 'automatic': True})
+    # A D0 unit whose fields moved on different sides (a desktop genus, a
+    # web species) is a change of that unit on both sides: no automatic
+    # choice decides it, so its items are left out and it stays in review
+    # (the executor would refuse the split plan before any write).
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+
+    sides: dict[str, set[str]] = {}
+    for item in items:
+        unit = field_unit(str(item.get('field') or ''))
+        if unit is not None:
+            sides.setdefault(unit, set()).add(str(item.get('choice')))
+    split = {unit for unit, seen in sides.items() if len(seen) > 1}
+    items = [item for item in items if field_unit(str(item.get('field') or '')) not in split]
     for entry in auto.get('media') or []:
         kind = entry.get('kind')
         side = entry.get('side')
@@ -209,12 +172,6 @@ def _conflict_plan_remote_observation_fingerprint(record: dict | None) -> dict:
         if field in row:
             payload[field] = _normalize_observation_float_value(row.get(field))
     return payload
-
-
-def _location_bundle_expectation(fingerprint: dict | None) -> dict:
-    """The non-coordinate bundle members a fingerprint holds (for retry checks)."""
-    data = fingerprint or {}
-    return {field: data[field] for field in LOCATION_PROVENANCE_READ_FIELDS if field in data}
 
 
 def _conflict_plan_local_image_fingerprint(row: dict | None) -> dict:
@@ -355,9 +312,9 @@ def _validate_plan_baseline_shape(baseline: dict | None) -> None:
     """Fail closed when the per-item plan lacks a well-formed baseline.
 
     Turn-A A1: the item-level plan is not backward-compatible with callers
-    that omit a baseline.  The old whole-observation resolvers
-    (``resolve_conflict_keep_local`` / ``keep_cloud`` / ``merge``) are
-    separate APIs that never took a baseline; those remain compatible.
+    that omit a baseline.  The whole-observation presets of
+    ``resolve_conflict`` (``keep_local`` / ``keep_cloud`` / ``merge``) take
+    no baseline.
     """
     if not isinstance(baseline, dict) or not baseline:
         raise CloudSyncError(
@@ -850,6 +807,23 @@ def _validate_plan_field_items(items: list[dict]) -> None:
             'Conflict plan decides fields that cannot be resolved one by one: '
             + ', '.join(name or '(blank)' for name in refused)
         )
+    # A D0 unit is decided whole (the identity, the AI selection, the
+    # assessment, the point): its members never come from different sides.
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+
+    sides_by_unit: dict[str, set[str]] = {}
+    for item in items or []:
+        if not isinstance(item, dict) or item.get('kind') != 'field' or item.get('choice') not in ('local', 'cloud'):
+            continue
+        unit = field_unit(str(item.get('field') or '').strip())
+        if unit is not None:
+            sides_by_unit.setdefault(unit, set()).add(str(item['choice']))
+    split = sorted(unit for unit, sides in sides_by_unit.items() if len(sides) > 1)
+    if split:
+        raise CloudSyncError(
+            'The fields of one group must be resolved from the same side ('
+            + ', '.join(split) + '). Refresh the comparison before applying.'
+        )
 
 
 def _build_plan_operations(items: list[dict]) -> list[dict]:
@@ -1103,20 +1077,11 @@ def _validate_prior_op_expected_after(op: dict) -> None:
         return
     if status != 'completed':
         return  # failed / pending / already_complete — validated elsewhere
-    if opname in {'push_field', 'pull_field'}:
-        if not isinstance(expected, dict):
-            raise _malformed_retry_state(f'{opname} missing expected_after')
-        if 'value' not in expected:
-            raise _malformed_retry_state(f'{opname} missing expected_after.value')
-        if not op.get('field'):
-            raise _malformed_retry_state(f'{opname} missing field name')
-        return
-    if opname == 'recompute_spore_statistics':
-        if not isinstance(expected, dict) or 'value' not in expected:
-            raise _malformed_retry_state(
-                'recompute_spore_statistics missing expected_after.value'
-            )
-        return
+    if opname in {'push_field', 'pull_field', 'recompute_spore_statistics'}:
+        # Observation fields are written only by the plan's one save (D3):
+        # a completed field op from an older build is not a verifiable
+        # effect, and a retry never skips the save because of it.
+        raise _malformed_retry_state(f'{opname} is not a completed media operation')
     if opname in {'keep_asymmetric_image', 'keep_asymmetric_measurement',
                   'preserve_spore_statistics_no_measurements',
                   'restore_presentation', 'assign_downloaded_order',
@@ -1128,6 +1093,13 @@ def _validate_prior_op_expected_after(op: dict) -> None:
         return
     if opname in {'push_measurement', 'import_measurement'}:
         _require_full_material_expected(op, expected, kind='measurement')
+        return
+    if opname == 'narrow_visibility':
+        # The plan's narrowing, saved before its media (owner decision
+        # 2026-12-17): its one effect is the cloud audience.
+        if not isinstance(expected, dict) or expected.get('kind') != 'visibility' \
+                or str(expected.get('visibility') or '') not in {'private', 'friends', 'public'}:
+            raise _malformed_retry_state('narrow_visibility missing expected_after.visibility')
         return
     raise _malformed_retry_state(f'unknown completed op {opname!r}')
 
@@ -1363,27 +1335,6 @@ def _normalize_observation_field_for_baseline(
     return payload.get(field)
 
 
-def _verify_location_bundle_effect(
-    expected: dict, current_fingerprint: dict, side: str, opname: str, drift_error,
-) -> set[str]:
-    """Verify the bundle members a completed coordinate op recorded.
-
-    A coordinate op records the pair (and, cloud side, altitude/accuracy) it
-    left behind — including server invalidation or an RPC fallback. Those are
-    its own effects, so a retry accepts them; anything else is drift.
-    """
-    recorded = expected.get('location_bundle')
-    if not isinstance(recorded, dict):
-        return set()
-    for field, value in recorded.items():
-        if current_fingerprint.get(field) != value:
-            raise drift_error(
-                f'{side} location field "{field}" no longer matches the '
-                f'expected effect of a completed {opname}'
-            )
-    return set(recorded)
-
-
 def _verify_completed_ops_and_rebase(
     prior_result: dict,
     original_baseline: dict,
@@ -1413,9 +1364,6 @@ def _verify_completed_ops_and_rebase(
     # A completed op explains only the side it wrote: a pull changes the
     # local observation, a push the cloud one. The other side must still
     # match its reviewed state.
-    explained_field_names: set[str] = set()  # both sides (derived values)
-    explained_local_field_names: set[str] = set()
-    explained_remote_field_names: set[str] = set()
     explained_local_image_ids: set[int] = set()
     explained_cloud_image_ids: set[str] = set()
     explained_local_meas_ids: set[int] = set()
@@ -1465,39 +1413,7 @@ def _verify_completed_ops_and_rebase(
             continue
         opname = op.get('op')
         expected = op.get('expected_after') or {}
-        if opname == 'pull_field':
-            field = op.get('field') or ''
-            if not field:
-                continue
-            current = _normalize_observation_field_for_baseline(
-                local_obs, field, local=True
-            )
-            if not _observation_field_values_match(field, current, expected.get('value')):
-                raise _drift_error(
-                    f'local observation field "{field}" no longer matches the '
-                    'expected effect of a completed pull_field'
-                )
-            explained_local_field_names.add(field)
-            explained_local_field_names |= _verify_location_bundle_effect(
-                expected, _conflict_plan_local_observation_fingerprint(local_obs), 'local', opname, _drift_error,
-            )
-        elif opname == 'push_field':
-            field = op.get('field') or ''
-            if not field:
-                continue
-            current = _normalize_observation_field_for_baseline(
-                remote_obs, field, local=False
-            )
-            if not _observation_field_values_match(field, current, expected.get('value')):
-                raise _drift_error(
-                    f'cloud observation field "{field}" no longer matches the '
-                    'expected effect of a completed push_field'
-                )
-            explained_remote_field_names.add(field)
-            explained_remote_field_names |= _verify_location_bundle_effect(
-                expected, _conflict_plan_remote_observation_fingerprint(remote_obs), 'cloud', opname, _drift_error,
-            )
-        elif opname in {'push_image', 'import_image',
+        if opname in {'push_image', 'import_image',
                         'push_image_metadata', 'apply_image_metadata'}:
             # Full material verification for every image op.  Identity alone is
             # not proof of intactness; the material post-state must match.
@@ -1576,25 +1492,6 @@ def _verify_completed_ops_and_rebase(
                         'owning image changed since the completed operation'
                     )
                 explained_cloud_meas_ids.add(cid)
-        elif opname == 'recompute_spore_statistics':
-            explained_field_names.add('spore_statistics')
-            value = expected.get('value') if isinstance(expected, dict) else None
-            if value is not None:
-                current_local = _normalize_observation_field_for_baseline(
-                    local_obs, 'spore_statistics', local=True
-                )
-                current_remote = _normalize_observation_field_for_baseline(
-                    remote_obs, 'spore_statistics', local=False
-                )
-                if not (
-                    _observation_field_values_match('spore_statistics', current_local, value)
-                    and _observation_field_values_match(
-                        'spore_statistics', current_remote, value
-                    )
-                ):
-                    raise _drift_error(
-                        'spore_statistics no longer matches the recomputed value'
-                    )
         # keep_asymmetric_*, preserve_spore_statistics_no_measurements,
         # restore_presentation, assign_downloaded_order: no verification needed
         # here (no cloud/local material write happened).
@@ -1605,16 +1502,20 @@ def _verify_completed_ops_and_rebase(
     current_local_obs_fp = _conflict_plan_local_observation_fingerprint(local_obs)
     current_remote_obs_fp = _conflict_plan_remote_observation_fingerprint(remote_obs)
     for field, expected_value in original_local_obs.items():
-        if field in explained_field_names or field in explained_local_field_names:
-            continue
         if not _observation_field_values_match(
             field, current_local_obs_fp.get(field), expected_value
         ):
             raise _drift_error(
                 f'unrelated local field "{field}" changed since the baseline'
             )
+    narrowed_to = {
+        str((op.get('expected_after') or {}).get('visibility') or '')
+        for op in completed_ops
+        if op.get('op') == 'narrow_visibility' and op.get('status') == 'completed'
+    }
     for field, expected_value in original_remote_obs.items():
-        if field in explained_field_names or field in explained_remote_field_names:
+        if field in {'visibility', 'sharing_scope'} and str(current_remote_obs_fp.get(field) or '') in narrowed_to:
+            # Explained by the plan's own completed narrowing.
             continue
         if not _observation_field_values_match(
             field, current_remote_obs_fp.get(field), expected_value
@@ -1762,10 +1663,7 @@ def _plan_item_matches_completed_op(item: dict, completed_key: tuple) -> bool:
     cloud_id = str(item.get('cloud_id') or '').strip()
     field = str(item.get('field') or '')
     if kind == 'field':
-        if choice == 'cloud':
-            return completed_key == ('pull_field', field, 0, '')
-        if choice == 'local':
-            return completed_key == ('push_field', field, 0, '')
+        return False  # decided by the plan's one save, never a completed op
     elif kind == 'image':
         if choice == 'upload':
             return completed_key == ('push_image', '', local_id, '')

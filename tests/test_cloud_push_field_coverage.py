@@ -165,16 +165,19 @@ _OBS_WEB = {
 }
 
 
-# Stop-rule finding (not fixed this round): the desktop stores a derived
-# species_guess ("Genus species") and sends it as a local edit, over a web
-# species_guess or after a web genus/species change.
-_DERIVED_GUESS = pytest.mark.xfail(strict=True, reason="derived species_guess sent as a desktop edit")
-_OBS_CASES = [pytest.param(f, marks=_DERIVED_GUESS) if f in {"genus", "species", "species_guess"} else f
-              for f in sorted(_OBS_WEB)]
+_OBS_CASES = sorted(_OBS_WEB)
+
+
+def _differs(value, other) -> bool:
+    return value != other and str(value) != str(other)
 
 
 @pytest.mark.parametrize("field", _OBS_CASES)
 def test_only_the_edited_observation_field_is_sent_changed(env, field):
+    """D3: one save_observation per observation carries only the edited
+    unit (its p_changes) and no identity or location operation; the web's
+    field (including a web genus/species/species_guess, which the desktop
+    once re-sent as a derived guess) survives in the cloud row."""
     cloud, local_id, cloud_id = env
     cloud.edit_from_other_device(cloud_id, **{field: _OBS_WEB[field]})
     desk_field = "location" if field == "notes" else "notes"
@@ -184,16 +187,27 @@ def test_only_the_edited_observation_field_is_sent_changed(env, field):
     _sync(cloud)
 
     for patch in cloud.patches:
-        changed = {k for k, v in patch.items() if k != "user_id" and v != before.get(k)
-                   and str(v) != str(before.get(k))}
+        changed = {k for k, v in patch.items() if k != "user_id" and _differs(v, before.get(k))}
         assert changed <= {desk_field}, (field, changed)
+    saves = [call["params"] for call in cloud.saves.calls if call["rpc"] == "save_observation"]
+    assert saves, "the desktop edit was not sent"
+    for params in saves:
+        changed = {k for k, v in (params.get("p_changes") or {}).items() if _differs(v, before.get(k))}
+        assert changed <= {desk_field}, (field, params)
+        assert params.get("p_identity") is None and params.get("p_location") is None, (field, params)
+    after = cloud.rows[cloud_id]
+    moved = {k for k in set(after) | set(before)
+             # user_id: the save double's owner column on the fake's rows.
+             if k not in {"updated_at", "row_version", "user_id"} and _differs(after.get(k), before.get(k))}
+    assert moved == {desk_field}, (field, moved)
     assert str(cloud.rows[cloud_id][field]) == str(_OBS_WEB[field])  # value, not JSON type
 
 
 @pytest.mark.parametrize("field", ["habitat_host_genus", "habitat", "open_comment", "habitat_host_species"])
 def test_observation_blank_local_text_never_turns_cloud_null_into_empty(env, field):
     cloud, local_id, cloud_id = env
-    cloud.rows[cloud_id][field] = None
+    # A web edit (bumps row_version where the value changes).
+    cloud.edit_from_other_device(cloud_id, **{field: None})
     models.ObservationDB.update_observation(local_id, **{field: "", "notes": "desktop value"})
 
     _sync(cloud)
