@@ -2129,7 +2129,8 @@ def end_uncertain_child_creates(cursor, observation_id: int) -> int:
     )
     ended = cursor.rowcount or 0
     if ended:
-        refresh_sync_status(cursor, int(observation_id))
+        # The child work stays owed: the next sync creates the rows again.
+        mark_child_pending(cursor, int(observation_id))
     return ended
 
 

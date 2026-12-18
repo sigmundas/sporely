@@ -735,6 +735,7 @@ from utils.cloud_sync_impl.calibrations import (  # noqa: F401  (facade re-expor
 )
 from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (facade re-export)
     _hold_widening,
+    _mosaic_inputs_unsent,
     drop_unsent_phase_two,
     _PHASE_TWO_ROW_COLUMNS,
     _phase_two_units_empty,
@@ -1172,6 +1173,7 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
     commit_child_apply,
     hold_child_op_uncertain,
     mark_child_op_sending,
+    _create_row_still_live,
     record_child_review,
     review_lock,
     children_review_lock,
@@ -1179,7 +1181,6 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
 )
 from utils.cloud_sync_impl.jobs import (  # noqa: F401  (facade re-export)
     RUNNABLE_JOBS,
-    SUMMARY_SKIP_TABLE_MISSING,
     SUMMARY_SYNCED,
     _MEASUREMENT_INPUTS,
     _MOSAIC_DONE,
@@ -10213,12 +10214,23 @@ class SporelyCloudClient(
             raise CloudSyncError('Missing cloud image id')
         deleted_at_text = str(deleted_at or '').strip() or datetime.now(timezone.utc).isoformat()
         rows = self._get(
-            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}&select=id,deleted_at&limit=1'
+            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}'
+            f'&select=id,deleted_at,observation_id&limit=1'
         )
         if not rows:
             raise CloudSyncError(f'Cloud image {normalized_id} not found')
+        # The photo is deleted only under the observation it was queued for
+        # (a photo the web moved since is not this removal's to delete).
+        queued = get_image_tombstones_by_deleted_cloud_id([normalized_id]).get(normalized_id) or {}
+        parent = str(queued.get('deleted_observation_cloud_id') or '').strip()
+        current_parent = str((rows[0] or {}).get('observation_id') or '').strip()
+        if parent and current_parent and current_parent != parent:
+            raise CloudSyncError(
+                f'Cloud image {normalized_id} moved to another observation; its removal is not sent'
+            )
         self._patch(
-            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
+            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}'
+            + (f'&observation_id=eq.{parent}' if parent else ''),
             {'deleted_at': deleted_at_text}, write='photo.tombstone',
         )
 
@@ -11170,12 +11182,15 @@ def push_all(
         forget_judged_child_rows(client)
 
 
-def _send_held_widening(client, guard: SyncGuard, local: dict, cloud_id: str, acknowledged_row: dict):
-    """The second save of a sync whose first save held a widening (V8): the
-    held units against the first save's acknowledged row, now that the
-    children were sent and the disclosure jobs ran. ``None`` when nothing
-    is to be sent. A widening still held stays for a later sync."""
+def _send_held_widening(client, guard: SyncGuard, held_units: set[str], cloud_id: str, acknowledged_row: dict):
+    """The second save of a sync whose first save held a widening (V8):
+    only the held units, from the local row as it is now (the first save's
+    acknowledgement may have applied cloud values to it), against that
+    save's acknowledged row, now that this sync sent the children and the
+    disclosure jobs ran. ``None`` when nothing is to be sent. A widening
+    still held stays for a later sync."""
     local_id = int(guard.observation_id)
+    local = ObservationDB.get_observation(local_id) or {}
     snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(cloud_id))
     baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
     current_guard = dataclasses.replace(guard, baseline_revision=_current_baseline_revision(local_id))
@@ -11184,7 +11199,7 @@ def _send_held_widening(client, guard: SyncGuard, local: dict, cloud_id: str, ac
         return None
     outcome = save_linked_observation(
         client, current_guard, local, acknowledged_row, field_changes, baseline_obs=baseline_obs,
-        children_done=True,
+        children_done=True, only_units=set(held_units),
     )
     if outcome.held_widening:
         print(f'[cloud_sync] obs {local_id}: widening still held ({outcome.held_widening})', flush=True)
@@ -12328,10 +12343,13 @@ def _push_all_once(
                 if len(errors) > errors_before_jobs:
                     work_failed.append('jobs')
                 held_widening = save_outcome.held_widening if save_outcome is not None else None
-                if held_widening and not work_failed and acknowledged_row is not None:
-                    # The sync that acknowledges the last disclosure job sends
-                    # the widening it held, in a second save (V8, §3.3 step 7).
-                    second = _send_held_widening(client, guard, push_payload, cloud_id, acknowledged_row)
+                if held_widening and sync_images and not work_failed and acknowledged_row is not None:
+                    # The sync that sent the children and acknowledges the last
+                    # disclosure job sends the widening it held, in a second
+                    # save of only those units (V8, §3.3 step 7). (A sync that
+                    # sends no media sent no child work: never here.)
+                    second = _send_held_widening(client, guard, save_outcome.held_units, cloud_id,
+                                                 acknowledged_row)
                     if second is not None and second.settled:
                         acknowledged_row = second.acknowledged_row or acknowledged_row
                         guard = dataclasses.replace(
@@ -12346,6 +12364,9 @@ def _push_all_once(
                         f"obs {obs['id']}: widening of its disclosure held ({held_widening}); "
                         f"sent by a later sync"
                     )
+                    # The row stays pending with its intents (never settled
+                    # while a widening it owes is unsent).
+                    work_failed.append('widening')
                 del job_outcome
 
             # B2: one guarded commit settles what this push read: the
@@ -14025,12 +14046,9 @@ def _import_remote_measurements_for_observation(
     # S4b: each linked measurement has one decision against its own baseline
     # (``measurement_decision``); a reviewed row, or one with an unsettled
     # write of this desktop, is applied by nothing.
-    measurement_baselines = baseline_measurements(str(cloud_id))
-    measurement_reviews: dict[str, list[str]] = {}
     # The local cloud_id is the link: pull never writes an identity onto a
     # cloud row, and pairs by cloud id, else by sync_key (never by integer).
     imported = 0
-    changed = 0                     # rows inserted or given new cloud values
     conflict = False
     skipped_materialization = 0
     failed = 0
@@ -14121,6 +14139,17 @@ def _import_remote_measurements_for_observation(
                         f"{pull_key_skip_message('measurement', remote_row, key_outcome, key_holder)}"
                     )
                     continue
+                new_unit = observation_sync_state.measurement_unit(remote_measurement_id)
+                _begin_row()
+                if review_lock(cursor, int(local_id), [new_unit], AUTOMATIC):
+                    # A collective or whole-row review holds the measurements:
+                    # a new cloud row waits for it too.
+                    conflict = True
+                    warnings.append(
+                        f"obs {int(local_id)}: cloud measurement {remote_measurement_id} not imported: "
+                        f"the measurements are under review"
+                    )
+                    continue
                 write_values = _measurement_write_values(remote_row, local_image_id)
                 # Pull stores the cloud key, which may be NULL, and never mints
                 # one (a database without the column has no keys to store).
@@ -14156,7 +14185,9 @@ def _import_remote_measurements_for_observation(
                 )
                 new_local_measurement_id = _safe_int(cursor.lastrowid)
                 imported += 1
-                changed += 1
+                for job in MEASUREMENT_JOBS:            # owed with the row, in its transaction
+                    observation_sync_state.record_pending_job(cursor, int(local_id), job, reason='pull')
+                conn.commit()
                 local_measurements_by_cloud_id[remote_measurement_id] = {
                     'id': new_local_measurement_id,
                     'cloud_id': remote_measurement_id,
@@ -14186,13 +14217,30 @@ def _import_remote_measurements_for_observation(
                         f"or has an unsettled write; not applied"
                     )
                     continue
+                # The local row, its parent and its baseline as they are now,
+                # in the transaction that applies (an edit or a move made
+                # since the lists above were read decides).
+                current = cursor.execute(
+                    'SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m '
+                    'JOIN images i ON i.id = m.image_id WHERE m.id = ?',
+                    (_safe_int(local_measurement.get('id')),),
+                ).fetchone()
+                if current is None:
+                    conn.commit()
+                    continue                    # deleted locally meanwhile: its tombstone decides
+                local_measurement = dict(current)
+                baseline_row = observation_sync_state.child_baseline_row(
+                    cursor, int(local_id), 'measurement', remote_measurement_id)
                 decision = classify_measurement(
-                    local_measurement, remote_row, measurement_baselines.get(remote_measurement_id),
-                    cloud_image_id=str(local_image.get('cloud_id') or '').strip(),
+                    local_measurement, remote_row, baseline_row[0] if baseline_row else None,
+                    cloud_image_id=str(local_measurement.get('image_cloud_id') or '').strip(),
                 )
                 if decision.action == MEASUREMENT_REVIEW:
                     conflict = True
-                    measurement_reviews[unit] = [f'measurement_{decision.reason}', *decision.fields]
+                    # Recorded with the decision, in its transaction.
+                    observation_sync_state.record_review(
+                        cursor, int(local_id), [unit], reasons=[f'measurement_{decision.reason}', *decision.fields])
+                    conn.commit()
                     warnings.append(
                         f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
                         f"because the local copy changed and the cloud copy differs; review"
@@ -14200,16 +14248,16 @@ def _import_remote_measurements_for_observation(
                     continue
                 if decision.action == MEASUREMENT_SEND:
                     # This desktop's change: the push sends it.
+                    conn.commit()
                     conflict = True
                     warnings.append(
                         f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
                         f"because the local copy changed"
                     )
                     continue
-                if decision.action == MEASUREMENT_APPLY:
-                    changed += 1
-            else:
-                changed += 1
+                if decision.action != MEASUREMENT_APPLY:
+                    conn.commit()
+                    continue                    # the same values: nothing to apply, nothing owed
 
             write_values = _measurement_write_values(remote_row, local_image_id)
             # Gallery rotation is presentation state. For an existing
@@ -14258,18 +14306,11 @@ def _import_remote_measurements_for_observation(
                 ),
             )
             imported += 1
-        if changed:
-            # The jobs these inputs feed are owed (S4b: a pull that first
-            # discovers an observation, or applies a cloud measurement).
-            if conn.in_transaction:
-                conn.commit()
+            # The jobs these inputs feed are owed, with the applied value and
+            # in its transaction (S4b).
             for job in MEASUREMENT_JOBS:
                 observation_sync_state.record_pending_job(cursor, int(local_id), job, reason='pull')
-        if measurement_reviews:
-            if conn.in_transaction:
-                conn.commit()
-            for unit, reasons in measurement_reviews.items():
-                observation_sync_state.record_review(cursor, int(local_id), [unit], reasons=reasons)
+            conn.commit()
     finally:
         conn.commit()
         conn.close()

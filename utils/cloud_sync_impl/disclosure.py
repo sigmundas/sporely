@@ -71,7 +71,10 @@ def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -
         ).fetchone() is not None
         return 'a review of an observation without a baseline' if reviewed else None
     target, _observed = _narrowing_target(local, baseline_obs)
-    if target is not None and not _audience_narrowing_landed(cursor, observation_id):
+    if target is not None and not (authority == 'resolution' and _audience_narrowing_landed(cursor, observation_id)):
+        # (A user's resolution continues after its own narrowing landed; an
+        # automatic write waits for the narrower baseline: the cloud may
+        # have been widened again since, S5's narrowing record decides.)
         return 'an unacknowledged privacy narrowing'
     if authority == 'resolution':
         return None

@@ -957,7 +957,7 @@ def test_soft_delete_image_scopes_patch_to_user(monkeypatch):
     client.soft_delete_image("cloud-img-1", "2026-05-01 10:00:00")
 
     assert fetched_paths == [
-        "observation_images?id=eq.cloud-img-1&user_id=eq.user-123&select=id,deleted_at&limit=1"
+        "observation_images?id=eq.cloud-img-1&user_id=eq.user-123&select=id,deleted_at,observation_id&limit=1"
     ]
     assert patched_payloads == [
         (
@@ -5767,3 +5767,19 @@ def test_sync_existing_remote_field_image_preserves_local_file(monkeypatch, tmp_
     )
 
     assert local_file.read_bytes() == local_bytes
+
+
+def test_a_queued_photo_removal_is_sent_only_under_its_own_observation(monkeypatch):
+    """S4b (Codex round 1, item 22): the web moved the photo since the
+    removal was queued: it is not deleted under its new observation."""
+    client = cloud_sync.SporelyCloudClient("token", "user-123")
+    patched = []
+    monkeypatch.setattr(client, "_get", lambda path: [{"id": "cloud-img-1", "deleted_at": None,
+                                                     "observation_id": "obs-new"}])
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_kw: patched.append(path))
+    monkeypatch.setattr(cloud_sync, "get_image_tombstones_by_deleted_cloud_id",
+                        lambda ids: {"cloud-img-1": {"deleted_observation_cloud_id": "obs-old"}})
+
+    with pytest.raises(cloud_sync.CloudSyncError):
+        client.soft_delete_image("cloud-img-1", "2026-05-01 10:00:00")
+    assert patched == []

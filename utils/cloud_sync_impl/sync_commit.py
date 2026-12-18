@@ -1000,11 +1000,41 @@ def mark_child_op_sending(op) -> bool:
         if record is None or int(record['op_id']) != int(op.op_id) or record['state'] != 'authorized':
             conn.rollback()
             return False
+        if not _create_row_still_live(cursor, op):
+            # Deleted, linked, moved or relinked since the authorization: the
+            # create is not sent (it never was) and its record ends.
+            state.delete_child_op(cursor, op.op_id)
+            state.refresh_sync_status(cursor, int(op.observation_id))
+            conn.commit()
+            return False
         state.set_child_op_state(cursor, op.op_id, 'sending')
         conn.commit()
         return True
     finally:
         conn.close()
+
+
+def _create_row_still_live(cursor, op) -> bool:
+    """The create's local row still exists, unlinked, with its key, under
+    the observation and link generation it was authorized for."""
+    local_id = op.local_id
+    if not local_id:
+        return False
+    if op.kind == 'photo':
+        row = cursor.execute('SELECT observation_id, cloud_id, sync_key FROM images WHERE id = ?',
+                             (int(local_id),)).fetchone()
+    else:
+        row = cursor.execute(
+            'SELECT i.observation_id, m.cloud_id, m.sync_key FROM spore_measurements m '
+            'JOIN images i ON i.id = m.image_id WHERE m.id = ?', (int(local_id),)).fetchone()
+    binding = cursor.execute('SELECT sync_link_generation FROM observations WHERE id = ?',
+                             (int(op.observation_id),)).fetchone()
+    return bool(
+        row is not None and binding is not None
+        and int(row[0] or 0) == int(op.observation_id) and not str(row[1] or '').strip()
+        and str(row[2] or '').strip() == str(op.sync_key or '').strip()
+        and int(binding[0] or 0) == int(op.link_generation)
+    )
 
 
 def hold_child_op_uncertain(op) -> bool:

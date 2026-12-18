@@ -32,7 +32,6 @@ import json
 from database import observation_sync_state as state
 from database.schema import get_connection
 from utils.spore_summary_sync import (
-    STATUS_SKIP_TABLE_MISSING as SUMMARY_SKIP_TABLE_MISSING,
     STATUS_SYNCED as SUMMARY_SYNCED,
     sync_observation_spore_summaries,
 )
@@ -138,7 +137,9 @@ def _start_job(observation_id: int, job: str) -> tuple[str, str, int] | None:
         cursor = conn.cursor()
         binding = _job_binding(cursor, observation_id)
         record = state.pending_jobs(cursor, observation_id).get(job)
-        if binding is None or record is None:
+        if binding is None or record is None or jobs_held(cursor, observation_id):
+            # (Each job checks the locks and the privacy hold again when it
+            # starts: an earlier job of this run may have taken long.)
             conn.rollback()
             return None
         digest = input_digest(cursor, observation_id)
@@ -214,7 +215,8 @@ def _run_summary(client, observation_id: int, cloud_id: str, source_app_version,
             raise
         errors.append(f'obs {observation_id}: spore summary sync failed: {exc}')
         return False
-    return result.get('status') in {SUMMARY_SYNCED, SUMMARY_SKIP_TABLE_MISSING}
+    # (A missing table proves nothing about older rows: the job stays owed.)
+    return result.get('status') == SUMMARY_SYNCED
 
 
 def run_jobs(client, observation_id: int, *, errors: list, source_app_version=None, status_cb=None,

@@ -45,6 +45,7 @@ from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     ChildParentNotLinkedError,
     CloudSyncError,
+    CloudUploadRefusedError,
     CloudWriteRejectedError,
 )
 from utils.cloud_sync_impl.fault_injection import sync_fault_point
@@ -420,6 +421,9 @@ def create_child_row(
                           units=[op.unit_key])
     try:
         rows = client._post(spec.cloud_table, body, op=op)
+    except CloudUploadRefusedError:
+        abandon_child_op(op)            # refused before anything ran: nothing was created
+        raise
     except (CloudWriteRejectedError, WriteNoAnswerError) as exc:
         if isinstance(exc, WriteNoAnswerError):
             # Sent once and unanswered (sync_writer): the row's own key

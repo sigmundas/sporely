@@ -213,6 +213,11 @@ def _row_path(client, op: ChildOp, cloud_id: str) -> str:
         parent = str((op.before or {}).get('image_id') or '').strip()
         if parent:
             path += f'&image_id=eq.{parent}'        # never written after a move
+        for key in ('image_key', 'thumb_key'):
+            if key in (op.sent or {}) and key in (op.before or {}):
+                # Unversioned: replaces only the key it read.
+                old_key = str((op.before or {}).get(key) or '').strip()
+                path += f'&{key}=eq.{quote(old_key, safe="")}' if old_key else f'&{key}=is.null'
     if op.kind == 'photo':
         parent = str((op.before or {}).get('observation_id') or '').strip()
         if parent:
@@ -283,6 +288,10 @@ def _acknowledged_baseline(kind: str, previous: dict | None, before: dict, proje
 
 def _acknowledge(op: ChildOp, row: dict, *, cloud_id: str, local_id: int | None, baseline_of,
                  previous_baseline: dict | None, pending_jobs=()) -> None:
+    if op.kind == 'measurement' and not pending_jobs:
+        # A measurement is an input of the mosaic and the summaries, on every
+        # acknowledgement path (a settled lost answer included).
+        pending_jobs = MEASUREMENT_JOBS
     version = row.get('row_version')
     baseline, full = _acknowledged_baseline(op.kind, previous_baseline, op.before, baseline_of(row), op.sent,
                                             baseline_of)

@@ -243,3 +243,63 @@ def test_a_resolution_choosing_the_device_measurement_sends_it_under_its_authori
 
 def test_measurement_update_is_no_longer_a_legacy_write_path():
     assert "measurement.update" not in sync_writer.LEGACY_PATHS
+
+
+# ── Codex S4b round 1 regressions ──────────────────────────────────────────
+
+
+def test_a_new_cloud_measurement_waits_for_a_collective_review(two_desktops, tmp_path):
+    cloud = MeasurementCloud()
+    obs_id, image_id, _measurement_id, row = _linked_measurement(tmp_path, cloud)
+    cloud.insert_legacy_row("spore_measurements", image_id=row["image_id"], length_um=30.0, width_um=9.0,
+                            measurement_type="manual", sync_key="9b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a1b")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["measurements"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = cloud_sync._import_remote_measurements_for_observation(
+        cloud.client(), obs_id, _row("observations", obs_id)["cloud_id"])
+
+    assert result["conflict"] is True
+    assert len(MeasurementDB.get_measurements_for_image(image_id)) == 1
+
+
+def test_an_unimported_cloud_measurement_is_never_baselined(two_desktops, tmp_path):
+    cloud = MeasurementCloud()
+    obs_id, image_id, _measurement_id, row = _linked_measurement(tmp_path, cloud)
+    new = cloud.insert_legacy_row("spore_measurements", image_id=row["image_id"], length_um=30.0, width_um=9.0,
+                                  measurement_type="manual", sync_key="9b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a1c")
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+
+    cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id)
+
+    assert str(new["id"]) not in cloud_sync.baseline_measurements(obs_cloud_id)
+
+
+def test_a_settled_lost_measurement_write_still_owes_its_jobs(two_desktops, tmp_path, monkeypatch):
+    cloud = MeasurementCloud()
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: {})
+    obs_id, _image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    _edit_measurement(measurement_id, length_um=12.5)
+    cloud.lose_next_measurement_answer = True
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        _push(cloud.client())
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    _push(cloud.client())                       # the lost answer is settled from its record
+
+    assert {"mosaic", "spore_summary"} <= set(_pending_jobs(obs_id))

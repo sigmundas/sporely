@@ -639,8 +639,9 @@ class SaveOutcome:
     # versioned at (D0 §8).
     classified_row: dict | None = None
     # A widening of the observation's disclosure this save held back (V8):
-    # why. The rest of the save went; a later save sends it.
+    # why, and its units. The rest of the save went; a later save sends it.
     held_widening: str | None = None
+    held_units: set[str] = field(default_factory=set)
 
     @property
     def settled(self) -> bool:
@@ -1487,7 +1488,7 @@ def _open_review(observation_id: int, units: set[str], reasons) -> None:
 
 def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict, field_changes: dict | None, *,
                             baseline_obs: dict | None, withhold_identity: bool = False,
-                            children_done: bool = False) -> SaveOutcome:
+                            children_done: bool = False, only_units: set[str] | None = None) -> SaveOutcome:
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
@@ -1580,11 +1581,20 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
             return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
                                classified_row=dict(remote))
-        classification, held_widening = _hold_widening(observation_id, guarded, remote, classification,
-                                                       children_done=children_done)
+        if only_units is not None:
+            # A held widening's own save: only those units are sent; any other
+            # local change waits (its baseline kept) for the next ordinary save.
+            classification = Classification(
+                {unit: (DECISION_WITHHELD if decision == DECISION_SEND and unit not in only_units else decision)
+                 for unit, decision in classification.decisions.items()},
+                classification.field_changes,
+            )
+        classification, held_widening, held_units = _hold_widening(
+            observation_id, guarded, remote, classification, children_done=children_done)
         outcome = send_save(client, guard, guarded, remote, classification, withhold_identity=withhold_identity,
                             baseline_obs=baseline_obs)
         outcome.held_widening = held_widening
+        outcome.held_units = set(held_units)
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
             continue
@@ -1599,27 +1609,68 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
 
 
 def _hold_widening(observation_id: int, local: dict, remote: dict, classification: Classification, *,
-                   children_done: bool) -> tuple[Classification, str | None]:
+                   children_done: bool) -> tuple[Classification, str | None, set[str]]:
     """Withhold the sent units that widen the disclosure while the widening
-    must wait (V8); ``(classification, why)``."""
+    must wait (V8); ``(classification, why, held units)``."""
     units = {field_unit(name) for name in widening_fields(local, remote)} - {None}
     units &= classification.units(DECISION_SEND)
     if not units:
-        return classification, None
+        return classification, None, set()
     conn = get_connection()
     try:
-        reason = widening_hold(conn.cursor(), observation_id, children_done=children_done)
+        cursor = conn.cursor()
+        reason = widening_hold(cursor, observation_id, children_done=children_done)
+        if not reason and not children_done and _mosaic_inputs_unsent(cursor, observation_id):
+            reason = 'unsent measurement or microscope photo changes'
         conn.commit()
     finally:
         conn.close()
     if not reason:
-        return classification, None
+        return classification, None, set()
     print(f'[cloud_sync] obs {observation_id}: widening of {sorted(units)} held ({reason})', flush=True)
     return Classification(
         {unit: (DECISION_WITHHELD if unit in units else decision)
          for unit, decision in classification.decisions.items()},
         classification.field_changes,
-    ), reason
+    ), reason, units
+
+
+def _mosaic_inputs_unsent(cursor, observation_id: int) -> bool:
+    """Whether a measurement or microscope photo of the observation differs
+    from what this desktop last acknowledged (or was never sent): its jobs
+    are not owed yet, but will be once the change is sent (V8)."""
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE, classify_measurement
+    from utils.cloud_sync_impl.photo_decision import NONE as PHOTO_NONE, classify_photo
+
+    cursor.execute(
+        "SELECT * FROM images WHERE observation_id = ? AND LOWER(COALESCE(image_type, '')) = 'microscope'",
+        (int(observation_id),),
+    )
+    names = [d[0] for d in cursor.description]
+    photos = [dict(zip(names, row)) for row in cursor.fetchall()]
+    for img in photos:
+        cloud_id = str(img.get('cloud_id') or '').strip()
+        if not cloud_id:
+            return True
+        base = state.child_baseline_row(cursor, int(observation_id), 'photo', cloud_id)
+        if base is None or classify_photo(img, base[0], base[0]).action != PHOTO_NONE:
+            return True
+    cursor.execute(
+        'SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+        'WHERE i.observation_id = ?', (int(observation_id),),
+    )
+    names = [d[0] for d in cursor.description]
+    for values in cursor.fetchall():
+        meas = dict(zip(names, values))
+        cloud_id = str(meas.get('cloud_id') or '').strip()
+        if not cloud_id:
+            return True
+        base = state.child_baseline_row(cursor, int(observation_id), 'measurement', cloud_id)
+        if base is None or classify_measurement(
+                meas, base[0], base[0], cloud_image_id=str(meas.get('image_cloud_id') or '').strip(),
+        ).action != MEASUREMENT_NONE:
+            return True
+    return False
 
 
 # ── Explicit conflict resolution (one executor, audit §7.3) ──────────────

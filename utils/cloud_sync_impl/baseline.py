@@ -276,10 +276,20 @@ def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: l
     kept_measurements = None
     if measurements is not None:
         local_by_cloud_id = _local_measurements_by_cloud_id(observation_id)
+        linked_photos = {
+            str(img.get('cloud_id') or '').strip()
+            for img in ImageDB.get_images_for_observation(int(observation_id))
+            if str(img.get('cloud_id') or '').strip()
+        }
         kept_measurements = []
         for row in measurements:
             cloud_id = str(row.get('id') or '').strip()
             local = local_by_cloud_id.get(cloud_id)
+            if local is None and str(row.get('image_id') or '').strip() in linked_photos:
+                # A cloud measurement of a linked photo not imported yet: no
+                # baseline until the pull imports it (it would read as known).
+                held['measurement'].append(cloud_id)
+                continue
             if local is not None and classify_measurement(
                     local, row, None, cloud_image_id=str(local.get('image_cloud_id') or '').strip(),
             ).action != MEASUREMENT_NONE:

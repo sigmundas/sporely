@@ -193,3 +193,69 @@ def test_a_pull_that_applies_a_cloud_measurement_owes_the_jobs(two_desktops, tmp
 
     assert _row("spore_measurements", measurement_id)["length_um"] == 21.0
     assert {"mosaic", "spore_summary"} <= set(_pending(obs_id))
+
+
+# ── Codex S4b round 1 regressions ──────────────────────────────────────────
+
+
+def test_the_held_widening_save_never_resends_a_value_the_first_save_replaced(two_desktops, tmp_path,
+                                                                              monkeypatch):
+    cloud = VersionedCloud()
+    jobs = JobRecorder(monkeypatch)
+    obs_id, _image_id, measurement_id = _measured_observation(tmp_path, cloud, notes="old",
+                                                             sharing_scope="private")
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web edit")
+    _desktop_edit(obs_id, sharing_scope="public")
+    _edit_measurement(measurement_id, length_um=12.5)       # unsent child work holds the widening
+
+    _push(cloud.client())
+
+    [cloud_row] = [r for r in cloud.rows("observations") if str(r["id"]) == str(obs_cloud_id)]
+    assert cloud_row["notes"] == "web edit", "the web edit the first save accepted stays"
+    assert cloud_row["visibility"] == "public", "the second save sent only the held widening"
+    del jobs
+
+
+def test_a_media_free_sync_never_sends_a_widening_held_for_unsent_children(two_desktops, tmp_path,
+                                                                           monkeypatch):
+    cloud = VersionedCloud()
+    JobRecorder(monkeypatch)
+    obs_id, _image_id, measurement_id = _measured_observation(tmp_path, cloud, sharing_scope="private")
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    _desktop_edit(obs_id, sharing_scope="public")
+    _edit_measurement(measurement_id, length_um=12.5)
+
+    _push(cloud.client(), images=False)                     # Refresh: no child work is sent
+
+    [cloud_row] = [r for r in cloud.rows("observations") if str(r["id"]) == str(obs_cloud_id)]
+    assert cloud_row["visibility"] == "private"
+    assert _row("observations", obs_id)["sync_status"] != "synced", "the held widening keeps it pending"
+
+
+def test_a_job_checks_its_locks_again_when_it_starts(two_desktops, tmp_path, monkeypatch):
+    cloud = VersionedCloud()
+    jobs = JobRecorder(monkeypatch)
+    obs_id, _image_id, measurement_id = _measured_observation(tmp_path, cloud)
+    measurement_cloud_id = _row("spore_measurements", measurement_id)["cloud_id"]
+    cloud_sync.record_jobs_owed(obs_id, ("mosaic", "spore_summary"), reason="test")
+
+    def mosaic_then_review(client, observation_id, cloud_id, **_kw):
+        cloud_sync.record_child_review(obs_id, [f"measurement:{measurement_cloud_id}"], reasons=["test"])
+        return "generated"
+
+    monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", mosaic_then_review)
+    jobs.calls.clear()
+
+    cloud_sync.run_jobs(cloud.client(), obs_id, errors=[])
+
+    assert ("spore_summary", obs_id) not in jobs.calls
+    assert "spore_summary" in _pending(obs_id)
+
+
+def test_a_missing_summary_table_is_no_acknowledged_output(two_desktops, tmp_path, monkeypatch):
+    cloud = VersionedCloud()
+    JobRecorder(monkeypatch, summary="skip_table_missing")
+    obs_id, _image_id, _measurement_id = _measured_observation(tmp_path, cloud)
+
+    assert "spore_summary" in _pending(obs_id)
