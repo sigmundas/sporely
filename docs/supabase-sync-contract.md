@@ -1405,6 +1405,35 @@ D5. Where this document names them, or a direct observation PATCH, it
 describes the server rule or a released client; the D3 desktop and the D2 web
 call none of them for an existing observation.
 
+## Child content versions and the child inventory (D6 version half; not deployed)
+
+Migration `20261218120000_child_row_version.sql` (sporely-web, branch
+`claude/d6-child-row-version`, draft PR; isolated stack only until the owner
+approves the production migration after D4a).
+
+- `observation_images.row_version`, `spore_measurements.row_version`:
+  server-owned content versions, 1 on INSERT, +1 on an UPDATE that changes a
+  versioned column; a supplied value is always overwritten (`zzx_` BEFORE
+  triggers, ENABLE ALWAYS). Unversioned: identity and bookkeeping (`id`,
+  `user_id`, `created_at`, `updated_at`, `desktop_id`, `sync_key`), media
+  state with its own preconditions (`media_version`, `canonical_bucket`,
+  storage keys, the byte facts the upload writes, purge and retirement
+  columns, measurement `image_key`/`thumb_key`). Released clients are
+  unaffected: they write as before and move the version as a side effect.
+- A version-conditional write is `PATCH ...?id=eq.X&user_id=eq.U&row_version=eq.N`
+  (and `deleted_at=is.null` for a live photo). Zero rows: not the row the
+  decision was made on. "Version unchanged" on a reread proves that a known
+  content-changing PATCH did not land, within one uninterrupted row history.
+- `get_observation_child_inventory(observation id)`: the caller's whole
+  observation row with every photo (tombstones included) and every
+  measurement of them, in one SQL statement (one snapshot). NULL for a
+  missing or foreign parent and while the account is being erased;
+  `complete: false` and no child rows when a child belongs to another user
+  or the observation exceeds 2 000 photos or 20 000 measurements. Several
+  REST reads are never a coherent read; the parent `updated_at` bracket is
+  not one either (transaction-start `now()`, touch triggers not ENABLE
+  ALWAYS).
+
 ## Observation field registry (sync-integrity C1)
 
 **Status (2026-12-16).** The desktop declares every observation field once,
