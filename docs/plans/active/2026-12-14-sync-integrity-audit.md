@@ -1550,8 +1550,14 @@ branch as new commits on #125.
   review fixed: a photo is one decision shown whole, drift is exact), S2
   (one write boundary: every cloud write is one `send_once` under a ticket,
   no transport retry for writes; the incident recovery tool and the direct
-  R2 upload deleted). Next: the S3 SQLite schema (design §10) awaits the
-  owner's approval. Each stage's deletion proof is in the design's §7
+  R2 upload deleted), S3 (review ids, per-row child review units,
+  `child_sync_baselines`), S4a (one decision per linked photo: no
+  automatic photo merge, a photo changed on both sides is one review of
+  that photo; version-conditional photo writes under persisted operation
+  records with lost-answer settlement; the S4 tables). Next: S4b
+  (measurements, creates and tombstones on operation records, pending jobs
+  and the widening hold, the observation-wide passes and the collective
+  child gate removed). Each stage's deletion proof is in the design's §7
   stage record.
 - Fake-cloud tests are not evidence of the database guarantees. The wire
   was checked against the real D1 SQL on the isolated DB-test stack
