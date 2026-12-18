@@ -7,9 +7,10 @@ in Stage S4 of the cloud-sync extraction.
 from __future__ import annotations
 
 from utils.cloud_sync_impl.common import _safe_int
-from utils.cloud_sync_impl.reconciliation.measurements import (
-    _normalize_measurement_float_value,
-    _normalize_measurement_type_value,
+from utils.cloud_sync_impl.reconciliation.compare import (
+    MEASUREMENT_FIELDS,
+    PHOTO_REVIEW_FIELDS,
+    unchanged,
 )
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
@@ -17,26 +18,15 @@ from utils.cloud_sync_impl.reconciliation.values import (
 )
 
 
-# Material-content fields for the accepted-asymmetry image fingerprint.  Turn-B
-# fix 3: presentation-only fields (``gallery_rotation``, ``sort_order``) and
-# transport/storage/cache metadata are excluded so that a thumbnail rotation
-# or gallery/image-order tweak governed by the automatic desktop presentation
-# policy does NOT resurface an accepted one-sided media conflict.  Only fields
-# that represent genuine user or scientific media content participate.
-_ASYMMETRY_MATERIAL_IMAGE_FIELDS = (
-    'image_type',
-    'micro_category',
-    'notes',
-    'objective_name',
-    'scale_microns_per_pixel',
-    'mount_medium',
-    'stain',
-    'sample_type',
-    'sample_source',
-    'contrast',
-    'crop_mode',
-    'microscope_notes',
-)
+# Material-content fields of the accepted-asymmetry fingerprints: the one
+# comparator's content lists without presentation (``sort_order``,
+# ``gallery_rotation``), so an order tweak governed by the automatic
+# presentation policy does not resurface an accepted one-sided media
+# conflict, while every scientific field does. A fingerprint stored before
+# these lists (fewer fields) no longer matches: the asymmetry returns to
+# review, never the reverse.
+_ASYMMETRY_MATERIAL_IMAGE_FIELDS = PHOTO_REVIEW_FIELDS
+_ASYMMETRY_MATERIAL_MEASUREMENT_FIELDS = MEASUREMENT_FIELDS
 
 
 def _counterpart_ids(
@@ -95,30 +85,22 @@ def _asymmetry_fingerprint_remote_image(row: dict | None) -> dict:
 def _asymmetry_fingerprint_local_measurement(row: dict | None) -> dict:
     """Content fingerprint for a local-only accepted measurement."""
     row = dict(row or {})
-    return {
-        'length_um': _normalize_measurement_float_value(row.get('length_um')),
-        'width_um': _normalize_measurement_float_value(row.get('width_um')),
-        'measurement_type': _normalize_measurement_type_value(row.get('measurement_type')),
-        'p1_x': _normalize_measurement_float_value(row.get('p1_x')),
-        'p1_y': _normalize_measurement_float_value(row.get('p1_y')),
-        'p2_x': _normalize_measurement_float_value(row.get('p2_x')),
-        'p2_y': _normalize_measurement_float_value(row.get('p2_y')),
-        'image_id': _safe_int(row.get('image_id')) or None,
+    fingerprint = {
+        field: _normalize_snapshot_value(row.get(field))
+        for field in _ASYMMETRY_MATERIAL_MEASUREMENT_FIELDS if field != 'image_id'
     }
+    fingerprint['image_id'] = _safe_int(row.get('image_id')) or None
+    return fingerprint
 
 
 def _asymmetry_fingerprint_remote_measurement(row: dict | None) -> dict:
     row = dict(row or {})
-    return {
-        'length_um': _normalize_measurement_float_value(row.get('length_um')),
-        'width_um': _normalize_measurement_float_value(row.get('width_um')),
-        'measurement_type': _normalize_measurement_type_value(row.get('measurement_type')),
-        'p1_x': _normalize_measurement_float_value(row.get('p1_x')),
-        'p1_y': _normalize_measurement_float_value(row.get('p1_y')),
-        'p2_x': _normalize_measurement_float_value(row.get('p2_x')),
-        'p2_y': _normalize_measurement_float_value(row.get('p2_y')),
-        'image_id': str(row.get('image_id') or '').strip() or None,
+    fingerprint = {
+        field: _normalize_snapshot_value(row.get(field))
+        for field in _ASYMMETRY_MATERIAL_MEASUREMENT_FIELDS if field != 'image_id'
     }
+    fingerprint['image_id'] = str(row.get('image_id') or '').strip() or None
+    return fingerprint
 
 
 def _accepted_asymmetry_key(entry: dict) -> tuple:
@@ -353,7 +335,7 @@ def _filter_accepted_one_sided_images(
             live_row = local_row_by_id.get(local_id)
             if accepted and live_row is not None:
                 current_fp = _asymmetry_fingerprint_local_image(live_row)
-                if current_fp == accepted.get('fingerprint'):
+                if unchanged(accepted.get('fingerprint'), current_fp):
                     dropped_ids.add((local_id, ''))
                     continue  # unchanged accepted → hide
         elif status == 'cloud_only':
@@ -362,7 +344,7 @@ def _filter_accepted_one_sided_images(
             live_row = remote_row_by_id.get(cloud_id)
             if accepted and live_row is not None:
                 current_fp = _asymmetry_fingerprint_remote_image(live_row)
-                if current_fp == accepted.get('fingerprint'):
+                if unchanged(accepted.get('fingerprint'), current_fp):
                     dropped_ids.add((0, cloud_id))
                     continue
         kept.append(pair)
@@ -401,7 +383,7 @@ def _filter_accepted_one_sided_measurements(
             live_row = local_row_by_id.get(local_id)
             if accepted and live_row is not None:
                 current_fp = _asymmetry_fingerprint_local_measurement(live_row)
-                if current_fp == accepted.get('fingerprint'):
+                if unchanged(accepted.get('fingerprint'), current_fp):
                     dropped_ids.add((local_id, ''))
                     continue
         elif status == 'cloud_only':
@@ -410,7 +392,7 @@ def _filter_accepted_one_sided_measurements(
             live_row = remote_row_by_id.get(cloud_id)
             if accepted and live_row is not None:
                 current_fp = _asymmetry_fingerprint_remote_measurement(live_row)
-                if current_fp == accepted.get('fingerprint'):
+                if unchanged(accepted.get('fingerprint'), current_fp):
                     dropped_ids.add((0, cloud_id))
                     continue
         kept.append(pair)

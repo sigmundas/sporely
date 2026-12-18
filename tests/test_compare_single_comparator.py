@@ -33,7 +33,7 @@ _REMOVED = {
     "_coords_match", "_IMAGE_CLOUD_FLOAT8_FIELDS", "_MEASUREMENT_SYNC_FIELDS", "_MEASUREMENT_SYNC_MEDIA_FIELDS",
     "_MEASUREMENT_FLOAT_FIELDS", "_MEASUREMENT_FLOAT_REL_TOL", "_MEASUREMENT_FLOAT_ABS_TOL",
     "_OBSERVATION_FLOAT_REL_TOL", "_OBSERVATION_FLOAT_ABS_TOL", "_OBSERVATION_GPS_ABS_TOL", "_COORDINATE_ABS_TOL",
-    "_normalize_observation_timestamp_value",
+    "_normalize_observation_timestamp_value", "row_sets_same", "_same",
 }
 
 
@@ -60,7 +60,8 @@ def test_no_sync_module_outside_compare_decides_field_equality():
 
 def test_the_removed_comparators_are_gone_everywhere():
     found = []
-    for path in [*(ROOT / "utils").rglob("*.py"), *(ROOT / "ui").rglob("*.py"), *(ROOT / "database").rglob("*.py")]:
+    for path in [*(ROOT / "utils").rglob("*.py"), *(ROOT / "ui").rglob("*.py"), *(ROOT / "database").rglob("*.py"),
+                 *(ROOT / "tools").rglob("*.py"), *(ROOT / "scripts").rglob("*.py")]:
         if path.name == "compare.py":
             continue
         tree = ast.parse(path.read_text(), filename=str(path))
@@ -73,11 +74,70 @@ def test_the_removed_comparators_are_gone_everywhere():
                 names = [t.id for t in targets if isinstance(t, ast.Name)]
             elif isinstance(node, ast.alias):
                 names = [node.asname or node.name]
+            elif isinstance(node, ast.Attribute):
+                names = [node.attr]
             found += [f"{path.relative_to(ROOT)}:{name}" for name in names if name in _REMOVED]
     assert found == []
 
 
 # ── The table: one rule per field ──────────────────────────────────────────
+
+
+# An inventory independent of compare's own lists: a field leaving them fails.
+_PHOTO_CONTENT = {
+    "notes", "objective_name", "measure_color", "mount_medium", "stain", "sample_type", "sample_source",
+    "contrast", "crop_mode", "micro_category", "captured_at", "sort_order", "image_type",
+    "scale_microns_per_pixel", "resample_scale_factor", "gps_source", "ai_crop_x1", "ai_crop_y1", "ai_crop_x2",
+    "ai_crop_y2", "ai_crop_source_w", "ai_crop_source_h", "ai_crop_is_custom", "calibration_uuid",
+}
+_MEASUREMENT_CONTENT = {
+    "image_id", "length_um", "width_um", "measurement_type", "p1_x", "p1_y", "p2_x", "p2_y", "p3_x", "p3_y",
+    "p4_x", "p4_y", "measured_at",
+}
+# One pair of different values per field.
+_UNEQUAL = {
+    "notes": ("a", "b"), "objective_name": ("40x", "100x"), "measure_color": ("#000000", "#ffffff"),
+    "mount_medium": ("Water", "Melzer"), "stain": ("Congo", "None"), "sample_type": ("Fresh", "Dried"),
+    "sample_source": ("Gills", "Spore_print"), "contrast": ("BF", "DIC"), "crop_mode": ("auto", "custom"),
+    "micro_category": ("spores", "basidia"), "captured_at": ("2026-12-18T10:00:00+00:00", "2026-12-18T10:00:01+00:00"),
+    "sort_order": (1, 2), "image_type": ("field", "microscope"), "scale_microns_per_pixel": (7 / 200, 7 / 100),
+    "resample_scale_factor": (1.0, 0.5), "gps_source": (True, False), "ai_crop_x1": (0.1, 0.2),
+    "ai_crop_y1": (0.1, 0.2), "ai_crop_x2": (0.8, 0.9), "ai_crop_y2": (0.8, 0.9), "ai_crop_source_w": (100, 200),
+    "ai_crop_source_h": (100, 200), "ai_crop_is_custom": (True, False),
+    "calibration_uuid": ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"),
+    "image_id": ("1", "2"), "length_um": (10.0, 11.0), "width_um": (5.0, 6.0),
+    "measurement_type": ("manual", "auto"), "p1_x": (1.0, 2.0), "p1_y": (1.0, 2.0), "p2_x": (1.0, 2.0),
+    "p2_y": (1.0, 2.0), "p3_x": (1.0, 2.0), "p3_y": (1.0, 2.0), "p4_x": (1.0, 2.0), "p4_y": (1.0, 2.0),
+    "measured_at": ("2026-12-18T10:00:00+00:00", "2026-12-18T11:00:00+00:00"),
+}
+
+
+def test_the_field_lists_are_the_inventory():
+    assert set(compare.PHOTO_FIELDS) == _PHOTO_CONTENT
+    assert set(compare.MEASUREMENT_FIELDS) == _MEASUREMENT_CONTENT
+
+
+@pytest.mark.parametrize("kind,field", [(compare.PHOTO, f) for f in sorted(_PHOTO_CONTENT)]
+                         + [(compare.MEASUREMENT, f) for f in sorted(_MEASUREMENT_CONTENT)])
+def test_every_child_field_tells_different_values_apart(kind, field):
+    left, right = _UNEQUAL[field]
+    assert compare.same(kind, field, left, left)
+    assert not compare.same(kind, field, left, right)
+
+
+def test_the_gps_rule_is_the_registry_s():
+    gps = {f.name for f in OBSERVATION_FIELDS if f.compare == "gps"}
+    for name in gps:
+        assert compare.same_observation(name, 1.0, 1.0 + 4e-7) and not compare.same_observation(name, 1.0, 1.0 + 2e-6)
+
+
+def test_drift_is_exact():
+    """Tolerance is not transitive: 10 ~ 10.000000008 ~ 10.000000016, yet
+    10 differs from 10.000000016. Staleness never uses a tolerance."""
+    assert compare.same_measurement("length_um", 10.0, 10.000000008)
+    assert compare.same_measurement("length_um", 10.000000008, 10.000000016)
+    assert not compare.same_measurement("length_um", 10.0, 10.000000016)
+    assert not compare.unchanged({"length_um": 10.000000008}, {"length_um": 10.000000016})
 
 
 def test_every_photo_and_measurement_field_has_a_rule_and_a_list():
@@ -109,7 +169,11 @@ def test_every_classified_observation_field_compares_through_compare(field):
     (compare.PHOTO, "measure_color", "#aaaaaa", "#eeeeee", False),           # round 12 item 15
     (compare.PHOTO, "scale_microns_per_pixel", 7 / 200 + 1.2e-10, 7 / 200 + 4.2e-10, False),  # round 12 item 7
     (compare.PHOTO, "scale_microns_per_pixel", 7 / 200 + 3e-18, 7 / 200, True),    # float8 text form
-    (compare.PHOTO, "ai_crop_x1", 1 / 3, float(f"{1 / 3:.15g}"), True),
+    (compare.PHOTO, "ai_crop_x1", 1 / 3, float(f"{1 / 3:.15g}"), False),       # float8 form: scale only
+    (compare.PHOTO, "sort_order", 2 ** 53, 2 ** 53 + 1, False),                # integers never via float
+    (compare.OBSERVATION, "ai_selected_at", "2026-12-18T11:00:00+01:00", "2026-12-18T10:00:00Z", True),
+    (compare.OBSERVATION, "gps_altitude", 1.0, 1.0 + 4e-7, True),              # the registry's gps rule
+    (compare.OBSERVATION, "gps_accuracy", 5.0, 5.0 + 2e-6, False),
     (compare.PHOTO, "gps_source", 0, None, True),                            # local default 0, cloud NULL
     (compare.PHOTO, "gps_source", 1, None, False),
     (compare.PHOTO, "ai_crop_is_custom", True, 1, True),
@@ -152,13 +216,10 @@ def test_three_way_diff_names_the_side_that_moved():
         ("notes", True, True)]
 
 
-def test_row_sets_pair_by_identity_and_compare_by_field():
-    left = [{"__cloud_id": "2", "notes": ""}, {"__cloud_id": "1", "notes": "x"}]
-    right = [{"__cloud_id": "1", "notes": "x"}, {"__cloud_id": "2", "notes": None}]
-    assert compare.row_sets_same(compare.PHOTO, left, right, key=("__cloud_id",))
-    right[0]["notes"] = "y"
-    assert not compare.row_sets_same(compare.PHOTO, left, right, key=("__cloud_id",))
-    assert not compare.row_sets_same(compare.PHOTO, left, right[:1], key=("__cloud_id",))
+def test_rows_compare_by_field_rule():
+    assert compare.rows_same(compare.PHOTO, {"notes": "", "gps_source": 0}, {"notes": None, "gps_source": None})
+    assert not compare.rows_same(compare.PHOTO, {"notes": "x"}, {"notes": "y"})
+    assert not compare.rows_same(compare.PHOTO, {"notes": "x"}, {"notes": "x", "stain": None})
 
 
 # ── Round 12 item 15: the identical check and the dialog agree ─────────────

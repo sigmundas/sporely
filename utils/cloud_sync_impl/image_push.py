@@ -572,9 +572,9 @@ def _remote_only_image_edits(
         and not compare.same_photo(key, remote_value, baseline_payload[key])
     }
     if chosen:
-        # The user chose this device's metadata for the photo (a conflict
-        # plan): for the fields the dialog showed, nothing of the cloud's is
-        # kept or adopted; a cloud edit of any other field is kept.
+        # The user chose this device's photo in the dialog, which shows a
+        # photo whole (every differing content field, none automatic): what
+        # it showed is decided, nothing of the cloud's is kept or adopted.
         edits -= set(compare.PHOTO_REVIEW_FIELDS)
     return edits
 
@@ -767,7 +767,7 @@ def _reconcile_metadata_only_linked_images(
             expected_payload.pop(key, None)
             remote_payload.pop(key, None)
 
-        if expected_payload != remote_payload:
+        if not compare.rows_same(compare.PHOTO, expected_payload, remote_payload):
             try:
                 extra = {'keep_remote_fields': remote_only} if remote_only else {}
                 client.push_image_metadata(
@@ -1158,7 +1158,7 @@ def _push_images_for_observation(
                 if not local_calibration_uuid:
                     expected_payload.pop('calibration_uuid', None)
                     remote_payload.pop('calibration_uuid', None)
-                metadata_matches = bool(remote_row) and remote_payload == expected_payload
+                metadata_matches = bool(remote_row) and compare.rows_same(compare.PHOTO, remote_payload, expected_payload)
 
                 current_file_sig = _file_content_signature(upload_path)
                 stored_file_sig = _load_cloud_image_file_signature(obs.get('id'), local_image_id)

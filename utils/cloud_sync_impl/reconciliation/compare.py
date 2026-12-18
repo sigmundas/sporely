@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from utils.cloud_sync_impl.reconciliation.values import (
     _OBSERVATION_FLOAT_FIELDS,
@@ -89,7 +89,9 @@ MEASUREMENT_MEDIA_FIELDS = ('image_key', 'thumb_key')
 # Observation rule.
 # ---------------------------------------------------------------------------
 
-_COORDINATE_FIELDS = frozenset({'gps_latitude', 'gps_longitude'})
+#: The registry's ``gps`` comparison: the point's coordinates, altitude and
+#: accuracy (``reconciliation.fields``; a test pins the two lists together).
+_COORDINATE_FIELDS = frozenset({'gps_latitude', 'gps_longitude', 'gps_altitude', 'gps_accuracy'})
 _OBS_FLOAT_REL_TOL = 1e-9
 _OBS_FLOAT_ABS_TOL = 1e-9
 #: Coordinates: six decimal places.
@@ -103,9 +105,12 @@ def _instant(value) -> str | None:
     if not text:
         return None
     try:
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).isoformat()
+        parsed = datetime.fromisoformat(text.replace('Z', '+00:00'))
     except ValueError:
         return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc)   # 11:00+01:00 is 10:00Z
+    return parsed.isoformat()
 
 
 def _coordinate(value) -> float | None:
@@ -148,11 +153,9 @@ def same_observation(field: str, left, right) -> bool:
 # Photo rule.
 # ---------------------------------------------------------------------------
 
-#: float8 columns: the cloud answers at 15 significant digits (DBL_DIG).
-_PHOTO_FLOAT_FIELDS = frozenset({
-    'scale_microns_per_pixel', 'resample_scale_factor',
-    'ai_crop_x1', 'ai_crop_y1', 'ai_crop_x2', 'ai_crop_y2',
-})
+#: float8 columns the cloud answers at 15 significant digits (DBL_DIG), as
+#: the sync contract records for the calibration scale and resample factor.
+_PHOTO_FLOAT_FIELDS = frozenset({'scale_microns_per_pixel', 'resample_scale_factor'})
 #: Boolean columns the desktop stores as 0/1 and the cloud may hold as NULL.
 _PHOTO_FLAG_FIELDS = frozenset({'gps_source', 'ai_crop_is_custom'})
 
@@ -201,6 +204,8 @@ def _photo_values_same(field: str, left, right) -> bool:
             return _float8(a) == _float8(b)
         except (TypeError, ValueError):
             return a == b
+    if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and not isinstance(b, bool):
+        return a == b                       # never through float (2**53 + 1)
     if _is_number(a) and _is_number(b):
         return float(a) == float(b)
     if isinstance(a, (dict, list, tuple)) or isinstance(b, (dict, list, tuple)):
@@ -296,16 +301,14 @@ def rows_same(kind: str, left: dict | None, right: dict | None) -> bool:
     )
 
 
-def row_sets_same(kind: str, left_rows, right_rows, *, key=('__local_id', '__cloud_id')) -> bool:
-    """Two collections of projected rows hold the same rows: paired by their
-    identity keys, each pair :func:`rows_same`."""
-    def ident(row):
-        return tuple(str(row.get(k)) for k in key)
-    left = sorted((dict(r or {}) for r in left_rows or ()), key=ident)
-    right = sorted((dict(r or {}) for r in right_rows or ()), key=ident)
-    if [ident(r) for r in left] != [ident(r) for r in right]:
-        return False
-    return all(rows_same(kind, a, b) for a, b in zip(left, right))
+def unchanged(earlier, later) -> bool:
+    """The drift rule: is a projection of one side taken later the same as
+    the one taken earlier (a plan's reviewed state, an accepted asymmetry, a
+    completed operation)? Any change of representation counts. Tolerances
+    are for comparing two sides, never for staleness: they are not
+    transitive, so a chain of small changes could each pass while the whole
+    does not."""
+    return earlier == later
 
 
 @dataclass(frozen=True)

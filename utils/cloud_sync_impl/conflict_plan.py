@@ -378,10 +378,10 @@ def _verify_plan_baseline(
             # reviewed) before verifying: that link is no drift. Any other
             # link, or a relink, still is.
             current_local['id'] = reviewed_local.get('id')
-        if not compare.rows_same(compare.OBSERVATION, reviewed_local, current_local):
+        if not compare.unchanged(reviewed_local, current_local):
             raise CloudSyncError(_plan_drift_message())
         current_remote = _conflict_plan_remote_observation_fingerprint(remote_obs)
-        if not compare.rows_same(compare.OBSERVATION, baseline.get('remote_observation'), current_remote):
+        if not compare.unchanged(baseline.get('remote_observation'), current_remote):
             raise CloudSyncError(_plan_drift_message())
 
     baseline_local_images = list(baseline.get('local_images') or [])
@@ -443,7 +443,7 @@ def _verify_plan_baseline(
                     current_local_image_by_local.get(local_id) if local_id
                     else current_local_image_by_cloud.get(cloud_id or '')
                 )
-                if not compare.rows_same(compare.PHOTO, current, expected_local):
+                if not compare.unchanged(current, expected_local):
                     raise CloudSyncError(_plan_drift_message())
             local_key = _normalize_sync_key_value((expected_local or {}).get('sync_key'))
             expected_remote = _find_remote_image_fingerprint(
@@ -454,7 +454,7 @@ def _verify_plan_baseline(
                     current_remote_image_by_cloud.get(cloud_id or '') if cloud_id
                     else current_remote_image_by_key.get(local_key or '')
                 )
-                if not compare.rows_same(compare.PHOTO, current, expected_remote):
+                if not compare.unchanged(current, expected_remote):
                     raise CloudSyncError(_plan_drift_message())
         elif kind == 'measurement':
             expected_local = _find_local_measurement_fingerprint(
@@ -465,7 +465,7 @@ def _verify_plan_baseline(
                     current_local_measurement_by_local.get(local_id) if local_id
                     else current_local_measurement_by_cloud.get(cloud_id or '')
                 )
-                if not compare.rows_same(compare.MEASUREMENT, current, expected_local):
+                if not compare.unchanged(current, expected_local):
                     raise CloudSyncError(_plan_drift_message())
             local_key = _normalize_sync_key_value((expected_local or {}).get('sync_key'))
             expected_remote = _find_remote_measurement_fingerprint(
@@ -476,7 +476,7 @@ def _verify_plan_baseline(
                     current_remote_measurement_by_cloud.get(cloud_id or '') if cloud_id
                     else current_remote_measurement_by_key.get(local_key or '')
                 )
-                if not compare.rows_same(compare.MEASUREMENT, current, expected_remote):
+                if not compare.unchanged(current, expected_remote):
                     raise CloudSyncError(_plan_drift_message())
 
 
@@ -1442,7 +1442,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: local image {lid} no longer exists'
                     )
                 current_fp = _material_image_current_state(current_local, side='local')
-                if not compare.rows_same(compare.PHOTO, current_fp, expected_local):
+                if not compare.unchanged(current_fp, expected_local):
                     raise _drift_error(
                         f'{opname}: local image {lid} material content changed since '
                         'the completed operation wrote it'
@@ -1458,7 +1458,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: cloud image {cid} no longer exists'
                     )
                 current_fp_r = _material_image_current_state(current_remote_row, side='remote')
-                if not compare.rows_same(compare.PHOTO, current_fp_r, expected_remote):
+                if not compare.unchanged(current_fp_r, expected_remote):
                     raise _drift_error(
                         f'{opname}: cloud image {cid} material content changed since '
                         'the completed operation wrote it'
@@ -1481,7 +1481,7 @@ def _verify_completed_ops_and_rebase(
                 # Owning-image change is caught here: material_local includes
                 # ``stable.owning_local_image_id``.
                 current_fp = _material_measurement_current_state(current_local, side='local')
-                if not compare.rows_same(compare.MEASUREMENT, current_fp, expected_local):
+                if not compare.unchanged(current_fp, expected_local):
                     raise _drift_error(
                         f'{opname}: local measurement {lid} scientific values or '
                         'owning image changed since the completed operation'
@@ -1497,7 +1497,7 @@ def _verify_completed_ops_and_rebase(
                         f'{opname}: cloud measurement {cid} no longer exists'
                     )
                 current_fp_r = _material_measurement_current_state(current_remote_row, side='remote')
-                if not compare.rows_same(compare.MEASUREMENT, current_fp_r, expected_remote):
+                if not compare.unchanged(current_fp_r, expected_remote):
                     raise _drift_error(
                         f'{opname}: cloud measurement {cid} scientific values or '
                         'owning image changed since the completed operation'

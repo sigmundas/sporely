@@ -1142,11 +1142,13 @@ def test_r12_11_every_row_under_review_reaches_the_review_list(two_desktops):
 # ── Codex re-challenge round 12 (regressions of rounds 10 and 11) ──────────
 
 
-def test_r13_1_the_dialog_shows_every_photo_difference_and_the_choice_takes_the_photo(two_desktops, tmp_path):
-    """Rewritten in S1 (single comparator): the dialog now shows every photo
-    content field, so the cloud's colour edit is shown beside the caption, and
-    choosing this device's photo (no automatic photo merge, owner decision
-    2026-12-17) sends the photo the user chose, colour included."""
+@pytest.mark.parametrize("review", [("images", False), ("notes", True)])
+def test_r13_1_the_dialog_shows_a_photo_whole_and_the_choice_takes_the_photo(two_desktops, tmp_path, review):
+    """Rewritten in S1 (single comparator; no automatic photo merge, owner
+    decision 2026-12-17): a photo changed on both sides is shown whole, the
+    cloud's colour edit beside the two-sided caption, under an images review
+    and under an unread field review alike (nothing of it is automatic), so
+    choosing this device's photo sends what the user saw, colour included."""
     from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
 
     cloud = ChildCloud()
@@ -1157,7 +1159,8 @@ def test_r13_1_the_dialog_shows_every_photo_difference_and_the_choice_takes_the_
     image_cloud_id = str(_row("images", image_id)["cloud_id"])
     _set("images", image_id, notes="desktop")
     cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web", measure_color="#eeeeee")
-    _record(obs_id, ["images"])
+    unit, unread = review
+    _record(obs_id, [unit], unread=unread)
     client = cloud.client()
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     [pair] = [p for p in detail["image_pairs"] if p.get("local") and p["local"].get("local_id") == image_id]

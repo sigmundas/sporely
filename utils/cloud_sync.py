@@ -197,8 +197,8 @@ from utils.cloud_sync_impl.reconciliation.compare import (  # noqa: F401  (facad
     _photo_values_same,
     diff,
     differing,
-    row_sets_same,
     rows_same,
+    unchanged,
     same,
     same_coordinate,
     same_measurement,
@@ -593,6 +593,7 @@ from utils.cloud_sync_impl.reconciliation.report import (  # noqa: F401  (facade
 )
 from utils.cloud_sync_impl.reconciliation.asymmetry import (  # noqa: F401  (facade re-export)
     _ASYMMETRY_MATERIAL_IMAGE_FIELDS,
+    _ASYMMETRY_MATERIAL_MEASUREMENT_FIELDS,
     _accepted_asymmetry_key,
     _asymmetry_fingerprint_local_image,
     _counterpart_ids,
@@ -5033,12 +5034,20 @@ def _copies_identical(detail: dict, has_manual: bool, has_automatic: bool) -> bo
         # The identity's provider tuple (sent with the identity, no payload
         # column) is missing in the cloud: not identical.
         return False
-    # Every paired child, field by field, with the one comparator and its
-    # field lists (the dialog shows exactly these differences). A
-    # measurement's parent link is the photo pairing itself.
+    # A photo is identical when the dialog shows no difference for it: the
+    # dialog's comparison (the one comparator, with its no-baseline anchor
+    # context and the push's sample spelling) is the only one, so nothing is
+    # acknowledged that the dialog would show, and no review stays without a
+    # row. Presentation (order) follows its automatic policy.
+    for pair in detail.get('image_pairs') or ():
+        if pair.get('local') and pair.get('remote') and (
+                pair.get('metadata_diff_fields') or pair.get('pairing') == 'identity_conflict'):
+            return False
+    # Every linked child gone from the cloud, and every paired measurement,
+    # field by field (a measurement's parent link is the photo pairing).
     baseline = detail.get('plan_baseline') or {}
     for kind, fields, local_key, remote_key in (
-            (_compare.PHOTO, _compare.PHOTO_FIELDS, 'local_images', 'remote_images'),
+            (_compare.PHOTO, (), 'local_images', 'remote_images'),
             (_compare.MEASUREMENT, tuple(f for f in _compare.MEASUREMENT_FIELDS if f != 'image_id'),
              'local_measurements', 'remote_measurements')):
         remote_by_id = {str(row.get('__cloud_id') or ''): row for row in baseline.get(remote_key) or []}
@@ -6096,8 +6105,11 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             _conflict_plan_remote_measurement_fingerprint as _remote_measurement_fp,
         )
 
-        def _same(rows, expected, fingerprint, kind):
-            return _compare.row_sets_same(kind, [fingerprint(row) for row in rows or []], expected)
+        def _unchanged_rows(rows, expected, fingerprint, _kind):
+            # The drift rule: exactly the rows the detail fingerprinted.
+            return _compare.unchanged(
+                sorted(json.dumps(row, sort_keys=True, default=str) for row in expected or []),
+                sorted(json.dumps(fingerprint(row), sort_keys=True, default=str) for row in rows or []))
 
         from utils.cloud_sync_impl.conflict_plan import (
             _conflict_plan_local_observation_fingerprint as _local_obs_fp,
@@ -6105,7 +6117,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         )
         raw_expected = baseline.get('local_observation_raw')
         def _obs_differs(current, expected):
-            return not _compare.rows_same(_compare.OBSERVATION, current, expected)
+            return not _compare.unchanged(expected, current)
 
         if _obs_differs(_remote_obs_fp(remote_obs), baseline.get('remote_observation')) or (
                 _obs_differs(_local_obs_fp(local_obs), raw_expected) if raw_expected is not None
@@ -6115,11 +6127,11 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
             # (The stored row, not only its precision-guarded view: a
             # precision changed since the detail is drift.)
             raise CloudSyncError(_plan_drift_message())
-        if not (_same(reviewed_local_images, baseline.get('local_images'), _local_image_fp, _compare.PHOTO)
-                and _same(remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
-                and _same(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp,
+        if not (_unchanged_rows(reviewed_local_images, baseline.get('local_images'), _local_image_fp, _compare.PHOTO)
+                and _unchanged_rows(remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
+                and _unchanged_rows(reviewed_local_measurements, baseline.get('local_measurements'), _local_measurement_fp,
                           _compare.MEASUREMENT)
-                and _same(remote_measurements, baseline.get('remote_measurements'), _remote_measurement_fp,
+                and _unchanged_rows(remote_measurements, baseline.get('remote_measurements'), _remote_measurement_fp,
                           _compare.MEASUREMENT)):
             raise CloudSyncError(_plan_drift_message())
 
@@ -6766,8 +6778,8 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         # (Local children are held by the edit guards of the save.) The
         # observation row is read again after the children too: the no-write
         # acknowledgement must not baseline a row that changed meanwhile.
-        if not (_same(reconciled_remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
-                and _same(reconciled_remote_measurements, baseline.get('remote_measurements'),
+        if not (_unchanged_rows(reconciled_remote_images, baseline.get('remote_images'), _remote_image_fp, _compare.PHOTO)
+                and _unchanged_rows(reconciled_remote_measurements, baseline.get('remote_measurements'),
                           _remote_measurement_fp, _compare.MEASUREMENT)) \
                 or _obs_differs(_remote_obs_fp(client.get_observation(resolved_cloud_id)),
                                 baseline.get('remote_observation')):

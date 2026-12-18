@@ -34,6 +34,7 @@ from utils.cloud_sync_impl.conflict_plan import (
 )
 from utils.cloud_sync_impl.errors import CloudSyncError
 from utils.cloud_sync_impl.image_payloads import (
+    _apply_pushed_sample_fields,
     _deleted_remote_image_identity_keys,
     _remote_image_payload,
 )
@@ -259,11 +260,11 @@ def _summarize_image_changes(
     for key in shared_keys:
         c_meta = _image_metadata_payload(current_map[key])
         b_meta = _image_metadata_payload(baseline_map[key])
-        if c_meta == b_meta:
+        if compare.rows_same(compare.PHOTO, c_meta, b_meta):
             continue
         seen_groups: set[str] = set()
         for field, value in c_meta.items():
-            if value == b_meta.get(field):
+            if compare.same_photo(field, value, b_meta.get(field)):
                 continue
             group = _image_metadata_group_for_field(field)
             if group in seen_groups:
@@ -1280,10 +1281,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 None,
             )
             metadata_details = []
+            local_raw = local_images_raw_by_id.get(_safe_int(local_image.get('local_id')))
             if baseline_image is None:
                 # No baseline row: the push gate's comparison, so every image
                 # it blocks has a difference here to decide.
-                local_raw = local_images_raw_by_id.get(_safe_int(local_image.get('local_id')))
                 no_baseline_diff = _no_baseline_image_differences(local_image, local_raw, remote_image)
                 metadata_diff = list(no_baseline_diff)
                 for field, (local_value, remote_value) in no_baseline_diff.items():
@@ -1295,14 +1296,20 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                         'change_origin': 'baseline_unavailable',
                     })
             else:
-                metadata_diff = [
-                    field for field in image_metadata_fields
-                    if not compare.same_photo(field, local_image.get(field), remote_image.get(field))
-                ]
+                # The push's sample spelling on every side, as the preflight
+                # compares them ('Not_set' is NULL; legacy Spore_print is a
+                # source); the rows still show the values as stored.
+                local_cmp = dict(local_image)
+                _apply_pushed_sample_fields(local_cmp, local_raw or local_image)
+                remote_cmp = dict(remote_image)
+                _apply_pushed_sample_fields(remote_cmp, dict(remote_image))
+                base_cmp = dict(baseline_image)
+                _apply_pushed_sample_fields(base_cmp, dict(baseline_image))
+                metadata_diff = compare.differing(compare.PHOTO, image_metadata_fields, local_cmp, remote_cmp)
                 for field in metadata_diff:
                     baseline_value = baseline_image.get(field)
-                    local_changed = not compare.same_photo(field, local_image.get(field), baseline_value)
-                    cloud_changed = not compare.same_photo(field, remote_image.get(field), baseline_value)
+                    local_changed = not compare.same_photo(field, local_cmp.get(field), base_cmp.get(field))
+                    cloud_changed = not compare.same_photo(field, remote_cmp.get(field), base_cmp.get(field))
                     metadata_details.append({
                         'field': field,
                         'baseline': baseline_value,
@@ -1425,18 +1432,20 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 'cloud_id': str(remote_side.get('cloud_id') or '').strip() or None,
             })
             continue
-        # For authoritatively-paired images with metadata_diff, drop the diff
-        # entirely unless BOTH sides changed relative to baseline.  One-sided
-        # metadata changes flow through ordinary sync.
+        # An authoritatively-paired photo whose differences all moved on ONE
+        # side flows through ordinary sync. A photo changed on both sides, in
+        # the same field or in different ones, is one decision shown whole:
+        # no automatic photo merge (owner decision 2026-12-17), so none of its
+        # fields is split off as automatic. Without a baseline which side
+        # changed is unknown: the photo is the user's too.
         if pair.get('pairing') == 'authoritative' and pair.get('metadata_diff_details'):
+            origins = {str(row.get('change_origin') or '').strip()
+                       for row in pair.get('metadata_diff_details') or []}
+            one_sided = origins <= {'local'} or origins <= {'cloud'}
             filtered_details = []
             for detail_row in pair.get('metadata_diff_details') or []:
                 change_origin = str(detail_row.get('change_origin') or '').strip()
-                # change_origin is 'local', 'cloud', 'both' or
-                # 'baseline_unavailable'.  'both' is a true divergence, and
-                # without a baseline which side changed is unknown: both are
-                # manual.  Only 'local'/'cloud' auto-sync.
-                if change_origin not in {'local', 'cloud'} or children_reviewed:
+                if not one_sided or children_reviewed:
                     # (Children under review are the user's: the review rule.)
                     filtered_details.append(detail_row)
                 else:
