@@ -1,6 +1,6 @@
 # Desktop sync executor redesign (2026-12-17)
 
-Design only; nothing here is implemented. Branch `claude/desktop-sync-redesign`,
+S0–S3 are implemented (stage record, §7); S4–S6 are not. Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
 release candidate). That branch and its regression tests are preserved
 unchanged; this redesign starts from them.
@@ -539,6 +539,44 @@ the periodic safety scan bound that; a measurement edit that keeps
 `measured_at`, or a hard delete, is found only by the safety scan (audit
 §7.3, unchanged by this design).
 
+### 6.1 Inventory RPC: column exposure and privileges (owner review, 2026-12-18)
+
+Owner refinement 1: before production, review every column
+`get_observation_child_inventory` returns, to whom, against RLS and the
+public and community projections. Reviewed against the full migration chain
+on `claude/d6-child-row-version` (which includes D4a) and on the isolated
+stack.
+
+| Question | Finding |
+|---|---|
+| Who can call it | `authenticated` only; `PUBLIC`, `anon` and `service_role` revoked (pgTAP: refused with 42501). |
+| Whose rows | Only the caller's own observation (`o.user_id = auth.uid()`); a missing, foreign or erasing parent returns `NULL`, the same value for each, so it is no existence oracle. Another user's **public** observation also returns `NULL`: audience, friendship and following never admit a non-owner (pgTAP). |
+| Columns | `to_jsonb` of whole rows of `observations` (73 columns), `observation_images` (57) and `spore_measurements` (22). `authenticated` holds table-level `SELECT` on all three (`20260803120000`), with no column grants and no later revocation, so every column is already readable by the owner directly: `private_comment`, exact GPS when the location is hidden, `notes`, `ai_state_json`, original storage paths, measurement media keys, purge bookkeeping. The community, friend and follow views and `get_public_observation_images` are non-owner projections and are not involved. |
+| Rows | The owner read policies are unconditional (`auth.uid() = user_id`; measurements deliberately not coupled to the photo's `deleted_at`, so owners can clean up under tombstones); no `RESTRICTIVE` policy exists on the three tables. Tombstoned and purged photos and their measurements are returned, as a direct owner read returns them. |
+| Other users' legacy children | Refused: `complete: false`, `reason: foreign_child`, no child arrays. Nothing of the other user's rows is returned. The refusal discloses one bit (some child of the caller's own observation is not the caller's; no id, kind, count or value), documented in the migration comment. |
+| Erasure | `NULL` while the caller's account is being erased (`private.save_writer_account_deleting`), stricter than a direct read. |
+| Banned or blocked users | A banned owner keeps the own-row read RLS gives (the ban governs writes); a block gives neither party access to the other's observations. |
+| Definer pitfalls | Owned by `postgres`, `SECURITY DEFINER`, empty `search_path`, every relation and function schema-qualified, static SQL, `STABLE`, exact floats. |
+
+**Gate, not documentation.** The definer function is safe only while it
+returns exactly what the caller reads directly. pgTAP
+(`child_row_version_test.sql`, 84/84, commit `784da58` on
+`claude/d6-child-row-version`) now fails if a migration narrows that read:
+`authenticated` must hold table-level `SELECT` on all three tables (a
+column-grant replacement fails it), no `RESTRICTIVE` policy may exist, the
+only read policies must be the three owner policies verbatim; and the whole
+payload (parent, photos with a purged tombstone, measurements) must equal
+the caller's own direct `to_jsonb` reads. A migration that trips it must
+narrow the inventory in the same migration.
+
+Codex security challenge (gpt-6.2-astra, high): **no P1 or P2; no row or
+column over-exposure.** P3s: the one-bit `foreign_child` disclosure
+(documented); payload checks compared keys only (now whole-payload
+equality, a purged tombstone and a public non-owner parent added); the PR
+workflow runs Node tests only, so this gate runs only with `npm run
+test:db` (open: a database CI job is a repository infrastructure decision
+for the owner).
+
 ## 7. Stages
 
 Vertical slices: each stage moves whole paths (their readers, writers,
@@ -676,6 +714,76 @@ write boundary, `utils/cloud_sync_impl/sync_writer.py`: `WriteTicket`,
   credentials (P2 13), semantic headers and the reopened upload file
   (P2 8, part) and the mosaic's previous key after a lost row switch
   (P2 11): the last three move to S4's operation records.
+
+**S3 (2026-12-18, done; commit `313dce9`).** Review ids, per-row child
+units with link re-keying, `child_sync_baselines` (§10.1).
+- Removed (`git grep -w` finds no caller outside the S3 test's pre-S3
+  fixture DDL and the pure intent model in `tests/sync_spec`): the
+  `review_generation` column and its six readers and writers; the read-bit
+  freshness rule (`_is_fresh` now compares review ids, `review_stamps`
+  returns ids); the timestamp reconstruction of a resolution's shown
+  reviews (`recorded_at <= ?` in `attempt_shown_reviews` and
+  `_attempt_fresh_units`); the second read of review ids beside the
+  comparison's read states (one `_review_states_and_ids`); the inline child
+  arrays of bound baselines; the four collective-only child-review
+  predicates (dialog, gate, `_statistics_reviewed_now`, the
+  publish-exclusion repair SQL) and `child_writes_reviewed`'s set test, now
+  one rule (`covers_children`, `CHILD_REVIEW_SQL`); the unread flip by raw
+  `UPDATE … cloud_read = 0` after `record_review`; the calibration linker's
+  read of every raw snapshot, unbound seeds included; the raw `DELETE` of
+  `_clear_cloud_observation_snapshot`.
+- Diff stat `utils/` + `database/`: 10 files, +758 / −127 (the migration,
+  the triggers and the child-baseline store are ~450 of it). Tests: +711 /
+  −24 (`tests/test_sync_s3_migration.py`, 30 cases).
+- Checks added outside a chokepoint: one, stated. The calibration linker
+  (W21, a local write outside the committer) now runs in one `BEGIN
+  IMMEDIATE` transaction and skips observations whose children are under
+  review; S6 moves it into the committer. Child-review re-keying is a schema
+  trigger (one place for the 13 link writers), not a guard at each.
+- Migration tests (foreign keys on throughout): a checked-in pre-S3 DDL
+  fixture shaped like a real profile (linked observations with photo and
+  measurement baselines, field, `*`, `images` and `measurements` reviews,
+  an outstanding D3 resolution attempt with its media decisions, an unbound
+  seed), idempotence, injected failures at two points (startup and
+  first-use paths), contested and malformed legacy arrays, the S3 state's
+  foreign keys (inserts that must pass and must fail, cascades).
+- Codex S3 review, three rounds (gpt-6.2-astra, high). Round 1: 6 P1, 9 P2,
+  1 P3; round 2: 6 P1 (four of them round-1 items not fully closed), 7 P2;
+  round 3: 2 P1 (both reproduced on HEAD before S3 as well), 5 P2, 1 P3.
+  Fixed: the migration bumped the revision an outstanding attempt is
+  guarded by; first use could publish new ids beside an old attempt's
+  authority (one savepoint; attempts never read from an unconverted store;
+  a new store is marked migrated); the dialog's ids captured at Apply
+  instead of at its comparison, and on a second read; per-row reviews
+  missed by four predicates; `record_review` read before taking the write
+  lock; triggers that stranded or deleted reviews on relink, move and
+  collision; contested and duplicated child ids; downgraded attempts that
+  kept the old resolution's effects (asymmetry, child settle, guess
+  choice); a narrowing receipt that rotated the review id; covering
+  reviews (`*`, column aliases, child reviews) not reissued by an edit; an
+  omitted child part that erased a reviewed row's baseline; a failed scope
+  entry that left the observation "already being resolved"; per-child
+  table scans in baseline writes; logging.
+- Open, owned by later stages (patching them here would add guards to
+  paths the design deletes): new child conflicts are still recorded as the
+  collective `images`/`measurements` reviews, so per-row reviews arise only
+  through re-keying and tests (S4 `reconcile_child` opens one review per
+  row); the identical-copies gate opens its own scope with current ids, and
+  the D3 acknowledgement's keep-set is still `_reviews_recorded_since` /
+  `_open_review_units` by timestamp and name (S5: the token pins ids and
+  values); the classifier does not tell a changed reviewed value from an
+  identical repeat (S5 value pins); a child edit reissues every
+  child-covering review of the observation, not only the edited row's
+  (conservative: the user decides again); a collective `images` review
+  protects the measurement baselines too (conservative); the
+  publish-exclusion repair's selection is not in the write transaction
+  (pre-existing; S6); the snapshot builder records no child `row_version`
+  (S4, with D6); an unbound seed is still read by `load_baseline` while no
+  observation is linked to its cloud id (pre-existing, tests and the repair
+  script only); a photo moved through no observation leaves its reviews at
+  the old owner (still open, never ended); the first-use migration's report
+  is in the marker, logged only by a startup migration. None is a data-loss
+  P1 in normal single-desktop use (Codex round 3).
 
 **Before the desktop release** (after D4a is in production):
 1. S0–S6 done; the final Codex challenge's findings are only
@@ -829,13 +937,19 @@ re-challenged.
    guard added outside the chokepoint (none expected; a stage that can only
    wrap the old path stops and reports).
 
-**Needed:**
+**Decided 2026-12-18 (second round)**, with binding refinements:
 
-8. **The inventory RPC** (§2, §6) in the same D6 migration as option B: a
-   read-only, owner-filtered, one-snapshot function, added after the S0
-   Codex check rejected the parent `updated_at` bracket. Without it,
-   `Converge`, refinement and complete-input jobs are held (as under A').
-9. **The S3 SQLite schema** (§10).
+8. **The inventory RPC** (§2, §6) in the same D6 migration as option B.
+   Refinement: its column exposure and privileges are reviewed before
+   production (done, §6.1: no over-exposure; enforced by pgTAP).
+9. **The S3 SQLite schema** (§10). Refinement: `observation_sync_tokens` is
+   created before `observation_sync_child_ops` (in S4), and each stage's
+   intermediate database state is tested with foreign keys enforced.
+10. **Whole-photo choices.** Refinement: the dialog shows what choosing
+    either side does, including the fields only the other side changed
+    (done: commit `4ad8854`, real-widget tests, review scenarios
+    `conflict.whole-photo*`, nb/sv/de).
+11. **The S2 stated limits** are accepted.
 
 Already covered, for awareness: a measurement written while the web
 soft-deletes its photo lands on a hidden row (§6), accepted as a limit. The
@@ -911,10 +1025,16 @@ Migration (backfill): for every `observation_sync_baselines` row bound to a
 local observation, each element of its snapshot's `images` and
 `measurements` arrays becomes a row (kind, `id` as `cloud_id`, the
 observation's link generation, `row_version` NULL, the element as
-`snapshot`); the two arrays are then removed from the observation snapshot
-and its `revision` incremented. An element without an `id` (a legacy
+`snapshot`); the two arrays are then removed from the observation snapshot,
+which records the parts it had (`child_parts`) so the loader returns the
+same document. *As implemented:* the `revision` is **not** incremented (the
+document is unchanged, and an outstanding D3 attempt is guarded by that
+revision; Codex S3 round 1). An element without an `id` (a legacy
 snapshot of an unlinked child) is not migrated and counted in the
-migration's report. Unbound seed rows (no `observation_id`) keep their
+migration's report. A child id claimed by two bound snapshots, or twice in
+one, keeps those snapshots' arrays inline (still read by the loader; the
+next baseline write of each moves them), and so does a live write that
+claims a child row another linked observation holds the baseline of. Unbound seed rows (no `observation_id`) keep their
 arrays: they are read only by the repair script and tests, and the S3
 readers treat them as absent child baselines.
 
@@ -934,6 +1054,17 @@ with new ids and the user decides again (its stored unit names never become
 authority over new review ids).
 
 ### 10.2 Tables of later stages (same approval)
+
+**Order (owner refinement 2026-12-18).** Each stage's migration creates
+only tables whose references already exist: `observation_sync_tokens` is
+created in **S4, before** `observation_sync_child_ops`, which references it
+(S5 then only starts writing tokens). Every stage's database state is tested
+with `PRAGMA foreign_keys = ON` (inserts that must pass and inserts that
+must fail), not only the final one. S3's state is covered by
+`tests/test_sync_s3_migration.py`.
+
+**S4: `observation_sync_tokens`** (§3.2; the D3 attempt and child
+operations reference it; table definition below under S5, created here).
 
 **S4: `observation_sync_child_ops`**, the child operation record (§2), at
 most one outstanding per child row:
@@ -1000,8 +1131,8 @@ CREATE TABLE sync_pending_file_installs (
 );
 ```
 
-**S5: `observation_sync_tokens`** (§3.2; the D3 attempt and child operations
-reference it):
+**`observation_sync_tokens`** (§3.2; created in S4, before
+`observation_sync_child_ops`; written from S5):
 
 ```sql
 CREATE TABLE observation_sync_tokens (

@@ -1184,13 +1184,20 @@ direct writes and their own baselines until D6.
   refuses if anything changed since, also between its two reads of the
   cloud children (and the observation, read again after them); a row
   linked to identical copies by an automatic step keeps its review until
-  then. **The review generation:** a resolution captures, per
-  observation, the reviews it shows (unit and read state) when it starts
-  (the dialog's plan: the reviews its comparison showed); every commit
-  compares the row's reviews with that capture inside its own
-  transaction. A review opened since, or one that turned unread, is
-  fresh: its unit is not applied, re-baselined or sent, and it stays
-  open; the resolution ends only the reviews it showed. A later settle of
+  then. **Review ids:** every review has an id that is never reused;
+  re-recording a review with a new reason, a new read state or a new
+  local value gives it a new id (a narrowing receipt recorded on it does
+  not), and a review of one child row (`photo:<cloud id>`,
+  `photo:local:<id>`, `measurement:…`) keeps its id when it follows its
+  row's link or owner. A resolution captures, per observation, the ids
+  of the reviews it shows (the dialog's plan: the ids its comparison
+  read); every commit compares the row's reviews with that capture inside
+  its own transaction. A review whose id the capture does not hold
+  (opened or re-recorded since) is fresh: its unit is not applied,
+  re-baselined or sent, and it stays open; the resolution ends only the
+  reviews it showed. Child baselines are kept per row (one per linked
+  photo and measurement), so a review of one photo keeps only that
+  photo's baseline. A later settle of
   a resolution's save uses the capture stored with the attempt; automatic
   steps inside a resolution (receipt recovery) run outside its scope. The
   send re-checks just before it leaves: the first delivery of a save is
