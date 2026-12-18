@@ -215,9 +215,9 @@ def _row_path(client, op: ChildOp, cloud_id: str) -> str:
             path += f'&image_id=eq.{parent}'        # never written after a move
         for key in ('image_key', 'thumb_key'):
             if key in (op.sent or {}) and key in (op.before or {}):
-                # Unversioned: replaces only the key it read.
-                old_key = str((op.before or {}).get(key) or '').strip()
-                path += f'&{key}=eq.{quote(old_key, safe="")}' if old_key else f'&{key}=is.null'
+                # Unversioned: replaces only the key it read (its exact value).
+                old_key = (op.before or {}).get(key)
+                path += f'&{key}=is.null' if old_key is None else f'&{key}=eq.{quote(str(old_key), safe="")}'
     if op.kind == 'photo':
         parent = str((op.before or {}).get('observation_id') or '').strip()
         if parent:
@@ -288,9 +288,11 @@ def _acknowledged_baseline(kind: str, previous: dict | None, before: dict, proje
 
 def _acknowledge(op: ChildOp, row: dict, *, cloud_id: str, local_id: int | None, baseline_of,
                  previous_baseline: dict | None, pending_jobs=()) -> None:
-    if op.kind == 'measurement' and not pending_jobs:
-        # A measurement is an input of the mosaic and the summaries, on every
-        # acknowledgement path (a settled lost answer included).
+    if not pending_jobs and (op.kind == 'measurement' or str(
+            (op.before or {}).get('image_type') or '').strip().lower() == 'microscope'):
+        # A measurement or a microscope photo is an input of the mosaic and
+        # the summaries, on every acknowledgement path (a settled lost
+        # answer included).
         pending_jobs = MEASUREMENT_JOBS
     version = row.get('row_version')
     baseline, full = _acknowledged_baseline(op.kind, previous_baseline, op.before, baseline_of(row), op.sent,

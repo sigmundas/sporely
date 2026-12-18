@@ -1619,7 +1619,7 @@ def _hold_widening(observation_id: int, local: dict, remote: dict, classificatio
     conn = get_connection()
     try:
         cursor = conn.cursor()
-        reason = widening_hold(cursor, observation_id, children_done=children_done)
+        reason = widening_hold(cursor, observation_id)
         if not reason and not children_done and _mosaic_inputs_unsent(cursor, observation_id):
             reason = 'unsent measurement or microscope photo changes'
         conn.commit()
@@ -1648,10 +1648,15 @@ def _mosaic_inputs_unsent(cursor, observation_id: int) -> bool:
     )
     names = [d[0] for d in cursor.description]
     photos = [dict(zip(names, row)) for row in cursor.fetchall()]
+    measured = {row[0] for row in cursor.execute(
+        'SELECT DISTINCT m.image_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+        'WHERE i.observation_id = ?', (int(observation_id),)).fetchall()}
     for img in photos:
         cloud_id = str(img.get('cloud_id') or '').strip()
         if not cloud_id:
-            return True
+            if img.get('id') in measured:
+                return True             # measured: its anchor and measurements are owed
+            continue                    # a local-only slide nobody measured owes nothing
         base = state.child_baseline_row(cursor, int(observation_id), 'photo', cloud_id)
         if base is None or classify_photo(img, base[0], base[0]).action != PHOTO_NONE:
             return True

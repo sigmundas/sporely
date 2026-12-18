@@ -259,3 +259,36 @@ def test_a_missing_summary_table_is_no_acknowledged_output(two_desktops, tmp_pat
     obs_id, _image_id, _measurement_id = _measured_observation(tmp_path, cloud)
 
     assert "spore_summary" in _pending(obs_id)
+
+
+def test_a_reviewed_spore_data_visibility_holds_the_jobs(two_desktops, tmp_path, monkeypatch):
+    cloud = VersionedCloud()
+    jobs = JobRecorder(monkeypatch)
+    obs_id, _image_id, _measurement_id = _measured_observation(tmp_path, cloud)
+    cloud_sync.record_jobs_owed(obs_id, ("mosaic",), reason="test")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["spore_data_visibility"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    jobs.calls.clear()
+
+    outcome = cloud_sync.run_jobs(cloud.client(), obs_id, errors=[])
+
+    assert outcome["held"] and jobs.calls == []
+
+
+def test_an_unmeasured_local_microscope_slide_never_holds_a_widening(two_desktops, tmp_path, monkeypatch):
+    cloud = VersionedCloud()
+    JobRecorder(monkeypatch)
+    obs_id = _observation(sharing_scope="private")
+    _push(cloud.client())
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    _image(obs_id, tmp_path, image_type="microscope", name="slide.jpg")
+    _desktop_edit(obs_id, sharing_scope="public")
+
+    _push(cloud.client(), images=False)
+
+    [cloud_row] = [r for r in cloud.rows("observations") if str(r["id"]) == str(obs_cloud_id)]
+    assert cloud_row["visibility"] == "public"

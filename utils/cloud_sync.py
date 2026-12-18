@@ -12358,6 +12358,7 @@ def _push_all_once(
                         child_guard['guard'] = guard
                     elif second is not None:
                         _report_save_outcome(errors, obs, cloud_id, second)
+                        work_failed.append('widening')     # its units stay pending with their intents
                     held_widening = second.held_widening if second is not None else None
                 if held_widening:
                     errors.append(
@@ -14144,6 +14145,7 @@ def _import_remote_measurements_for_observation(
                 if review_lock(cursor, int(local_id), [new_unit], AUTOMATIC):
                     # A collective or whole-row review holds the measurements:
                     # a new cloud row waits for it too.
+                    conn.commit()
                     conflict = True
                     warnings.append(
                         f"obs {int(local_id)}: cloud measurement {remote_measurement_id} not imported: "
@@ -14211,6 +14213,7 @@ def _import_remote_measurements_for_observation(
             if not overwrite_conflicts:
                 if review_lock(cursor, int(local_id), [unit], AUTOMATIC) \
                         or observation_sync_state.load_child_op(cursor, 'measurement', unit) is not None:
+                    conn.commit()
                     conflict = True
                     warnings.append(
                         f"obs {int(local_id)}: cloud measurement {remote_measurement_id} is under review "
@@ -14306,6 +14309,20 @@ def _import_remote_measurements_for_observation(
                 ),
             )
             imported += 1
+            if not overwrite_conflicts:
+                # The applied cloud value is the row's baseline, in the same
+                # transaction (a bulk baseline this pull may withhold for
+                # another row's conflict never decides it).
+                generation = cursor.execute('SELECT sync_link_generation FROM observations WHERE id = ?',
+                                            (int(local_id),)).fetchone()
+                version = remote_row.get('row_version')
+                observation_sync_state.write_child_baseline(
+                    cursor, kind='measurement', cloud_id=remote_measurement_id, observation_id=int(local_id),
+                    link_generation=int((generation or [0])[0] or 0),
+                    local_id=_safe_int(local_measurement.get('id')) or None,
+                    row_version=version if isinstance(version, int) else None,
+                    snapshot=measurement_snapshot_element(remote_row),
+                )
             # The jobs these inputs feed are owed, with the applied value and
             # in its transaction (S4b).
             for job in MEASUREMENT_JOBS:

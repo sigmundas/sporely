@@ -109,6 +109,9 @@ def jobs_held(cursor, observation_id: int) -> str | None:
     locked = review_lock(cursor, observation_id, sorted(child_units | {'photo:*', 'measurement:*'}),
                          AUTOMATIC)
     locked |= {unit for unit in reviews if state.is_child_unit(unit)}
+    # The observation fields a job reads (the spore-data visibility decides
+    # what the mosaic and the summaries publish): a review of it holds them.
+    locked |= {unit for unit in reviews if unit in {'spore_data_visibility', 'visibility', state.WHOLE_ROW_REVIEW}}
     if locked:
         return f'its inputs are under review ({", ".join(sorted(locked))})'
     if state.observation_child_ops(cursor, observation_id):

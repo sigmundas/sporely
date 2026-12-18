@@ -303,3 +303,52 @@ def test_a_settled_lost_measurement_write_still_owes_its_jobs(two_desktops, tmp_
     _push(cloud.client())                       # the lost answer is settled from its record
 
     assert {"mosaic", "spore_summary"} <= set(_pending_jobs(obs_id))
+
+
+# ── Codex S4b round 2 regressions ──────────────────────────────────────────
+
+
+def test_an_applied_cloud_measurement_is_its_own_baseline_whatever_the_bulk_snapshot_does(two_desktops, tmp_path):
+    cloud = MeasurementCloud()
+    obs_id, image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    cloud.edit_elsewhere("spore_measurements", row["id"], length_um=12.0)
+
+    cloud_sync._import_remote_measurements_for_observation(cloud.client(), obs_id, obs_cloud_id)
+
+    assert _row("spore_measurements", measurement_id)["length_um"] == 12.0
+    assert cloud_sync.baseline_measurements(obs_cloud_id)[str(row["id"])]["length_um"] == 12.0
+
+
+def test_a_skipped_reviewed_measurement_leaves_no_transaction_open(two_desktops, tmp_path):
+    cloud = MeasurementCloud()
+    obs_id, image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
+    cloud.edit_elsewhere("spore_measurements", row["id"], length_um=12.0)
+    cloud_sync.record_child_review(obs_id, [f"measurement:{row['id']}"], reasons=["test"])
+
+    cloud_sync._import_remote_measurements_for_observation(cloud.client(), obs_id,
+                                                           _row("observations", obs_id)["cloud_id"])
+
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")          # nothing still holds the write lock
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+def test_the_media_key_guard_pins_the_exact_value_read():
+    from utils.cloud_sync_impl import reconcile_child
+    from utils.cloud_sync_impl.sync_writer import ChildOp
+
+    op = ChildOp(op_id=1, observation_id=1, kind="measurement", unit_key="measurement:7", op="patch",
+                 authority="automatic", link_generation=0, expected_row_version=3,
+                 sent={"image_key": "u/new.webp", "thumb_key": "u/new_thumb.webp"},
+                 before={"image_id": "9", "image_key": "", "thumb_key": None}, precondition="row_version=eq.3")
+
+    class _Client:
+        user_id = "u"
+
+    path = reconcile_child._row_path(_Client(), op, "7")
+    assert "image_key=eq." in path and "image_key=is.null" not in path
+    assert "thumb_key=is.null" in path
