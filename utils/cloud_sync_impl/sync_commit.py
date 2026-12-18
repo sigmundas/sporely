@@ -209,25 +209,6 @@ def _note_own_reviews(cursor, observation_id: int, names, fresh: set[str]) -> No
             shown[name] = current[name]
 
 
-def children_locked(observation_id: int) -> bool:
-    """Whether a path must leave this observation's children alone (a review
-    holds them; the review rule). A user's resolution may write them unless a
-    child review is fresh."""
-    conn = get_connection()
-    try:
-        return child_review_holds(conn.cursor(), observation_id)
-    finally:
-        conn.close()
-
-
-def child_review_holds(cursor, observation_id: int) -> bool:
-    """``children_locked`` on the caller's transaction."""
-    shown = _shown_for(observation_id, cursor)
-    if shown is None:
-        return bool(state.child_writes_reviewed(cursor, int(observation_id)))
-    return state.covers_children(fresh_review_units(cursor, observation_id, shown))
-
-
 def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
     """Whether an automatic resend of ``attempt`` would send a reviewed unit."""
     if attempt.get('scope') == 'visibility_only':
@@ -873,6 +854,35 @@ _COLLECTIVE_LOCKS = {
 
 def _unit_kind(unit_key: str) -> str:
     return str(unit_key).split(':', 1)[0]
+
+
+def children_review_lock(cursor, observation_id: int, authority: str) -> set[str]:
+    """The open reviews that lock any child row of the observation against
+    ``authority``: every photo and measurement row it has, linked or not,
+    and the collective child units (``review_lock`` over all of them). For
+    a step that writes children it has not singled out yet (a resolution's
+    plan, the mosaic backfill)."""
+    observation_id = int(observation_id)
+    units = ['photo:*', 'measurement:*']        # (matches the collective and whole-row reviews)
+    for image_id, cloud_id in cursor.execute(
+            'SELECT id, cloud_id FROM images WHERE observation_id = ?', (observation_id,)).fetchall():
+        units.append(state.photo_unit(cloud_id) if str(cloud_id or '').strip() else f'photo:local:{image_id}')
+    for measurement_id, cloud_id in cursor.execute(
+            'SELECT m.id, m.cloud_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+            'WHERE i.observation_id = ?', (observation_id,)).fetchall():
+        units.append(state.measurement_unit(cloud_id) if str(cloud_id or '').strip()
+                     else f'measurement:local:{measurement_id}')
+    return review_lock(cursor, observation_id, units, authority)
+
+
+def child_unit_locked(observation_id: int, unit_key: str, authority: str) -> set[str]:
+    """``review_lock`` of one child row, on its own connection (a read before
+    a local apply that does not go through the committer yet, S6)."""
+    conn = get_connection()
+    try:
+        return review_lock(conn.cursor(), int(observation_id), [unit_key], authority)
+    finally:
+        conn.close()
 
 
 def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[str]:

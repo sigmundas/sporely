@@ -82,7 +82,6 @@ from utils.cloud_sync_impl.sync_commit import (
     record_save_attempt,
     in_resolution_scope,
     attempt_shown_reviews,
-    children_locked,
     outside_resolution_scope,
     shown_reviews,
     resolution_scope,
@@ -2342,26 +2341,6 @@ def narrow_resolution_visibility(client, local_id: int, cloud_id: str, remote: d
         return ResolutionNarrowing(dict(remote), SaveOutcome('pending', 'conflict', outcome.answer,
                                                              acknowledged_row=dict(current)))
     return ResolutionNarrowing(acknowledged, outcome)
-
-
-def child_writes_held_for_privacy(observation_id: int) -> bool:
-    """Whether the repair passes of a push (measurement and spore-summary
-    reconciliation) must leave this observation's children alone: a review
-    holding them (the review rule), or :func:`privacy_hold`. (S4: the
-    remaining legacy callers; the child writer checks ``privacy_hold`` in
-    its own authorization transaction.)"""
-    observation_id = int(observation_id)
-    if children_locked(observation_id):
-        # A review holding the children (an adoption, a media conflict, the
-        # whole row): no automatic path writes any of them (the review rule).
-        return True
-    conn = get_connection()
-    try:
-        held = privacy_hold(conn.cursor(), observation_id)
-        conn.commit()
-    finally:
-        conn.close()
-    return bool(held)
 
 
 def needs_identity_phase(local: dict) -> bool:

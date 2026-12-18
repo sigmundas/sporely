@@ -286,7 +286,6 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (
     _hand_over_create,
     _RESOLUTION_SCOPE,
-    children_locked,
     outside_resolution_scope,
     shown_reviews,
     _Scope,
@@ -297,7 +296,6 @@ from utils.cloud_sync_impl.sync_commit import (
     _shown_for,
     fresh_review_units,
     _note_own_reviews,
-    child_review_holds,
     attempt_shown_reviews,
     _attempt_fresh_units,
     _attempt_sends_reviewed,
@@ -831,7 +829,6 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     identity_clear_allowed,
     install_facade_hooks,
     load_outstanding_save_attempt,
-    child_writes_held_for_privacy,
     narrow_resolution_visibility,
     needs_identity_phase,
     new_attempt,
@@ -1177,6 +1174,8 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
     mark_child_op_sending,
     record_child_review,
     review_lock,
+    children_review_lock,
+    child_unit_locked,
 )
 from utils.cloud_sync_impl.jobs import (  # noqa: F401  (facade re-export)
     RUNNABLE_JOBS,
@@ -6377,7 +6376,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
     # The owner's choice for that pair runs on the verified cloud_id path, so
     # the reviewed pair is linked locally first (parent-checked, no cloud write).
     if any(item.get('kind') in {'image', 'image_metadata', 'measurement'} for item in items) \
-            and children_locked(int(local_id)):
+            and _plan_children_reviewed(int(local_id)):
         # The review rule before the first child write: a review of the
         # children opened since the comparison stops the plan.
         raise CloudSyncError(_plan_drift_message())
@@ -6465,7 +6464,7 @@ def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, pri
         # children opened since this plan started (any, for the gate's
         # automatic plan) stops it before the write; it is retried after
         # the user decides.
-        if children_locked(int(local_id)):
+        if _plan_children_reviewed(int(local_id)):
             raise _partial_error(
                 'A review of this observation\'s photos or measurements opened; reopen the conflict',
                 failing={'op': 'children_reviewed'},
@@ -11192,6 +11191,18 @@ def _send_held_widening(client, guard: SyncGuard, local: dict, cloud_id: str, ac
     return outcome
 
 
+def _plan_children_reviewed(local_id: int) -> bool:
+    """A review that locks a child row of the observation against the legacy
+    resolution's authority (S4 bridge until S5's token: the reviews it
+    showed do not lock it; any review locks the gate's automatic plan)."""
+    conn = get_connection()
+    try:
+        return bool(children_review_lock(conn.cursor(), int(local_id),
+                                         RESOLUTION if in_resolution_scope() else AUTOMATIC))
+    finally:
+        conn.close()
+
+
 def _child_guard_holder() -> dict:
     """The guard holder the running sync's child writers check (B2)."""
     return observation_sync_state._CHILD_WRITE_GUARD.get() or {}
@@ -11574,32 +11585,44 @@ def _push_all_once(
                                     if cloud_measurement_id else 'measurements'
                                 )
                             _record_observation_review(obs_local_id, review_units)
-                        # The privacy exception (audit §7.1.6, finding P1):
-                        # a narrower visibility is not held back by the
-                        # review.
-                        if _narrow_visibility_under_review(
-                            client, guard, dict(obs), remote, errors, held='the conflict',
-                        ):
-                            save_paused = True
-                        print(
-                            f"[cloud_sync] conflict push blocked: obs={obs_local_id} "
-                            f"categories={list(conflict_report.categories)} "
-                            f"action=review_required",
-                            flush=True,
-                        )
-                        _advance_progress(progress_state, 1)
-                        _emit_progress(
-                            progress_cb,
-                            _format_cloud_sync_observation_status(
-                                obs,
-                                (
-                                    f"Observation {i + 1}/{max(1, total)} needs review "
-                                    f"before syncing"
+                        if 'observation' not in conflict_report.categories:
+                            # Only children conflict (S4b): each is reviewed
+                            # on its own row (a removed photo keeps the
+                            # collective review); the observation's own
+                            # fields and every other child row still go. The
+                            # writer holds each reviewed row.
+                            print(
+                                f"[cloud_sync] child conflicts reviewed: obs={obs_local_id} "
+                                f"categories={list(conflict_report.categories)} action=save_continues",
+                                flush=True,
+                            )
+                        else:
+                            # The privacy exception (audit §7.1.6, finding P1):
+                            # a narrower visibility is not held back by the
+                            # review of an observation field.
+                            if _narrow_visibility_under_review(
+                                client, guard, dict(obs), remote, errors, held='the conflict',
+                            ):
+                                save_paused = True
+                            print(
+                                f"[cloud_sync] conflict push blocked: obs={obs_local_id} "
+                                f"categories={list(conflict_report.categories)} "
+                                f"action=review_required",
+                                flush=True,
+                            )
+                            _advance_progress(progress_state, 1)
+                            _emit_progress(
+                                progress_cb,
+                                _format_cloud_sync_observation_status(
+                                    obs,
+                                    (
+                                        f"Observation {i + 1}/{max(1, total)} needs review "
+                                        f"before syncing"
+                                    ),
                                 ),
-                            ),
-                            progress_state,
-                        )
-                        continue
+                                progress_state,
+                            )
+                            continue
 
             # If the preflight ran and reported no conflict (or the fast path
             # short-circuited above), the observation is safe to push. The
@@ -11879,10 +11902,11 @@ def _push_all_once(
             # copy cloud image edits into the local rows.
             media_signature_acknowledged = False
             child_adoption_conflicts: list[ChildAdoptionConflictError] = []
-            # The review rule: children under review are written by no
-            # automatic path (only the user's resolution decides them).
-            children_reviewed = local_obs_id > 0 and child_writes_held_for_privacy(local_obs_id)
-            if sync_images and not children_reviewed:
+            # The review rule is per child row (S4b): every child write is
+            # authorized by the writer under its row's review lock, the
+            # collective child units and the privacy hold; a reviewed photo
+            # or measurement no longer holds the others.
+            if sync_images:
 
                 def _push_measurements_for_current_observation() -> None:
                     if local_obs_id <= 0:
@@ -12200,7 +12224,7 @@ def _push_all_once(
             # earlier signature-only gate silently skipped legitimate edits
             # whenever the stored signature was missing (e.g. after a manual
             # recovery step that cleared it).
-            if not sync_images and had_existing_cloud and local_obs_id > 0 and not children_reviewed:
+            if not sync_images and had_existing_cloud and local_obs_id > 0:
                 try:
                     local_images_for_patch = ImageDB.get_images_for_observation(local_obs_id)
                 except Exception as fetch_exc:
@@ -14360,16 +14384,6 @@ def materialize_cloud_media_for_observation(
             except Exception:
                 pass
         return _finish(summary)
-    if children_locked(local_id):
-        # The review rule: a review holds the children; no cloud photo,
-        # caption or measurement is materialized until the user ends it.
-        summary['reason'] = 'children_under_review'
-        if profile_token is not None:
-            try:
-                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-            except Exception:
-                pass
-        return _finish(summary)
     cloud_id = str(local_obs.get('cloud_id') or '').strip()
     summary['cloud_observation_id'] = cloud_id or None
     # B2: the baseline refresh below is guarded by this read and by the
@@ -14547,6 +14561,13 @@ def materialize_cloud_media_for_observation(
 
         local_image = local_images_by_cloud_id.get(cloud_image_id)
 
+        if child_unit_locked(local_id, f'photo:{cloud_image_id}', AUTOMATIC):
+            # The review rule, per photo (S4b): a reviewed photo gets no
+            # cloud metadata or bytes until the user decides it.
+            summary['warnings'].append(f'obs {local_id}: cloud image {cloud_image_id} is under review; '
+                                       f'not materialized')
+            _advance_progress(progress_state, 1)
+            continue
         if local_image is not None and f'photo:{cloud_image_id}' in _photos_with_unsettled_writes(local_id):
             # An unsettled write of this desktop holds the photo: no cached
             # metadata or bytes are applied until a sync settles it (S4).

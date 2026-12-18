@@ -772,12 +772,15 @@ def _apply_remote_images_to_local(
     materialize_remote_images: bool = True,
 ) -> list[str]:
     warnings: list[str] = []
-    from utils.cloud_sync_impl.sync_commit import children_locked
+    from utils.cloud_sync_impl.sync_commit import AUTOMATIC, RESOLUTION, child_unit_locked, in_resolution_scope
 
-    if children_locked(int(local_id)):
-        # The review rule: reviewed children get no cloud value applied by an
-        # automatic path (only the user's resolution applies them).
-        return warnings
+    # The review rule, per photo (S4b): a reviewed photo, or one under a
+    # collective or whole-row review, gets no cloud value applied by an
+    # automatic path; a user's resolution applies the photos it showed.
+    authority = RESOLUTION if in_resolution_scope() else AUTOMATIC
+
+    def _locked(cloud_image_id: str) -> bool:
+        return bool(child_unit_locked(int(local_id), f'photo:{cloud_image_id}', authority))
     # The local cloud_id is the link: pull never writes an identity onto a
     # cloud row.
     local_images = ImageDB.get_images_for_observation(int(local_id))
@@ -801,6 +804,9 @@ def _apply_remote_images_to_local(
     held_units = _photos_with_unsettled_writes(int(local_id))
 
     for cloud_image_id, remote_image in remote_map.items():
+        if _locked(cloud_image_id):
+            warnings.append(f'obs {int(local_id)}: cloud image {cloud_image_id} is under review; not applied')
+            continue
         if f'photo:{cloud_image_id}' in held_units and cloud_image_id in local_cloud_map:
             warnings.append(f'obs {int(local_id)}: cloud image {cloud_image_id} has an unsettled write; '
                             f'not applied until a sync settles it')
@@ -958,7 +964,7 @@ def _apply_remote_images_to_local(
             if cloud_image_id in remote_map:
                 continue
             image_id = int(local_image.get('id') or 0)
-            if image_id <= 0:
+            if image_id <= 0 or _locked(cloud_image_id):
                 continue
             if MeasurementDB.get_measurements_for_image(image_id):
                 warnings.append(

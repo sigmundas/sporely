@@ -37,7 +37,7 @@ from utils.cloud_sync_impl.progress import (
     _increment_sync_summary,
 )
 from utils.cloud_sync_impl.reconciliation.values import _normalize_sync_key_value
-from utils.cloud_sync_impl.sync_commit import child_review_holds
+from utils.cloud_sync_impl.sync_commit import AUTOMATIC, review_lock
 
 
 def _local_tombstoned_cloud_image_ids(cloud_image_ids: list[str] | tuple[str, ...] | set[str] | None = None) -> set[str]:
@@ -152,8 +152,8 @@ def _record_remote_image_tombstones(
                         "SELECT id FROM observations WHERE cloud_id = ?", (parent_cloud_id,),
                     ).fetchone()
                     parent_id = int(parent_row[0]) if parent_row else None
-            if parent_id and child_review_holds(cursor, int(parent_id)):
-                continue
+            if parent_id and review_lock(cursor, int(parent_id), [f'photo:{cloud_image_id}'], AUTOMATIC):
+                continue        # the photo (or all photos) under review: it waits
 
             _upsert_image_tombstone(
                 cursor,
@@ -218,10 +218,10 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
         finally:
             conn.close()
 
-    def _adoption_review_is_open(observation_id: int) -> bool:
+    def _photo_review_is_open(observation_id: int, cloud_image_id: str) -> bool:
         conn = get_connection()
         try:
-            return bool(child_review_holds(conn.cursor(), int(observation_id)))
+            return bool(review_lock(conn.cursor(), int(observation_id), [f'photo:{cloud_image_id}'], AUTOMATIC))
         finally:
             conn.close()
 
@@ -235,7 +235,7 @@ def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
         # rule); the tombstone waits.
         parents = {_safe_int(tombstone.get('local_observation_id')),
                    _local_parent_of(tombstone.get('deleted_observation_cloud_id'))} - {0}
-        if any(_adoption_review_is_open(parent_id) for parent_id in parents):
+        if any(_photo_review_is_open(parent_id, cloud_image_id) for parent_id in parents):
             continue
         local_image_id = _safe_int(tombstone.get('local_image_id'))
         if local_image_id > 0 and (

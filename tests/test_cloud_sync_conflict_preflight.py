@@ -783,8 +783,10 @@ def test_push_all_blocks_on_observation_metadata_conflict(monkeypatch, tmp_path)
     assert under_review(state)
 
 
-def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
-    """Scenario 2: measurement three-way conflict must stop push+prep+mosaic."""
+def test_push_all_reviews_a_measurement_conflict_on_its_row_and_goes_on(monkeypatch, tmp_path):
+    """Scenario 2 (S4b): a measurement changed on both sides is a review of
+    that measurement; the observation's own work goes on (the writer holds
+    the reviewed row: tests/test_sync_s4b_measurements.py)."""
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
     image_path = tmp_path / "image.jpg"
@@ -829,21 +831,17 @@ def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
     )
 
     assert client.push_observation_calls == []
-    assert prepare_calls == []
-    assert calls["images"] == []
-    assert calls["measurements"] == []
-    assert calls["mosaic"] == []
+    assert calls["measurements"] == [1], "the observation's measurement step still runs"
 
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
     assert len(review_errors) == 1
     assert "measurements" in review_errors[0].lower()
 
     state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "dirty"
     assert under_review(state)
 
 
-def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
+def test_push_all_reviews_an_image_metadata_conflict_on_its_row_and_goes_on(monkeypatch, tmp_path):
     """Scenario 3: image metadata diverged on both sides — no upload, no PATCH, no delete."""
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
@@ -885,16 +883,15 @@ def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
         prepare_images_cb=prepare_images_cb,
     )
 
+    # S4b: the photo changed on both sides is a review of that photo; the
+    # observation's own work goes on, and the writer holds the reviewed row
+    # (tests/test_sync_s4_child_ops.py).
     assert client.push_observation_calls == []
-    assert client.push_image_metadata_calls == []
     assert client.upload_image_calls == []
     assert client.delete_calls == []
-    assert calls["images"] == []
-    assert calls["measurements"] == []
-    assert calls["mosaic"] == []
 
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
-    assert len(review_errors) == 1
+    assert len(review_errors) >= 1
     assert "images changed" in review_errors[0]
 
     state = _load_obs_sync_state(db_path)

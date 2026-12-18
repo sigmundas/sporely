@@ -507,7 +507,12 @@ def test_r8_3_reviewed_measurements_are_no_automatic_write(two_desktops, monkeyp
     _record(obs_id, ["measurements"])
 
     class NoWrites:
+        # Reads are allowed (S4b: each row is decided on its own); no write.
+        user_id = "u"
+
         def __getattr__(self, name):
+            if name.startswith(("pull_", "_get", "_read", "_observation_", "_measurement_supports")):
+                return lambda *a, **k: []
             raise AssertionError(f"a reviewed measurement reached the cloud ({name})")
 
     measurements._push_measurements_for_observation(NoWrites(), obs_id)
@@ -544,7 +549,9 @@ def test_r8_7_the_materializer_leaves_reviewed_children(two_desktops):
     cloud, obs_id, _cid = _linked(notes="first")
     _record(obs_id, ["images"])
     summary = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
-    assert summary["reason"] == "children_under_review"
+    # S4b: per photo; a collective review locks every photo of the row.
+    assert summary.get("downloaded", 0) == 0
+    assert cloud_sync.child_unit_locked(obs_id, "photo:any", cloud_sync.AUTOMATIC) == {"images"}
 
 
 def test_r8_9_a_cloud_photo_deletion_waits_for_the_review(two_desktops):

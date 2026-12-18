@@ -1536,7 +1536,14 @@ def test_child_repairs_wait_for_an_adoption_review(two_desktops):
     """Round 4, finding 5."""
     cloud, local_id, cloud_id = _notes_adoption_review()
     _interrupted_adoption(cloud, local_id, cloud_id)
-    assert cloud_sync.child_writes_held_for_privacy(local_id)
+    # S4b: the writer's lock over every child row of the observation.
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        assert cloud_sync.children_review_lock(conn.cursor(), local_id, cloud_sync.AUTOMATIC)
+    finally:
+        conn.close()
 
 
 def test_a_converged_adoption_review_is_acknowledged_by_the_gate(two_desktops):

@@ -1116,8 +1116,15 @@ def backfill_public_spore_mosaics(
             f'[cloud_sync] Mosaic backfill: candidate local={local_id} cloud={cloud_id}',
             flush=True,
         )
-        from utils.cloud_sync_impl.sync_commit import children_locked
-        if children_locked(local_id):
+        from database.schema import get_connection as _connection
+        from utils.cloud_sync_impl.sync_commit import AUTOMATIC, children_review_lock
+
+        _conn = _connection()
+        try:
+            _children_reviewed = bool(children_review_lock(_conn.cursor(), local_id, AUTOMATIC))
+        finally:
+            _conn.close()
+        if _children_reviewed:
             # A review holds this observation's children (the review rule):
             # no anchor, measurement or mosaic is written until it ends.
             print(
