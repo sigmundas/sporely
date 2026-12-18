@@ -123,7 +123,9 @@ class AdminServiceRoleClient:
         except Exception as exc:  # pragma: no cover - defensive
             raise RuntimeError(f"GET {path}: could not decode JSON ({exc})") from exc
 
-    def _patch(self, path: str, payload: dict) -> None:
+    def _patch(self, path: str, payload: dict, **_write_kw) -> None:
+        # Service-role operator write (admin credentials, outside the app's
+        # write boundary, which binds the signed-in account's session).
         resp = self._s.patch(
             f"{SUPABASE_URL}/rest/v1/{path}",
             json=payload,
@@ -484,7 +486,9 @@ def _repair_rows(
     verbose: bool = True,
 ) -> list[dict]:
     repaired_rows: list[dict] = []
-    r2_client = client._get_r2()
+    # Operator byte repair: the admin R2 credentials of this tool's
+    # environment (the app itself never writes storage with them).
+    r2_client = client._get_r2() if hasattr(client, "_get_r2") else CloudflareR2Client.from_env()
     total_rows = len(rows)
     for index, row in enumerate(rows, start=1):
         row = dict(row)
@@ -592,6 +596,7 @@ def _repair_rows(
                 client._patch(
                     f"observation_images?id=eq.{row_id}",
                     {"deleted_at": datetime.now(timezone.utc).isoformat()},
+                    write="tool.repair_supabase_storage_media",
                 )
                 row["action"] = "soft_deleted_stale_metadata"
                 row["error"] = None

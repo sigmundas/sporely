@@ -904,10 +904,11 @@ Red List application (`_remote_observation_extra_values`) and conflict
 execution stay in the facade (the AI and Red List gap-fill was removed in D3). Conflict detail and the
 conflict-plan model moved in Stage S7 (see below).
 
-Kept in the facade although their responsibility is listed here:
-`SporelyCloudClient._patch_with_precondition` reads the module global
-`SUPABASE_URL`, which `tests/local_supabase/device.py` rebinds on the facade;
-moving the method would split that binding.
+Kept in the facade although their responsibility is listed here: the
+client's write methods (`_send_write`, `_post`, `_patch`, `_delete`, `_rpc`)
+read the module global `SUPABASE_URL`, which `tests/local_supabase/device.py`
+rebinds on the facade; moving them would split that binding. They send
+through `sync_writer.send_once` (redesign S2).
 
 ### Stage S5 owners: image identity and metadata-only anchors
 

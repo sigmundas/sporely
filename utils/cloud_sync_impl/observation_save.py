@@ -216,14 +216,10 @@ class CloudSyncObservationSaveMixin:
         url = f'{self._REST_BASE_URL}/rest/v1/rpc/{rpc_name}'
         body = dict(params)
         write = 'observation.save' if rpc_name == SAVE_RPC else 'observation.settle'
-        ticket = sync_writer.legacy_ticket(write, account=self.user_id, method='POST', url=url, json_body=body)
         try:
-            # One request; a 401 is answered before the function runs, so
-            # the only resend is after it (sync_writer).
-            return sync_writer.send_once(
-                self._s.request, ticket, 'POST', url, account=self.user_id, json_body=body,
-                timeout=self._REST_TIMEOUT, refresh=self._refresh_session_if_possible,
-            )
+            # The client's one write: one request; a 401 is answered before
+            # the function runs, so the only resend is after it.
+            return self._send_write(write, 'POST', url, json_body=body, timeout=self._REST_TIMEOUT, raw=True)
         except sync_writer.WriteNoAnswerError as exc:
             raise SaveTransportError(f'{rpc_name}: no answer ({exc.__cause__ or exc})') from exc
         except sync_writer.WriteTicketError as exc:

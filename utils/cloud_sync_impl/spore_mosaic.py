@@ -17,6 +17,7 @@ from utils.cloud_sync_impl.anchors import (
     _ensure_metadata_only_microscope_images_for_observation,
 )
 from utils.cloud_sync_impl.common import _normalize_cloud_media_key
+from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
@@ -853,7 +854,9 @@ def _push_spore_mosaic_for_observation(
         if confirmed:
             storage_key = confirmed
     except Exception as exc:
-        if mosaic_row_reserved:
+        if mosaic_row_reserved and not isinstance(exc, WriteNoAnswerError):
+            # (Sent and unanswered: the atlas may have landed; the row and
+            # its key stay for the next sync instead of a cleanup.)
             try:
                 client._storage_remove([storage_key])
             finally:

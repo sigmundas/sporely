@@ -114,7 +114,10 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     WriteNoAnswerError,
     WriteTicket,
     WriteTicketError,
-    _SEAL,
+    _ISSUED,
+    _PATH_RULES,
+    _body_digest,
+    _resource,
     _target,
     _verify,
     file_digest,
@@ -2190,14 +2193,33 @@ def _response_indicates_auth_error(response: requests.Response) -> bool:
         return False
 
 
+def _write_answer_proves_nothing(response) -> bool:
+    """An unsuccessful write answer that proves nothing about the statement:
+    a rate limit, or a gateway or server failure without a SQLSTATE (a
+    database refusal carries one and is definite)."""
+    status = int(getattr(response, 'status_code', 0) or 0)
+    if status == 429:
+        return True
+    if status < 500:
+        return False
+    try:
+        body = response.json()
+    except Exception:
+        body = None
+    code = str((body or {}).get('code') or '') if isinstance(body, dict) else ''
+    return not re.fullmatch(r'[0-9A-Z]{5}', code)
+
+
 def _require_read_request(method: str, url: str) -> None:
     """The retried transport carries reads only: GET/HEAD, or a POST to a
     read RPC. Every write goes through ``sync_writer.send_once``."""
     verb = str(method or '').upper()
     if verb in {'GET', 'HEAD'}:
         return
+    prefix = f'{SUPABASE_URL}/rest/v1/rpc/'
     path = urlsplit(str(url)).path
-    if verb == 'POST' and '/rest/v1/rpc/' in path and path.rsplit('/', 1)[-1] in _UPLOAD_REFUSAL_READ_RPCS:
+    if verb == 'POST' and str(url).startswith(prefix) and '?' not in str(url) \
+            and str(url)[len(prefix):] in _UPLOAD_REFUSAL_READ_RPCS:
         return
     raise WriteTicketError(f'{verb} {path}: a write is sent through sync_writer.send_once, never retried')
 
@@ -7538,6 +7560,8 @@ class SporelyCloudClient(
         """A read, retried on transient failures. Writes never come here:
         they go through :meth:`_send_write` (one request per ticket)."""
         _require_read_request(method, url)
+        if str(method).upper() == 'POST':
+            kwargs.setdefault('allow_redirects', False)   # a read RPC is never re-sent elsewhere
         return _request_with_transient_retry(
             self._s.request,
             method,
@@ -7930,12 +7954,14 @@ class SporelyCloudClient(
             if user_id:
                 if user_id != self.user_id:
                     self.user_id = user_id
+                    self._media_worker = None    # its tickets bind the account
                 return data if isinstance(data, dict) else {'id': user_id}
         if not self._response_indicates_auth_error(resp):
             token_user_id = _decode_jwt_subject(self.access_token)
             if token_user_id:
                 if token_user_id != self.user_id:
                     self.user_id = token_user_id
+                    self._media_worker = None    # its tickets bind the account
                 return {'id': token_user_id}
         raise CloudSyncError(f'Could not fetch current cloud user: {resp.text if resp is not None else ""}')
 
@@ -8000,8 +8026,10 @@ class SporelyCloudClient(
         }
         resp = self._send_write('account.profile_avatar', 'POST', url, data=content, headers=headers,
                                 timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
-        if not resp.ok:
-            # A definite refusal of the create (the object exists): replace it.
+        if not resp.ok and int(getattr(resp, 'status_code', 0) or 0) in {400, 409} \
+                and 'exist' in str(getattr(resp, 'text', '') or '').lower():
+            # A definite refusal of the create because the object exists:
+            # replace it (any other answer is reported, never followed up).
             resp = self._send_write('account.profile_avatar', 'PUT', url, data=content, headers=headers,
                                     timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
         if not resp.ok:
@@ -8084,19 +8112,23 @@ class SporelyCloudClient(
         return resp.json()
 
     def _send_write(self, write: str, method: str, url: str, *, json_body=None, data=None,
-                    headers: dict | None = None, timeout=None):
+                    headers: dict | None = None, timeout=None, raw: bool = False):
         """The client's only write: one request under a ticket of the
         inventoried write path ``write`` (``sync_writer.LEGACY_PATHS``),
-        sent once. A gateway's transient answer is a temporary failure the
-        next sync retries from its own read; nothing here resends."""
+        sent once. An unsuccessful answer that proves nothing (a gateway's
+        429 or 5xx without a SQLSTATE) is a temporary failure the next sync
+        retries from its own read; nothing here resends. ``raw`` returns every
+        answer to a caller that classifies it itself (the D3 wire)."""
         ticket = legacy_ticket(write, account=self.user_id, method=method, url=url,
                                json_body=json_body, data=data)
         resp = send_once(
-            self._s.request, ticket, method, url, account=self.user_id, json_body=json_body, data=data,
-            headers=headers, timeout=timeout or _SUPABASE_REST_TIMEOUT,
+            self._s.request, ticket, method, url, account=lambda: self.user_id, json_body=json_body,
+            data=data, headers=headers, timeout=timeout or _SUPABASE_REST_TIMEOUT,
             refresh=self._refresh_session_if_possible,
         )
-        if _response_indicates_transient_supabase_error(resp):
+        if raw or getattr(resp, 'ok', False):
+            return resp
+        if _write_answer_proves_nothing(resp):
             raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from CloudSyncError(
                 f'{method} {url} status={getattr(resp, "status_code", "")}: {getattr(resp, "text", "")}'
             )
@@ -8116,7 +8148,11 @@ class SporelyCloudClient(
         )
         if not resp.ok:
             self._raise_write_rejection(f'POST {path}', resp)
-        return resp.json()
+        try:
+            return resp.json()
+        except Exception as exc:
+            # Accepted but unreadable: the row may exist; its key decides.
+            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from exc
 
     def _rpc(self, function_name: str, payload: dict | None = None, *, write: str | None = None):
         """A read RPC (retried like any read), or a write RPC, which names
@@ -8460,11 +8496,15 @@ class SporelyCloudClient(
             self._raise_write_rejection(f'PATCH {path}', resp)
         if not returning:
             return None
+        # Only a decoded list proves which rows matched; an unreadable answer
+        # proves nothing (the PATCH may have landed).
         try:
             rows = resp.json()
-        except Exception:
-            rows = []
-        return rows if isinstance(rows, list) else []
+        except Exception as exc:
+            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from exc
+        if not isinstance(rows, list):
+            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE)
+        return rows
 
     def _delete(self, path: str, *, write: str | None = None) -> None:
         self._check_upload_refusal()
@@ -10436,6 +10476,8 @@ class SporelyReadOnlyCloudClient(SporelyCloudClient):
         # refresh callback so an errant refactor cannot re-introduce a refresh
         # path through this instance.
         _require_read_request(method, url)
+        if str(method).upper() == 'POST':
+            kwargs.setdefault('allow_redirects', False)   # a read RPC is never re-sent elsewhere
         return _request_with_transient_retry(
             self._s.request,
             method,
@@ -10451,6 +10493,11 @@ class SporelyReadOnlyCloudClient(SporelyCloudClient):
     def _send_write(self, write, method, url, **_kwargs):  # type: ignore[override]
         raise CloudSyncError(f'Read-only conflict-review client cannot write ({write}: {method})')
 
+    def _get_media_worker(self):  # type: ignore[override]
+        worker = super()._get_media_worker()
+        worker.before_write = _refuse_media_write('Read-only conflict-review client')
+        return worker
+
     def download_image_file_read_only(self, storage_path: str, dest_path):
         """Named read-only entry point for the conflict thumbnail worker.
 
@@ -10461,6 +10508,12 @@ class SporelyReadOnlyCloudClient(SporelyCloudClient):
         routes through it will remain read-only.
         """
         return self.download_image_file(storage_path, dest_path)
+
+
+def _refuse_media_write(who: str):
+    def refuse():
+        raise CloudSyncError(f'{who} cannot write media')
+    return refuse
 
 
 def _worker_base_url_from_request_url(request_url: str | None) -> str:

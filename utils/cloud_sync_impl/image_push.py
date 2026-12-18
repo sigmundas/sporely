@@ -44,6 +44,7 @@ from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
 )
+from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     CloudImageBytesNotDesiredError,
@@ -129,7 +130,7 @@ def _upload_outcome_uncertain(error: BaseException) -> bool:
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, (requests.Timeout, requests.ConnectionError)):
+        if isinstance(current, (requests.Timeout, requests.ConnectionError, WriteNoAnswerError)):
             return True
         if isinstance(current, CloudflareWorkerError):
             status = current.status_code
@@ -1593,6 +1594,10 @@ def _push_images_for_observation(
                                     image_id=local_image_id,
                                 )
                             except CloudSyncError as exc:
+                                if isinstance(exc, WriteNoAnswerError):
+                                    # Sent, unanswered: the original may have
+                                    # landed; its key stays for the next sync.
+                                    raise
                                 try:
                                     client._storage_remove([original_storage_path])
                                 finally:

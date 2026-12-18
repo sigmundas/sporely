@@ -1014,8 +1014,8 @@ def test_r11_10_a_gateway_word_is_no_proof_the_insert_was_refused():
         def _check_upload_refusal(self):
             pass
 
-        def _refresh_session_if_possible(self):
-            return False
+        def _send_write(self, *_a, **_k):    # the client's one write (sync_writer)
+            return self._s.request()
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})
@@ -1121,8 +1121,8 @@ def test_r12_9_a_gateway_code_outside_the_sqlstate_classes_proves_nothing():
         def _check_upload_refusal(self):
             pass
 
-        def _refresh_session_if_possible(self):
-            return False
+        def _send_write(self, *_a, **_k):    # the client's one write (sync_writer)
+            return self._s.request()
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})
@@ -1224,8 +1224,8 @@ def test_r13_8_no_definite_refusal_without_a_database_refusal(status, code):
         def _check_upload_refusal(self):
             pass
 
-        def _refresh_session_if_possible(self):
-            return False
+        def _send_write(self, *_a, **_k):    # the client's one write (sync_writer)
+            return self._s.request()
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})

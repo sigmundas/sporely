@@ -264,3 +264,143 @@ def test_the_bypasses_are_gone():
         assert not hasattr(cloud_sync.SporelyCloudClient, name), name
     for path in ("utils/cloud_media_recovery.py", "scripts/recover_cloud_media.py"):
         assert not (ROOT / path).exists(), path
+
+
+# ── S2 review: issuance, rules, accounts, answers, read-only clients ───────
+
+
+def test_a_ticket_is_delivered_once_and_a_copy_is_not_issued():
+    import dataclasses
+
+    request = _Recorder()
+    ticket = _ticket()
+    send_once(request, ticket, "PATCH", URL, account="u1", json_body=BODY)
+    with pytest.raises(WriteTicketError, match="already delivered"):
+        send_once(request, ticket, "PATCH", URL, account="u1", json_body=BODY)
+    copy = dataclasses.replace(_ticket())
+    with pytest.raises(WriteTicketError, match="no write ticket"):
+        send_once(request, copy, "PATCH", URL, account="u1", json_body=BODY)
+    assert len(request.calls) == 1
+
+
+def test_a_path_covers_only_its_methods_and_resources():
+    with pytest.raises(WriteTicketError, match="does not cover"):
+        legacy_ticket("photo.metadata", account="u1", method="DELETE", url=URL)
+    with pytest.raises(WriteTicketError, match="does not cover"):
+        legacy_ticket("photo.metadata", account="u1", method="PATCH",
+                      url="https://example.invalid/rest/v1/observations?id=eq.1", json_body=BODY)
+    with pytest.raises(WriteTicketError, match="one body"):
+        legacy_ticket("media.upload", account="u1", method="PUT", url="https://m.invalid/upload/k",
+                      json_body={}, data=b"x")
+
+
+def test_the_origin_is_part_of_the_target():
+    request = _Recorder()
+    with pytest.raises(WriteTicketError, match="target"):
+        send_once(request, _ticket(), "PATCH", URL.replace("example.invalid", "elsewhere.invalid"),
+                  account="u1", json_body=BODY)
+    assert request.calls == []
+
+
+def test_a_refresh_into_another_account_is_not_resent():
+    request = _Recorder(SimpleNamespace(status_code=401, ok=False))
+    who = {"account": "u1"}
+
+    def refresh():
+        who["account"] = "u2"
+        return True
+
+    with pytest.raises(WriteTicketError, match="another account"):
+        send_once(request, _ticket(), "PATCH", URL, account=lambda: who["account"], json_body=BODY,
+                  refresh=refresh)
+    assert len(request.calls) == 1
+
+
+@pytest.mark.parametrize("answer,outcome", [
+    (SimpleNamespace(status_code=201, ok=True, text="request timeout", json=lambda: [{"id": 1}], headers={}), "ok"),
+    (SimpleNamespace(status_code=500, ok=False, text="", json=lambda: {"code": "23514"}, headers={}), "definite"),
+    (SimpleNamespace(status_code=520, ok=False, text="", json=lambda: {}, headers={}), "unknown"),
+])
+def test_only_an_answer_that_proves_nothing_is_temporary(answer, outcome):
+    client, recorder = _client(answer)
+    if outcome == "unknown":
+        with pytest.raises(WriteNoAnswerError):
+            client._patch("observation_images?id=eq.1", BODY, write="photo.metadata")
+    elif outcome == "definite":
+        with pytest.raises(cloud_sync.CloudWriteRejectedError):
+            client._patch("observation_images?id=eq.1", BODY, write="photo.metadata")
+    else:
+        client._patch("observation_images?id=eq.1", BODY, write="photo.metadata")
+    assert len(recorder.calls) == 1
+
+
+def test_an_unreadable_returning_answer_proves_nothing():
+    def broken():
+        raise ValueError("not json")
+
+    client, _recorder = _client(SimpleNamespace(status_code=200, ok=True, text="<html>", json=broken, headers={}))
+    with pytest.raises(WriteNoAnswerError):
+        client.reserve_image_storage_path_for_promotion("3044", "u1/762/x.webp")
+
+
+def test_the_retried_transport_matches_the_read_rpc_route_exactly():
+    client, recorder = _client()
+    for url in (f"{cloud_sync.SUPABASE_URL}/storage/v1/object/avatars/rest/v1/rpc/list_reference_library_feed",
+                f"https://elsewhere.invalid/rest/v1/rpc/list_reference_library_feed"):
+        with pytest.raises(WriteTicketError):
+            client._request_with_refresh("POST", url, json={})
+    assert recorder.calls == []
+
+
+def test_the_read_only_clients_send_no_write_at_all():
+    from utils.cloud_sync_impl import observation_create
+    from utils.cloud_sync_impl.pull_only import PullOnlyCloudClient, PullOnlyModeError
+
+    client = cloud_sync.SporelyReadOnlyCloudClient("token", "u1")
+    sent = []
+    client._s.request = lambda *a, **k: sent.append(a)
+    with pytest.raises(cloud_sync.CloudSyncError):
+        observation_create.post_observation_once(client, {"sync_key": "k"})
+    worker = client._get_media_worker()
+    worker._session = SimpleNamespace(request=lambda *a, **k: sent.append(a))
+    with pytest.raises(cloud_sync.CloudSyncError):
+        worker.delete_object("u1/o/k.webp")
+    pull = PullOnlyCloudClient(cloud_sync.SporelyCloudClient("token", "u1"))
+    pull_worker = pull._get_media_worker()
+    pull_worker._session = SimpleNamespace(request=lambda *a, **k: sent.append(a))
+    with pytest.raises(PullOnlyModeError):
+        pull_worker.put_bytes(b"x", "u1/o/k.webp", write="media.upload")
+    assert sent == []
+
+
+def test_a_failed_object_delete_is_never_mistaken_for_404():
+    from utils.r2_storage import CloudflareMediaWorkerClient
+
+    worker = CloudflareMediaWorkerClient("token", base_url="https://media.example.invalid")
+    worker.account = "u1"
+
+    def fail(*_a, **_k):
+        raise requests.ConnectionError("reset while deleting u1/404/k.webp")
+
+    worker._session = SimpleNamespace(request=fail)
+    with pytest.raises(WriteNoAnswerError):
+        worker.delete_objects(["u1/404/a.webp", "u1/404/b.webp"])
+
+
+def test_a_file_upload_is_bound_to_the_file_it_sends(tmp_path):
+    from utils.r2_storage import CloudflareMediaWorkerClient
+
+    path = tmp_path / "a.webp"
+    path.write_bytes(b"RIFF....WEBP")
+    worker = CloudflareMediaWorkerClient("token", base_url="https://media.example.invalid")
+    worker.account = "u1"
+    sent = []
+
+    def request(method, url, **kwargs):
+        sent.append((method, url, kwargs.get("data").read()))
+        return SimpleNamespace(status_code=201, ok=True, json=lambda: {"ok": True, "key": "u1/1/a.webp"},
+                               headers={}, text="")
+
+    worker._session = SimpleNamespace(request=request)
+    worker.put_file(path, "u1/1/a.webp", content_type="image/webp", write="media.upload")
+    assert [(m, body) for m, _u, body in sent] == [("PUT", b"RIFF....WEBP")]

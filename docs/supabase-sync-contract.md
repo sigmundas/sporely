@@ -2168,6 +2168,24 @@ anything is sent. Each write path names its entry in the reviewed inventory
   reference images go through the Worker like every other upload.
 - Sign-in, token refresh and sign-out exchange credentials, not data, and
   keep the retried transport.
+- A ticket is issued once and consumed by its delivery; each inventoried
+  path covers only its methods and resource; the account is checked before
+  every delivery (a refresh into another account is never resent); a
+  write's answer is temporary only when it proves nothing (429, or 5xx
+  without a SQLSTATE); a `returning` PATCH or a POST whose 2xx answer cannot
+  be read is an unknown outcome. Read-only and Download-from-Cloud clients
+  refuse every write at the same sender, the Worker's included.
+- Stated limits of S2 (later stages or operator scope): the reference
+  library's read RPCs that bump the server's rate-limit counters
+  (`list_my_reference_sharing` and the public reference reads) stay reads:
+  the counter is the server's bookkeeping, not the user's data; operator
+  tools with admin or service-role credentials (`tools/`,
+  `database/import_taxa_to_supabase.py`) are outside the app's boundary,
+  which binds the signed-in session; a ticket binds the body and target but
+  not the semantic headers (`Prefer`, the Worker's upload options), and an
+  upload's file is hashed and then reopened to send; a mosaic row switched
+  with a lost answer can leave the old atlas unreferenced. The S4 operation
+  records take over the last three.
 
 ## Cloud → desktop taxonomy identity
 

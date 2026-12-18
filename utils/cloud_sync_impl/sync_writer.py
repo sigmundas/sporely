@@ -4,11 +4,12 @@ Every mutating request the desktop sends to the Sporely cloud (PostgREST
 POST, PATCH and DELETE, every write RPC including ``save_observation`` and
 ``settle_save_attempt``, storage and Worker uploads and deletes) goes
 through :func:`send_once` with a :class:`WriteTicket`. Tickets are minted
-only here. A ticket binds the account, the method, the target (URL path and
-query, which carries the row filter and any precondition), the payload
-digest (for an upload, the digest of the staged bytes, and the object key)
-and the delivery number; :func:`send_once` refuses a request that differs
-from its ticket in any of them.
+only here, each within its path's rule (methods and resource). A ticket
+binds the account, the method, the target (origin, path and the query that
+carries the row filter and any precondition), the payload digest (for an
+upload, the digest of the staged bytes, and the object key); it is
+delivered once. :func:`send_once` refuses a request that differs from its
+ticket in any of them, and a ticket it did not issue or already delivered.
 
 ``send_once`` sends one request: no transport retry, no redirect followed.
 The only automatic resend is after a 401, which PostgREST answers before
@@ -27,7 +28,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+import re
+import weakref
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -76,9 +79,54 @@ LEGACY_PATHS: dict[str, str] = {
     'account.reference_capabilities': 'record_reference_client_capabilities RPC',
     # One-off operator tools outside the app (tools/).
     'tool.migrate_images_to_r2': 'tools/migrate_images_to_r2.py: photo storage_path PATCH',
+    'tool.repair_supabase_storage_media':
+        'tools/repair_supabase_storage_media.py (stored-credential mode): stale photo row PATCH',
 }
 
-_SEAL = object()
+#: What each inventoried path may write: its methods, and the resource its
+#: target names (``rest/v1/<table>``, ``rest/v1/rpc/<name>``, a Worker
+#: object ``upload/<key>``, the avatar object). A ticket outside its path's
+#: rule is refused when it is minted.
+_PATH_RULES: dict[str, tuple[frozenset, str]] = {
+    'observation.create': (frozenset({'POST'}), r'rest/v1/observations'),
+    'observation.save': (frozenset({'POST'}), r'rest/v1/rpc/save_observation'),
+    'observation.settle': (frozenset({'POST'}), r'rest/v1/rpc/settle_save_attempt'),
+    'observation.cover_keys': (frozenset({'PATCH'}), r'rest/v1/observations'),
+    'observation.cover_keys_restore': (frozenset({'PATCH'}), r'rest/v1/observations'),
+    'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
+    'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
+    'photo.create': (frozenset({'POST'}), r'rest/v1/observation_images'),
+    'photo.metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.anchor_metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.tombstone': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.upload_rollback': (frozenset({'DELETE'}), r'rest/v1/observation_images'),
+    'photo.measurement_parent_repair': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'measurement.create': (frozenset({'POST'}), r'rest/v1/spore_measurements'),
+    'measurement.update': (frozenset({'PATCH'}), r'rest/v1/spore_measurements'),
+    'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
+    'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
+                   r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),
+    'summary.row': (frozenset({'POST', 'PATCH', 'DELETE'}), r'rest/v1/observation_spore_summaries'),
+    'media.upload': (frozenset({'PUT'}), r'upload/.+'),
+    'media.upload_original': (frozenset({'PUT'}), r'upload/.+'),
+    'media.mosaic_upload': (frozenset({'PUT'}), r'upload/.+'),
+    'media.delete': (frozenset({'DELETE'}), r'upload/.+'),
+    'account.profile': (frozenset({'PATCH'}), r'rest/v1/profiles'),
+    'account.profile_avatar': (frozenset({'POST', 'PUT'}), r'storage/v1/object/avatars/.+'),
+    'account.calibration': (frozenset({'POST', 'PATCH'}), r'rest/v1/calibrations'),
+    'account.calibration_image': (frozenset({'PUT'}), r'upload/.+'),
+    'account.reference_library': (frozenset({'POST'}), r'rest/v1/rpc/[a-z_0-9]+'),
+    'account.reference_capabilities': (frozenset({'POST'}),
+                                       r'rest/v1/rpc/record_reference_client_capabilities'),
+    'tool.migrate_images_to_r2': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'tool.repair_supabase_storage_media': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+}
+
+# Tickets minted and not yet delivered, by identity (a copy of a ticket is
+# not issued). A delivery consumes its ticket: it cannot be sent twice.
+_ISSUED: 'weakref.WeakSet[WriteTicket]' = weakref.WeakSet()
 
 
 class WriteTicketError(CloudSyncError):
@@ -91,7 +139,7 @@ class WriteNoAnswerError(CloudTemporarilyUnavailableError):
     run. Never resent here."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class WriteTicket:
     path: str
     account: str
@@ -100,12 +148,21 @@ class WriteTicket:
     digest: str
     object_key: str | None = None
     delivery: int = 1
-    _seal: object = field(default=None, repr=False, compare=False)
 
 
 def _target(url: str) -> str:
+    """The whole request target: origin, path and query (the filter)."""
     parts = urlsplit(str(url))
-    return parts.path + (f'?{parts.query}' if parts.query else '')
+    return f'{parts.scheme}://{parts.netloc}{parts.path}' + (f'?{parts.query}' if parts.query else '')
+
+
+def _resource(url: str) -> str:
+    """``rest/v1/<table or rpc/name>``, ``storage/v1/object/...`` or ``upload/<key>``."""
+    path = urlsplit(str(url)).path
+    for marker in ('/rest/v1/', '/storage/v1/', '/upload/'):
+        if marker in path:
+            return path[path.index(marker) + 1:]
+    return path.lstrip('/')
 
 
 def payload_digest(*, json_body=None, data: bytes | None = None) -> str:
@@ -127,6 +184,19 @@ def file_digest(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _body_digest(json_body, data, data_digest) -> str:
+    # Bytes in hand are hashed here; a caller's digest stands only for a
+    # stream that cannot be read twice.
+    if data is not None and isinstance(data, (bytes, bytearray)):
+        return payload_digest(data=data)
+    if data is not None or (json_body is None and data_digest is not None):
+        # A stream (or, at mint time, the digest of the stream to be sent).
+        if data_digest is None:
+            raise WriteTicketError('a streamed body needs its digest')
+        return data_digest
+    return payload_digest(json_body=json_body)
+
+
 def legacy_ticket(path: str, *, account: str, method: str, url: str, json_body=None,
                   data: bytes | None = None, data_digest: str | None = None,
                   object_key: str | None = None) -> WriteTicket:
@@ -136,16 +206,23 @@ def legacy_ticket(path: str, *, account: str, method: str, url: str, json_body=N
     account = str(account or '').strip()
     if not account:
         raise WriteTicketError(f'write path {path!r}: no signed-in account')
-    digest = data_digest if data_digest is not None else payload_digest(json_body=json_body, data=data)
-    return WriteTicket(path=path, account=account, method=str(method).upper(), target=_target(url),
-                       digest=digest, object_key=object_key, _seal=_SEAL)
+    methods, resource = _PATH_RULES[path]
+    verb = str(method).upper()
+    if verb not in methods or not re.fullmatch(resource, _resource(url)):
+        raise WriteTicketError(f'write path {path!r} does not cover {verb} {_resource(url)}')
+    if json_body is not None and data is not None:
+        raise WriteTicketError(f'write path {path!r}: one body, never both json and data')
+    ticket = WriteTicket(path=path, account=account, method=verb, target=_target(url),
+                         digest=_body_digest(json_body, data, data_digest), object_key=object_key)
+    _ISSUED.add(ticket)
+    return ticket
 
 
 def _verify(ticket, *, account, method, url, json_body, data, data_digest, object_key) -> None:
-    if not isinstance(ticket, WriteTicket) or ticket._seal is not _SEAL:
-        raise WriteTicketError(f'{method} {_target(url)}: no write ticket')
-    if ticket.path not in LEGACY_PATHS:
-        raise WriteTicketError(f'{method} {_target(url)}: ticket path {ticket.path!r} is not inventoried')
+    if not isinstance(ticket, WriteTicket) or ticket not in _ISSUED:
+        raise WriteTicketError(f'{method} {_target(url)}: no write ticket (or one already delivered)')
+    if json_body is not None and data is not None:
+        raise WriteTicketError(f'{method} {_target(url)}: one body, never both json and data')
     problems = []
     if ticket.account != str(account or '').strip():
         problems.append('account')
@@ -153,33 +230,35 @@ def _verify(ticket, *, account, method, url, json_body, data, data_digest, objec
         problems.append('method')
     if ticket.target != _target(url):
         problems.append('target')
-    digest = data_digest if data_digest is not None else payload_digest(json_body=json_body, data=data)
-    if ticket.digest != digest:
+    if ticket.digest != _body_digest(json_body, data, data_digest):
         problems.append('payload')
-    if object_key is not None and ticket.object_key != object_key:
+    if ticket.object_key != object_key:
         problems.append('object key')
     if problems:
         raise WriteTicketError(
             f'{method} {_target(url)}: the request differs from its ticket ({", ".join(problems)})')
 
 
-def send_once(request, ticket: WriteTicket, method: str, url: str, *, account: str,
+def send_once(request, ticket: WriteTicket, method: str, url: str, *, account,
               json_body=None, data=None, data_digest: str | None = None, object_key: str | None = None,
               headers: dict | None = None, timeout=None, refresh=None):
-    """Send one mutating request under ``ticket``.
+    """Send one mutating request under ``ticket``; the ticket is consumed.
 
     ``request`` is ``session.request``. ``data`` may be bytes or an open
-    stream; a stream needs ``data_digest`` (the digest of what it will
-    send). ``refresh`` (optional) refreshes the session after a 401 and
-    returns whether it did; the request is then sent once more. Returns the
+    stream; a stream needs ``data_digest`` (the digest of what it sends).
+    ``account`` is the signed-in account, or a callable returning it: it is
+    checked against the ticket before every delivery, so a refresh that
+    changed the account never resends. ``refresh`` (optional) refreshes the
+    session after a 401 and returns whether it did; the request is then sent
+    once more (a 401 is answered before anything runs). Returns the
     response; a redirect is refused, a request without an answer raises
     :class:`WriteNoAnswerError`.
     """
+    current = account if callable(account) else (lambda: account)
     stream = data is not None and not isinstance(data, (bytes, bytearray))
-    if stream and data_digest is None:
-        raise WriteTicketError(f'{method} {_target(url)}: a streamed body needs its digest')
-    _verify(ticket, account=account, method=method, url=url, json_body=json_body,
-            data=None if stream else data, data_digest=data_digest, object_key=object_key)
+    _verify(ticket, account=current(), method=method, url=url, json_body=json_body,
+            data=data, data_digest=data_digest, object_key=object_key)
+    _ISSUED.discard(ticket)
     kwargs = {'headers': headers, 'timeout': timeout, 'allow_redirects': False}
     if json_body is not None:
         kwargs['json'] = json_body
@@ -196,6 +275,9 @@ def send_once(request, ticket: WriteTicket, method: str, url: str, *, account: s
         if status == 401 and refresh is not None and not refreshed and not stream:
             refreshed = True
             if refresh():
+                if str(current() or '').strip() != ticket.account:
+                    raise WriteTicketError(
+                        f'{method} {_target(url)}: the refreshed session is another account; not resent')
                 continue
         if 300 <= status < 400:
             raise WriteTicketError(f'{method} {_target(url)}: HTTP {status} redirect; not followed')

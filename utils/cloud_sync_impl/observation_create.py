@@ -107,15 +107,12 @@ def post_observation_once(client, payload: dict) -> list[dict]:
     client._check_upload_refusal()
     url = f'{client._REST_BASE_URL}/rest/v1/observations'
     body = dict(payload)
-    ticket = sync_writer.legacy_ticket(
-        'observation.create', account=client.user_id, method='POST', url=url, json_body=body)
     try:
-        # One request; no redirect followed (it could repeat or drop the
-        # INSERT); the only resend is after a 401 (sync_writer).
-        response = sync_writer.send_once(
-            client._s.request, ticket, 'POST', url, account=client.user_id, json_body=body,
-            headers={'Prefer': 'return=representation'}, timeout=client._REST_TIMEOUT,
-            refresh=client._refresh_session_if_possible,
+        # The client's one write: one request, no redirect followed (it
+        # could repeat or drop the INSERT), the only resend after a 401.
+        response = client._send_write(
+            'observation.create', 'POST', url, json_body=body,
+            headers={'Prefer': 'return=representation'}, timeout=client._REST_TIMEOUT, raw=True,
         )
     except sync_writer.WriteNoAnswerError as exc:
         raise CreateTransportError(f'observation INSERT: no answer ({exc.__cause__ or exc})') from exc

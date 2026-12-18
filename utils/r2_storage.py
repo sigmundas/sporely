@@ -934,9 +934,8 @@ class CloudflareMediaWorkerClient:
                 try:
                     future.result()
                 except Exception as exc:
-                    # Missing objects are fine; only surface genuine failures.
-                    if "404" in str(exc):
-                        continue
+                    # A missing object is already ``None`` (delete_object's
+                    # HTTP 404); every exception is a genuine failure.
                     errors.append(exc)
 
         if errors:
@@ -998,6 +997,10 @@ class CloudflareMediaWorkerClient:
                 object_key=normalized, headers=headers, timeout=timeout,
             )
         else:
+            if method.upper() not in {"GET", "HEAD"}:
+                from utils.cloud_sync_impl.sync_writer import WriteTicketError
+
+                raise WriteTicketError(f"Media {method.upper()} is neither a read nor a ticketed write")
             response = self._session.request(
                 method=method.upper(),
                 url=url,

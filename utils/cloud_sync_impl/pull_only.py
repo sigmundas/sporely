@@ -148,6 +148,22 @@ class PullOnlyCloudClient:
         self._wrapped = wrapped
         self.write_attempts: list[str] = []
 
+    def _get_media_worker(self):
+        """A Worker client for downloads and probes only: every upload or
+        delete is refused before it is sent (Download from Cloud writes
+        nothing)."""
+        from utils.r2_storage import CloudflareMediaWorkerClient
+
+        worker = CloudflareMediaWorkerClient.from_access_token(self._wrapped.access_token)
+        worker.account = str(getattr(self._wrapped, 'user_id', '') or '')
+
+        def refuse():
+            self.write_attempts.append('media_write')
+            raise PullOnlyModeError("Media writes are not allowed during Download from Cloud")
+
+        worker.before_write = refuse
+        return worker
+
     def _block(self, name: str, reason: str):
         def _blocked(*_args, **_kwargs):
             self.write_attempts.append(name)
