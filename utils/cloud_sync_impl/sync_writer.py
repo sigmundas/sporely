@@ -58,7 +58,6 @@ LEGACY_PATHS: dict[str, str] = {
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
     'photo.tombstone': 'W16: soft-delete a photo row',
     'photo.upload_rollback': 'byte pipeline: hard-delete a photo row after a failed upload (S4 removes it)',
-    'photo.measurement_parent_repair': 'W15: measurement reconcile PATCH of a photo row',
     # Measurement rows.
     'measurement.delete_for_photo': 'W16: delete the measurements of a photo',
     # Derived rows and media.
@@ -98,7 +97,6 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.tombstone': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.upload_rollback': (frozenset({'DELETE'}), r'rest/v1/observation_images'),
-    'photo.measurement_parent_repair': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),

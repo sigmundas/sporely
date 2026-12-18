@@ -44,6 +44,7 @@ from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (owner re-expo
     classify_photo,
 )
 from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
+from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_REVIEW, classify_measurement
 from utils.cloud_sync_impl.media_signature import (
     _local_cloud_media_signature,
     _local_media_signatures_match,
@@ -236,6 +237,11 @@ def _analyze_observation_push_conflicts(
 
     measurement_conflict_ids: list[int] = []
     seen_local_ids: set[int] = set()
+    baseline_measurements_by_id = {
+        str(row.get('id') or '').strip(): dict(row)
+        for row in (baseline_snapshot.get('measurements') or [])
+        if isinstance(row, dict) and str(row.get('id') or '').strip()
+    }
     for remote_row in remote_measurements:
         remote_measurement_id = str(remote_row.get('id') or '').strip()
         if not remote_measurement_id:
@@ -251,11 +257,14 @@ def _analyze_observation_push_conflicts(
         local_measurement = local_measurements_by_cloud_id.get(remote_measurement_id)
         if local_measurement is None:
             continue
-        if not _measurement_payloads_match(
-            local_measurement,
-            remote_row,
-            cloud_image_id=remote_image_id,
-        ):
+        # One decision per measurement (S4b): only a change on both sides,
+        # or a difference without a baseline, is a conflict; a one-sided
+        # change is sent or applied.
+        decision = classify_measurement(
+            local_measurement, remote_row, baseline_measurements_by_id.get(remote_measurement_id),
+            cloud_image_id=str(local_measurement.get('image_cloud_id') or '').strip(),
+        )
+        if decision.action == MEASUREMENT_REVIEW:
             local_measurement_id = _safe_int(local_measurement.get('id'))
             if local_measurement_id > 0 and local_measurement_id not in seen_local_ids:
                 seen_local_ids.add(local_measurement_id)

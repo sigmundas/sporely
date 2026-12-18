@@ -187,7 +187,7 @@ def _default_monkeypatches(monkeypatch, db_path):
     )
     monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **kw: None)

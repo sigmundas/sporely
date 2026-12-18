@@ -392,7 +392,7 @@ def _int_load_sync_status(db_path: Path, obs_id: int = 1) -> str:
 def _int_common_patches(monkeypatch, db_path: Path) -> None:
     monkeypatch.setattr(cloud_sync, 'get_connection', lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, 'get_connection', lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, '_push_summary_for_current_observation', lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, 'run_jobs', lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, '_reconcile_missing_spore_summaries', lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, '_reconcile_missing_spore_measurements', lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, '_mark_cloud_observations_dirty_for_media_changes', lambda: None)

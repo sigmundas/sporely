@@ -491,6 +491,16 @@ class _ChainClient:
                 "_local_id": local_id,
             }
             self.remote_measurements.append(row)
+            # As the real create's acknowledgement does (S4b): its jobs are owed.
+            conn = cloud_sync.get_connection()
+            try:
+                observation_id = conn.execute(
+                    "SELECT observation_id FROM images WHERE id = ?", (int(meas.get("image_id") or 0),),
+                ).fetchone()
+            finally:
+                conn.close()
+            if observation_id:
+                cloud_sync.record_jobs_owed(int(observation_id[0]), ("mosaic", "spore_summary"), reason="test")
         row["image_id"] = str(cloud_image_id)
         # Every synced column, as the cloud stores what a push sends.
         for column in ("length_um", "width_um", "measurement_type", "gallery_rotation", "p1_x", "p1_y",

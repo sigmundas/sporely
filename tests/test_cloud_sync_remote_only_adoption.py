@@ -145,7 +145,7 @@ def env(tmp_path, monkeypatch):
     # Subsystems outside observation metadata (their own suites cover them).
     from utils import reference_cloud_sync
 
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
     monkeypatch.setattr(

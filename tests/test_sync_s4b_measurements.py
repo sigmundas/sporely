@@ -112,8 +112,9 @@ def _pending_jobs(obs_id):
         conn.close()
 
 
-def test_a_local_edit_is_one_version_conditional_patch_of_the_changed_fields(two_desktops, tmp_path):
+def test_a_local_edit_is_one_version_conditional_patch_of_the_changed_fields(two_desktops, tmp_path, monkeypatch):
     cloud = MeasurementCloud()
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: {})   # the owed jobs stay visible
     obs_id, _image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
     version = row["row_version"]
     _edit_measurement(measurement_id, length_um=12.5)

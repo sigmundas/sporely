@@ -25,7 +25,7 @@ def _isolate_spore_summary_sync(monkeypatch):
     """Observation metadata tests do not exercise spore-summary networking."""
     from utils import reference_cloud_sync
 
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
     monkeypatch.setattr(

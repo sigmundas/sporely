@@ -345,7 +345,7 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     # exercise the sync_status / signature refresh contract.
     monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
 
@@ -480,7 +480,7 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
     # exercise the sync_status / signature refresh contract.
     monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
 
@@ -622,7 +622,7 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     patch_calls: list[dict] = []
     post_calls: list[dict] = []
@@ -889,7 +889,7 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     push_metadata_calls: list[dict] = []
     upload_calls: list[str] = []

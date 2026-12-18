@@ -24,7 +24,7 @@ def _d3_observation_saves_accepted(monkeypatch):
 @pytest.fixture(autouse=True)
 def _isolate_spore_summary_sync(monkeypatch):
     """Visibility/image tests do not exercise spore-summary networking."""
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
 

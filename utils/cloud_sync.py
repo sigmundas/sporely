@@ -736,6 +736,7 @@ from utils.cloud_sync_impl.calibrations import (  # noqa: F401  (facade re-expor
     repair_calibrations_local_wins,
 )
 from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (facade re-export)
+    _hold_widening,
     drop_unsent_phase_two,
     _PHASE_TWO_ROW_COLUMNS,
     _phase_two_units_empty,
@@ -1177,7 +1178,30 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
     record_child_review,
     review_lock,
 )
+from utils.cloud_sync_impl.jobs import (  # noqa: F401  (facade re-export)
+    RUNNABLE_JOBS,
+    SUMMARY_SKIP_TABLE_MISSING,
+    SUMMARY_SYNCED,
+    _MEASUREMENT_INPUTS,
+    _MOSAIC_DONE,
+    _MOSAIC_EMPTY,
+    _PHOTO_INPUTS,
+    _acknowledge_job,
+    _delivered_mosaic_exists,
+    _job_binding,
+    _job_rows,
+    _run_mosaic,
+    _run_summary,
+    _start_job,
+    input_digest,
+    jobs_held,
+    record_jobs_owed,
+    run_jobs,
+)
 from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (facade re-export)
+    DISCLOSURE_FIELDS,
+    widening_fields,
+    widening_hold,
     NARROWING_SAVED,
     _audience_narrowing_landed,
     _SPORE_DATA_RANK,
@@ -1216,6 +1240,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     baselines_of_kind,
     measurement_baseline_of,
     push_linked_measurement,
+    restore_photo_row,
     settle_create,
     _RESOLUTION_PHOTOS,
     _sent_unchanged,
@@ -11146,6 +11171,27 @@ def push_all(
         forget_judged_child_rows(client)
 
 
+def _send_held_widening(client, guard: SyncGuard, local: dict, cloud_id: str, acknowledged_row: dict):
+    """The second save of a sync whose first save held a widening (V8): the
+    held units against the first save's acknowledged row, now that the
+    children were sent and the disclosure jobs ran. ``None`` when nothing
+    is to be sent. A widening still held stays for a later sync."""
+    local_id = int(guard.observation_id)
+    snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(cloud_id))
+    baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
+    current_guard = dataclasses.replace(guard, baseline_revision=_current_baseline_revision(local_id))
+    field_changes = _analyze_observation_field_changes(local, acknowledged_row, baseline_obs)
+    if not field_changes.get('local_only_fields'):
+        return None
+    outcome = save_linked_observation(
+        client, current_guard, local, acknowledged_row, field_changes, baseline_obs=baseline_obs,
+        children_done=True,
+    )
+    if outcome.held_widening:
+        print(f'[cloud_sync] obs {local_id}: widening still held ({outcome.held_widening})', flush=True)
+    return outcome
+
+
 def _child_guard_holder() -> dict:
     """The guard holder the running sync's child writers check (B2)."""
     return observation_sync_state._CHILD_WRITE_GUARD.get() or {}
@@ -11312,8 +11358,16 @@ def _push_all_once(
         )
 
     dirty_scan_start = _cloud_sync_perf_counter()
+    # An observation with owed jobs is visited by a sync that sends media
+    # (S4b, V5: the next sync is not pruned while a pending job exists).
+    owed_jobs = (
+        " OR id IN (SELECT observation_id FROM observation_sync_pending_jobs)"
+        if sync_images and cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observation_sync_pending_jobs'"
+        ).fetchone() else ''
+    )
     cursor.execute(
-        "SELECT * FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty' ORDER BY date DESC"
+        f"SELECT * FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty'{owed_jobs} ORDER BY date DESC"
     )
     observations = [dict(r) for r in cursor.fetchall()]
     conn.close()
@@ -11869,30 +11923,8 @@ def _push_all_once(
                             f'[cloud_sync] Observation {obs["id"]}: measurements pushed '
                             f'(local_id={local_obs_id})'
                         )
-                    # Public spore mosaic (atlas + tile manifest).
-                    #
-                    # Runs unconditionally after the measurement attempt so a
-                    # first-time mosaic still generates when measurements
-                    # already exist in the cloud and this sync is a pure
-                    # noop for measurements (all cache-hit). The mosaic
-                    # pusher is best-effort: it queries the local DB itself,
-                    # reads whichever measurement cloud_ids are already
-                    # populated, and no-ops (with a `Mosaic skip …` log) if
-                    # there aren't enough of them. A mosaic failure never
-                    # aborts the observation sync — the public RPC falls
-                    # back to per-spore `cropUrl` when no mosaic row exists.
-                    try:
-                        _push_spore_mosaic_for_observation(
-                            client, local_obs_id, cloud_id,
-                        )
-                    except Exception as mosaic_exc:
-                        if is_cloud_auth_error(mosaic_exc) or is_cloud_temporary_unavailable_error(mosaic_exc):
-                            raise
-                        print(
-                            f'[cloud_sync] Mosaic push errored obs {local_obs_id}: '
-                            f'{mosaic_exc}',
-                            flush=True,
-                        )
+                    # (The public spore mosaic is a job: run_jobs below, when
+                    # owed. S4b, redesign §3.3 step 7.)
 
 
                 # Upload completeness is NOT render-signature equality.
@@ -12257,29 +12289,40 @@ def _push_all_once(
                         flush=True,
                     )
 
-            # Structured observation-level spore summaries (Stage D).
-            # Runs once per observation, outside the `sync_images` block,
-            # because the summary is derived entirely from local
-            # spore_measurements + local image context — it does not
-            # require cloud image or cloud measurement rows to exist. In
-            # particular this means summaries still sync when
-            # `sync_images=False`, when image byte upload failed
-            # (`images_synced=False`), or when only preparation-context
-            # fields (mount_medium / stain / contrast / sample_type)
-            # changed. Missing-table errors are treated as a
-            # compatibility skip; unexpected errors surface via `errors`
-            # so the user sees them in the sync result.
-            if local_obs_id > 0 and cloud_id and not children_reviewed:
-                errors_before_summary = len(errors)
-                _push_summary_for_current_observation(
-                    client,
-                    obs=obs,
-                    local_obs_id=local_obs_id,
-                    cloud_id=cloud_id,
-                    errors=errors,
+            # Jobs (S4b, redesign §2 "pending job", §3.3 step 7): the owed
+            # public spore mosaic and structured spore summaries run here,
+            # from the ordinary sync only, each from the local inputs it
+            # records; a job held by a review, an outstanding child write or
+            # an unacknowledged narrowing keeps its record. In every sync
+            # mode: a job is owed only by a change (no job, no work).
+            if local_obs_id > 0 and cloud_id:
+                errors_before_jobs = len(errors)
+                job_outcome = run_jobs(
+                    client, local_obs_id, errors=errors, source_app_version=_current_source_app_version(),
+                    status_cb=lambda message: _emit_progress(progress_cb, message, progress_state),
                 )
-                if len(errors) > errors_before_summary:
-                    work_failed.append('spore_summary')
+                if len(errors) > errors_before_jobs:
+                    work_failed.append('jobs')
+                held_widening = save_outcome.held_widening if save_outcome is not None else None
+                if held_widening and not work_failed and acknowledged_row is not None:
+                    # The sync that acknowledges the last disclosure job sends
+                    # the widening it held, in a second save (V8, §3.3 step 7).
+                    second = _send_held_widening(client, guard, push_payload, cloud_id, acknowledged_row)
+                    if second is not None and second.settled:
+                        acknowledged_row = second.acknowledged_row or acknowledged_row
+                        guard = dataclasses.replace(
+                            guard, baseline_revision=_current_baseline_revision(local_obs_id),
+                        )
+                        child_guard['guard'] = guard
+                    elif second is not None:
+                        _report_save_outcome(errors, obs, cloud_id, second)
+                    held_widening = second.held_widening if second is not None else None
+                if held_widening:
+                    errors.append(
+                        f"obs {obs['id']}: widening of its disclosure held ({held_widening}); "
+                        f"sent by a later sync"
+                    )
+                del job_outcome
 
             # B2: one guarded commit settles what this push read: the
             # baseline, the retired intents and hold, the media work if this
@@ -12744,20 +12787,14 @@ def _reconcile_missing_spore_summaries(
         flush=True,
     )
 
-    for local_id, cloud_id in valid_candidates:
-        if child_writes_held_for_privacy(local_id):
-            # A narrower audience may not be in the cloud yet: the summary
-            # waits for it (owner decision 2026-12-17).
-            continue
+    for local_id, _cloud_id in valid_candidates:
+        # The stale or missing summaries are owed work (S4b): recorded, then
+        # run by the job runner, which holds it under a review, an
+        # outstanding child write or an unacknowledged narrowing.
         counters['attempted'] += 1
-        _push_summary_for_current_observation(
-            client,
-            obs={'id': local_id},
-            local_obs_id=local_id,
-            cloud_id=cloud_id,
-            errors=errors,
-            mark_dirty_on_error=False,
-        )
+        record_jobs_owed(local_id, ('spore_summary',), reason='repair')
+        run_jobs(client, local_id, errors=errors, source_app_version=_current_source_app_version(),
+                 only=('spore_summary',))
     print(
         f'[cloud_sync] spore summary reconciliation: complete '
         f'candidates={counters["candidates"]} attempted={counters["attempted"]} '
@@ -12765,106 +12802,6 @@ def _reconcile_missing_spore_summaries(
         flush=True,
     )
     return counters
-
-
-def _push_summary_for_current_observation(
-    client: SporelyCloudClient,
-    *,
-    obs: dict,
-    local_obs_id: int,
-    cloud_id: str,
-    errors: list[str],
-    mark_dirty_on_error: bool = True,
-) -> dict | None:
-    """Sync structured spore summaries for one observation (Stage D).
-
-    ``mark_dirty_on_error`` is True for the per-observation push loop (a
-    failed summary must leave the observation dirty for retry) and False for
-    the summary backfill pass (D5: backfill failures are reported via
-    ``errors`` and the log, not by re-dirtying the observation).
-
-    Returns the sync helper's result dict, or ``None`` if the summary
-    call raised. Missing-table errors (older cloud deployments without
-    ``public.observation_spore_summaries``) are logged and treated as a
-    soft skip — they do not add to ``errors``. Auth / temporary-
-    unavailable errors re-raise so the outer sync loop can abort. Any
-    other unexpected error is appended to ``errors`` using the same
-    ``"obs <local_id>: ..."`` format as the surrounding
-    ``CloudSyncError`` reporting, so the caller and the returned
-    ``sync_all`` result surface the failure instead of hiding it in a
-    print statement.
-    """
-    try:
-        summary_result = sync_observation_spore_summaries(
-            client,
-            local_observation_id=local_obs_id,
-            remote_observation_id=cloud_id,
-            user_id=client.user_id,
-            source_app_version=_current_source_app_version(),
-        )
-    except Exception as summary_exc:
-        if is_cloud_auth_error(summary_exc) or is_cloud_temporary_unavailable_error(summary_exc):
-            raise
-        errors.append(
-            f"obs {obs.get('id')}: spore summary sync failed: {summary_exc}"
-        )
-        if mark_dirty_on_error:
-            try:
-                mark_observation_dirty(int(obs.get('id') or 0))
-            except Exception as dirty_exc:
-                print(
-                    f'[cloud_sync] Could not mark obs {local_obs_id} dirty '
-                    f'after spore summary failure: {dirty_exc}',
-                    flush=True,
-                )
-        print(
-            f'[cloud_sync] Spore summary push errored obs '
-            f'{local_obs_id}: {summary_exc}',
-            flush=True,
-        )
-        return None
-
-    status = summary_result.get('status')
-    if status == SUMMARY_STATUS_SKIP_TABLE_MISSING:
-        # Compatibility skip: older cloud deployment; recorded but not
-        # a user-visible error.
-        print(
-            f'[cloud_sync] Spore summary push skipped obs '
-            f'{local_obs_id}: cloud table missing '
-            f'(older deployment); continuing sync.',
-            flush=True,
-        )
-    elif status == SUMMARY_STATUS_SKIP_NO_CLOUD_ID:
-        # Defensive; the caller only invokes this helper when cloud_id
-        # is set, so this branch is unusual — flag it to `errors` so it
-        # is visible if it ever happens.
-        errors.append(
-            f"obs {obs.get('id')}: spore summary sync skipped (no cloud id available)"
-        )
-        print(
-            f'[cloud_sync] Spore summary push skipped obs '
-            f'{local_obs_id}: no cloud id available yet.',
-            flush=True,
-        )
-    elif status == SUMMARY_STATUS_SYNCED and (
-        summary_result.get('inserted')
-        or summary_result.get('updated')
-        or summary_result.get('deleted')
-    ):
-        # Only log when something actually changed. Fully-idempotent
-        # syncs (unchanged > 0 with zero writes) stay quiet so the log
-        # is a signal of real cloud mutation, not sync heartbeat.
-        print(
-            f'[cloud_sync] Spore summaries synced obs '
-            f'{local_obs_id}: '
-            f'inserted={summary_result.get("inserted", 0)} '
-            f'updated={summary_result.get("updated", 0)} '
-            f'unchanged={summary_result.get("unchanged", 0)} '
-            f'deleted={summary_result.get("deleted", 0)} '
-            f'total_local={summary_result.get("total_local", 0)}',
-            flush=True,
-        )
-    return summary_result
 
 
 # ── Local-only mosaic signature ─────────────────────────────────────────────
@@ -14069,6 +14006,7 @@ def _import_remote_measurements_for_observation(
     # The local cloud_id is the link: pull never writes an identity onto a
     # cloud row, and pairs by cloud id, else by sync_key (never by integer).
     imported = 0
+    changed = 0                     # rows inserted or given new cloud values
     conflict = False
     skipped_materialization = 0
     failed = 0
@@ -14194,6 +14132,7 @@ def _import_remote_measurements_for_observation(
                 )
                 new_local_measurement_id = _safe_int(cursor.lastrowid)
                 imported += 1
+                changed += 1
                 local_measurements_by_cloud_id[remote_measurement_id] = {
                     'id': new_local_measurement_id,
                     'cloud_id': remote_measurement_id,
@@ -14243,6 +14182,10 @@ def _import_remote_measurements_for_observation(
                         f"because the local copy changed"
                     )
                     continue
+                if decision.action == MEASUREMENT_APPLY:
+                    changed += 1
+            else:
+                changed += 1
 
             write_values = _measurement_write_values(remote_row, local_image_id)
             # Gallery rotation is presentation state. For an existing
@@ -14291,6 +14234,13 @@ def _import_remote_measurements_for_observation(
                 ),
             )
             imported += 1
+        if changed:
+            # The jobs these inputs feed are owed (S4b: a pull that first
+            # discovers an observation, or applies a cloud measurement).
+            if conn.in_transaction:
+                conn.commit()
+            for job in MEASUREMENT_JOBS:
+                observation_sync_state.record_pending_job(cursor, int(local_id), job, reason='pull')
         if measurement_reviews:
             if conn.in_transaction:
                 conn.commit()

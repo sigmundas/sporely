@@ -73,7 +73,11 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.image_push": 8,
     "utils.cloud_sync_impl.measurements": 8,
     "utils.cloud_sync_impl.spore_mosaic": 9,
-    "utils.cloud_sync_impl.measurement_reconcile": 10,
+    # S4b: the automatic jobs (mosaic, spore summaries) with their pending
+    # records run the mosaic owner; the measurement repair records and runs
+    # them.
+    "utils.cloud_sync_impl.jobs": 10,
+    "utils.cloud_sync_impl.measurement_reconcile": 11,
     # Stage S7: the conflict-plan model sits above the baseline owner (which
     # must never import it); read-only conflict detail sits above the model.
     # Conflict execution stays in the facade and imports both downward.

@@ -217,7 +217,8 @@ def _row_path(client, op: ChildOp, cloud_id: str) -> str:
         parent = str((op.before or {}).get('observation_id') or '').strip()
         if parent:
             path += f'&observation_id=eq.{parent}'
-        path += '&deleted_at=is.null'
+        if 'deleted_at' not in (op.sent or {}):
+            path += '&deleted_at=is.null'     # (a restore is pinned by its version alone)
         if set(op.sent or {}) & _PHOTO_ATTACH_FIELDS and 'storage_path' in (op.before or {}):
             # A storage key is unversioned: an attachment, and every upload
             # fact of an object (its size, dimensions, EXIF flag), writes
@@ -577,6 +578,8 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
         authority=RESOLUTION if chosen_local else authority,
         baseline_of=photo_baseline_of, previous_baseline=baseline,
         op_name='attach_bytes' if set(body) & {'storage_path'} else 'patch',
+        # A microscope photo is an input of the mosaic and the summaries.
+        pending_jobs=MEASUREMENT_JOBS if str(img.get('image_type') or '').strip().lower() == 'microscope' else (),
     )
     return cloud_id, body
 
@@ -792,3 +795,36 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
         baseline_of=measurement_baseline_of, previous_baseline=baseline, pending_jobs=MEASUREMENT_JOBS,
     )
     return cloud_id, body
+
+
+def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: str) -> dict | None:
+    """Restore a measured photo's cloud row an older build soft-deleted (the
+    measurement repair, W15): one version-conditional PATCH of
+    ``deleted_at`` under an operation record, so it waits for the photo's
+    review and the privacy hold like any child write. Returns the row
+    (``None`` when it is gone); a row moved to another observation, or one
+    that changed since the read, is not restored (``ChildOpHeld``)."""
+    unit = state.photo_unit(cloud_id)
+    current = _read_row(client, 'photo', cloud_id)
+    if current is None:
+        return None
+    if not str(current.get('deleted_at') or '').strip():
+        return current
+    if str(current.get('observation_id') or '').strip() != str(obs_cloud_id or '').strip():
+        raise ChildOpHeld(f'{unit}: moved to another observation; not restored', reason='stale', units=[unit])
+    precondition, expected = _precondition(current)
+    if not precondition:
+        raise ChildOpHeld(f'{unit}: read without a version or timestamp; not restored', reason='precondition',
+                          units=[unit])
+    op = child_writer.authorize_child(
+        observation_id=int(observation_id), cloud_observation_id=obs_cloud_id,
+        link_generation=_link_generation(int(observation_id)), kind='photo', unit_key=unit, op='patch',
+        authority=AUTOMATIC, expected_row_version=expected, sent={'deleted_at': None},
+        before={key: current.get(key) for key in current}, precondition=precondition,
+    )
+    returned = _returned_row(_send(client, op, cloud_id), current, op.sent)
+    if returned is None:
+        _review_and_hold(op, 'changed_during_write', 'changed in the cloud since it was read; not restored')
+    _acknowledge(op, returned, cloud_id=cloud_id, local_id=None, baseline_of=photo_baseline_of,
+                 previous_baseline=baseline_photos(obs_cloud_id).get(cloud_id))
+    return returned

@@ -153,7 +153,7 @@ def _default_monkeypatches(monkeypatch, db_path):
     )
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *a, **kw: [])
 

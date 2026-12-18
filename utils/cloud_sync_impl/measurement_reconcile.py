@@ -22,7 +22,8 @@ from utils.cloud_sync_impl.errors import (
 )
 from utils.cloud_sync_impl.measurements import _push_measurements_for_observation
 from utils.cloud_sync_impl.progress import _cloud_sync_perf_counter
-from utils.cloud_sync_impl.spore_mosaic import _push_spore_mosaic_for_observation
+from utils.cloud_sync_impl.jobs import record_jobs_owed, run_jobs
+from utils.cloud_sync_impl.reconcile_child import restore_photo_row
 
 
 def _reconcile_missing_spore_measurements(
@@ -220,20 +221,8 @@ def _reconcile_missing_spore_measurements(
         flush=True,
     )
 
-    from utils.cloud_sync_impl.observation_save_push import child_writes_held_for_privacy
-
     for local_id in candidates:
         if local_id <= 0:
-            continue
-        if child_writes_held_for_privacy(local_id):
-            # A narrower audience may not be in the cloud yet: no measurement,
-            # anchor or mosaic goes out under the wider one (owner decision
-            # 2026-12-17). The push's narrowing or the resolution goes first.
-            print(
-                f'[cloud_sync] spore measurement reconciliation: obs {local_id} held '
-                f'(narrower visibility not acknowledged yet)',
-                flush=True,
-            )
             continue
         counters['attempted'] += 1
         try:
@@ -245,20 +234,16 @@ def _reconcile_missing_spore_measurements(
                 if int(row['local_id']) == local_id
                 and str(row.get('image_cloud_id') or '').strip() in deleted_image_ids
             })
-            for image_cloud_id in restore_ids:
-                client._patch(
-                    f'observation_images?id=eq.{image_cloud_id}'
-                    f'&user_id=eq.{client.user_id}',
-                    {'deleted_at': None}, write='photo.measurement_parent_repair',
-                )
-            _push_measurements_for_observation(client, local_id)
             cloud_observation_id = observation_cloud_ids.get(local_id, '')
+            for image_cloud_id in restore_ids:
+                # A child write like any other (S4b): it waits for the
+                # photo's review and for an unacknowledged narrowing.
+                restore_photo_row(client, local_id, cloud_observation_id, image_cloud_id)
+            _push_measurements_for_observation(client, local_id)
             if cloud_observation_id:
-                _push_spore_mosaic_for_observation(
-                    client,
-                    local_id,
-                    cloud_observation_id,
-                )
+                # The mosaic is owed work: recorded, then run by the jobs.
+                record_jobs_owed(local_id, ('mosaic', 'spore_summary'), reason='repair')
+                run_jobs(client, local_id, errors=errors)
         except Exception as exc:
             if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                 raise

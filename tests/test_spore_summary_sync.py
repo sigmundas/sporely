@@ -827,218 +827,6 @@ def test_missing_user_id_returns_skip():
 
 
 # ---------------------------------------------------------------------------
-# Call-site behavior — the cloud_sync.py wrapper.
-#
-# These tests exercise `_push_summary_for_current_observation`, the tiny
-# helper that lives in cloud_sync.py and wraps sync_observation_spore_
-# summaries with error surfacing. They intentionally patch the imported
-# sync function so no HTTP work happens, and use monkeypatch instead of
-# hitting the real load_measurements / SporelyCloudClient.
-# ---------------------------------------------------------------------------
-
-
-class _FakeAuthError(Exception):
-    """Used to test that auth errors re-raise through the helper."""
-
-
-class _FakeTemporaryError(Exception):
-    """Used to test that temporary-unavailable errors re-raise."""
-
-
-def _install_cloud_sync_error_predicates(monkeypatch):
-    """Wire predicates so _FakeAuthError/_FakeTemporaryError are treated
-    as auth / temporary errors by _push_summary_for_current_observation."""
-    from utils import cloud_sync as cs
-
-    monkeypatch.setattr(
-        cs, "is_cloud_auth_error",
-        lambda exc: isinstance(exc, _FakeAuthError),
-    )
-    monkeypatch.setattr(
-        cs, "is_cloud_temporary_unavailable_error",
-        lambda exc: isinstance(exc, _FakeTemporaryError),
-    )
-
-
-class _CallSiteFakeClient:
-    """Minimal stand-in for SporelyCloudClient at the call site."""
-
-    def __init__(self, user_id="user-xyz"):
-        self.user_id = user_id
-
-
-def test_call_site_missing_table_is_soft_no_error_recorded(monkeypatch):
-    """STATUS_SKIP_TABLE_MISSING must NOT add to `errors`."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-    monkeypatch.setattr(
-        cs, "sync_observation_spore_summaries",
-        lambda *a, **kw: {
-            "status": STATUS_SKIP_TABLE_MISSING,
-            "inserted": 0, "updated": 0, "deleted": 0, "total_local": 0,
-        },
-    )
-
-    errors: list[str] = []
-    result = cs._push_summary_for_current_observation(
-        _CallSiteFakeClient(),
-        obs={"id": 17},
-        local_obs_id=17,
-        cloud_id=42,
-        errors=errors,
-    )
-    assert result["status"] == STATUS_SKIP_TABLE_MISSING
-    assert errors == []
-
-
-def test_call_site_unexpected_error_recorded_in_errors_list(monkeypatch):
-    """A non-auth / non-temporary / non-missing-table error must be
-    appended to `errors` so `sync_all` surfaces it in its result dict,
-    and the observation must be marked dirty for retry."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-
-    def _raise(*a, **kw):
-        raise RuntimeError("boom: RLS denied")
-    monkeypatch.setattr(cs, "sync_observation_spore_summaries", _raise)
-
-    dirty_calls: list[int] = []
-    # Real signature of the facade helper (one local_id) so arity bugs fail.
-    def _fake_mark_observation_dirty(local_id: int) -> None:
-        dirty_calls.append(local_id)
-    monkeypatch.setattr(cs, "mark_observation_dirty", _fake_mark_observation_dirty)
-
-    errors: list[str] = []
-    result = cs._push_summary_for_current_observation(
-        _CallSiteFakeClient(),
-        obs={"id": 17},
-        local_obs_id=17,
-        cloud_id=42,
-        errors=errors,
-    )
-    assert result is None
-    assert len(errors) == 1
-    assert "obs 17" in errors[0]
-    assert "spore summary sync failed" in errors[0]
-    assert "boom: RLS denied" in errors[0]
-    assert dirty_calls == [17]
-
-
-def test_call_site_auth_error_re_raises(monkeypatch):
-    """Auth errors must propagate so the outer sync loop can abort."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-
-    def _raise(*a, **kw):
-        raise _FakeAuthError("401")
-    monkeypatch.setattr(cs, "sync_observation_spore_summaries", _raise)
-
-    errors: list[str] = []
-    with pytest.raises(_FakeAuthError):
-        cs._push_summary_for_current_observation(
-            _CallSiteFakeClient(),
-            obs={"id": 17},
-            local_obs_id=17,
-            cloud_id=42,
-            errors=errors,
-        )
-    # Auth errors must NOT be recorded in `errors` (they abort the whole
-    # sync via re-raise). Same convention as CloudSyncError handling in
-    # the surrounding loop.
-    assert errors == []
-
-
-def test_call_site_temporary_error_re_raises(monkeypatch):
-    """Temporary-unavailable errors must propagate."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-
-    def _raise(*a, **kw):
-        raise _FakeTemporaryError("503")
-    monkeypatch.setattr(cs, "sync_observation_spore_summaries", _raise)
-
-    with pytest.raises(_FakeTemporaryError):
-        cs._push_summary_for_current_observation(
-            _CallSiteFakeClient(),
-            obs={"id": 17},
-            local_obs_id=17,
-            cloud_id=42,
-            errors=[],
-        )
-
-
-def test_call_site_source_app_version_from_module_slot(monkeypatch):
-    """The helper must pass whatever `_current_source_app_version()`
-    returns; setting the slot via `set_cloud_sync_source_app_version`
-    must propagate to the sync call."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-
-    seen_kwargs: dict = {}
-
-    def _capture(client_arg, **kw):
-        seen_kwargs.update(kw)
-        return {
-            "status": STATUS_SYNCED,
-            "inserted": 0, "updated": 0, "deleted": 0, "total_local": 0,
-        }
-    monkeypatch.setattr(cs, "sync_observation_spore_summaries", _capture)
-
-    cs.set_cloud_sync_source_app_version("9.9.9")
-    try:
-        cs._push_summary_for_current_observation(
-            _CallSiteFakeClient(user_id="uid-1"),
-            obs={"id": 1},
-            local_obs_id=1,
-            cloud_id=100,
-            errors=[],
-        )
-    finally:
-        cs.set_cloud_sync_source_app_version(None)
-
-    assert seen_kwargs["local_observation_id"] == 1
-    assert seen_kwargs["remote_observation_id"] == 100
-    assert seen_kwargs["user_id"] == "uid-1"
-    assert seen_kwargs["source_app_version"] == "9.9.9"
-
-
-def test_call_site_summary_sync_runs_once_per_call(monkeypatch):
-    """One invocation of the helper produces exactly one call to the
-    underlying sync function — the helper does not loop or retry
-    internally. `sync_all`'s per-observation single-call guarantee is
-    upheld by not calling this helper twice; that's a separate concern
-    verified by the placement in cloud_sync.py (outside `if sync_images`,
-    before `_store_remote_snapshot`)."""
-    from utils import cloud_sync as cs
-
-    _install_cloud_sync_error_predicates(monkeypatch)
-
-    call_count = {"n": 0}
-
-    def _one_call(*a, **kw):
-        call_count["n"] += 1
-        return {
-            "status": STATUS_SYNCED,
-            "inserted": 1, "updated": 0, "deleted": 0, "total_local": 1,
-        }
-    monkeypatch.setattr(cs, "sync_observation_spore_summaries", _one_call)
-
-    cs._push_summary_for_current_observation(
-        _CallSiteFakeClient(),
-        obs={"id": 1},
-        local_obs_id=1,
-        cloud_id=100,
-        errors=[],
-    )
-    assert call_count["n"] == 1
-
-
-# ---------------------------------------------------------------------------
 # Reconciliation pass — the fix for the "0 measured summaries" regression.
 #
 # push_all only iterates dirty observations, so observations that were
@@ -1047,6 +835,18 @@ def test_call_site_summary_sync_runs_once_per_call(monkeypatch):
 # and backfills any observation that has local measurements but no
 # remote summary row yet.
 # ---------------------------------------------------------------------------
+
+
+def _capture_owed_summaries(monkeypatch) -> list[dict]:
+    """The observations the reconciliation records the summary job owed for
+    (S4b); the job runner itself is not run here."""
+    from utils import cloud_sync as cs
+
+    calls: list[dict] = []
+    monkeypatch.setattr(cs, "record_jobs_owed",
+                        lambda local_id, jobs, *, reason: calls.append({"local_obs_id": local_id}))
+    monkeypatch.setattr(cs, "run_jobs", lambda *a, **k: {})
+    return calls
 
 
 class _ReconcileFakeClient:
@@ -1170,14 +970,7 @@ def test_reconcile_backfills_synced_observation_missing_summary(monkeypatch):
             42: ("cloud-obs-631", True),   # missing remotely → should backfill
         },
     )
-    writer_calls: list[dict] = []
-    def _capture(client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True):
-        writer_calls.append({
-            "obs": obs, "local_obs_id": local_obs_id, "cloud_id": cloud_id,
-            "mark_dirty_on_error": mark_dirty_on_error,
-        })
-        return None
-    monkeypatch.setattr(cs, "_push_summary_for_current_observation", _capture)
+    writer_calls = _capture_owed_summaries(monkeypatch)
 
     client = _ReconcileFakeClient()
     client.remote_summary_rows = []  # nothing covered remotely yet.
@@ -1186,11 +979,8 @@ def test_reconcile_backfills_synced_observation_missing_summary(monkeypatch):
 
     assert errors == []
     assert counters == {"candidates": 1, "attempted": 1}
-    assert len(writer_calls) == 1
-    assert writer_calls[0]["local_obs_id"] == 42
-    assert writer_calls[0]["cloud_id"] == "cloud-obs-631"
-    # D5=b: the backfill pass reports failures but never re-dirties.
-    assert writer_calls[0]["mark_dirty_on_error"] is False
+    # S4b: the stale summaries are owed work, recorded and run by the jobs.
+    assert writer_calls == [{"local_obs_id": 42}]
 
 
 def test_reconcile_only_attempts_observations_with_context_mismatch(monkeypatch, capsys):
@@ -1204,13 +994,7 @@ def test_reconcile_only_attempts_observations_with_context_mismatch(monkeypatch,
             43: ("cloud-obs-732", True),   # partially covered — writer must be called.
         },
     )
-    writer_calls: list[dict] = []
-    monkeypatch.setattr(
-        cs, "_push_summary_for_current_observation",
-        lambda client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True: writer_calls.append(
-            {"local_obs_id": local_obs_id, "cloud_id": cloud_id},
-        ),
-    )
+    writer_calls = _capture_owed_summaries(monkeypatch)
 
     from utils.spore_summary import build_context, compute_context_hash
     null_context_hash = compute_context_hash(build_context())
@@ -1220,7 +1004,7 @@ def test_reconcile_only_attempts_observations_with_context_mismatch(monkeypatch,
     ]
     counters = cs._reconcile_missing_spore_summaries(client, [])
     assert counters == {"candidates": 2, "attempted": 1}
-    assert writer_calls == [{"local_obs_id": 43, "cloud_id": "cloud-obs-732"}]
+    assert writer_calls == [{"local_obs_id": 43}]
     output = capsys.readouterr().out
     assert "spore summary reconciliation: remote coverage fetch complete rows=1" in output
     assert "spore summary reconciliation: local candidate scan complete observations=2" in output
@@ -1239,13 +1023,7 @@ def test_reconcile_ignores_observations_without_local_measurements(monkeypatch):
             42: ("cloud-obs-631", False),   # no measurements → skip.
         },
     )
-    writer_calls: list[dict] = []
-    monkeypatch.setattr(
-        cs, "_push_summary_for_current_observation",
-        lambda client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True: writer_calls.append(
-            {"local_obs_id": local_obs_id, "cloud_id": cloud_id},
-        ),
-    )
+    writer_calls = _capture_owed_summaries(monkeypatch)
     counters = cs._reconcile_missing_spore_summaries(_ReconcileFakeClient(), [])
     assert counters == {"candidates": 0, "attempted": 0}
     assert writer_calls == []
@@ -1264,13 +1042,7 @@ def test_reconcile_ignores_observations_without_cloud_id(monkeypatch):
             43: (None, True),       # NULL cloud_id — never synced.
         },
     )
-    writer_calls: list[dict] = []
-    monkeypatch.setattr(
-        cs, "_push_summary_for_current_observation",
-        lambda client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True: writer_calls.append(
-            {"local_obs_id": local_obs_id, "cloud_id": cloud_id},
-        ),
-    )
+    writer_calls = _capture_owed_summaries(monkeypatch)
     counters = cs._reconcile_missing_spore_summaries(_ReconcileFakeClient(), [])
     assert counters["attempted"] == 0
     assert writer_calls == []
@@ -1294,13 +1066,7 @@ def test_reconcile_soft_skips_when_summary_table_missing(monkeypatch):
                 "GET observation_spore_summaries?...: "
                 "PGRST205 Could not find the table 'public.observation_spore_summaries'"
             )
-    writer_calls: list[dict] = []
-    monkeypatch.setattr(
-        cs, "_push_summary_for_current_observation",
-        lambda client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True: writer_calls.append(
-            {"local_obs_id": local_obs_id, "cloud_id": cloud_id},
-        ),
-    )
+    writer_calls = _capture_owed_summaries(monkeypatch)
 
     errors: list[str] = []
     counters = cs._reconcile_missing_spore_summaries(_MissingTableClient(), errors)
@@ -1324,13 +1090,7 @@ def test_reconcile_records_unrelated_bulk_error_and_does_not_abort(monkeypatch):
     class _BadRequestClient(_ReconcileFakeClient):
         def _get(self, path):
             raise Exception("400 Bad Request: something else")
-    writer_calls: list[dict] = []
-    monkeypatch.setattr(
-        cs, "_push_summary_for_current_observation",
-        lambda client, *, obs, local_obs_id, cloud_id, errors, mark_dirty_on_error=True: writer_calls.append(
-            {"local_obs_id": local_obs_id, "cloud_id": cloud_id},
-        ),
-    )
+    writer_calls = _capture_owed_summaries(monkeypatch)
 
     errors: list[str] = []
     counters = cs._reconcile_missing_spore_summaries(_BadRequestClient(), errors)
@@ -1440,6 +1200,14 @@ def test_reconcile_inserts_missing_context_on_partial_coverage(monkeypatch):
     ]
 
     errors: list[str] = []
+    # S4b: the repair records the summary job owed and the job runner runs
+    # it; this stub database has no sync state, so the job's own summary
+    # step runs directly (the record is covered by tests/test_sync_s4b_jobs.py).
+    from utils.cloud_sync_impl import jobs as jobs_module
+
+    monkeypatch.setattr(cs, "record_jobs_owed", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "run_jobs", lambda client_, local_id, *, errors, **k: jobs_module._run_summary(
+        client_, local_id, "cloud-obs-42", None, errors))
     counters = cs._reconcile_missing_spore_summaries(client, errors)
 
     assert errors == []
@@ -1798,15 +1566,17 @@ def test_measurement_reconcile_restores_soft_deleted_parent_image(monkeypatch):
                 }]
             raise AssertionError(path)
 
-        def _patch(self, path, payload, **_write_kw):
-            patch_calls.append((path, dict(payload)))
+    # S4b: the restore is a child write (an operation record under the
+    # review lock and the privacy hold): reconcile_child.restore_photo_row.
+    monkeypatch.setattr(cs, "restore_photo_row",
+                        lambda client, local_id, obs_cloud_id, cloud_id: patch_calls.append(
+                            (local_id, obs_cloud_id, cloud_id)))
+    monkeypatch.setattr(cs, "record_jobs_owed", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "run_jobs", lambda *a, **k: {})
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
     assert counters == {"candidates": 1, "attempted": 1}
-    assert patch_calls == [(
-        "observation_images?id=eq.cloud-image-deleted&user_id=eq.user-x",
-        {"deleted_at": None},
-    )]
+    assert patch_calls == [(42, "cloud-obs-1", "cloud-image-deleted")]
     assert push_calls == [42]
 
 
@@ -1825,11 +1595,10 @@ def test_measurement_reconcile_rebuilds_mosaic_after_raw_repair(monkeypatch):
         "_push_measurements_for_observation",
         lambda client, local_id: order.append(("measurements", local_id)),
     )
-    monkeypatch.setattr(
-        cs,
-        "_push_spore_mosaic_for_observation",
-        lambda client, local_id, cloud_id: order.append(("mosaic", local_id, cloud_id)),
-    )
+    # S4b: the mosaic is owed work, recorded and run by the jobs.
+    monkeypatch.setattr(cs, "record_jobs_owed",
+                        lambda local_id, jobs, *, reason: order.append(("owed", local_id, tuple(jobs))))
+    monkeypatch.setattr(cs, "run_jobs", lambda client, local_id, **k: order.append(("jobs", local_id)))
 
     class _FakeClient:
         user_id = "user-x"
@@ -1838,7 +1607,8 @@ def test_measurement_reconcile_rebuilds_mosaic_after_raw_repair(monkeypatch):
     assert counters == {"candidates": 1, "attempted": 1}
     assert order == [
         ("measurements", 42),
-        ("mosaic", 42, "cloud-obs-706"),
+        ("owed", 42, ("mosaic", "spore_summary")),
+        ("jobs", 42),
     ]
 
 

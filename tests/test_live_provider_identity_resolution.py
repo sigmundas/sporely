@@ -393,7 +393,7 @@ def sync_profile(tmp_path, monkeypatch, *, name: str = "desktop", artifact=None,
     app_settings: dict = {}
     monkeypatch.setattr(cloud_sync, "get_app_settings", lambda: dict(app_settings))
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda values: app_settings.update(values))
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
     monkeypatch.setattr(reference_cloud_sync, "sync_reference_library",

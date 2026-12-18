@@ -11,6 +11,7 @@ and the child writer (which asks before every child write).
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from database import observation_sync_state as state
 from utils.cloud_sync_impl.push_payloads import _observation_push_payload
@@ -125,3 +126,65 @@ def _audience_narrowing_landed(cursor, observation_id: int) -> bool:
         if NARROWING_SAVED in values and marker in values:
             return True
     return False
+
+
+# ── Widening (V8: privacy first, widening last) ──────────────────────────────
+
+#: The disclosure fields a save can widen, by the cloud column.
+DISCLOSURE_FIELDS = ('visibility', 'location_public', 'spore_data_visibility', 'is_draft')
+
+
+def widening_fields(local: dict, remote: dict) -> list[str]:
+    """The disclosure fields whose local value would disclose strictly more
+    to others than the cloud's ``remote`` value: a wider audience, Public
+    GPS switched on, a wider spore-data visibility, or a draft published
+    (which makes an already public audience effective)."""
+    mine = _observation_push_payload(local, local=True)
+    cloud = _observation_push_payload(remote, local=False)
+    fields = []
+    if _VISIBILITY_RANK.get(_cloud_visibility(mine.get('visibility')) or '', -1) > \
+            _VISIBILITY_RANK.get(_cloud_visibility(cloud.get('visibility')) or '', 99):
+        fields.append('visibility')
+    if mine.get('location_public') is True and cloud.get('location_public') is not True:
+        fields.append('location_public')
+    if _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) > \
+            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
+        fields.append('spore_data_visibility')
+    if cloud.get('is_draft') is True and mine.get('is_draft') is False:
+        fields.append('is_draft')
+    return fields
+
+
+def widening_hold(cursor, observation_id: int, *, children_done: bool = False) -> str | None:
+    """Why a save that widens this observation's disclosure must wait
+    (``None``: it may go): a disclosure-relevant pending job (the mosaic,
+    the spore summaries, a repair), an outstanding child write, a queued
+    photo removal, or (``children_done`` false) unsent photo or
+    measurement changes, which this sync sends after the save and whose
+    jobs then run. The rest of the save goes; the widening waits for a
+    later save (V8)."""
+    observation_id = int(observation_id)
+    jobs = state.disclosure_jobs_pending(cursor, observation_id)
+    if jobs:
+        return f'pending {", ".join(jobs)}'
+    if state.observation_child_ops(cursor, observation_id):
+        return 'an outstanding photo or measurement write'
+    row = cursor.execute('SELECT cloud_id, sync_child_pending FROM observations WHERE id = ?',
+                         (observation_id,)).fetchone()
+    if row is None:
+        return None
+    try:
+        removal = cursor.execute(
+            "SELECT 1 FROM image_tombstones WHERE delete_synced_at IS NULL "
+            "AND (local_observation_id = ? OR deleted_observation_cloud_id = ?) LIMIT 1",
+            (observation_id, str(row[0] or '').strip() or None),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' not in str(exc):
+            raise
+        removal = None
+    if removal:
+        return 'a queued photo removal'
+    if not children_done and int(row[1] or 0) > 0:
+        return 'unsent photo or measurement changes'
+    return None

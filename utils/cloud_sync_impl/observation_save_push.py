@@ -48,6 +48,8 @@ from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVE
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (owner of the disclosure rules)
     NARROWING_SAVED,
+    widening_fields,
+    widening_hold,
     _SPORE_DATA_RANK,
     _VISIBILITY_RANK,
     _cloud_visibility,
@@ -637,6 +639,9 @@ class SaveOutcome:
     # cloud row it read, the version a narrowing under that review is
     # versioned at (D0 §8).
     classified_row: dict | None = None
+    # A widening of the observation's disclosure this save held back (V8):
+    # why. The rest of the save went; a later save sends it.
+    held_widening: str | None = None
 
     @property
     def settled(self) -> bool:
@@ -1482,7 +1487,8 @@ def _open_review(observation_id: int, units: set[str], reasons) -> None:
 
 
 def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict, field_changes: dict | None, *,
-                            baseline_obs: dict | None, withhold_identity: bool = False) -> SaveOutcome:
+                            baseline_obs: dict | None, withhold_identity: bool = False,
+                            children_done: bool = False) -> SaveOutcome:
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
@@ -1493,6 +1499,12 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     A ``conflict`` answer (the row moved since the read) is reclassified
     once against the answer's row; a refused identity is followed by the
     reduced save at the same expected version (D0 §4.3).
+
+    A unit that widens the observation's disclosure is withheld while
+    ``disclosure.widening_hold`` names a reason (V8: a pending mosaic or
+    summary job, an outstanding child write, a queued photo removal, or,
+    unless ``children_done``, unsent child changes); the rest goes and the
+    outcome's ``held_widening`` says why.
     """
     from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
     from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
@@ -1569,8 +1581,11 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
             return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
                                classified_row=dict(remote))
+        classification, held_widening = _hold_widening(observation_id, guarded, remote, classification,
+                                                       children_done=children_done)
         outcome = send_save(client, guard, guarded, remote, classification, withhold_identity=withhold_identity,
                             baseline_obs=baseline_obs)
+        outcome.held_widening = held_widening
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
             continue
@@ -1582,6 +1597,30 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             continue
         return outcome
     return outcome
+
+
+def _hold_widening(observation_id: int, local: dict, remote: dict, classification: Classification, *,
+                   children_done: bool) -> tuple[Classification, str | None]:
+    """Withhold the sent units that widen the disclosure while the widening
+    must wait (V8); ``(classification, why)``."""
+    units = {field_unit(name) for name in widening_fields(local, remote)} - {None}
+    units &= classification.units(DECISION_SEND)
+    if not units:
+        return classification, None
+    conn = get_connection()
+    try:
+        reason = widening_hold(conn.cursor(), observation_id, children_done=children_done)
+        conn.commit()
+    finally:
+        conn.close()
+    if not reason:
+        return classification, None
+    print(f'[cloud_sync] obs {observation_id}: widening of {sorted(units)} held ({reason})', flush=True)
+    return Classification(
+        {unit: (DECISION_WITHHELD if unit in units else decision)
+         for unit, decision in classification.decisions.items()},
+        classification.field_changes,
+    ), reason
 
 
 # ── Explicit conflict resolution (one executor, audit §7.3) ──────────────
