@@ -79,6 +79,13 @@ def _create_linkage_db(tmp_path):
                 key TEXT PRIMARY KEY,
                 value TEXT
             );
+            -- The observation the photos belong to (the linker reads only
+            -- the photo baselines of linked observations, S3).
+            CREATE TABLE observations (
+                id INTEGER PRIMARY KEY,
+                cloud_id TEXT
+            );
+            INSERT INTO observations (id, cloud_id) VALUES (1, 'cloud-obs-1');
             """
         )
         conn.commit()

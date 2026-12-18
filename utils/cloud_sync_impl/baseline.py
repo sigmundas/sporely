@@ -317,7 +317,7 @@ def _clear_cloud_observation_snapshot(cloud_id: str) -> None:
         return
     conn = get_connection()
     try:
-        conn.execute('DELETE FROM observation_sync_baselines WHERE cloud_id = ?', (cloud_value,))
+        observation_sync_state.write_baseline(conn.cursor(), None, cloud_value, '', 0)
         conn.commit()
     finally:
         conn.close()

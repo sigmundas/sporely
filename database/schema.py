@@ -2144,9 +2144,13 @@ def init_database(
     # of the settings snapshots and the legacy dirty rows.
     from .observation_sync_state import ensure_observation_sync_state_schema
 
-    ensure_observation_sync_state_schema(cursor)
+    sync_state_counts = ensure_observation_sync_state_schema(cursor)
 
     conn.commit()
+    # The migrations' report (desktop sync redesign §10.4): once, after commit.
+    moved = {key: value for key, value in (sync_state_counts or {}).items() if value}
+    if moved:
+        print(f"[sync_state] local sync state migrated: {moved}", flush=True)
     conn.close()
 
     if run_model_backfills:

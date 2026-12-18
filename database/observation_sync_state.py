@@ -162,6 +162,9 @@ def _self_healing(function):
                 and "no such column: attempt" not in text
                 and "no such column: row_version" not in text
                 and "no such column: b.attempt" not in text
+                and "no such table: child_sync_baselines" not in text
+                and "no such column: review_id" not in text
+                and "no such column: decided_rows" not in text
             ):
                 raise
             ensure_observation_sync_state_schema(cursor, backfill=False)
@@ -265,25 +268,23 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         )
         """
     )
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS observation_sync_reviews (
-            observation_id INTEGER NOT NULL
-                REFERENCES observations(id) ON DELETE CASCADE,
-            unit TEXT NOT NULL,
-            review_generation INTEGER NOT NULL DEFAULT 1,
-            cloud_read INTEGER NOT NULL DEFAULT 1,
-            reasons TEXT,
-            recorded_at TEXT,
-            PRIMARY KEY (observation_id, unit)
-        )
-        """
-    )
-    if not backfill or not has_observations:
-        return counts
+    # S3 is one unit: on an existing profile the reviews rebuild, the child
+    # baselines' backfill, the old resolution attempts' conversion and the
+    # marker commit together, whether this is the startup migration or a
+    # first use (self-healing, ``backfill=False``) of an unmigrated database.
+    with _savepoint(cursor, "s3_migration"):
+        rebuilt = _ensure_s3_structure(cursor, has_observations, counts)
+        if backfill and has_observations:
+            _b2_backfill(cursor, counts)
+        if has_observations and (backfill or rebuilt):
+            _s3_backfill(cursor, counts)
+    return counts
+
+
+def _b2_backfill(cursor, counts: dict) -> None:
     cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (_MIGRATION_MARKER,))
     if cursor.fetchone() is not None:
-        return counts
+        return
     columns = _columns(cursor, "observations")
     if "cloud_id" in columns and "sync_blocked_reason" in columns:
         # An unresolved review from before B2 stays a review (whole row).
@@ -295,8 +296,8 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         for (observation_id,) in cursor.fetchall():
             cursor.execute(
                 "INSERT OR IGNORE INTO observation_sync_reviews "
-                "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
-                "VALUES (?, ?, 1, 1, ?, ?)",
+                "(observation_id, unit, cloud_read, reasons, recorded_at) "
+                "VALUES (?, ?, 1, ?, ?)",
                 (int(observation_id), WHOLE_ROW_REVIEW, _value_text(["legacy_review"]), _now()),
             )
             counts["reviews"] += 1
@@ -340,7 +341,452 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
         "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
         (_MIGRATION_MARKER, _now()),
     )
-    return counts
+
+
+# ── S3: review ids, per-row child units, child baselines ────────────────────
+#
+# Desktop sync executor redesign §10.1 (schema approved 2026-12-18).
+#
+# - ``observation_sync_reviews`` is keyed by a non-reusable ``review_id``
+#   (``AUTOINCREMENT``: ``sqlite_sequence`` never hands an id out twice, even
+#   after the row is deleted). Re-recording a review with a new reason, a
+#   flipped read bit or a new local value deletes and inserts it, so it gets
+#   a new id; re-keying a child unit at link installation keeps the id.
+# - A review unit may name one child row: ``photo:<cloud id>``,
+#   ``photo:local:<local id>``, ``measurement:<cloud id>``,
+#   ``measurement:local:<local id>``. The collective ``images`` and
+#   ``measurements`` units stay valid as locks on every row of their kind.
+# - ``child_sync_baselines`` holds one baseline per linked photo and
+#   measurement. The observation snapshot no longer stores the ``images`` and
+#   ``measurements`` arrays: ``write_baseline`` stores them here, and the
+#   observation snapshot records which parts it had (``child_parts``) so
+#   ``load_baseline`` returns the same document it was given. Unbound seeds
+#   (no observation) keep their arrays inline.
+
+S3_MIGRATION_MARKER = "s3_review_ids_child_baselines"
+#: Snapshot part -> child kind.
+CHILD_PARTS = {"images": "photo", "measurements": "measurement"}
+#: Key of the observation snapshot naming the child parts stored separately.
+CHILD_PARTS_KEY = "child_parts"
+CHILD_UNIT_PREFIXES = ("photo:", "measurement:")
+
+_REVIEWS_TABLE_SQL = """
+    CREATE TABLE {name} (
+        review_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+        unit           TEXT    NOT NULL,
+        cloud_read     INTEGER NOT NULL DEFAULT 1 CHECK (cloud_read IN (0, 1)),
+        reasons        TEXT,
+        recorded_at    TEXT    NOT NULL,
+        decided_rows   TEXT,
+        UNIQUE (observation_id, unit)
+    )
+"""
+
+
+def photo_unit(cloud_id=None, *, local_id=None) -> str:
+    """The review unit of one photo: by its cloud id, else its local id."""
+    cloud = str(cloud_id or "").strip()
+    return f"photo:{cloud}" if cloud else f"photo:local:{int(local_id)}"
+
+
+def measurement_unit(cloud_id=None, *, local_id=None) -> str:
+    """The review unit of one measurement: by its cloud id, else its local id."""
+    cloud = str(cloud_id or "").strip()
+    return f"measurement:{cloud}" if cloud else f"measurement:local:{int(local_id)}"
+
+
+def is_child_unit(unit) -> bool:
+    """Whether ``unit`` names one child row (not a collective lock)."""
+    return str(unit or "").startswith(CHILD_UNIT_PREFIXES)
+
+
+def _savepoint(cursor, name: str):
+    """A savepoint around a multi-statement schema change: all or nothing,
+    whether or not the caller already holds a transaction."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def scope():
+        cursor.execute(f"SAVEPOINT {name}")
+        try:
+            yield
+        except BaseException:
+            cursor.execute(f"ROLLBACK TO {name}")
+            cursor.execute(f"RELEASE {name}")
+            raise
+        cursor.execute(f"RELEASE {name}")
+    return scope()
+
+
+def _ensure_s3_structure(cursor, has_observations: bool, counts: dict) -> bool:
+    """The S3 tables and triggers; ``True`` when an existing reviews table
+    was rebuilt (an existing profile: the caller runs the S3 backfill in the
+    same savepoint)."""
+    rebuilt = False
+    if not _table_exists(cursor, "observation_sync_reviews"):
+        cursor.execute(_REVIEWS_TABLE_SQL.format(name="observation_sync_reviews"))
+        legacy_snapshots = _table_exists(cursor, "settings") and cursor.execute(
+            "SELECT 1 FROM settings WHERE key LIKE ? LIMIT 1", (f"{LEGACY_SNAPSHOT_SETTING_PREFIX}%",)).fetchone()
+        if not legacy_snapshots and (not _table_exists(cursor, "observation_sync_baselines") or not cursor.execute(
+                "SELECT 1 FROM observation_sync_baselines LIMIT 1").fetchone()):
+            # A new store: nothing of an older build to migrate, and every
+            # attempt it will hold is this build's (never downgraded later).
+            cursor.execute(
+                "INSERT OR IGNORE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+                (S3_MIGRATION_MARKER, _value_text({"at": _now(), "new_store": True})),
+            )
+    elif "review_id" not in _columns(cursor, "observation_sync_reviews"):
+        rebuilt = True
+        cursor.execute(_REVIEWS_TABLE_SQL.format(name="observation_sync_reviews_s3"))
+        total = cursor.execute("SELECT COUNT(*) FROM observation_sync_reviews").fetchone()[0]
+        if has_observations:
+            # Each copied review gets a new id, in (observation, unit)
+            # order; a review of an observation that no longer exists
+            # (left by a connection without foreign keys) is dropped.
+            cursor.execute(
+                "INSERT INTO observation_sync_reviews_s3 "
+                "(observation_id, unit, cloud_read, reasons, recorded_at) "
+                "SELECT r.observation_id, r.unit, "
+                "CASE WHEN r.cloud_read = 0 THEN 0 ELSE 1 END, r.reasons, "
+                "COALESCE(NULLIF(TRIM(r.recorded_at), ''), ?) "
+                "FROM observation_sync_reviews r "
+                "WHERE EXISTS (SELECT 1 FROM observations o WHERE o.id = r.observation_id) "
+                "ORDER BY r.observation_id, r.unit",
+                (_now(),),
+            )
+        copied = cursor.execute("SELECT COUNT(*) FROM observation_sync_reviews_s3").fetchone()[0]
+        counts["reviews_rekeyed"] = int(copied)
+        counts["reviews_dropped_orphans"] = int(total) - int(copied)
+        cursor.execute("DROP TABLE observation_sync_reviews")
+        cursor.execute("ALTER TABLE observation_sync_reviews_s3 RENAME TO observation_sync_reviews")
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_observation_sync_reviews_observation "
+        "ON observation_sync_reviews(observation_id)"
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS child_sync_baselines (
+            kind            TEXT    NOT NULL CHECK (kind IN ('photo', 'measurement')),
+            cloud_id        TEXT    NOT NULL,
+            observation_id  INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+            link_generation INTEGER NOT NULL,
+            local_id        INTEGER,
+            row_version     INTEGER,
+            snapshot        TEXT    NOT NULL,
+            stored_at       TEXT    NOT NULL,
+            PRIMARY KEY (kind, cloud_id)
+        )
+        """
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_child_sync_baselines_observation "
+        "ON child_sync_baselines(observation_id)"
+    )
+    _ensure_child_rekey_triggers(cursor)
+    return rebuilt
+
+
+def _child_key_sql(kind: str, row: str) -> str:
+    return (f"(CASE WHEN TRIM(COALESCE({row}.cloud_id, '')) <> '' "
+            f"THEN '{kind}:' || TRIM({row}.cloud_id) ELSE '{kind}:local:' || {row}.id END)")
+
+
+_REKEY_TRIGGER_SQL = """
+    CREATE TRIGGER IF NOT EXISTS {name}
+    AFTER UPDATE OF {columns} ON {table}
+    WHEN {src} IS NOT {dest} OR ({src_owner}) IS NOT ({dest_owner})
+    BEGIN
+        -- Both keys already reviewed (rare: a local-only and a cloud-only
+        -- review of the two halves of a pair): one review remains, at the
+        -- new key, unread if either was, under a new id (a decision shown
+        -- for either half can no longer end it). Nothing ends.
+        UPDATE sqlite_sequence SET seq = seq + 1
+         WHERE name = 'observation_sync_reviews'
+           AND ({dest_owner}) IS NOT NULL
+           AND EXISTS (SELECT 1 FROM observation_sync_reviews WHERE observation_id = ({src_owner}) AND unit = {src})
+           AND EXISTS (SELECT 1 FROM observation_sync_reviews WHERE observation_id = ({dest_owner}) AND unit = {dest});
+        UPDATE observation_sync_reviews
+           SET review_id = (SELECT seq FROM sqlite_sequence WHERE name = 'observation_sync_reviews'),
+               cloud_read = MIN(cloud_read, (SELECT r.cloud_read FROM observation_sync_reviews r
+                                              WHERE r.observation_id = ({src_owner}) AND r.unit = {src}))
+         WHERE observation_id = ({dest_owner}) AND unit = {dest}
+           AND EXISTS (SELECT 1 FROM observation_sync_reviews WHERE observation_id = ({src_owner}) AND unit = {src});
+        DELETE FROM observation_sync_reviews
+         WHERE observation_id = ({src_owner}) AND unit = {src}
+           AND ({dest_owner}) IS NOT NULL
+           AND EXISTS (SELECT 1 FROM observation_sync_reviews WHERE observation_id = ({dest_owner}) AND unit = {dest});
+        -- Otherwise the review moves to the new key and owner, keeping its id.
+        -- With no new owner (the row left every observation) it stays where
+        -- it is: still open, never ended by a link change.
+        UPDATE observation_sync_reviews
+           SET observation_id = ({dest_owner}), unit = {dest}
+         WHERE observation_id = ({src_owner}) AND unit = {src}
+           AND ({dest_owner}) IS NOT NULL;
+    END
+"""
+
+
+def _ensure_child_rekey_triggers(cursor) -> None:
+    """A child review follows its row, in the statement that changes the
+    row's link or owner: ``photo:local:<id>`` becomes ``photo:<cloud id>``
+    when the link is installed (the review keeps its id), back when it is
+    removed, ``photo:<A>`` becomes ``photo:<B>`` on a relink, and the review
+    moves with a photo (or a measurement's photo) to another observation. One
+    place for every writer of a link; no writer needs to know."""
+    image_columns = _columns(cursor, "images")
+    if {"cloud_id", "observation_id"} <= image_columns:
+        cursor.execute(_REKEY_TRIGGER_SQL.format(
+            name="sync_review_follows_photo_v1", table="images", columns="cloud_id, observation_id",
+            src=_child_key_sql("photo", "OLD"), dest=_child_key_sql("photo", "NEW"),
+            src_owner="OLD.observation_id", dest_owner="NEW.observation_id",
+        ))
+    if {"cloud_id", "image_id"} <= _columns(cursor, "spore_measurements") and "observation_id" in image_columns:
+        cursor.execute(_REKEY_TRIGGER_SQL.format(
+            name="sync_review_follows_measurement_v1", table="spore_measurements", columns="cloud_id, image_id",
+            src=_child_key_sql("measurement", "OLD"), dest=_child_key_sql("measurement", "NEW"),
+            src_owner="SELECT observation_id FROM images WHERE id = OLD.image_id",
+            dest_owner="SELECT observation_id FROM images WHERE id = NEW.image_id",
+        ))
+    # A photo moved to another observation moves its measurements' reviews.
+    if {"cloud_id", "observation_id"} <= image_columns and "image_id" in _columns(cursor, "spore_measurements"):
+        cursor.execute(
+            """
+            CREATE TRIGGER IF NOT EXISTS sync_review_follows_photo_measurements_v1
+            AFTER UPDATE OF observation_id ON images
+            WHEN OLD.observation_id IS NOT NEW.observation_id AND NEW.observation_id IS NOT NULL
+            BEGIN
+                -- (A review of the same key already at the destination: this
+                -- one stays where it is, still open; nothing ends.)
+                UPDATE OR IGNORE observation_sync_reviews
+                   SET observation_id = NEW.observation_id
+                 WHERE observation_id = OLD.observation_id
+                   AND unit IN (SELECT CASE WHEN TRIM(COALESCE(m.cloud_id, '')) <> ''
+                                       THEN 'measurement:' || TRIM(m.cloud_id)
+                                       ELSE 'measurement:local:' || m.id END
+                                  FROM spore_measurements m WHERE m.image_id = NEW.id)
+                   AND NOT EXISTS (SELECT 1 FROM observation_sync_reviews d
+                                    WHERE d.observation_id = NEW.observation_id
+                                      AND d.unit = observation_sync_reviews.unit);
+            END
+            """
+        )
+
+
+def _s3_backfill(cursor, counts: dict) -> None:
+    """Once: move the child arrays of every bound baseline into
+    ``child_sync_baselines``, and turn an outstanding resolution attempt of
+    the old build into an automatic one (its reviews stay open and the user
+    decides again; its stored unit names never become authority over the
+    new review ids).
+
+    The baseline's ``revision`` is not advanced: the document it holds is
+    the same (``load_baseline`` returns it unchanged), and an outstanding
+    attempt is guarded by that revision. A child row claimed by two bound
+    snapshots (a photo moved between observations, never re-baselined) has
+    no single owner: those snapshots keep their arrays inline, which
+    ``load_baseline`` still reads, and the next baseline write of each
+    moves them."""
+    cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (S3_MIGRATION_MARKER,))
+    if cursor.fetchone() is not None:
+        return
+    for key in ("child_baselines", "child_elements_skipped", "child_conflicts", "resolution_attempts_rewritten"):
+        counts.setdefault(key, 0)
+    rows = cursor.execute(
+        "SELECT b.cloud_id, b.observation_id, b.link_generation, b.snapshot, b.attempt "
+        "FROM observation_sync_baselines b JOIN observations o ON o.id = b.observation_id "
+        "ORDER BY b.observation_id"
+    ).fetchall()
+    documents = {}
+    owners: dict[tuple[str, str], set[int]] = {}
+    for cloud_id, observation_id, _generation, snapshot, _attempt in rows:
+        try:
+            data = json.loads(str(snapshot or "").strip() or "null")
+        except (TypeError, ValueError):
+            data = None
+        if isinstance(data, dict) and any(isinstance(data.get(part), list) for part in CHILD_PARTS):
+            documents[cloud_id] = data
+            for part, kind in CHILD_PARTS.items():
+                elements = data.get(part)
+                seen: set[str] = set()
+                for element in elements if isinstance(elements, list) else ():
+                    child = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
+                    if not child:
+                        continue
+                    if child in seen:
+                        # The same row twice in one snapshot: which value is
+                        # the baseline is unknown, so the snapshot stays inline.
+                        owners.setdefault((kind, child), set()).add(-int(observation_id))
+                    seen.add(child)
+                    owners.setdefault((kind, child), set()).add(int(observation_id))
+    contested = {abs(owner) for ids in owners.values() if len(ids) > 1 for owner in ids}
+    for cloud_id, observation_id, generation, _snapshot, attempt in rows:
+        data = documents.get(cloud_id)
+        if data is not None and int(observation_id) in contested:
+            counts["child_conflicts"] += 1
+        elif data is not None:
+            text, stored, skipped = _store_child_parts(
+                cursor, int(observation_id), int(generation or 0), data, backfill=True)
+            counts["child_baselines"] += stored
+            counts["child_elements_skipped"] += skipped
+            cursor.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?", (text, cloud_id))
+        if attempt:
+            try:
+                record = json.loads(str(attempt))
+            except (TypeError, ValueError):
+                record = None
+            if isinstance(record, dict) and (record.get("explicit_resolution") or "shown_reviews" in record):
+                # Settled as automatic: the send's request and receipt
+                # evidence stay; the resolution's own effects (its media
+                # decisions, its child settle) go.
+                record["explicit_resolution"] = False
+                for name in ("shown_reviews", "resolution_snapshot", "settle_children", "guess_choice"):
+                    record.pop(name, None)
+                cursor.execute(
+                    "UPDATE observation_sync_baselines SET attempt = ? WHERE cloud_id = ?",
+                    (_value_text(record), cloud_id),
+                )
+                counts["resolution_attempts_rewritten"] += 1
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+        (S3_MIGRATION_MARKER, _value_text({"at": _now(), **counts})),
+    )
+
+
+def _store_child_parts(cursor, observation_id: int, link_generation: int, data: dict, *,
+                       backfill: bool = False) -> tuple[str, int, int]:
+    """Store ``data``'s child arrays as this observation's child baselines
+    (replacing the ones it had) and return the observation snapshot without
+    them, the number of rows stored and the number of elements skipped (an
+    element without a cloud ``id`` has no row to be the baseline of).
+
+    A live write records the bound local row and the acknowledged child
+    ``row_version`` when the element carries one; the backfill records
+    neither (§10.1: unknown before D6)."""
+    document = dict(data)
+    parts = []
+    stored_keys: set[tuple[str, str]] = set()
+    local_ids: dict[str, dict[str, int]] = {}
+    skipped = 0
+    now = _now()
+    cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
+    for part, kind in CHILD_PARTS.items():
+        elements = document.pop(part, None)
+        if not isinstance(elements, list):
+            continue
+        parts.append(part)
+        for element in elements:
+            cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
+            if not cloud_id:
+                skipped += 1
+                continue
+            version = None if backfill else element.get("row_version")
+            if not backfill and kind not in local_ids:
+                local_ids[kind] = _bound_local_child_ids(cursor, kind, int(observation_id))
+            local_id = None if backfill else local_ids[kind].get(cloud_id)
+            cursor.execute(
+                "INSERT OR REPLACE INTO child_sync_baselines "
+                "(kind, cloud_id, observation_id, link_generation, local_id, row_version, snapshot, stored_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, cloud_id, int(observation_id), int(link_generation), local_id,
+                 int(version) if isinstance(version, int) and not isinstance(version, bool) else None,
+                 _value_text(element), now),
+            )
+            stored_keys.add((kind, cloud_id))
+    stored = len(stored_keys)
+    document[CHILD_PARTS_KEY] = parts
+    return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":")), stored, skipped
+
+
+def _claims_anothers_child(cursor, observation_id: int, document: dict) -> bool:
+    for part, kind in CHILD_PARTS.items():
+        for element in document.get(part) or []:
+            cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
+            if cloud_id and cursor.execute(
+                "SELECT 1 FROM child_sync_baselines c JOIN observations o ON o.id = c.observation_id "
+                "AND o.sync_link_generation = c.link_generation "
+                "WHERE c.kind = ? AND c.cloud_id = ? AND c.observation_id <> ?",
+                (kind, cloud_id, int(observation_id)),
+            ).fetchone():
+                return True
+    return False
+
+
+def _bound_local_child_ids(cursor, kind: str, observation_id: int) -> dict[str, int]:
+    """The observation's linked local child rows of one kind, by cloud id
+    (one read per baseline write)."""
+    try:
+        if kind == "photo":
+            rows = cursor.execute(
+                "SELECT cloud_id, MIN(id) FROM images WHERE observation_id = ? AND cloud_id IS NOT NULL "
+                "GROUP BY cloud_id", (observation_id,),
+            ).fetchall()
+        else:
+            rows = cursor.execute(
+                "SELECT m.cloud_id, MIN(m.id) FROM spore_measurements m JOIN images i ON i.id = m.image_id "
+                "WHERE i.observation_id = ? AND m.cloud_id IS NOT NULL GROUP BY m.cloud_id", (observation_id,),
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(cloud_id).strip(): int(local_id) for cloud_id, local_id in rows}
+
+
+def _int_or_zero(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _assemble_child_parts(cursor, observation_id: int, link_generation: int, text: str) -> str:
+    """The stored observation snapshot with its child arrays put back (the
+    document ``write_baseline`` was given)."""
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    if not isinstance(document, dict) or CHILD_PARTS_KEY not in document:
+        return text
+    parts = document.pop(CHILD_PARTS_KEY) or []
+    for part in parts:
+        kind = CHILD_PARTS.get(str(part))
+        if kind is None:
+            continue
+        rows = [json.loads(row[0]) for row in cursor.execute(
+            "SELECT snapshot FROM child_sync_baselines "
+            "WHERE observation_id = ? AND link_generation = ? AND kind = ?",
+            (int(observation_id), int(link_generation), kind),
+        ).fetchall()]
+        # The order the snapshot builder writes (``_cloud_observation_snapshot``).
+        if part == "images":
+            rows.sort(key=lambda row: (_int_or_zero(row.get("sort_order")), str(row.get("id") or "")))
+        else:
+            rows.sort(key=lambda row: (str(row.get("image_id") or ""), str(row.get("id") or "")))
+        document[part] = rows
+    return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+@_self_healing
+def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
+    """The row's acknowledged child baselines of one kind, by cloud id (none
+    once the row is unlinked or relinked)."""
+    rows = cursor.execute(
+        "SELECT c.cloud_id, c.snapshot FROM child_sync_baselines c "
+        "JOIN observations o ON o.id = c.observation_id AND o.sync_link_generation = c.link_generation "
+        "JOIN observation_sync_baselines b ON b.observation_id = o.id AND b.cloud_id = o.cloud_id "
+        "AND b.link_generation = c.link_generation "
+        "WHERE c.observation_id = ? AND c.kind = ?",
+        (int(observation_id), str(kind)),
+    ).fetchall()
+    result = {}
+    for cloud_id, snapshot in rows:
+        try:
+            value = json.loads(snapshot)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict):
+            result[str(cloud_id)] = value
+    return result
 
 
 # ── Derived status ───────────────────────────────────────────────────────────
@@ -518,11 +964,7 @@ def record_local_edit(
             (obs_id, unit, edit_seq, _value_text(_unit_value(after, unit)),
              _value_text(context), moves, now),
         )
-        cursor.execute(
-            "UPDATE observation_sync_reviews SET review_generation = review_generation + 1, "
-            "cloud_read = 0 WHERE observation_id = ? AND unit = ?",
-            (obs_id, unit),
-        )
+        reissue_covering_reviews(cursor, obs_id, unit)
         if shown and _shown_is_stale(unit, shown, before) and (
                 str(before.get("cloud_id") or "").strip() or _has_create_marker(cursor, obs_id)):
             # (Only a row with a cloud copy: a never-uploaded row has no
@@ -530,11 +972,10 @@ def record_local_edit(
             # Written from a value the row no longer holds (an editor left
             # open across a pull): under review, not read, so no dialog
             # opened before can resolve it (intent spec §2).
+            # (An open review of the unit was re-recorded unread above.)
             cursor.execute(
-                "INSERT INTO observation_sync_reviews "
-                "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
-                "VALUES (?, ?, 1, 0, ?, ?) "
-                "ON CONFLICT(observation_id, unit) DO UPDATE SET cloud_read = 0",
+                "INSERT OR IGNORE INTO observation_sync_reviews "
+                "(observation_id, unit, cloud_read, reasons, recorded_at) VALUES (?, ?, 0, ?, ?)",
                 (obs_id, unit, _value_text(["stale_editor"]), now),
             )
     _unblock_after_user_edit(cursor, obs_id)
@@ -565,6 +1006,7 @@ def record_local_child_edit(cursor, observation_id: int) -> None:
     cursor.execute(
         "UPDATE observations SET sync_child_pending = sync_child_pending + 1 WHERE id = ?", (obs_id,),
     )
+    reissue_child_reviews(cursor, obs_id)
     _unblock_after_user_edit(cursor, obs_id)
     refresh_sync_status(cursor, obs_id)
 
@@ -661,33 +1103,140 @@ def adoption_review_open(cursor, observation_id: int) -> bool:
 @_self_healing
 def record_review(cursor, observation_id: int, units, *, reasons=None, unread: bool = False) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
-    whole row. A unit already under review keeps its review generation.
+    whole row. A unit already under review keeps its review id while its
+    reasons and read bit stay the same; a change of either re-records it
+    under a new id (a decision shown before can no longer end it).
     ``unread``: no cloud value of it was read for a decision yet, so the
     ordinary push never sends around it (only a resolution ends it)."""
     names = sorted({_review_unit_name(unit) for unit in (units or ())} - {""}) or [WHOLE_ROW_REVIEW]
     now = _now()
+    _take_write_lock(cursor)
     for unit in names:
         reasons_text = _value_text(_kept_narrowing_reasons(cursor, observation_id, unit, reasons)) \
             if reasons else None
-        cursor.execute(
-            "INSERT INTO observation_sync_reviews "
-            "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) "
-            "VALUES (?, ?, 1, ?, ?, ?) "
+        row = cursor.execute(
+            "SELECT cloud_read, reasons FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?",
+            (int(observation_id), unit),
+        ).fetchone()
+        if row is None:
+            cursor.execute(
+                "INSERT INTO observation_sync_reviews "
+                "(observation_id, unit, cloud_read, reasons, recorded_at) VALUES (?, ?, ?, ?, ?)",
+                (int(observation_id), unit, 0 if unread else 1, reasons_text, now),
+            )
+            continue
+        old_read, old_reasons = int(row[0] or 0), row[1]
+        if ADOPTION_LINK_REASON in str(old_reasons or ""):
             # An adoption link's review stays unread, with its reason, until
             # the resolution's acknowledgement deletes it: no other reader
             # marks it read or replaces its reason.
-            "ON CONFLICT(observation_id, unit) DO UPDATE SET "
+            new_read, new_reasons = old_read, old_reasons
+        else:
             # An unread review stays unread (only a resolution ends it).
-            "cloud_read = CASE WHEN observation_sync_reviews.cloud_read = 0 "
-            "OR observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
-            "THEN observation_sync_reviews.cloud_read ELSE excluded.cloud_read END, "
-            "reasons = CASE WHEN observation_sync_reviews.reasons LIKE '%" + ADOPTION_LINK_REASON + "%' "
-            "THEN observation_sync_reviews.reasons "
-            "ELSE COALESCE(excluded.reasons, observation_sync_reviews.reasons) END, "
-            "recorded_at = excluded.recorded_at",
-            (int(observation_id), unit, 0 if unread else 1, reasons_text, now),
-        )
+            new_read = old_read if old_read == 0 else (0 if unread else 1)
+            new_reasons = reasons_text if reasons_text is not None else old_reasons
+            if reasons and not _without_narrowing(list(reasons)):
+                # Only a narrowing receipt: recorded beside the review's
+                # reasons, on the same review (V8).
+                new_reasons = _value_text(_without_narrowing(old_reasons or "[]")
+                                          + _narrowing_only(reasons_text))
+        if new_read == old_read and _without_narrowing(new_reasons) == _without_narrowing(old_reasons):
+            # Unchanged, or only a narrowing outcome recorded on it: the same
+            # review (a narrowing leaves review ids unchanged, V8).
+            cursor.execute(
+                "UPDATE observation_sync_reviews SET reasons = ?, recorded_at = ? "
+                "WHERE observation_id = ? AND unit = ?",
+                (new_reasons, now, int(observation_id), unit),
+            )
+        else:
+            reissue_review(cursor, int(observation_id), unit, cloud_read=new_read, reasons=new_reasons,
+                           recorded_at=now)
     refresh_sync_status(cursor, int(observation_id))
+
+
+_KEEP = object()
+
+
+def reissue_review(cursor, observation_id: int, unit: str, *, cloud_read=_KEEP, reasons=_KEEP,
+                   recorded_at=_KEEP) -> bool:
+    """Re-record an open review under a new id (its read bit, reasons or the
+    local value it is about changed). ``False`` when there is none."""
+    row = cursor.execute(
+        "SELECT cloud_read, reasons, recorded_at, decided_rows FROM observation_sync_reviews "
+        "WHERE observation_id = ? AND unit = ?",
+        (int(observation_id), str(unit)),
+    ).fetchone()
+    if row is None:
+        return False
+    cursor.execute(
+        "DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?",
+        (int(observation_id), str(unit)),
+    )
+    cursor.execute(
+        "INSERT INTO observation_sync_reviews "
+        "(observation_id, unit, cloud_read, reasons, recorded_at, decided_rows) VALUES (?, ?, ?, ?, ?, ?)",
+        (int(observation_id), str(unit),
+         int(row[0] or 0) if cloud_read is _KEEP else int(cloud_read),
+         row[1] if reasons is _KEEP else reasons,
+         (row[2] or _now()) if recorded_at is _KEEP else recorded_at,
+         row[3]),
+    )
+    return True
+
+
+@_self_healing
+def review_ids(cursor, observation_id: int) -> dict[str, int]:
+    """The row's open reviews: stored unit name -> review id."""
+    rows = cursor.execute(
+        "SELECT unit, review_id FROM observation_sync_reviews WHERE observation_id = ?",
+        (int(observation_id),),
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+def _take_write_lock(cursor) -> None:
+    """Hold SQLite's write lock from here to the caller's commit, so a review
+    read below cannot be changed by another connection before it is
+    rewritten (a write statement starts the write transaction even when it
+    changes no row)."""
+    cursor.execute("UPDATE observation_sync_reviews SET unit = unit WHERE 0")
+
+
+def _without_narrowing(reasons) -> list:
+    try:
+        values = json.loads(reasons) if isinstance(reasons, str) else list(reasons or [])
+    except (TypeError, ValueError):
+        return [reasons]
+    if not isinstance(values, list):
+        return [values]
+    return [r for r in values if not str(r).startswith(_NARROWING_REASON_PREFIXES)]
+
+
+def _narrowing_only(reasons) -> list:
+    try:
+        values = json.loads(reasons) if isinstance(reasons, str) else list(reasons or [])
+    except (TypeError, ValueError):
+        return []
+    return [r for r in values if str(r).startswith(_NARROWING_REASON_PREFIXES)] if isinstance(values, list) else []
+
+
+def reissue_covering_reviews(cursor, observation_id: int, unit: str) -> None:
+    """A local value of ``unit`` changed: every review that covers it (the
+    unit itself under its name, a field alias or one of its columns, ``*``)
+    is re-recorded unread under a new id."""
+    columns = set(UNIT_COLUMNS.get(unit, ()))
+    for stored in list(review_ids(cursor, observation_id)):
+        if stored == WHOLE_ROW_REVIEW or stored in columns or _review_unit_name(stored) == unit:
+            reissue_review(cursor, observation_id, stored, cloud_read=0)
+
+
+def reissue_child_reviews(cursor, observation_id: int) -> None:
+    """A child row of the observation changed locally: every review that
+    covers a child (``*``, the collective units, per-row units) is
+    re-recorded unread under a new id."""
+    for stored in list(review_ids(cursor, observation_id)):
+        if stored in CHILD_REVIEW_UNITS or is_child_unit(stored):
+            reissue_review(cursor, observation_id, stored, cloud_read=0)
 
 
 @_self_healing
@@ -703,7 +1252,13 @@ def clear_review(cursor, observation_id: int) -> None:
 def load_baseline(cursor, cloud_id: str) -> str:
     """The baseline for ``cloud_id``: the one stored for the observation
     linked to it now (same observation, cloud id and link generation), or an
-    unbound seed while no observation is linked to it."""
+    unbound seed while no observation is linked to it. The observation part
+    and its child rows are read in one SQLite snapshot."""
+    with _savepoint(cursor, "load_baseline"):
+        return _load_baseline(cursor, cloud_id)
+
+
+def _load_baseline(cursor, cloud_id: str) -> str:
     cloud_value = str(cloud_id or "").strip()
     if not cloud_value:
         return ""
@@ -729,7 +1284,7 @@ def load_baseline(cursor, cloud_id: str) -> str:
         return str(snapshot or "") if bound_id is None else ""
     if bound_id != linked_id or int(generation or 0) != int(linked_generation or 0):
         return ""
-    return str(snapshot or "")
+    return _assemble_child_parts(cursor, int(bound_id), int(generation or 0), str(snapshot or ""))
 
 
 # ── The review rule (owner decision 2026-12-17) ──────────────────────────────
@@ -772,13 +1327,21 @@ def review_unit_of_field(name: str) -> str | None:
 
 #: Review units that hold the observation's children (images, measurements).
 CHILD_REVIEW_UNITS = frozenset({WHOLE_ROW_REVIEW, "images", "measurements"})
+#: The same rule in SQL, for a review row aliased ``r`` (S3: per-row units).
+CHILD_REVIEW_SQL = ("(r.unit IN ('*', 'images', 'measurements') "
+                    "OR r.unit LIKE 'photo:%' OR r.unit LIKE 'measurement:%')")
+
+
+def covers_children(units) -> bool:
+    """Whether any of these review units holds a child row."""
+    return any(str(unit) in CHILD_REVIEW_UNITS or is_child_unit(unit) for unit in (units or ()))
 
 
 @_self_healing
 def child_writes_reviewed(cursor, observation_id: int) -> bool:
     """Whether an open review holds this observation's children: no
     automatic path uploads, patches, deletes or applies any of them."""
-    return bool(set(review_units(cursor, int(observation_id))) & CHILD_REVIEW_UNITS) \
+    return covers_children(review_units(cursor, int(observation_id))) \
         or adoption_review_open(cursor, int(observation_id))
 
 
@@ -841,6 +1404,21 @@ def protected_baseline(snapshot: str, previous: str, review_units) -> str | None
                 new[part] = old[part]
             else:
                 new.pop(part, None)
+    for part, kind in CHILD_PARTS.items():
+        # A reviewed child row keeps its own baseline row (none, if none);
+        # the other rows of its kind move on. A document that did not read
+        # this kind at all keeps the previous rows of it whole.
+        reviewed = {u[len(kind) + 1:] for u in units if u.startswith(f"{kind}:") and not u.startswith(f"{kind}:local:")}
+        if not reviewed:
+            continue
+        if not isinstance(new.get(part), list):
+            if part in old:
+                new[part] = old[part]
+            continue
+        kept = {str(row.get("id")): row for row in (old.get(part) or []) if isinstance(row, dict)}
+        rows = [row for row in new[part] if not (isinstance(row, dict) and str(row.get("id")) in reviewed)]
+        rows.extend(kept[cloud_id] for cloud_id in sorted(reviewed) if cloud_id in kept)
+        new[part] = rows
     return json.dumps(new, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
@@ -858,8 +1436,31 @@ def write_baseline(
             (int(observation_id), cloud_value),
         )
     if not text:
+        cursor.execute(
+            "DELETE FROM child_sync_baselines WHERE observation_id IN "
+            "(SELECT observation_id FROM observation_sync_baselines WHERE cloud_id = ?)",
+            (cloud_value,),
+        )
+        if observation_id is not None:
+            cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
         cursor.execute("DELETE FROM observation_sync_baselines WHERE cloud_id = ?", (cloud_value,))
         return
+    if observation_id is not None:
+        # The child arrays become one baseline per child row (S3); the
+        # observation snapshot records which parts it had.
+        try:
+            document = json.loads(text)
+        except (TypeError, ValueError):
+            document = None
+        if isinstance(document, dict) and _claims_anothers_child(cursor, int(observation_id), document):
+            # A child row another linked observation holds the baseline of
+            # (a photo the cloud moved between them): this document keeps its
+            # arrays inline, as the migration keeps contested ones, so
+            # neither observation's baseline of it is lost.
+            cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
+        elif isinstance(document, dict):
+            text, _stored, _skipped = _store_child_parts(
+                cursor, int(observation_id), int(link_generation), document)
     cursor.execute(
         "INSERT INTO observation_sync_baselines "
         "(cloud_id, observation_id, link_generation, revision, snapshot, stored_at, row_version) "
@@ -903,7 +1504,12 @@ def baseline_row_version(cursor, observation_id: int) -> int | None:
 
 @_self_healing
 def load_save_attempt(cursor, observation_id: int) -> dict | None:
-    """The row's outstanding ``save_observation`` attempt, or ``None``."""
+    """The row's outstanding ``save_observation`` attempt, or ``None``.
+
+    An attempt carries authority, so it is never read from a store the S3
+    migration has not converted (a first use of an unmigrated database)."""
+    if "review_id" not in _columns(cursor, "observation_sync_reviews"):
+        ensure_observation_sync_state_schema(cursor, backfill=False)
     cursor.execute(
         "SELECT attempt FROM observation_sync_baselines WHERE observation_id = ?",
         (int(observation_id),),
@@ -1148,7 +1754,7 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     if observation_id is None:
         _bump_binding_generation(cursor)
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
-                  "observation_sync_create_markers"):
+                  "observation_sync_create_markers", "child_sync_baselines"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:
@@ -1214,11 +1820,7 @@ def record_local_unit_edit(cursor, observation_id: int, units) -> None:
             "value = excluded.value, context = excluded.context, created_at = excluded.created_at",
             (obs_id, unit, edit_seq, _value_text(_unit_value(current, unit)), _value_text(context), now),
         )
-        cursor.execute(
-            "UPDATE observation_sync_reviews SET review_generation = review_generation + 1, "
-            "cloud_read = 0 WHERE observation_id = ? AND unit = ?",
-            (obs_id, unit),
-        )
+        reissue_covering_reviews(cursor, obs_id, unit)
     _unblock_after_user_edit(cursor, obs_id)
     refresh_sync_status(cursor, obs_id)
 

@@ -77,6 +77,8 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     "observation_sync_intents": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_meta": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_reviews": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # Desktop sync redesign S3: one baseline per linked photo and measurement.
+    "child_sync_baselines": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "portable_import_provenance": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "session_logs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.DEPENDENCY),
     "settings": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

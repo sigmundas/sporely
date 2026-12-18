@@ -9,6 +9,13 @@ import utils.r2_storage as r2_storage
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
+def _baseline_row(conn, cloud_id):
+    """The stored baseline document (S3: child rows assembled), as a row."""
+    from database import observation_sync_state
+    text = observation_sync_state.load_baseline(conn.cursor(), cloud_id)
+    return (text,) if text else None
+
+
 def _create_retry_db(db_path: Path) -> None:
     conn = sqlite3.connect(db_path)
     try:
@@ -434,10 +441,7 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
 
         conn = sqlite3.connect(db_path)
         try:
-            first_snapshot = conn.execute(
-                "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
-                ("cloud-obs-1",),
-            ).fetchone()
+            first_snapshot = _baseline_row(conn, "cloud-obs-1")
             first_images = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         finally:
             conn.close()
@@ -467,10 +471,7 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
             rows = conn.execute(
                 "SELECT cloud_id, filepath FROM images ORDER BY id"
             ).fetchall()
-            second_snapshot = conn.execute(
-                "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
-                ("cloud-obs-1",),
-            ).fetchone()
+            second_snapshot = _baseline_row(conn, "cloud-obs-1")
         finally:
             conn.close()
 
@@ -639,10 +640,7 @@ def test_pull_all_defers_remote_media_without_acknowledging_child_snapshot(
         ).fetchone()
         image_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         measurement_count = conn.execute("SELECT COUNT(*) FROM spore_measurements").fetchone()[0]
-        snapshot_row = conn.execute(
-            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
-            ("cloud-obs-1",),
-        ).fetchone()
+        snapshot_row = _baseline_row(conn, "cloud-obs-1")
     finally:
         conn.close()
 
@@ -875,10 +873,7 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
         ).fetchone()
         image_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
         measurement_count = conn.execute("SELECT COUNT(*) FROM spore_measurements").fetchone()[0]
-        snapshot_row = conn.execute(
-            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
-            ("cloud-obs-1",),
-        ).fetchone()
+        snapshot_row = _baseline_row(conn, "cloud-obs-1")
     finally:
         conn.close()
 
@@ -1094,10 +1089,7 @@ def test_materialize_cloud_media_for_observation_uses_snapshot_and_is_idempotent
         measurement_rows = conn.execute(
             "SELECT cloud_id, image_id FROM spore_measurements ORDER BY id"
         ).fetchall()
-        snapshot_row = conn.execute(
-            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
-            ("cloud-obs-1",),
-        ).fetchone()
+        snapshot_row = _baseline_row(conn, "cloud-obs-1")
     finally:
         conn.close()
 

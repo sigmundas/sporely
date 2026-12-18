@@ -62,7 +62,7 @@ def _link(obs_id: int, cloud_id: str = "c-1") -> None:
 def _reviews(obs_id: int) -> dict[str, dict]:
     with _conn() as conn:
         rows = conn.execute(
-            "SELECT unit, review_generation, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
+            "SELECT unit, review_id, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
             (obs_id,),
         ).fetchall()
     return {row["unit"]: dict(row) for row in rows}
@@ -104,7 +104,8 @@ def test_the_migration_moves_snapshots_and_holds_legacy_dirty_rows(tmp_path):
     counts = state.ensure_observation_sync_state_schema(conn.cursor())
     conn.commit()
 
-    assert counts == {"baselines": 2, "dropped_snapshots": 1, "held": 1, "reviews": 0}
+    assert {k: counts[k] for k in ("baselines", "dropped_snapshots", "held", "reviews")} == \
+        {"baselines": 2, "dropped_snapshots": 1, "held": 1, "reviews": 0}
     rows = {r[0]: r[1:] for r in conn.execute(
         "SELECT id, sync_status, sync_held, sync_child_pending, sync_edit_seq, sync_link_generation "
         "FROM observations"
@@ -350,13 +351,15 @@ def test_an_ordinary_edit_never_dismisses_a_review(two_desktops):
     obs_id = _observation(notes="a", habitat="h")
     _link(obs_id)
     cloud_sync._record_observation_review(obs_id, {"notes"})
+    first_id = _reviews(obs_id)["notes"]["review_id"]
 
     ObservationDB.update_observation(obs_id, habitat="edited")
+    assert _reviews(obs_id)["notes"]["review_id"] == first_id, "an edit of another unit keeps the review's id"
     ObservationDB.update_observation(obs_id, notes="edited")
 
     reviews = _reviews(obs_id)
     assert set(reviews) == {"notes"}
-    assert reviews["notes"]["review_generation"] == 2, "an edit under review starts a new generation"
+    assert reviews["notes"]["review_id"] > first_id, "an edit under review re-records it under a new id"
     assert reviews["notes"]["cloud_read"] == 0, "a dialog opened before the edit cannot resolve it"
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
@@ -529,7 +532,8 @@ def test_an_editor_left_open_across_a_pull_puts_its_edit_under_review(two_deskto
 
     ObservationDB.update_observation(obs_id, red_list_category="VU", shown=shown)
 
-    assert _reviews(obs_id) == {"assessment": {"unit": "assessment", "review_generation": 1, "cloud_read": 0}}
+    reviews = _reviews(obs_id)
+    assert set(reviews) == {"assessment"} and reviews["assessment"]["cloud_read"] == 0
     context = json.loads(_intents(obs_id)["assessment"]["context"])
     assert context["identity"]["genus"] == "Amanita", "decided for the taxon the editor showed"
 

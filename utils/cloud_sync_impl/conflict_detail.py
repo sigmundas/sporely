@@ -450,21 +450,27 @@ def _add_secondary_field_rows(
 
 def _review_read_states(observation_id: int) -> dict[str, bool]:
     """The row's review units (intent-store names) and whether each was read."""
+    return _review_states_and_ids(observation_id)[0]
+
+
+def _review_states_and_ids(observation_id: int) -> tuple[dict[str, bool], dict[str, int]]:
+    """One read of the row's reviews: their read states by unit name, and
+    their ids by stored unit (the ids a comparison shows)."""
     from database.schema import get_connection
 
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT unit, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
+            "SELECT unit, cloud_read, review_id FROM observation_sync_reviews WHERE observation_id = ?",
             (int(observation_id),),
         ).fetchall()
     finally:
         conn.close()
     states: dict[str, bool] = {}
-    for unit, read in rows:
+    for unit, read, _review_id in rows:
         name = observation_sync_state._review_unit_name(unit)
         states[name] = states.get(name, True) and bool(read)
-    return states
+    return states, {str(unit): int(review_id) for unit, _read, review_id in rows}
 
 
 def _unit_under(field, review_units: set[str]) -> bool:
@@ -739,7 +745,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
     adoption_review = not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id))
-    reviews = _review_read_states(int(local_id))
+    # The reviews this comparison shows, read once, with their ids (S3):
+    # Apply decides only these, so a review re-recorded after this read
+    # stays open.
+    reviews, shown_review_ids = _review_states_and_ids(int(local_id))
     if automatic_field_decisions:
         # An unlinked row beside its keyed copy (a create-adoption review),
         # or one a resolution linked to it and did not finish: no baseline
@@ -1405,8 +1414,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
 
     automatic_media_decisions: list[dict] = []
     kept_image_pairs: list[dict] = []
-    children_reviewed = adoption_review or bool(
-        set(reviews) & {observation_sync_state.WHOLE_ROW_REVIEW, 'images', 'measurements'})
+    children_reviewed = adoption_review or observation_sync_state.covers_children(reviews)
     for pair in image_pairs:
         status = pair.get('status')
         if children_reviewed and status in {'local_only', 'cloud_only'}:
@@ -1579,6 +1587,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             remote_images=list(remote_images),
             local_measurements=local_meas_all_raw,
             remote_measurements=list(remote_measurements or []),
-        ) | {'review_units': sorted(reviews),
+        ) | {'review_units': sorted(reviews), 'review_ids': shown_review_ids,
              'local_observation_raw': _conflict_plan_local_observation_fingerprint(raw_local_obs)},
     }

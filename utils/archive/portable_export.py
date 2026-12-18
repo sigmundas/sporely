@@ -202,7 +202,7 @@ def _prune_main_database(
         for table in (
             "observation_sync_baselines", "observation_sync_intents",
             "observation_sync_reviews", "observation_sync_meta",
-            "observation_sync_create_markers",
+            "observation_sync_create_markers", "child_sync_baselines",
         ):
             if connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,),

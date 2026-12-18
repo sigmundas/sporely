@@ -1266,6 +1266,7 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     _adoption_link_under_review,
     _add_secondary_field_rows,
     _review_read_states,
+    _review_states_and_ids,
     _unit_under,
     _add_adoption_location_rows,
     _DEPENDENCY_OF,
@@ -4977,7 +4978,8 @@ def finalize_sync_candidates(
             continue
         if has_automatic:
             plan = _build_plan_from_automatic_decisions(detail)
-            if _review_units_of(local_id) & {'spore_statistics', 'measurements', 'images', observation_sync_state.WHOLE_ROW_REVIEW}:
+            if 'spore_statistics' in _review_units_of(local_id) \
+                    or observation_sync_state.covers_children(_review_units_of(local_id)):
                 plan['derived_statistics'] = 'unchanged'     # reviewed: the user's
             try:
                 resolve_conflict_plan(
@@ -5281,8 +5283,9 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
             "SELECT unit, intent_id, value, context, moves, created_at FROM observation_sync_intents "
             "WHERE observation_id = ?", (int(local_id),),
         ).fetchall()
+        # (Restored with their ids: the same reviews, not re-recorded.)
         reviews = cursor.execute(
-            "SELECT unit, review_generation, cloud_read, reasons, recorded_at FROM observation_sync_reviews "
+            "SELECT review_id, unit, cloud_read, reasons, recorded_at, decided_rows FROM observation_sync_reviews "
             "WHERE observation_id = ?", (int(local_id),),
         ).fetchall()
         observation_sync_state.forget_cloud_binding(cursor, int(local_id), status=link.previous_status)
@@ -5293,8 +5296,9 @@ def _revert_sync_key_adoption_link(local_id: int, link: _AdoptionLink) -> None:
         )
         cursor.executemany(
             "INSERT OR REPLACE INTO observation_sync_reviews "
-            "(observation_id, unit, review_generation, cloud_read, reasons, recorded_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [(int(local_id), *row) for row in reviews],
+            "(review_id, observation_id, unit, cloud_read, reasons, recorded_at, decided_rows) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(row[0], int(local_id), *row[1:]) for row in reviews],
         )
         observation_sync_state.refresh_sync_status(cursor, int(local_id))
         if marker is not None:
@@ -5966,8 +5970,12 @@ def _resolve_conflict_plan(
     # ``review_units``); one opened since stays open (the review rule).
     shown_units = (selected_plan.get('baseline') or {}).get('review_units') \
         if isinstance(selected_plan.get('baseline'), dict) else None
+    # (By id, as the comparison read them: a review re-recorded since is not
+    # the one shown.)
+    shown_ids = (selected_plan.get('baseline') or {}).get('review_ids') \
+        if isinstance(selected_plan.get('baseline'), dict) else None
     scope = outside_resolution_scope() if selected_plan.get('automatic_plan') \
-        else resolution_scope(local_id, known_units=shown_units, admit_narrowing=any(
+        else resolution_scope(local_id, shown=shown_ids, known_units=shown_units, admit_narrowing=any(
             isinstance(item, dict) and item.get('kind') == 'field' and item.get('field') == 'visibility'
             for item in (selected_plan.get('items') or [])))
     # (The photos whose device metadata the user chose: nothing of the
@@ -5979,7 +5987,12 @@ def _resolve_conflict_plan(
     ))
     # One scope for the adoption link and the plan: the link too decides
     # only what the comparison showed.
-    scope.__enter__()
+    try:
+        scope.__enter__()
+    except BaseException:
+        with _plans_in_progress_lock:
+            _plans_in_progress.discard(int(local_id))
+        raise
     try:
         adoption_status = _link_sync_key_adoption_conflict(client, int(local_id), cloud_id)
         if adoption_status is not None:
@@ -6021,7 +6034,7 @@ def _statistics_reviewed_now(local_id: int) -> bool:
         units = automatic_review_units(conn.cursor(), int(local_id))
     finally:
         conn.close()
-    return bool(units & {'spore_statistics', 'measurements', 'images', observation_sync_state.WHOLE_ROW_REVIEW})
+    return 'spore_statistics' in units or observation_sync_state.covers_children(units)
 
 
 def _resolve_conflict_plan_linked(client, local_id, cloud_id, selected_plan, prior_result, prepare_images_cb):

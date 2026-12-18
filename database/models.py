@@ -24,6 +24,7 @@ from .schema import (
     APP_SETTINGS_LOCK,
 )
 from .observation_sync_state import (
+    CHILD_REVIEW_SQL,
     child_write_allowed,
     forget_cloud_binding,
     mark_child_pending,
@@ -1117,7 +1118,7 @@ def reconcile_legacy_publish_exclusion_tombstones() -> dict[str, int]:
             """ + (
                 # The review rule: reviewed children are not unlinked here.
                 " AND NOT EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = "
-                "i.observation_id AND r.unit IN ('*', 'images', 'measurements'))"
+                "i.observation_id AND " + CHILD_REVIEW_SQL + ")"
                 if "observation_sync_reviews" in table_names else ""
             )
         ).fetchall()

@@ -64,16 +64,10 @@ _RESOLUTION_SCOPE: contextvars.ContextVar[_Scope | None] = contextvars.ContextVa
 
 
 def review_stamps(cursor, observation_id: int) -> dict[str, int]:
-    """The row's reviews by stored unit name: whether each is read (1) or
-    unread (0)."""
-    try:
-        rows = cursor.execute(
-            "SELECT unit, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
-            (int(observation_id),),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return {}
-    return {str(row[0]): int(row[1] or 0) for row in rows}
+    """The row's reviews by stored unit name: each review's id (S3: never
+    reused; a review re-recorded with a new reason, a new read bit or a new
+    local value has a new id)."""
+    return state.review_ids(cursor, observation_id)
 
 
 def _reviews_at(observation_id: int) -> dict[str, int]:
@@ -98,8 +92,11 @@ def _narrowing_review_units(observation_id: int) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def _is_fresh(shown: dict, unit: str, read: int) -> bool:
-    return unit not in shown or (int(shown[unit]) == 1 and int(read) == 0)
+def _is_fresh(shown: dict, unit: str, review_id: int) -> bool:
+    """A review not shown, or re-recorded since it was shown (another id).
+    Ids are never reused, so a review re-keyed with its row's link (same id,
+    new unit name) is still the one shown."""
+    return int(review_id) not in {int(value) for value in shown.values()}
 
 
 class resolution_scope:
@@ -121,16 +118,24 @@ class resolution_scope:
         scope = outer if outer is not None else _Scope()
         obs_id = self._observation_id
         if obs_id is not None and obs_id not in scope.shown:
+            current = _reviews_at(obs_id)
             if self._shown is not None:
-                capture = {str(unit): int(read) for unit, read in dict(self._shown).items()}
+                capture = {str(unit): int(review_id) for unit, review_id in dict(self._shown).items()}
             else:
-                capture = _reviews_at(obs_id)
+                capture = dict(current)
+            # (A plan that chose the visibility: a privacy narrowing's review
+            # is that choice's own, saved by this or an earlier pass of the
+            # resolution, not unseen.)
+            narrowed = _narrowing_review_units(obs_id) if self._admit_narrowing else set()
+            # (Kept until S5 replaces this scope with the token: a retry of
+            # a plan that chose the visibility admits the narrowing review
+            # its first pass recorded. Before S3 the whole capture was taken
+            # at Apply; only this receipt is taken at Apply now.)
+            # A unit the capture holds keeps the captured id: a replacement
+            # of it is fresh, whatever receipt it carries.
+            capture.update({unit: current[unit] for unit in narrowed if unit in current and unit not in capture})
             if self._known is not None:
-                # (A plan that chose the visibility: a privacy narrowing's
-                # review is that choice's own, saved by this or an earlier
-                # pass of the resolution, not unseen.)
-                narrowed = _narrowing_review_units(obs_id) if self._admit_narrowing else set()
-                capture = {unit: read for unit, read in capture.items()
+                capture = {unit: review_id for unit, review_id in capture.items()
                            if state._review_unit_name(unit) in self._known or unit in narrowed}
             scope.shown[obs_id] = capture
         self._token = _RESOLUTION_SCOPE.set(scope)
@@ -220,7 +225,7 @@ def child_review_holds(cursor, observation_id: int) -> bool:
     shown = _shown_for(observation_id, cursor)
     if shown is None:
         return bool(state.child_writes_reviewed(cursor, int(observation_id)))
-    return bool(fresh_review_units(cursor, observation_id, shown) & state.CHILD_REVIEW_UNITS)
+    return state.covers_children(fresh_review_units(cursor, observation_id, shown))
 
 
 def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
@@ -240,17 +245,10 @@ def sends_reviewed_unit(observation_id: int, attempt: dict) -> bool:
 
 
 def attempt_shown_reviews(observation_id: int, attempt: dict) -> dict[str, int] | None:
-    """The reviews a resolution's attempt showed (for its later settle)."""
-    if attempt.get('shown_reviews') is not None:
-        return dict(attempt['shown_reviews'])
-    conn = get_connection()
-    try:
-        since = str(attempt.get('created_at') or '')
-        return {str(row[0]): int(row[1] or 0) for row in conn.execute(
-            "SELECT unit, cloud_read FROM observation_sync_reviews "
-            "WHERE observation_id = ? AND recorded_at <= ?", (int(observation_id), since)).fetchall()}
-    finally:
-        conn.close()
+    """The reviews a resolution's attempt showed (for its later settle), by
+    review id. An attempt without the capture showed none (S3: the old
+    build's resolution attempts were migrated to automatic)."""
+    return dict(attempt.get('shown_reviews') or {})
 
 
 def _attempt_fresh_units(cursor, observation_id: int, attempt: dict) -> set[str] | None:
@@ -258,14 +256,7 @@ def _attempt_fresh_units(cursor, observation_id: int, attempt: dict) -> set[str]
     automatic save: every review counts)."""
     shown = _shown_for(observation_id, cursor)
     if shown is None and attempt.get('explicit_resolution'):
-        shown = attempt.get('shown_reviews')
-        if shown is None:
-            # (An attempt recorded before the capture existed: the reviews
-            # recorded up to it count as shown.)
-            since = str(attempt.get('created_at') or '')
-            shown = {str(row[0]): int(row[1] or 0) for row in cursor.execute(
-                "SELECT unit, cloud_read FROM observation_sync_reviews "
-                "WHERE observation_id = ? AND recorded_at <= ?", (int(observation_id), since)).fetchall()}
+        shown = dict(attempt.get('shown_reviews') or {})
     if shown is None:
         return None
     return fresh_review_units(cursor, observation_id, shown)
@@ -845,14 +836,11 @@ def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = 
             return False
         state.store_save_attempt(cursor, int(observation_id), None)
         if review:
-            state.record_review(cursor, int(observation_id), review, reasons=review_reasons)
-            if review_unread:
-                # The cloud value cannot be told apart from the base (changed
-                # and changed back): no automatic send decides it, the user does.
-                cursor.executemany(
-                    "UPDATE observation_sync_reviews SET cloud_read = 0 WHERE observation_id = ? AND unit = ?",
-                    [(int(observation_id), str(unit)) for unit in review],
-                )
+            # ``review_unread``: the cloud value cannot be told apart from the
+            # base (changed and changed back): no automatic send decides it,
+            # the user does (a read review turned unread gets a new id).
+            state.record_review(cursor, int(observation_id), review, reasons=review_reasons,
+                                unread=bool(review_unread))
         if hold:
             state.hold_for_sync(cursor, int(observation_id))
         state.refresh_sync_status(cursor, int(observation_id))
