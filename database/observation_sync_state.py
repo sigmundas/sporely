@@ -165,6 +165,7 @@ def _self_healing(function):
                 and "no such table: child_sync_baselines" not in text
                 and "no such column: review_id" not in text
                 and "no such column: decided_rows" not in text
+                and "no such table: sync_pending_file_installs" not in text
             ):
                 raise
             ensure_observation_sync_state_schema(cursor, backfill=False)
@@ -278,6 +279,11 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
             _b2_backfill(cursor, counts)
         if has_observations and (backfill or rebuilt):
             _s3_backfill(cursor, counts)
+    # S4 (its tables reference observations, images and each other; the
+    # tokens table first, before the child operations that reference it).
+    if has_observations:
+        with _savepoint(cursor, "s4_migration"):
+            _ensure_s4_structure(cursor, counts)
     return counts
 
 
@@ -669,6 +675,14 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
     local_ids: dict[str, dict[str, int]] = {}
     skipped = 0
     now = _now()
+    # A bulk snapshot carries no child version: an acknowledged version is
+    # kept while the row's acknowledged content is what the snapshot stores.
+    kept_versions = {} if backfill else {
+        (kind, cloud_id): (version, snapshot) for kind, cloud_id, version, snapshot in cursor.execute(
+            "SELECT kind, cloud_id, row_version, snapshot FROM child_sync_baselines "
+            "WHERE observation_id = ? AND row_version IS NOT NULL", (int(observation_id),),
+        ).fetchall()
+    }
     cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
     for part, kind in CHILD_PARTS.items():
         elements = document.pop(part, None)
@@ -681,6 +695,10 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
                 skipped += 1
                 continue
             version = None if backfill else element.get("row_version")
+            if version is None and (kind, cloud_id) in kept_versions:
+                old_version, old_snapshot = kept_versions[(kind, cloud_id)]
+                if _same_child_content(old_snapshot, element):
+                    version = old_version
             if not backfill and kind not in local_ids:
                 local_ids[kind] = _bound_local_child_ids(cursor, kind, int(observation_id))
             local_id = None if backfill else local_ids[kind].get(cloud_id)
@@ -696,6 +714,15 @@ def _store_child_parts(cursor, observation_id: int, link_generation: int, data: 
     stored = len(stored_keys)
     document[CHILD_PARTS_KEY] = parts
     return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":")), stored, skipped
+
+
+def _same_child_content(stored: str, element: dict) -> bool:
+    try:
+        old = json.loads(stored)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(old, dict) and {k: v for k, v in old.items() if k != "row_version"} == \
+        {k: v for k, v in element.items() if k != "row_version"}
 
 
 def _claims_anothers_child(cursor, observation_id: int, document: dict) -> bool:
@@ -789,6 +816,334 @@ def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
     return result
 
 
+# ── S4: child operations, pending jobs, tokens, file installs ───────────────
+#
+# Desktop sync executor redesign §10.2 (approved 2026-12-18; the tokens table
+# is created before the child operations that reference it, owner refinement).
+#
+# - ``observation_sync_child_ops``: at most one outstanding cloud write per
+#   child row (§2 "operation record"), persisted in the authorization
+#   transaction before the write is sent and consumed only by the commit that
+#   acknowledges or abandons it. A writer of that row refuses to start while
+#   one is outstanding.
+# - ``observation_sync_pending_jobs``: automatic work that is owed (§2
+#   "pending job"), written by the committer in the transaction that makes it
+#   owed and deleted only by the acknowledgement of its output for the
+#   current input digest. Owed by default: the migration records the
+#   disclosure-relevant jobs of every linked observation with a measured
+#   microscope photo.
+# - ``observation_sync_tokens``: the resolution token (S5 writes it).
+# - ``sync_pending_file_installs``: a staged local file replacement (V2).
+
+S4_MIGRATION_MARKER = "s4_child_ops_pending_jobs"
+CHILD_OP_KINDS = ("photo", "measurement")
+CHILD_OPS = ("create", "patch", "tombstone", "delete", "attach_bytes")
+CHILD_OP_AUTHORITIES = ("automatic", "resolution", "converge", "delete_intent")
+CHILD_OP_STATES = ("authorized", "sending", "uncertain")
+JOB_KINDS = ("mosaic", "spore_summary", "statistics", "anchors", "exif", "cover_keys", "repair")
+#: Jobs whose pending state holds a widening of the observation (V8).
+DISCLOSURE_JOBS = frozenset({"mosaic", "spore_summary", "repair"})
+
+_S4_TABLES_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS observation_sync_tokens (
+        token_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        observation_id  INTEGER NOT NULL UNIQUE REFERENCES observations(id) ON DELETE CASCADE,
+        link_generation INTEGER NOT NULL,
+        account         TEXT    NOT NULL,
+        decisions       TEXT    NOT NULL,
+        side_effects    TEXT    NOT NULL,
+        created_at      TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS observation_sync_child_ops (
+        op_id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        observation_id       INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+        kind                 TEXT    NOT NULL CHECK (kind IN ('photo', 'measurement')),
+        unit_key             TEXT    NOT NULL,
+        op                   TEXT    NOT NULL CHECK (op IN ('create', 'patch', 'tombstone', 'delete',
+                                                            'attach_bytes')),
+        authority            TEXT    NOT NULL CHECK (authority IN ('automatic', 'resolution', 'converge',
+                                                                   'delete_intent')),
+        token_id             INTEGER REFERENCES observation_sync_tokens(token_id),
+        link_generation      INTEGER NOT NULL,
+        expected_row_version INTEGER,
+        sync_key             TEXT,
+        sent                 TEXT    NOT NULL,
+        before               TEXT    NOT NULL,
+        delivery             INTEGER NOT NULL DEFAULT 0,
+        state                TEXT    NOT NULL CHECK (state IN ('authorized', 'sending', 'uncertain')),
+        created_at           TEXT    NOT NULL,
+        UNIQUE (kind, unit_key)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_observation_sync_child_ops_observation "
+    "ON observation_sync_child_ops(observation_id)",
+    """
+    CREATE TABLE IF NOT EXISTS observation_sync_pending_jobs (
+        observation_id  INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+        job             TEXT    NOT NULL CHECK (job IN ('mosaic', 'spore_summary', 'statistics',
+                                                        'anchors', 'exif', 'cover_keys', 'repair')),
+        account         TEXT,
+        cloud_id        TEXT,
+        link_generation INTEGER NOT NULL,
+        input_digest    TEXT,
+        disclosure      INTEGER NOT NULL DEFAULT 0 CHECK (disclosure IN (0, 1)),
+        reason          TEXT,
+        recorded_at     TEXT    NOT NULL,
+        PRIMARY KEY (observation_id, job)
+    )
+    """,
+)
+_FILE_INSTALLS_SQL = """
+    CREATE TABLE IF NOT EXISTS sync_pending_file_installs (
+        install_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        image_id     INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+        reason       TEXT    NOT NULL CHECK (reason IN ('materialize', 'exif_rewrite')),
+        old_path     TEXT    NOT NULL,
+        old_size     INTEGER,
+        old_mtime_ns INTEGER,
+        old_sha256   TEXT,
+        new_path     TEXT    NOT NULL,
+        created_at   TEXT    NOT NULL
+    )
+"""
+
+
+def _ensure_s4_structure(cursor, counts: dict) -> None:
+    """The S4 tables (tokens before child operations), and once, the owed
+    disclosure jobs of every linked observation with a measured microscope
+    photo (§10.2 backfill: owed by default, inputs unknown)."""
+    for statement in _S4_TABLES_SQL:
+        cursor.execute(statement)
+    if _table_exists(cursor, "images"):
+        cursor.execute(_FILE_INSTALLS_SQL)
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (S4_MIGRATION_MARKER,)).fetchone():
+        return
+    owed = 0
+    columns = _columns(cursor, "observations")
+    if ({"cloud_id", "sync_link_generation"} <= columns and _table_exists(cursor, "images")
+            and _table_exists(cursor, "spore_measurements")
+            and {"observation_id", "image_type"} <= _columns(cursor, "images")):
+        # The account is not known to this database (the binding lives in
+        # the app's profile settings): the debt is bound to the cloud
+        # observation and the link generation, which an account reset moves;
+        # the job runner records the account it acts for.
+        account = None
+        rows = cursor.execute(
+            "SELECT o.id, o.cloud_id, o.sync_link_generation FROM observations o "
+            "WHERE TRIM(COALESCE(o.cloud_id, '')) <> '' AND EXISTS ("
+            "SELECT 1 FROM images i JOIN spore_measurements m ON m.image_id = i.id "
+            "WHERE i.observation_id = o.id AND i.image_type = 'microscope') ORDER BY o.id"
+        ).fetchall()
+        now = _now()
+        for observation_id, cloud_id, generation in rows:
+            for job in ("mosaic", "spore_summary"):
+                cursor.execute(
+                    "INSERT OR IGNORE INTO observation_sync_pending_jobs "
+                    "(observation_id, job, account, cloud_id, link_generation, input_digest, disclosure, "
+                    "reason, recorded_at) VALUES (?, ?, ?, ?, ?, NULL, 1, 'migration', ?)",
+                    (int(observation_id), job, account, str(cloud_id).strip(), int(generation or 0), now),
+                )
+                owed += max(0, cursor.rowcount or 0)
+    counts["pending_jobs_owed"] = owed
+    cursor.execute(
+        "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+        (S4_MIGRATION_MARKER, _value_text({"at": _now(), "pending_jobs_owed": owed})),
+    )
+
+
+@_self_healing
+def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
+    """The outstanding operation of one child row, or ``None``."""
+    cursor.execute(
+        "SELECT op_id, observation_id, kind, unit_key, op, authority, token_id, link_generation, "
+        "expected_row_version, sync_key, sent, before, delivery, state, created_at "
+        "FROM observation_sync_child_ops WHERE kind = ? AND unit_key = ?",
+        (str(kind), str(unit_key)),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    names = ("op_id", "observation_id", "kind", "unit_key", "op", "authority", "token_id", "link_generation",
+             "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at")
+    record = dict(zip(names, row))
+    for name in ("sent", "before"):
+        try:
+            record[name] = json.loads(record[name] or "{}")
+        except (TypeError, ValueError):
+            record[name] = {}
+    return record
+
+
+@_self_healing
+def observation_child_ops(cursor, observation_id: int) -> list[dict]:
+    """Every outstanding child operation of an observation (unit keys)."""
+    cursor.execute(
+        "SELECT kind, unit_key FROM observation_sync_child_ops WHERE observation_id = ? ORDER BY op_id",
+        (int(observation_id),),
+    )
+    return [load_child_op(cursor, kind, unit) for kind, unit in cursor.fetchall()]
+
+
+def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op: str, authority: str,
+                    link_generation: int, expected_row_version: int | None, sent: dict, before: dict,
+                    sync_key: str | None = None, token_id: int | None = None) -> int:
+    """Persist a child operation (only ``sync_writer.authorize_child``, in
+    its authorization transaction). Raises ``sqlite3.IntegrityError`` when
+    the row already has one outstanding."""
+    cursor.execute(
+        "INSERT INTO observation_sync_child_ops "
+        "(observation_id, kind, unit_key, op, authority, token_id, link_generation, expected_row_version, "
+        "sync_key, sent, before, delivery, state, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'sending', ?)",
+        (int(observation_id), str(kind), str(unit_key), str(op), str(authority), token_id,
+         int(link_generation), None if expected_row_version is None else int(expected_row_version),
+         sync_key, _value_text(sent or {}), _value_text(before or {}), _now()),
+    )
+    return int(cursor.lastrowid)
+
+
+def delete_child_op(cursor, op_id: int) -> bool:
+    cursor.execute("DELETE FROM observation_sync_child_ops WHERE op_id = ?", (int(op_id),))
+    return (cursor.rowcount or 0) > 0
+
+
+def set_child_op_state(cursor, op_id: int, state: str, *, delivery_increment: bool = False) -> bool:
+    cursor.execute(
+        "UPDATE observation_sync_child_ops SET state = ?, delivery = delivery + ? WHERE op_id = ?",
+        (str(state), 1 if delivery_increment else 0, int(op_id)),
+    )
+    return (cursor.rowcount or 0) > 0
+
+
+def write_child_baseline(cursor, *, kind: str, cloud_id: str, observation_id: int, link_generation: int,
+                         local_id: int | None, row_version: int | None, snapshot: dict) -> None:
+    """One child row's acknowledged baseline (the committer only): the
+    others of the observation are left as they are."""
+    cursor.execute(
+        "INSERT OR REPLACE INTO child_sync_baselines "
+        "(kind, cloud_id, observation_id, link_generation, local_id, row_version, snapshot, stored_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (str(kind), str(cloud_id), int(observation_id), int(link_generation),
+         None if local_id is None else int(local_id),
+         int(row_version) if isinstance(row_version, int) and not isinstance(row_version, bool) else None,
+         _value_text(snapshot), _now()),
+    )
+
+
+@_self_healing
+def child_baseline_row(cursor, observation_id: int, kind: str, cloud_id: str) -> tuple[dict, int | None] | None:
+    """``(snapshot, row_version)`` of one child row's acknowledged baseline
+    under the observation's current link, or ``None``."""
+    row = cursor.execute(
+        "SELECT c.snapshot, c.row_version FROM child_sync_baselines c "
+        "JOIN observations o ON o.id = c.observation_id AND o.sync_link_generation = c.link_generation "
+        "WHERE c.observation_id = ? AND c.kind = ? AND c.cloud_id = ?",
+        (int(observation_id), str(kind), str(cloud_id)),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        snapshot = json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+    return (snapshot if isinstance(snapshot, dict) else {}), (int(row[1]) if row[1] is not None else None)
+
+
+# Pending jobs ---------------------------------------------------------------
+
+@_self_healing
+def pending_jobs(cursor, observation_id: int) -> dict[str, dict]:
+    """The observation's pending jobs, by kind."""
+    rows = cursor.execute(
+        "SELECT job, account, cloud_id, link_generation, input_digest, disclosure, reason, recorded_at "
+        "FROM observation_sync_pending_jobs WHERE observation_id = ?",
+        (int(observation_id),),
+    ).fetchall()
+    names = ("job", "account", "cloud_id", "link_generation", "input_digest", "disclosure", "reason",
+             "recorded_at")
+    return {str(row[0]): dict(zip(names, row)) for row in rows}
+
+
+@_self_healing
+def disclosure_jobs_pending(cursor, observation_id: int) -> list[str]:
+    """Pending jobs that hold a widening of the observation (V8)."""
+    rows = cursor.execute(
+        "SELECT job FROM observation_sync_pending_jobs WHERE observation_id = ? AND disclosure = 1 ORDER BY job",
+        (int(observation_id),),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def record_pending_job(cursor, observation_id: int, job: str, *, reason: str,
+                       input_digest: str | None = None) -> None:
+    """Record ``job`` as owed for the observation's current binding (the
+    committer, in the transaction that makes it owed). An existing record
+    keeps its kind and takes the newer inputs (``None``: unknown, owed)."""
+    if job not in JOB_KINDS:
+        raise ValueError(f"unknown job {job!r}")
+    row = cursor.execute(
+        "SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?", (int(observation_id),),
+    ).fetchone()
+    if row is None:
+        return
+    cursor.execute(
+        "INSERT INTO observation_sync_pending_jobs "
+        "(observation_id, job, account, cloud_id, link_generation, input_digest, disclosure, reason, recorded_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(observation_id, job) DO UPDATE SET account = excluded.account, "
+        "cloud_id = excluded.cloud_id, link_generation = excluded.link_generation, "
+        "input_digest = excluded.input_digest, reason = excluded.reason, recorded_at = excluded.recorded_at",
+        (int(observation_id), job, None, (str(row[0] or "").strip() or None),
+         int(row[1] or 0), input_digest, 1 if job in DISCLOSURE_JOBS else 0, str(reason), _now()),
+    )
+
+
+def acknowledge_pending_job(cursor, observation_id: int, job: str, *, input_digest: str,
+                            cloud_id: str, link_generation: int) -> bool:
+    """End a pending job whose output was acknowledged for ``input_digest``
+    on this target; ``False`` (kept) when its inputs moved on meanwhile (a
+    newer record with another digest, or inputs unknown again: ``NULL``) or
+    the target differs. The job runner records the digest it computes from
+    before it acknowledges."""
+    cursor.execute(
+        "DELETE FROM observation_sync_pending_jobs WHERE observation_id = ? AND job = ? "
+        "AND cloud_id = ? AND link_generation = ? AND input_digest = ?",
+        (int(observation_id), str(job), str(cloud_id), int(link_generation), str(input_digest)),
+    )
+    return (cursor.rowcount or 0) > 0
+
+
+def rebind_pending_jobs(cursor, observation_id: int, cloud_id: str, link_generation: int) -> None:
+    """A link installed (first link or relink): every pending job of the
+    row is owed to the new target with unknown inputs, and the
+    disclosure-relevant jobs are recorded as owed when the row has a
+    measured microscope photo (owed by default, §2)."""
+    cursor.execute(
+        "UPDATE observation_sync_pending_jobs SET account = ?, cloud_id = ?, link_generation = ?, "
+        "input_digest = NULL WHERE observation_id = ?",
+        (None, str(cloud_id), int(link_generation), int(observation_id)),
+    )
+    try:
+        measured = cursor.execute(
+            "SELECT 1 FROM images i JOIN spore_measurements m ON m.image_id = i.id "
+            "WHERE i.observation_id = ? AND i.image_type = 'microscope' LIMIT 1",
+            (int(observation_id),),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        measured = None
+    if measured:
+        for job in ("mosaic", "spore_summary"):
+            cursor.execute(
+                "INSERT OR IGNORE INTO observation_sync_pending_jobs "
+                "(observation_id, job, account, cloud_id, link_generation, input_digest, disclosure, reason, "
+                "recorded_at) VALUES (?, ?, ?, ?, ?, NULL, 1, 'link', ?)",
+                (int(observation_id), job, None, str(cloud_id), int(link_generation), _now()),
+            )
+
+
 # ── Derived status ───────────────────────────────────────────────────────────
 
 @_self_healing
@@ -828,7 +1183,8 @@ _PENDING_SQL = (
     "OR EXISTS (SELECT 1 FROM observation_sync_intents i WHERE i.observation_id = observations.id) "
     "OR EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = observations.id) "
     "OR EXISTS (SELECT 1 FROM observation_sync_baselines b "
-    "WHERE b.observation_id = observations.id AND b.attempt IS NOT NULL))"
+    "WHERE b.observation_id = observations.id AND b.attempt IS NOT NULL) "
+    "OR EXISTS (SELECT 1 FROM observation_sync_child_ops c WHERE c.observation_id = observations.id))"
 )
 
 
@@ -1753,8 +2109,12 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     changed = max(0, cursor.rowcount or 0)
     if observation_id is None:
         _bump_binding_generation(cursor)
+    # Pending jobs stay (owed to the next link, which rebinds them); an
+    # outstanding child operation or token of the old binding can never be
+    # settled under another one.
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
-                  "observation_sync_create_markers", "child_sync_baselines"):
+                  "observation_sync_create_markers", "child_sync_baselines",
+                  "observation_sync_child_ops", "observation_sync_tokens"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:
