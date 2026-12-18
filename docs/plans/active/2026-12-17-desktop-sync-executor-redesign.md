@@ -141,14 +141,23 @@ Terms.
   unit) is never partly ended: a resolution's commit **refines** it into one
   review per remaining difference, from a coherent read (below), or leaves
   it as it is.
-- A **coherent read** of an observation's children is bracketed by two
-  reads of the parent's `updated_at`, which the existing child-touch
-  triggers move on every child insert, update, move and delete
-  (`20260719120000_touch_observation_updated_at_from_children.sql`); the two
-  values must be equal. Per-batch `(id, row_version)` checks are not enough:
-  a measurement moving between photos read in different batches can be
-  missed by both reads. `Converge`, refinement and every job that needs a
-  complete input set require a coherent read.
+- A **coherent read** of an observation and its children is one database
+  snapshot: the read-only RPC `get_observation_child_inventory(observation
+  id)` (S0, in the D6 version-half migration) returns the whole parent row
+  and every photo row (tombstones included) and every measurement of those
+  photos, with their `row_version`s, from one SQL statement; it returns NULL,
+  never an empty inventory, when the parent is missing or not the caller's,
+  and `complete: false` with no child rows when any child belongs to another
+  user (legacy rows; RLS would otherwise hide them). A decision that needs a
+  coherent read takes the parent's values from the same answer, never from a
+  separate read of the row.
+  Several PostgREST GETs are several snapshots, so a paged or batched read is
+  never coherent, whatever brackets it (S0 round 1, §8: the parent
+  `updated_at` bracket was rejected because the child-touch triggers write
+  transaction-start `now()`, which two transactions can share, are not
+  `ENABLE ALWAYS`, and the dialog's photo reader is not even paginated).
+  `Converge`, refinement and every job that needs a complete input set
+  require a coherent read; under A' (no server change) they are held.
 - An **authority** says why a write may happen: `Automatic` (ordinary sync
   and its jobs), `Narrowing` (a recorded user edit that narrows disclosure),
   `Resolution` (a user's dialog or preset decisions, §3.2), `Converge`
@@ -170,17 +179,34 @@ Terms.
   landed and been deleted), or an unversioned write (option A') whose row
   shows the old value. It is never resent automatically; the row is held
   and reported, as `create uncertain` is for observations.
+- A **pending job** is a persisted record `(observation, job kind, input
+  digest)` for automatic work that is owed but not done: a mosaic or
+  summary whose inputs changed, a repair, a statistics refresh. The
+  committer writes it in the same transaction as the change that makes the
+  work owed (an acknowledged child write, a resolution's commit, a job
+  skipped because an input is locked), and deletes it only in the commit
+  that acknowledges the job's output for the current input digest; when the
+  inputs became empty, that output is an acknowledged removal of the old
+  one, and a mosaic output is acknowledged only when every older mosaic of
+  the observation that shows a removed input is retired from delivery. A
+  pending job survives restarts, unlinking and failed runs, and is bound to
+  its target (account, cloud observation id, link generation): work on
+  another target never discharges it. Job state starts **owed**: the S3
+  migration, the first discovery of a linked observation and every relink
+  record the disclosure-relevant jobs as pending unless an acknowledged
+  output for the current inputs is recorded, so a widening can never pass
+  because no record exists yet. Owner decision 2026-12-18.
 
 | # | Invariant | Enforced at (one place) | Mechanical check |
 |---|---|---|---|
 | V1 | **One cloud writer.** Every mutating request for an observation or its children (REST POST, PATCH, DELETE, the `save_observation` and `settle_save_attempt` RPCs, storage or Worker uploads) goes through one `send_once(ticket)` at the HTTP layer. A `WriteTicket` is minted only by `sync_writer` and binds the account, method, target and predicate, payload digest (for an upload, the digest of the staged bytes as well as the object key), operation record and delivery number; `send_once` refuses a request that differs from its ticket. No redirects; no transport retry; the only automatic resend is after a 401 that the contract treats as definite non-execution. Account-level tables with their own contracts (profiles, calibrations, reference library, sharing) mint their own tickets and are listed by name. | `send_once` (replacing `_request_with_transient_retry` for writes and the direct session calls in `observation_create.post_observation_once` and `observation_save.py`) | runtime tests: a missing ticket and a wrong-but-valid ticket (other row, other payload) both raise; the allow-list is a reviewed constant |
-| V2 | **One local committer.** Every sync-driven local write (applied cloud values, baselines, reviews, attempts, markers, links, accepted asymmetry, location-precision confirmations, statistics written by a resolution) happens inside `commit_sync_result`, in one SQLite `IMMEDIATE` transaction that rechecks the row's guard (edit sequence, link generation, baseline revision) and the ids of the reviews on the units it touches. Recording a review takes the same write lock. A local file replacement (materialized bytes, EXIF rewrite) is a recoverable install: the commit records the pending install with the target file's current generation (size, modification time and digest), the target's generation is checked again immediately before the rename, and a second commit ends it; at startup a pending install is finished only if the target still has that generation, otherwise dropped. | `sync_commit.commit_sync_result` | AST test over `utils/cloud_sync*`, `spore_summary_sync.py`, `calibrations.py`, the publish-exclusion repair and `ui/cloud_conflict_dialog.py`: no model mutator, raw `UPDATE`/`INSERT`/`DELETE` on sync tables, or settings write for sync state outside `sync_commit.py` |
+| V2 | **One local committer.** Every sync-driven local write (applied cloud values, baselines, reviews, attempts, markers, links, accepted asymmetry, location-precision confirmations, statistics written by a resolution) happens inside `commit_sync_result`, in one SQLite `IMMEDIATE` transaction that rechecks the row's guard (edit sequence, link generation, baseline revision) and the ids of the reviews on the units it touches. Recording a review takes the same write lock. A local file replacement (materialized bytes, EXIF rewrite) never overwrites a working file in place: the old file's generation (size, modification time and digest) is captured before staging, the new bytes go to a new path, the commit records the pending install with that generation, and a second commit points the row at the new path only if the old file still has it. The old file is never deleted automatically: after a successful switch it stays as a recoverable file (a late edit by an external editor after the last check is kept there), and a moved generation keeps both files and is reported. At startup a pending install is finished under the same check, otherwise dropped with both files kept. | `sync_commit.commit_sync_result` | AST test over `utils/cloud_sync*`, `spore_summary_sync.py`, `calibrations.py`, the publish-exclusion repair and `ui/cloud_conflict_dialog.py`: no model mutator, raw `UPDATE`/`INSERT`/`DELETE` on sync tables, or settings write for sync state outside `sync_commit.py` |
 | V3 | **Review lock.** An `Automatic` operation never sends, applies or baselines a unit with an open review, and an automatic job never runs when any of its input or output units has one. `*` locks every unit of the row; a collective child unit locks every child of its kind. An operation authorized before a review opened may complete (its identical resends included), but its acknowledgement neither baselines the later-reviewed unit nor ends that review. | `review_lock(cursor, unit_keys, authority)`, called by the writer in the authorization transaction and by the committer in the commit transaction | property test of `review_lock` over random unit sets, review sets and authorities |
 | V4 | **A resolution writes exactly its selection, pinned twice.** Before sending, each decision group (identity with assessment, point with geography, one child row, a statistics recompute with every contributing measurement, each other unit) is authorized only if the current local and cloud values and the review ids equal what the token recorded as shown; a stale member stales its whole group, and nothing of a stale group is written. A child row is pinned by the `row_version` shown, which is also the version its write expects, so an unseen change to another field of the photo fails the write. A cloud-side choice needs no write: it takes effect at the resolution's successful read, which must show the version the token shown; the commit applies that read and baselines it at that version, and any later cloud change is classified by the next sync. After the answer, the commit accepts only the operation's own expected effect (the sent values in the acknowledged row) and ends only the reviews whose ids the token holds. The write set is the decisions' fields plus the dependent outcomes the token pinned; side effects (precision confirmation, keep-only asymmetry, a statistics recompute) are in the token and committed with the acknowledgement. | `review_lock` (authorization) and the committer (acknowledgement) | the planner is pure: test that a resolution plan's write set equals its decisions plus their pinned dependents, for every preset and dialog choice |
-| V5 | **Rows, not passes.** Children are reconciled one row at a time (`reconcile_child`). Observation-wide jobs (anchors and anchor retirement, EXIF, mosaic, statistics, spore summaries, cover keys, materializer, repairs) take no authority argument: they are `Automatic`, declare their input and output units, need a complete read of their inputs, and are called only by `executor.run_sync`. A resolution that leaves job work behind sets the persisted `sync_child_pending` so the next sync is not pruned. | `executor.py` | AST test: jobs are called only from `run_sync`; type: no job accepts a `Resolution` |
+| V5 | **Rows, not passes.** Children are reconciled one row at a time (`reconcile_child`). Observation-wide jobs (anchors and anchor retirement, EXIF, mosaic, statistics, spore summaries, cover keys, materializer, repairs) take no authority argument: they are `Automatic`, declare their input and output units, need a coherent read of their inputs, and are called only by `executor.run_sync`. Owed work is a pending job (§2) written by the committer, never inferred again from a counter; a resolution that leaves job work behind therefore leaves its pending jobs, and the next sync is not pruned while any exists. A job's output acknowledgement names the input digest it was computed from; it ends the pending job only if that digest is still the current one. | `executor.py` (callers), the committer (records) | AST test: jobs are called only from `run_sync`; type: no job accepts a `Resolution`; test: a pending job survives a restart and a failed run |
 | V6 | **One comparator; acknowledged baselines.** `compare.same(unit, field, a, b)` decides equality for the classifier, the dialog, drift and staleness checks and `Converge`. A baseline is only (a) the fields an acknowledged write sent, taken from its returned row, (b) a returned observation row as D3 acknowledges it today, or (c) a classified read of a unit with no open review. | `compare.py`, the committer | AST test: no other module defines sync field equality; table test of every registry field |
 | V7 | **Create once.** An observation INSERT is frozen in its marker before it is sent, sent once, and settled by a `sync_key` lookup judged against the marker (D0 §10, unchanged). | `sync_writer.create` | existing create-marker tests; V1 ticket |
-| V8 | **Privacy first, widening last.** A `Narrowing` (local audience, Public GPS or spore-data visibility strictly narrower than the cloud's, from a per-field recorded user edit or a decision choosing it) is sent alone before any other write of that observation, in every review state. It applies no cloud value, ends no review and leaves review ids unchanged. Until it is acknowledged the writer refuses every other content operation of the observation, children included; settling an outstanding attempt (which sends no new content) is allowed. A conflict, refusal or quota answer stops the intent; a later user decision for the cloud's value of that same field supersedes it, in a commit made before any media operation of that resolution (other fields' intents stay). A save that widens is sent only when every pending removal and disclosure-relevant child operation of the observation (photo tombstones, keep-local exclusions, a mosaic whose inputs changed) is acknowledged; otherwise it is held and the row stays pending. V8 orders this desktop's writes; it cannot stop another client widening in between (§6). | the writer | test: any operation of an observation with an unacknowledged narrowing raises before I/O; order tests of the existing narrowing suites |
+| V8 | **Privacy first, widening last.** A `Narrowing` (local audience, Public GPS or spore-data visibility strictly narrower than the cloud's, from a per-field recorded user edit or a decision choosing it) is sent alone before any other write of that observation, in every review state. It applies no cloud value, ends no review and leaves review ids unchanged. Until it is acknowledged the writer refuses every other content operation of the observation, children included; settling an outstanding attempt (which sends no new content) is allowed. A conflict, refusal or quota answer stops the intent; a later user decision for the cloud's value of that same field supersedes it, in a commit made before any media operation of that resolution (other fields' intents stay). A save that widens is sent only when every pending removal and disclosure-relevant child operation of the observation (photo tombstones, keep-local exclusions) is acknowledged **and the observation has no disclosure-relevant pending job** (a mosaic, a spore summary or a repair; §2 "pending job"); otherwise the widening is held, the rest of the save goes, and the row stays pending until a later sync completes the job and then sends the widening. A widening is any save after which the observation's effective disclosure to others is strictly wider than at the cloud's acknowledged value: a wider audience, Public GPS or spore-data visibility, **or publishing a draft** (`is_draft` true to false, which makes an already public audience effective). The guarantee is relative to this desktop's last coherent read and its own recorded work: a child change by another client between this desktop's mosaic acknowledgement and its widening is not seen (as another client's widening is not), until server-side conditioning on the input generation (D6's enforcement half). V8 orders this desktop's writes; it cannot stop another client widening in between (§6). | the writer: `sync_writer.authorize` reads the pending-job and child-operation records in the authorization transaction; no other module checks them | test: any operation of an observation with an unacknowledged narrowing raises before I/O; a widening with a pending mosaic job is held (the rest of the save goes) and is sent by the sync that acknowledges the mosaic; a job skipped for a lock keeps its record; an emptied input set needs an acknowledged removal; order tests of the existing narrowing suites |
 
 Left to the planner as pure rules, unchanged: the D0 unit rules, the
 dependent rules, the identity proof and explicit-clear rule, the legacy
@@ -249,8 +275,9 @@ from a coherent read, or keeps it if the read was not coherent.
 ### 3.3 Data flows
 
 **(a) Ordinary sync, per observation** (`executor.run_sync`):
-1. Read the cloud row and the child rows as a coherent read (§2; the D3
-   candidate rules and the child-change cursor are unchanged).
+1. Read the cloud row and the child rows (the D3 candidate rules and the
+   child-change cursor are unchanged). A step that needs a complete input
+   set (`Converge`, a job) uses a coherent read (§2).
 2. Settle an outstanding attempt (`resolve_outstanding`, unchanged
    contract); its commit uses the token stored with it, or `Automatic`.
    Then read again if it moved the row.
@@ -270,8 +297,13 @@ from a coherent read, or keeps it if the read was not coherent.
    and so held by the photo's reviews, no longer a global queue).
 6. One `save_observation` for the `save` units (unchanged D3 wire, attempt
    and unit-by-unit acknowledgement). A widening in it is held while any
-   child operation of step 5 is outstanding, locked or failed (V8).
-7. Jobs, each skipped while any of its inputs or outputs is locked.
+   child operation of step 5 is outstanding, locked or failed, or any
+   disclosure-relevant pending job exists (V8); the rest of the save goes.
+7. Jobs, each from a coherent read and each skipped while any of its inputs
+   or outputs is locked; a skipped or failed job keeps its pending record.
+   The sync that acknowledges the last disclosure-relevant pending job
+   sends a held widening in its own `save_observation` (step 6 again, as a
+   second save of that sync).
 8. Download from Cloud keeps today's scope (new observations, bytes,
    calibrations, reference data) and runs only reads and `apply`; an
    outstanding attempt stays untouched until a sync settles it. The
@@ -291,23 +323,36 @@ Round 10's "re-check just before the send" becomes the writer's
    left in review; the dialog reports them.
 3. `narrow` first when the local side narrows, whether or not a decision
    chose it: a recorded narrowing edit is its own authority (V8), unless a
-   decision of this token chose the cloud's value of that field, which
-   supersedes and ends that field's intent in a commit before any media
-   operation. If the narrowing does not land, nothing else is written.
+   decision of this token for the cloud's value of that same field passed
+   step 2's authorization, which supersedes and ends that field's intent in
+   a commit before any media operation (a stale choice for that field, still
+   in the token, leaves the intent and its hold in place). If the narrowing
+   does not land, nothing else is written.
 4. Each decided child row: a cloud side applies the shown fields locally
    when step 1's read still shows the version the token shown (no cloud
    write; the read is the point the choice takes effect); a local side is one PATCH of the shown fields expecting the
    shown version; upload, download, delete and keep-only act on that row
-   only. Each is committed alone and ends that row's review, or refines the
-   collective or `*` review it was part of.
-5. One `save_observation` with the local-side observation decisions;
-   cloud-side decisions are applied from the acknowledged row in the
-   acknowledging commit (current D3 rule). A widening goes here, held as in
+   only. Each is committed alone and ends that row's own review; a row that
+   was decided under a collective or `*` review is recorded as decided
+   under the review's unchanged id (no refinement here). Under A', a
+   measurement has no version: a cloud side applies only if step 1's read
+   still shows the token's shown values, otherwise that group is stale.
+5. A chosen statistics recompute (`side=recompute`) is computed here,
+   after the child operations and before the save: from one coherent read,
+   whose measurement membership (ids and versions) must equal the token's
+   shown membership adjusted only by this token's acknowledged child
+   operations, otherwise the recompute group is stale. Then one
+   `save_observation` with the local-side observation decisions and the
+   recomputed statistics; cloud-side decisions are applied from the
+   acknowledged row in the acknowledging commit (current D3 rule). A widening goes here, held as in
    (a) step 6 while a decided child group of this token is stale or
    failed.
-6. No job runs. A chosen statistics recompute is a decision of this
-   resolution (`side=recompute`); the mosaic and other jobs run in the next
-   sync (`sync_child_pending`; contract change, §9).
+6. The final commit refines each collective or `*` review it touched,
+   from one coherent read made after the child operations, into one review
+   per remaining difference, or keeps it if the read fails (§3.2).
+7. No job runs. The mosaic, summaries and repairs are left as pending
+   jobs for the next sync (§9 item 2, accepted 2026-12-18; contract
+   change).
 
 Nothing is written locally before the cloud write it depends on is
 acknowledged, so a failure leaves some groups committed and the rest in
@@ -427,6 +472,22 @@ else (a revert included) → review for `Automatic`, a stale group for a
 `Resolution`. The record, not the local diff, decides, so a restart never
 resends a value the cloud has since reverted.
 
+**Coherent reads need the server too.** Option B pins a row the desktop
+has read; it says nothing about a row the desktop did not see (an insert, a
+hard delete, a measurement moved between two batches). The S0 migration
+therefore also adds the read-only RPC `get_observation_child_inventory`
+(§2 "coherent read"): one SQL statement, one snapshot, the whole parent row
+with its children; it runs as its owner (`SECURITY DEFINER`, empty
+`search_path`, `authenticated` only) so that it can see a legacy child owned
+by someone else and refuse (`complete: false`, no rows) instead of returning
+a set RLS has silently shortened; NULL for a missing or foreign parent. It changes no
+table, trigger or grant of D4a, and `observations` gains no column, so
+D1's version trigger, dispositions and install fingerprint are untouched.
+The alternative, a monotonic parent counter bumped by the touch triggers
+(Codex S0 round 1, finding 3), was not taken: it adds a column to
+`observations` that D1's trigger, dispositions, receipts and the desktop
+registry would all have to learn, and still needs the bracket and retries.
+
 **Media operations are not content writes.** Storage-key reservation and
 rollback (`anchors.py:60`, `:105`), Worker key writes, key retirement and
 purge keep their existing media preconditions; the content version neither
@@ -459,6 +520,15 @@ measurement edits then keep today's unconditional write, and an unknown
 answer for one is an uncertain outcome (held and reported, never resent;
 §9 item 1).
 
+**Byte inputs.** A mosaic's inputs are measurement rows and photo rows
+(storage key and `media_version`); a same-key replacement of a photo's bytes
+leaves no SQL trace (storage keys are stable per photo,
+`_stable_storage_key_digest(user, observation, photo)`, so a re-upload by
+any client, this desktop's resume included, reuses the key), so a mosaic
+built from it is the desktop's best knowledge, not a proof. The limit is
+stated, not guarded; pinning an object digest in the row is D6's later
+half.
+
 **Remaining risk until enforcement** (both options): the released web,
 Android and v1.0.1 desktop write child rows unconditionally. They can
 overwrite a desktop write after it lands, or widen an observation after the
@@ -478,7 +548,7 @@ commits on this branch, a Codex review, the full suite.
 
 | Stage | Change | Acceptance |
 |---|---|---|
-| S0 (server, isolated stack only; needs the §9 item 1 decision) | first, a narrow Codex check of the round-3 answers (§8); then the child `row_version` migration and pgTAP in sporely-web; the desktop wire check against it (conditional PATCH, zero rows, lost answer, soft-deleted row, RLS zero rows, the parent `updated_at` bracket under a concurrent child write) | Codex check clean or answered; pgTAP green; wire check recorded |
+| S0 (server, isolated stack only; option B approved 2026-12-18) | first, a narrow Codex check of the round-3 answers (§8); then the child `row_version` migration with the inventory RPC, and pgTAP, in sporely-web; the wire check against it (released v1.0.1 desktop and released web unchanged; conditional PATCH, zero rows, lost answer, soft-deleted row, RLS zero rows; the inventory under a concurrent move) | Codex check clean or answered; pgTAP green; wire check recorded |
 | S1 | `compare.py`; every comparator delegates to it; where two comparators disagreed, a test fixes the intended answer | V6 AST and table tests; round 12 items 6, 7, 15, 16 |
 | S2 | the ticket boundary (V1) with a temporary `legacy_ticket(path)` for every current path in §1.1 (the list is the measured inventory; later stages delete entries); child writes send-once; the incident recovery tool deleted (§9 item 4) | a mutating request without a ticket, or with a wrong one, raises; the inventory equals §1.1 |
 | S3 | review ids, per-row child units and link re-keying, `child_sync_baselines`; every reader migrated in the same stage (dialog, gate, publish-exclusion SQL in `database/models.py`, binding reset, portable export and import). An outstanding D3 resolution attempt from the old build is settled as `Automatic`: its reviews stay open and the user decides again (its stored unit names are never turned into authority over new review ids) | migration round trip on a copy of a real profile shape, including an outstanding resolution; `test_d3_review_rule.py` green |
@@ -574,35 +644,80 @@ the start of S0/S1 (§7).
 | P2 | The comparator needs row and storage context (anchor fill vs byte-backed difference) | yes (`image_payloads.py:172`, `test_cloud_image_create_link.py:286`) | `project(row, context)` before `same()` |
 | P2 | S4's child operations are not honoured by the legacy resolver until S5 | yes (`cloud_sync.py:5402`, `:6391`) | every writer of a row refuses while a child operation is outstanding, from S4 |
 
+**S0 check, round 1 (2026-12-18): 5 P1, plus the round-3 dispositions.**
+Asked specifically whether the parent `updated_at` bracket gives a coherent
+read. Verdict: **insufficient**. Each finding was checked against the
+migrations and the code.
+
+| # | Finding (short) | Checked | Change |
+|---|---|---|---|
+| 1 | Equal timestamps accept an inventory that never existed: the touch writes transaction-start `now()`, which two transactions can share (or a clock step repeat); a measurement moved between two photo batches is missed by both reads | yes (`20260719120000:20`, `set_updated_at` at baseline `:802`, `cloud_sync.py` measurement batches) | the bracket is removed; a coherent read is one snapshot (the inventory RPC) |
+| 2 | The bracket's coverage: the touch triggers are ordinary (not `ENABLE ALWAYS`), so replica-mode child DML commits without a parent touch; a parent hard delete leaves no marker | yes (`20260719120000:80`, `20260824120000:49`) | the RPC needs no trigger; it returns NULL for a missing or foreign parent, never an empty inventory |
+| 3 | Option B's per-row version cannot see an unseen insert, hard delete or move; a strict read needs a monotonic parent counter or a one-statement inventory | yes | the one-statement RPC, in the S0 migration (§6); the parent counter was considered and not taken (it adds a column to `observations` that D1's trigger, dispositions and receipts must learn) |
+| 4 | The dialog's photo reader is one unpaginated GET, so even a stable read can be truncated at the row cap | yes (`pull_image_metadata` uses `_get`) | the RPC returns the whole inventory; the dialog and the jobs read through it from S4/S5 (pre-existing, noted for S4) |
+| 5 | Acknowledgement and publication need different completion conditions: a statistics recompute must pin its whole membership; a mosaic's output can be stale when published; same-key byte replacements leave no SQL trace | yes (`spore_mosaic.py:873`; stable keys `cloud_sync.py:1392`) | recompute pins the membership of a coherent read after its own child writes (§3.3(c) 7); owed work is a pending job that ends only with an output for the current input digest and holds widening (V5, V8); the byte limit is stated (§6) |
+| R3-1 | coherent read | — | open → answered by findings 1–4 |
+| R3-2, R3-3, R3-5 | lost answer, rollback, photo tombstone | — | closed |
+| R3-4 | widening before the mosaic job; an emptied input set leaves the old mosaic deliverable | yes (`spore_mosaic.py:492` returns `skip`) | pending jobs (owner rule 2026-12-18): widening held until the job's output for the current inputs, or an acknowledged removal, is committed (V8) |
+| R3-6 | a working file replaced between the generation check and the rename | yes (`image_pull.py:679`) | no in-place replacement: new path, the row is repointed only if the old file's generation held; the old file is kept otherwise (V2) |
+| P2-1, P2-5, P2-6 | durable decision, comparator context, legacy resolver | — | closed (P2-6: the S4 acceptance test enters through the legacy resolver) |
+| P2-2 | §3.2 refines only in the final commit; §3.3(c) step 4 refined per row | yes | step 4 records decided rows under the unchanged id; step 6 refines once |
+| P2-3 | only a same-field decision that passed authorization may end a narrowing intent | yes | §3.3(c) step 3 |
+| P2-4 | under A' a measurement has no version to match | yes | a cloud side applies only when the read shows the token's shown values; otherwise stale (§3.3(c) step 4) |
+
+**S0 check, round 2 (the last; 2026-12-18): 7 P1, 1 P2; S0-1, S0-2,
+the snapshot and pagination parts, R3 P2-2, P2-3 and P2-4 closed.** Codex
+confirmed that a `LANGUAGE sql STABLE` function reads one snapshot through
+PostgREST (its `SET search_path` prevents inlining; the call runs in one
+read-only transaction). Each finding was checked; the answers below are in
+the design and the migration. No third round was run, so they are not
+re-challenged.
+
+| # | Finding (short) | Checked | Change |
+|---|---|---|---|
+| 2 | An owned parent with a legacy child owned by someone else returns a shortened inventory that looks complete (RLS hides the child) | yes (`20260925160000` audits ownership at a point in time; D1 handles foreign legacy children, `20261214120000:1691`) | the RPC runs as its owner, returns only the caller's rows and `complete: false` with no child rows when any child is foreign (pgTAP) |
+| 3 | `Converge` can mix the inventory with a separate read of the parent | yes | the RPC returns the whole parent row; a coherent decision takes the parent from the same answer (§2) |
+| 4 | The first pending-job record: an upgraded observation with a stale mosaic has none, so a widening passes; a relink can discharge the old target's job | yes (contract: a failed mosaic upload finalizes) | job state starts owed (S3 migration, first discovery, relink) and is bound to the target and link generation (§2 "pending job") |
+| 5 | Publishing a draft widens without changing audience, Public GPS or spore-data visibility | yes (`is_draft` is an independent save field; the mosaic delivery rule) | V8's widening is effective disclosure, draft publication included; the test list names a public draft with a pending mosaic |
+| 6 | A current-digest acknowledgement cannot guarantee freshness at publication when another client changes a child in between | yes (`updated_at` is unversioned in D1) | stated as a limit: V8 holds relative to this desktop's last coherent read; server-side conditioning is D6's enforcement half |
+| 7 | An empty input set or a replacement must retire every older mosaic version that shows a removed input | yes (mosaic versions coexist; delivery by id) | a mosaic acknowledgement requires every such older mosaic retired (§2 "pending job"); S4 test with two versions |
+| 8 | A late external edit after the last generation check is lost when the old file is cleaned up | yes | the old file is never deleted automatically; the generation is captured before staging (V2) |
+| P2 | The statistics recompute is described after the save that carries it | yes (contract: the recompute goes in the save) | §3.3(c) step 5 computes it between the child operations and the save, against the shown membership adjusted only by this token's own child operations |
+
 ## 9. Owner decisions
 
-Needed before the stages they gate:
+**Decided 2026-12-18** (the owner accepted items 1–4 below as written):
 
-1. **D6 version half now (option B), or the interim A'** (gates S0 and S4).
-   Recommendation: B, as its own additive migration on the isolated stack
-   (S0), deployed to production as a separate owner-gated operation after
-   D4a and before the desktop release. No RPC, receipts, grants, web or
-   Android change. A' needs no server work but is an interim protocol of
-   the kind the owner dropped for observations, and leaves measurements
-   without a precondition.
-2. **Jobs no longer run inside a resolution** (gates S5). The mosaic and
-   other repairs run in the next sync instead of at the end of the
-   resolution; this changes the contract section "Public spore mosaic after
-   conflict resolution". A chosen statistics recompute still runs in the
-   resolution.
-3. **Consequences of removing automatic photo merging** (confirms S4): a
-   photo changed on both sides, even in different fields, now opens a review
-   of that photo; and after a definite upload failure the created photo row
-   is kept for resume instead of being deleted.
-4. **Delete `utils/cloud_media_recovery.py`**, the one-off recovery tool for
-   the August 2026 incident (observation 704), rather than route it through
-   the writer (S2).
+1. **D6 version half, option B**, approved for development on the isolated
+   stack only; the production migration is a separate owner-gated
+   operation after D4a and before the desktop release.
+2. **Jobs no longer run inside a resolution.** The mosaic and other repairs
+   run in the next sync; this changes the contract section "Public spore
+   mosaic after conflict resolution". A chosen statistics recompute still
+   runs in the resolution.
+3. **Consequences of removing automatic photo merging**: a photo changed on
+   both sides, even in different fields, opens a review of that photo; after
+   a definite upload failure the created photo row is kept for resume.
+4. **`utils/cloud_media_recovery.py` is deleted** (S2).
+5. **Deferred jobs keep a persisted pending state and block unsafe
+   widening until done** (§2 "pending job", V5, V8).
+6. **No SQLite schema change in S0–S2.** The exact schema proposal (§10)
+   is approved before S3 starts.
+7. **Every stage eliminates the paths it replaces**: each stage lists the
+   symbols removed, the diff stat, a grep showing no caller remains, and any
+   guard added outside the chokepoint (none expected; a stage that can only
+   wrap the old path stops and reports).
 
-Already covered, for awareness: the local schema changes (child baselines,
-review ids, child and token operation records, per-field narrowing intents,
-pending file installs) fall under the owner's approval of local migrations
-(audit §0, second round). A measurement written while the web soft-deletes
-its photo lands on a hidden row (§6), accepted as a limit. The released
-web, Android and v1.0.1 desktop keep writing child rows unconditionally
-until a D6 enforcement step; §6 states what the desktop can and cannot
-detect meanwhile.
+**Needed:**
+
+8. **The inventory RPC** (§2, §6) in the same D6 migration as option B: a
+   read-only, owner-filtered, one-snapshot function, added after the S0
+   Codex check rejected the parent `updated_at` bracket. Without it,
+   `Converge`, refinement and complete-input jobs are held (as under A').
+9. **The S3 SQLite schema** (§10).
+
+Already covered, for awareness: a measurement written while the web
+soft-deletes its photo lands on a hidden row (§6), accepted as a limit. The
+released web, Android and v1.0.1 desktop keep writing child rows
+unconditionally until a D6 enforcement step; §6 states what the desktop can
+and cannot detect meanwhile.
