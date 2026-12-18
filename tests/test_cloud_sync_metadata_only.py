@@ -434,7 +434,7 @@ class _StubClient:
 
     # ── Stage D spore-summary sync stubs ────────────────────────────────
     #
-    # `_push_summary_for_current_observation` (utils/cloud_sync.py) uses
+    # The spore-summary job (`jobs.run_jobs`, S4b) uses
     # the REST primitives below. These tests do not exercise the summary
     # pipeline, so treat every request as a no-op that yields "no existing
     # remote rows" — the helper then decides there is nothing to reconcile

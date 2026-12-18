@@ -1,6 +1,7 @@
 # Desktop sync executor redesign (2026-12-17)
 
-S0–S3 and S4a are implemented (stage record, §7); S4b–S6 are not. Branch `claude/desktop-sync-redesign`,
+S0–S3 and S4a are implemented, S4b partly (stage record, §7); S4b's
+remainder (S4c), S5 and S6 are not. Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
 release candidate). That branch and its regression tests are preserved
 unchanged; this redesign starts from them.
@@ -590,7 +591,7 @@ commits on this branch, a Codex review, the full suite.
 | S1 | `compare.py`; every comparator delegates to it; where two comparators disagreed, a test fixes the intended answer | V6 AST and table tests; round 12 items 6, 7, 15, 16 |
 | S2 | the ticket boundary (V1) with a temporary `legacy_ticket(path)` for every current path in §1.1 (the list is the measured inventory; later stages delete entries); child writes send-once; the incident recovery tool deleted (§9 item 4) | a mutating request without a ticket, or with a wrong one, raises; the inventory equals §1.1 |
 | S3 | review ids, per-row child units and link re-keying, `child_sync_baselines`; every reader migrated in the same stage (dialog, gate, publish-exclusion SQL in `database/models.py`, binding reset, portable export and import). An outstanding D3 resolution attempt from the old build is settled as `Automatic`: its reviews stay open and the user decides again (its stored unit names are never turned into authority over new review ids) | migration round trip on a copy of a real profile shape, including an outstanding resolution; `test_d3_review_rule.py` green |
-| S4 | `reconcile_child`, child operation records and `jobs.py` for ordinary sync; version-conditional child writes (B, or A'); tombstones as child operations; automatic photo merge and the observation-wide passes deleted from the push; each moved path takes its commit into the committer in the same stage, and only then loses its `children_locked` call and `legacy_ticket` entry. Split (2026-12-18, AGENTS.md "propose stages"): **S4a** the S4 schema, the writer's child authorization and the committer's per-row acknowledgement, per-photo reconciliation with version-conditional PATCH, lost-answer settlement and per-photo reviews, automatic photo merge deleted; **S4b** measurements and creates on operation records, tombstones as child operations, `jobs.py` with pending jobs and the widening hold, the observation-wide passes (anchors, global tombstone queue) out of the push, the `children_locked` / `child_writes_held_for_privacy` call sites and the child `legacy_ticket` entries removed, child conflicts no longer blocking the observation save | child CAS and lost-answer cases (revert after a crash); `test_cloud_push_preserves_remote_metadata.py` rewritten; fast-path, steady-state and media policy suites |
+| S4 | `reconcile_child`, child operation records and `jobs.py` for ordinary sync; version-conditional child writes (B, or A'); tombstones as child operations; automatic photo merge and the observation-wide passes deleted from the push; each moved path takes its commit into the committer in the same stage, and only then loses its `children_locked` call and `legacy_ticket` entry. Split (2026-12-18, AGENTS.md "propose stages"): **S4a** the S4 schema, the writer's child authorization and the committer's per-row acknowledgement, per-photo reconciliation with version-conditional PATCH, lost-answer settlement and per-photo reviews, automatic photo merge deleted; **S4b** measurements and creates on operation records, tombstones as child operations, `jobs.py` with pending jobs and the widening hold, the observation-wide passes (anchors, global tombstone queue) out of the push, the `children_locked` / `child_writes_held_for_privacy` call sites and the child `legacy_ticket` entries removed, child conflicts no longer blocking the observation save. S4b landed partly (2026-12-19); its tombstones, anchor pass and remaining child legacy entries are **S4c** (stage record) | child CAS and lost-answer cases (revert after a crash); `test_cloud_push_preserves_remote_metadata.py` rewritten; fast-path, steady-state and media policy suites |
 | S5 | the token, `plan_resolution`, `run_resolution`, the narrowing authority and its supersession, refinement of `*` and collective reviews; dialog side effects into the token; plan executor, retry machinery, ambient scope, `local_metadata_chosen`, presentation restore and the gate's automatic plan deleted | V5 AST test (the manual executor's mosaic call goes here); round 12 items 1–5, 9–14; `test_d3_conflict_executor.py`, narrowing suites, create-marker suite; deletion inventory updated |
 | S6 | committer exclusivity (V2), remaining guards and `legacy_ticket` entries removed, contract text in both repositories | V2 AST test; full suite; Codex challenge of the whole redesign |
 
@@ -888,6 +889,106 @@ photo writes under persisted operation records, lost-answer settlement.
   narrowings are not sent first (S5); `resolution_scope`,
   `local_metadata_chosen` and `resolution_photos` (S5); the contract text in
   sporely-web (S6, with the rest of the redesign's contract text).
+
+**S4b (2026-12-19, partly done; commits `34ed007`, `a0ed239`, `7e6a04b`,
+`ee404e8`, `4055835`, `1850662`).** Measurements and creates on operation
+records, jobs with pending state and the widening hold, the collective
+child gate lifted. The tombstones, the anchor pass and the remaining child
+legacy entries are not done: they move to **S4c** (below).
+- Step 1, the S4a round-3 fixes re-reviewed (Codex, astra high, on
+  `c620c4f`): 6 P1, 5 P2. Fixed in `34ed007`: the bulk baseline names its
+  held rows and the store keeps their current baseline in its own
+  transaction (with every row that has an outstanding operation); a failed
+  binding read raises; the materializer and the pull's order normalization
+  leave a photo with an unsettled write alone; upload facts pinned to the
+  key they describe; an anchor promotion's confirmation decided against its
+  reservation; a fileless recovery copy reconciled in the prepass; a failed
+  outstanding-operation read releases the prepared files. Open, legacy
+  resolver (S5 replaces it; both need a web revert during a resolution): a
+  field-only resolution ends a shown, undecided photo review (item 3); a
+  cloud-chosen photo's replayed save keeps the pre-resolution baseline
+  (item 4).
+- Added: `measurement_decision.py` (one decision per linked measurement),
+  `reconcile_child.push_linked_measurement` / `restore_photo_row` /
+  `settle_create`, child creates on records (`child_identity`
+  `_authorize_create`, `sync_commit.mark_child_op_sending`: a create is
+  `authorized`, then `sending` in its own commit just before its one
+  request), `sync_writer._create_ticket`, `disclosure.py` (the disclosure
+  rules, `privacy_hold`, `widening_fields`, `widening_hold`; a leaf the
+  child writer sits on), `jobs.py` (`run_jobs`, `jobs_held`,
+  `input_digest`, `record_jobs_owed`), `sync_commit.children_review_lock` /
+  `child_unit_locked`, the held-widening second save
+  (`_send_held_widening`).
+- Removed (`git grep -w` over `utils database tools ui tests` finds none):
+  `children_locked`, `child_review_holds`, `child_writes_held_for_privacy`,
+  the push loop's `children_reviewed` gate,
+  `_push_summary_for_current_observation` (and its D8 test file),
+  `_CREATE_WRITE_PATHS`, `_photos_held_by_local_rows`, `_PreviousElement`,
+  the unconditional measurement PATCH of `push_measurement`, the
+  measurement repair's blind restore PATCH, the per-sync mosaic and summary
+  calls of the push loop; legacy write paths `measurement.update`,
+  `photo.create`, `measurement.create`, `photo.measurement_parent_repair`
+  (30 → 26).
+- Diff stat from `458144f`, `utils/` + `database/`: 20 files, +1,700 /
+  −536. Tests: 40 files, +1,121 / −432 (`test_sync_s4b_measurements.py`,
+  `test_sync_s4b_creates.py`, `test_sync_s4b_jobs.py`,
+  `test_sync_s4b_gate.py`; test doubles accept the new keywords; payload
+  tests stub the create record; tests that pinned the collective gate or the
+  removed mechanics assert the per-row outcome).
+- Checks added outside a chokepoint: the materializer's and the pull's
+  per-photo hold over an unsettled write (S4a's rule, extended); a queued
+  photo removal pinned to its parent in `soft_delete_image` (the global
+  tombstone queue is S4c's). Both go when those paths move to the writer.
+- Behaviour changes: a measurement changed on both sides, or one without a
+  baseline whose sides differ, is a review of that measurement, never a
+  blind overwrite; a one-sided cloud measurement change is applied by the
+  pull, never pushed back; without a child `row_version` (option A', no
+  `updated_at` on the table) a measurement write is held. A child create
+  whose answer is lost and whose key finds nothing is uncertain: held,
+  reported and sent again only by "Upload again". Child conflicts no longer
+  block the observation's save or its other child rows. The mosaic and
+  summaries run only when owed (a media sync visits every observation that
+  owes one); a failed job keeps its record instead of dirtying the row. A
+  save that widens the disclosure (audience, Public GPS, spore-data
+  visibility, publishing a draft) withholds the widening while a disclosure
+  job is pending, a child write is outstanding, a photo removal is queued,
+  or a measurement or microscope photo is unsent; the rest of the save
+  goes, and the sync that sent the children and acknowledged the jobs sends
+  the widening in a second save of only those units (else a later media
+  sync; the row stays pending and the hold is reported).
+- Codex S4b review (astra, high), round 1 on `34ed007..ee404e8`: 19 P1,
+  3 P2. Fixed in `1850662` (items 1, 2, 3, 6–11, 14–16, 20–22; item 12 by
+  `4055835`); deferred (each named in S4c or S5 below): items 4, 5 (the
+  landed-narrowing exemption narrowed to the resolution's authority until
+  S5's narrowing record), 13, 17, 18, 19. Round 2 on `ee404e8..1850662`:
+  see the S4c entry.
+- Tests: the full suite (`pytest -n auto tests database`, screenshot tests
+  excluded) green at every pushed commit (11,012 passed at `1850662`).
+
+**S4c (not started; the rest of S4).**
+- Tombstones as child operations of their photo (pinned to parent and
+  version, `Automatic`, held by the photo's review), drained per
+  observation; `_push_pending_image_tombstones` and its two callers (the
+  push preflight and the image push's preamble) deleted; legacy paths
+  `photo.tombstone`, `measurement.delete_for_photo` (no caller left) and
+  `soft_delete_image`.
+- The anchor pass out of the image and measurement pushes into a job run by
+  the ordinary sync only (`photo.anchor_metadata` as a child operation);
+  the remaining byte-pipeline entries `photo.storage_keys`,
+  `photo.key_reservation`, `photo.upload_rollback` (a failed upload keeps
+  its row for resume, §3.1).
+- Codex S4b round 1 deferred items: a landed create consumed before its
+  local link (install the judged link, its baseline and its jobs in the
+  commit that consumes the record; item 13); jobs computed from the local
+  inventory instead of the coherent child-inventory read, and the mosaic
+  digest without the source files' generation (item 17); jobs owed by a
+  local removal and by an empty discovered observation (item 18); mosaic
+  retirement and verification of the delivered output before a job ends
+  (an empty input set with an older mosaic delivered stays owed and holds
+  widening; item 19).
+- To S5: the widening hold for resolutions and the gate's automatic plan
+  (item 4); the narrowing record that ends the landed-narrowing question
+  (item 5); the resolver's mosaic call ("a resolution runs no job").
 
 **Before the desktop release** (after D4a is in production):
 1. S0–S6 done; the final Codex challenge's findings are only
