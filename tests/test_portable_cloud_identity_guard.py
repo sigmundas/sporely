@@ -11,14 +11,14 @@ def _client(monkeypatch):
         calls["get"].append(path)
         raise AssertionError(f"portable identity guard allowed reverse lookup: {path}")
 
-    def post(path, payload):
+    def post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": f"new-{path}"}]
 
     monkeypatch.setattr(client, "_get", fail_reverse_lookup)
     monkeypatch.setattr(client, "_post", post)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
     return client, calls
 

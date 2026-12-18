@@ -259,7 +259,7 @@ class _PostClient(cloud_sync.SporelyCloudClient):
     def _resolve_existing_observation_for_push(self, obs, remote_obs=None):
         return None
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         self.posts.append(dict(payload))
         return [{"id": CLOUD_ID}]
 

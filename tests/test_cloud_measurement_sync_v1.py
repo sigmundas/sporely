@@ -888,7 +888,7 @@ def test_push_measurement_logs_diff_fields_for_real_change(capsys):
 
     patched_payloads = []
 
-    def fake_patch(path, payload):
+    def fake_patch(path, payload, **_write_kw):
         patched_payloads.append((path, dict(payload)))
 
     monkeypatch = pytest.MonkeyPatch()
@@ -1414,9 +1414,9 @@ def test_push_measurements_for_observation_prefetches_identity_cache_once(monkey
     client = TrackingClient()
     client._measurement_supports_media_keys = lambda: False
     client._get = lambda path: pytest.fail(f"unexpected remote select: {path}")
-    client._patch = lambda path, payload: client.patch_calls.append((path, dict(payload)))
+    client._patch = lambda path, payload, **_write_kw: client.patch_calls.append((path, dict(payload)))
 
-    def fake_post(path, payload):
+    def fake_post(path, payload, **_write_kw):
         client.post_calls.append((path, dict(payload)))
         new_cloud_id = f"cloud-post-{payload['sync_key'][:2]}"
         remote_measurements_state.append(
@@ -1634,9 +1634,9 @@ def test_push_measurements_for_observation_aborts_on_transient_failure(monkeypat
     client = TrackingClient()
     client._measurement_supports_media_keys = lambda: False
     client._get = lambda path: pytest.fail(f"unexpected remote select: {path}")
-    client._patch = lambda path, payload: client.patch_calls.append((path, dict(payload)))
+    client._patch = lambda path, payload, **_write_kw: client.patch_calls.append((path, dict(payload)))
 
-    def fake_post(path, payload):
+    def fake_post(path, payload, **_write_kw):
         client.post_calls.append((path, dict(payload)))
         raise cloud_sync.CloudTemporarilyUnavailableError(
             "Supabase/cloud sync is temporarily unavailable; local data was not overwritten."

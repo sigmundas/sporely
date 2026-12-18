@@ -70,7 +70,8 @@ def _upload(base_url: str, tmp_path, size: int) -> dict:
     path = tmp_path / "a.webp"
     path.write_bytes(b"x" * size)
     worker = CloudflareMediaWorkerClient("token", base_url=base_url)
-    return worker.put_file(path, "user-1/1/a.webp", content_type="image/webp", timeout=10)
+    worker.account = "user-1"   # the account its write tickets bind
+    return worker.put_file(path, "user-1/1/a.webp", content_type="image/webp", timeout=10, write="media.upload")
 
 
 def test_the_new_points_are_inert_unless_set_and_scoped_by_table(monkeypatch):
@@ -118,7 +119,7 @@ def test_between_deletes_stops_before_the_observation_delete(monkeypatch):
         client, "pull_image_metadata", lambda cloud_id, include_deleted_for_sync=False: []
     )
     monkeypatch.setattr(client, "_get", lambda path: [])
-    monkeypatch.setattr(client, "_delete", lambda path: deletes.append(path))
+    monkeypatch.setattr(client, "_delete", lambda path, **_write_kw: deletes.append(path))
 
     monkeypatch.setenv(fault_injection.SYNC_FAULT_ENV_VAR, "between_deletes:observations")
     with pytest.raises(_Killed):

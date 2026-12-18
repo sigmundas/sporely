@@ -4,6 +4,7 @@ import pytest
 from PIL import Image
 
 from utils import cloud_sync
+import utils.r2_storage as r2_storage
 from utils.r2_storage import CloudflareWorkerError
 
 
@@ -22,7 +23,7 @@ class _DummyMediaWorker:
     def __init__(self):
         self.calls = []
 
-    def put_file(self, file_path, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None):
+    def put_file(self, file_path, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None, **_write_kw):
         self.calls.append(
             (
                 "put_file",
@@ -38,7 +39,7 @@ class _DummyMediaWorker:
         )
         return {"ok": True, "key": key, "url": f"https://media.sporely.no/{key}"}
 
-    def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None):
+    def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None, **_write_kw):
         self.calls.append(
             (
                 "put_bytes",
@@ -61,7 +62,7 @@ class _DummyMediaWorker:
         self.calls.append(("download_to_file", storage_key, str(destination), timeout))
         return destination
 
-    def delete_objects(self, keys, timeout=120):
+    def delete_objects(self, keys, timeout=120, **_write_kw):
         self.calls.append(("delete_objects", [str(key) for key in keys], timeout))
 
     def public_url(self, key):
@@ -74,7 +75,7 @@ def test_upload_image_file_uses_worker_without_r2_secrets(monkeypatch, tmp_path)
     worker = _DummyMediaWorker()
 
     monkeypatch.delenv("SPORELY_ENABLE_DIRECT_R2", raising=False)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
     monkeypatch.setattr(client, "_get_media_worker", lambda: worker)
 
     uploaded_key = client.upload_image_file(
@@ -111,7 +112,7 @@ def test_upload_image_file_uses_worker_even_when_admin_env_exists_without_explic
     monkeypatch.setattr("utils.r2_storage._LEGACY_ENV_FILE_CANDIDATES", (tmp_path / "missing-python.env",))
     worker = _DummyMediaWorker()
     monkeypatch.setattr(client, "_get_media_worker", lambda: worker)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
 
     uploaded_key = client.upload_image_file(
         str(source),
@@ -135,7 +136,7 @@ def test_upload_original_image_file_uses_worker_without_r2_secrets(monkeypatch, 
     worker = _DummyMediaWorker()
 
     monkeypatch.delenv("SPORELY_ENABLE_DIRECT_R2", raising=False)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
     monkeypatch.setattr(client, "_get_media_worker", lambda: worker)
 
     uploaded_key = client.upload_original_image_file(
@@ -260,9 +261,8 @@ def test_upload_image_file_surfaces_worker_plan_limit_context_with_missing_detai
                 },
             )
 
-    monkeypatch.setattr(cloud_sync, "direct_r2_runtime_available", lambda: False)
     monkeypatch.setattr(cloud_sync, "media_worker_base_url", lambda: "https://upload.test")
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
     monkeypatch.setattr(client, "_get_media_worker", lambda: _FailingWorker())
 
     with pytest.raises(cloud_sync.CloudSyncError) as excinfo:
@@ -364,7 +364,7 @@ def test_download_image_file_uses_authenticated_worker_without_public_fallback(m
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     worker = _DummyMediaWorker()
     monkeypatch.delenv("SPORELY_ENABLE_DIRECT_R2", raising=False)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
 
     monkeypatch.setattr(
         client,
@@ -391,7 +391,7 @@ def test_download_image_file_does_not_probe_public_media(monkeypatch, tmp_path):
     worker = _DummyMediaWorker()
 
     monkeypatch.delenv("SPORELY_ENABLE_DIRECT_R2", raising=False)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
     monkeypatch.setattr(client, "_download_public_media_file", lambda *args, **kwargs: (_ for _ in ()).throw(cloud_sync.CloudSyncError("public media unavailable")))
     monkeypatch.setattr(client, "_get_media_worker", lambda: worker)
 
@@ -409,7 +409,7 @@ def test_delete_cloud_observation_uses_worker_without_r2_secrets(monkeypatch):
     delete_calls = []
 
     monkeypatch.delenv("SPORELY_ENABLE_DIRECT_R2", raising=False)
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(_forbid_from_env))
     monkeypatch.setattr(
         client,
         "pull_image_metadata",
@@ -425,7 +425,7 @@ def test_delete_cloud_observation_uses_worker_without_r2_secrets(monkeypatch):
             {"storage_key": "user-123/cloud-obs-1/spore_mosaic.webp"},
         ] if path.startswith("spore_measurement_mosaics?") else [],
     )
-    monkeypatch.setattr(client, "_delete", lambda path: delete_calls.append(path))
+    monkeypatch.setattr(client, "_delete", lambda path, **_write_kw: delete_calls.append(path))
 
     client.delete_cloud_observation("cloud-obs-1")
 
@@ -459,8 +459,8 @@ def test_delete_cloud_observation_captures_all_variants_before_database_delete(m
         "_get",
         lambda path: [{"storage_key": "user-123/cloud-obs-1/spore_mosaic.webp"}],
     )
-    monkeypatch.setattr(client, "_storage_remove", lambda keys: events.append(("storage", list(keys))))
-    monkeypatch.setattr(client, "_delete", lambda path: events.append(("db", path)))
+    monkeypatch.setattr(client, "_storage_remove", lambda keys, **_write_kw: events.append(("storage", list(keys))))
+    monkeypatch.setattr(client, "_delete", lambda path, **_write_kw: events.append(("db", path)))
 
     client.delete_cloud_observation("cloud-obs-1")
 
@@ -490,9 +490,9 @@ def test_delete_cloud_observation_preserves_database_identity_on_storage_failure
     monkeypatch.setattr(
         client,
         "_storage_remove",
-        lambda keys: (_ for _ in ()).throw(cloud_sync.CloudSyncError("partial bucket failure")),
+        lambda keys, **_write_kw: (_ for _ in ()).throw(cloud_sync.CloudSyncError("partial bucket failure")),
     )
-    monkeypatch.setattr(client, "_delete", lambda path: db_deletes.append(path))
+    monkeypatch.setattr(client, "_delete", lambda path, **_write_kw: db_deletes.append(path))
 
     with pytest.raises(cloud_sync.CloudSyncError, match="partial bucket failure"):
         client.delete_cloud_observation("cloud-obs-1")
@@ -514,17 +514,17 @@ def test_upload_image_file_uses_worker_even_when_direct_r2_is_explicitly_availab
     worker = _DummyMediaWorker()
 
     class DummyR2:
-        def put_file(self, file_path, key, *, content_type=None, cache_control=None, custom_metadata=None, timeout=None):
+        def put_file(self, file_path, key, *, content_type=None, cache_control=None, custom_metadata=None, timeout=None, **_write_kw):
             calls.append(("put_file", str(file_path), key))
 
-        def put_bytes(self, data, key, *, content_type=None, cache_control=None, custom_metadata=None, timeout=None):
+        def put_bytes(self, data, key, *, content_type=None, cache_control=None, custom_metadata=None, timeout=None, **_write_kw):
             calls.append(("put_bytes", bytes(data), key))
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SPORELY_ENABLE_DIRECT_R2", "1")
     monkeypatch.setattr("utils.r2_storage._ENV_FILE_CANDIDATES", (admin_env,))
     monkeypatch.setattr("utils.r2_storage._LEGACY_ENV_FILE_CANDIDATES", (tmp_path / "missing-python.env",))
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(lambda cls: DummyR2()))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(lambda cls: DummyR2()))
     monkeypatch.setattr(client, "_get_media_worker", lambda: worker)
 
     uploaded_key = client.upload_image_file(

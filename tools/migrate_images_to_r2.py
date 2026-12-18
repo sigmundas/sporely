@@ -129,7 +129,7 @@ def migrate_images(dry_run: bool = False, limit: int | None = None) -> int:
             storage_key = expected_key
             client._patch(
                 f'observation_images?id=eq.{actual_cloud_image_id}',
-                {'storage_path': storage_key},
+                {'storage_path': storage_key}, write='tool.migrate_images_to_r2',
             )
         # Migration is a one-time bulk lift for images already known to be
         # eligible; pass the identity kwargs so the storage-desired gate

@@ -259,11 +259,12 @@ def test_a_web_edit_between_transport_retries_converges(two_desktops):
 # ── 2. Partial execution and retry ────────────────────────────────────────────
 
 def _fail_image_patch(cloud, fault: str) -> None:
+    # S2: a write is one delivery (no transport retry), so the outage that
+    # fails the sync's one image PATCH is one answer.
     if fault == "429":
-        cloud.rate_limit("PATCH", "observation_images", times=EVERY_ATTEMPT)
+        cloud.rate_limit("PATCH", "observation_images", times=1)
     else:
-        cloud.answer("PATCH", "observation_images", 503, {"message": "service unavailable"},
-                     times=EVERY_ATTEMPT)
+        cloud.answer("PATCH", "observation_images", 503, {"message": "service unavailable"}, times=1)
 
 
 def _observation_patch_then_failed_image_patch(tmp_path, fault: str):
@@ -276,7 +277,7 @@ def _observation_patch_then_failed_image_patch(tmp_path, fault: str):
         _push(client)  # Sync now; today the outage aborts the sync
     except Unavailable:
         pass
-    assert cloud.fired == [f"{fault} PATCH observation_images"] * EVERY_ATTEMPT
+    assert cloud.fired == [f"{fault} PATCH observation_images"], "sent once, never retried below the caller"
     assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note", "precondition: the first write landed"
     return cloud, client, obs_id, image_id, obs_cloud_id
 

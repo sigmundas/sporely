@@ -499,11 +499,11 @@ def sync_observation_spore_summaries(
                             _log_patch_diagnostic(payload, diff)
                     client._patch(
                         f"{_SUMMARY_TABLE}?id=eq.{existing_row['id']}",
-                        payload,
+                        payload, write='summary.row',
                     )
                     result["updated"] += 1
             else:
-                client._post(_SUMMARY_TABLE, payload)
+                client._post(_SUMMARY_TABLE, payload, write='summary.row')
                 result["inserted"] += 1
         except Exception as exc:
             if _is_missing_table_error(exc):
@@ -522,7 +522,7 @@ def sync_observation_spore_summaries(
         if stale_id is None:
             continue
         try:
-            client._delete(f"{_SUMMARY_TABLE}?id=eq.{stale_id}")
+            client._delete(f"{_SUMMARY_TABLE}?id=eq.{stale_id}", write='summary.row')
             result["deleted"] += 1
         except Exception as exc:
             if _is_missing_table_error(exc):

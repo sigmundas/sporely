@@ -678,11 +678,11 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
                 self, img, obs_cloud_id, **kw
             )
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
             return []
 
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})
             return [{"id": "unexpected-new"}]
 
@@ -966,11 +966,11 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
                 self, img, obs_cloud_id, **kw
             )
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
             return []
 
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})
             return [{"id": "unexpected-new"}]
 

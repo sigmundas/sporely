@@ -249,7 +249,7 @@ def _reconcile_missing_spore_measurements(
                 client._patch(
                     f'observation_images?id=eq.{image_cloud_id}'
                     f'&user_id=eq.{client.user_id}',
-                    {'deleted_at': None},
+                    {'deleted_at': None}, write='photo.measurement_parent_repair',
                 )
             _push_measurements_for_observation(client, local_id)
             cloud_observation_id = observation_cloud_ids.get(local_id, '')

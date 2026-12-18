@@ -58,12 +58,12 @@ def _cloud_shape(row: dict) -> dict:
 class CloudShapedChildCloud(ChildCloud):
     """Stores and answers observation_images as Postgres/PostgREST would."""
 
-    def _post(self, table, payload):
+    def _post(self, table, payload, **_write_kw):
         if table == "observation_images":
             payload = _cloud_shape(payload)
         return super()._post(table, payload)
 
-    def _patch(self, table, filters, payload, headers):
+    def _patch(self, table, filters, payload, headers, **_write_kw):
         if table == "observation_images":
             payload = _cloud_shape(payload)
         return super()._patch(table, filters, payload, headers)

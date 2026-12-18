@@ -162,7 +162,7 @@ def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> 
     client.user_id = "user-123"
     captured: dict[str, dict] = {}
 
-    def fake_post(path: str, payload: dict) -> list[dict]:
+    def fake_post(path: str, payload: dict, **_write_kw) -> list[dict]:
         captured["path"] = path
         captured["payload"] = dict(payload)
         return [{"id": "cloud-999"}]

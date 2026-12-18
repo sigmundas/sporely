@@ -53,7 +53,7 @@ class FakeSummaryClient:
             return self.get_responses.pop(0)
         return []
 
-    def _post(self, path: str, payload: Any) -> list:
+    def _post(self, path: str, payload: Any, **_write_kw) -> list:
         self.calls.append(("POST", path, payload))
         self._maybe_raise("POST", path)
         self._post_counter += 1
@@ -62,11 +62,11 @@ class FakeSummaryClient:
         # consistent with SporelyCloudClient._post().
         return [{"id": 1000 + self._post_counter}]
 
-    def _patch(self, path: str, payload: dict) -> None:
+    def _patch(self, path: str, payload: dict, **_write_kw) -> None:
         self.calls.append(("PATCH", path, payload))
         self._maybe_raise("PATCH", path)
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.calls.append(("DELETE", path, None))
         self._maybe_raise("DELETE", path)
 
@@ -1370,15 +1370,15 @@ class _PartialCoverageClient:
                 return self.summary_get_responses.pop(0)
         return []
 
-    def _post(self, path: str, payload: Any) -> list:
+    def _post(self, path: str, payload: Any, **_write_kw) -> list:
         self.calls.append(("POST", path, payload))
         self._post_counter += 1
         return [{"id": 5000 + self._post_counter}]
 
-    def _patch(self, path: str, payload: dict) -> None:
+    def _patch(self, path: str, payload: dict, **_write_kw) -> None:
         self.calls.append(("PATCH", path, payload))
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.calls.append(("DELETE", path, None))
 
 
@@ -1798,7 +1798,7 @@ def test_measurement_reconcile_restores_soft_deleted_parent_image(monkeypatch):
                 }]
             raise AssertionError(path)
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             patch_calls.append((path, dict(payload)))
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])

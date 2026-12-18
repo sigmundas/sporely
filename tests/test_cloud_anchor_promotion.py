@@ -261,13 +261,13 @@ class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
         self.metadata_calls.append({"cloud_id": cloud_id, "storage_path": storage_path})
         return cloud_id
 
-    def _storage_remove(self, storage_paths: list[str]) -> None:
+    def _storage_remove(self, storage_paths: list[str], **_write_kw) -> None:
         cleaned = [cloud_sync.normalize_media_key(p) for p in (storage_paths or [])]
         self.storage_remove_calls.append(cleaned)
         for key in cleaned:
             self.storage_objects.discard(key)
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.delete_calls.append(str(path))
 
 
@@ -679,11 +679,11 @@ def test_reserve_and_release_are_conditional_owner_scoped_patches(monkeypatch):
         def json(self):
             return self._rows
 
-    def fake_request(method, url, *, refresh_on_auth_error=True, **kwargs):
+    def fake_request(method, url, **kwargs):  # the session: writes go through send_once
         requests.append((method, url, kwargs.get("json") or {}))
         return _Resp([{"id": "3044"}])
 
-    monkeypatch.setattr(client, "_request_with_refresh", fake_request)
+    monkeypatch.setattr(client._s, "request", fake_request)
 
     key = f"{USER_ID}/762/3_1782903791000.webp"
     assert client.reserve_image_storage_path_for_promotion("3044", key) is True
@@ -715,9 +715,7 @@ def test_reserve_returns_false_when_no_row_matches(monkeypatch):
         def json():
             return []
 
-    monkeypatch.setattr(
-        client, "_request_with_refresh", lambda *a, **k: _Resp()
-    )
+    monkeypatch.setattr(client._s, "request", lambda *a, **k: _Resp())
     assert client.reserve_image_storage_path_for_promotion(
         "3044", f"{USER_ID}/762/x.webp"
     ) is False

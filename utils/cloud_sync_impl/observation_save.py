@@ -21,8 +21,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
-import requests
-
+import utils.cloud_sync_impl.sync_writer as sync_writer
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
 
 SAVE_RPC = 'save_observation'
@@ -215,18 +214,22 @@ class CloudSyncObservationSaveMixin:
         """POST one RPC, never retried here. Returns the response; raises
         ``SaveTransportError`` when no answer arrived."""
         url = f'{self._REST_BASE_URL}/rest/v1/rpc/{rpc_name}'
-        refreshed = False
-        while True:
-            try:
-                response = self._s.request('POST', url, json=dict(params), timeout=self._REST_TIMEOUT)
-            except requests.RequestException as exc:
-                raise SaveTransportError(f'{rpc_name}: no answer ({type(exc).__name__}: {exc})') from exc
-            if int(getattr(response, 'status_code', 0) or 0) == 401 and not refreshed:
-                # Rejected before the function ran: safe to resend once.
-                refreshed = True
-                if self._refresh_session_if_possible():
-                    continue
-            return response
+        body = dict(params)
+        write = 'observation.save' if rpc_name == SAVE_RPC else 'observation.settle'
+        ticket = sync_writer.legacy_ticket(write, account=self.user_id, method='POST', url=url, json_body=body)
+        try:
+            # One request; a 401 is answered before the function runs, so
+            # the only resend is after it (sync_writer).
+            return sync_writer.send_once(
+                self._s.request, ticket, 'POST', url, account=self.user_id, json_body=body,
+                timeout=self._REST_TIMEOUT, refresh=self._refresh_session_if_possible,
+            )
+        except sync_writer.WriteNoAnswerError as exc:
+            raise SaveTransportError(f'{rpc_name}: no answer ({exc.__cause__ or exc})') from exc
+        except sync_writer.WriteTicketError as exc:
+            if 'redirect' in str(exc):
+                raise SaveTransportError(f'{rpc_name}: {exc}') from exc
+            raise
 
     def _save_answer(self, rpc_name: str, response) -> SaveAnswer:
         status_code = int(getattr(response, 'status_code', 0) or 0)

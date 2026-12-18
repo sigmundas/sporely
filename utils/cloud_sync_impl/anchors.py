@@ -460,7 +460,7 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
             client._patch(
                 f'observation_images?id=eq.{remote_cloud_id}'
                 f'&user_id=eq.{client.user_id}',
-                {'metadata_purpose': desired_purpose},
+                {'metadata_purpose': desired_purpose}, write='photo.anchor_metadata',
             )
         _cancel_microscope_anchor_tombstones(
             local_image_id, existing_local_cloud_id, remote_cloud_id,

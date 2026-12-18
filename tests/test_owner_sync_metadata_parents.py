@@ -75,7 +75,7 @@ class _OwnerSyncChainClient(_ChainClient):
     def _observation_images_support_metadata_purpose(self):
         return self.capability
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         self.patches.append((str(path), dict(payload or {})))
         return super()._patch(path, payload)
 

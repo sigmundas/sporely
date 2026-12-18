@@ -872,7 +872,7 @@ A linked metadata-only anchor (valid `cloud_id`, remote `storage_path` NULL) who
 - On upload failure the partial R2 objects are removed and the key is released via a second owner-scoped conditional PATCH with filter `storage_path=eq.<exact reserved key>`, so a competing writer's key is never clobbered.
 - A non-NULL `storage_path` combined with a live promotion-pending marker means UNCONFIRMED and must not be treated as bytes present. Once the marker is cleared, `storage_path` is authoritative again.
 
-`SporelyCloudClient.upload_image_file` and `SporelyCloudClient.upload_original_image_file` refuse to send bytes when the predicate returns `False`, raising `CloudImageBytesNotDesiredError`. Recovery flows opt in by passing `recovery_authorized=True`.
+`SporelyCloudClient.upload_image_file` and `SporelyCloudClient.upload_original_image_file` refuse to send bytes when the predicate returns `False`, raising `CloudImageBytesNotDesiredError`. Operator recovery tools opt in by passing `recovery_authorized=True` (the app's own incident recovery tool was deleted in the redesign's S2).
 
 ## Ownership boundary
 
@@ -2115,6 +2115,31 @@ Deletion should proceed as:
 
 An interruption after any step must be recoverable by repeating sync.
 
+### One write boundary (desktop redesign S2)
+
+Every mutating request the desktop sends to the Sporely cloud (PostgREST
+POST, PATCH and DELETE, every write RPC including `save_observation` and
+`settle_save_attempt`, avatar storage and Worker uploads and deletes) is one
+`sync_writer.send_once` under a `WriteTicket` that `sync_writer` alone
+mints. The ticket binds the account, method, target (path and filter
+query), payload digest (for an upload the staged bytes' digest and the
+object key) and delivery; a request that differs from it is refused before
+anything is sent. Each write path names its entry in the reviewed inventory
+`sync_writer.LEGACY_PATHS`; a path not listed cannot write.
+
+- A write is sent once. No transport retry, no redirect followed; the only
+  resend is one after a 401 (answered before the statement runs) and a token
+  refresh. A request without an answer, or a gateway's transient answer
+  (429, 5xx without a SQLSTATE), raises a temporary error to its caller; the
+  next sync decides from its own read. Reads keep their transient retry.
+- A child INSERT without an answer is settled by its own `sync_key`: found,
+  it is adopted; not found, the error goes to the caller (persisting the
+  outcome as held is the redesign's S4 operation record).
+- The app never writes storage with admin R2 credentials: calibration
+  reference images go through the Worker like every other upload.
+- Sign-in, token refresh and sign-out exchange credentials, not data, and
+  keep the retried transport.
+
 ## Cloud → desktop taxonomy identity
 
 The pull reads the cloud identity (`selected_sporely_taxon_id`, and
@@ -2638,7 +2663,7 @@ Owns local originals, SQLite state, three-way comparison, conflict blocking, upl
 Primary areas:
 
 - `utils/cloud_sync.py`
-- `utils/cloud_media_recovery.py`
+- `utils/cloud_sync_impl/sync_writer.py` (the one write boundary)
 - `ui/observations_tab.py`
 - `ui/main_window.py`
 - `ui/image_gallery_widget.py`

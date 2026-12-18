@@ -45,14 +45,14 @@ _PAIR = ("location_source", "location_status")
 class _ProvenanceCloud(_FakeCloud):
     """The in-memory cloud with the provenance migration applied."""
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         rows = super()._post(path, payload)
         row = self.rows[rows[0]["id"]]
         for field in _PAIR:
             row.setdefault(field, None)
         return [copy.deepcopy(row)]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         before = tuple(self.rows[cloud_id].get(field) for field in _BUNDLE)
         super()._patch(path, payload)
@@ -554,7 +554,7 @@ def test_insert_retries_without_the_pair_on_a_pre_migration_target(penv, monkeyp
     real_post = cloud._post
     attempts: list[dict] = []
 
-    def _post(path, payload):
+    def _post(path, payload, **_write_kw):
         attempts.append(dict(payload))
         if "location_source" in payload:
             raise cloud_sync.CloudSyncError(

@@ -461,7 +461,7 @@ class _ChainClient:
     def _build_original_storage_path(self, *args, **kwargs):
         return ""
 
-    def _storage_remove(self, keys):
+    def _storage_remove(self, keys, **_write_kw):
         return None
 
     def _using_default_r2_loader(self):
@@ -523,7 +523,7 @@ class _ChainClient:
             return [dict(row) for row in self.remote_measurements]
         return []
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         if str(path or "") == "observation_images":
             row = {**dict(payload or {}), "id": self._next_image_cloud_id()}
             row.setdefault("deleted_at", None)
@@ -532,7 +532,7 @@ class _ChainClient:
             return [{"id": row["id"]}]
         return [{"id": 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         match = _ID_FILTER.search(str(path or ""))
         if match:
             row = self._row_for_cloud_id(match.group(1))
@@ -540,7 +540,7 @@ class _ChainClient:
                 row.update(dict(payload or {}))
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         match = _ID_FILTER.search(str(path or ""))
         if match:
             row = self._row_for_cloud_id(match.group(1))

@@ -585,7 +585,7 @@ def repair_calibrations_local_wins(
 
             client._patch(
                 f'calibrations?user_id=eq.{client.user_id}&id=eq.{cloud_row_id}',
-                patch_payload,
+                patch_payload, write='account.calibration',
             )
             repaired += 1
             fields = list(fields or _calibration_diff_fields(local_row, remote_row))

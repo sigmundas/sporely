@@ -94,10 +94,10 @@ def _make_client(monkeypatch, remote_rows: list[dict], *, user: str = "user-123"
     calls: dict[str, list] = {"patch": [], "post": [], "cloud": cloud}
     monkeypatch.setattr(client, "_get", cloud.get)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
 
-    def _fake_post(path, payload):
+    def _fake_post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": "new-cloud-image-id"}]
 

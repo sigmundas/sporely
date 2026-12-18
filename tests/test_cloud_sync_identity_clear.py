@@ -100,7 +100,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         return []
 
     # ── writes ───────────────────────────────────────────────────────────
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         self.patches.append(copy.deepcopy(payload))
         row = self.rows[cloud_id]
@@ -140,7 +140,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         bump_row_version(before, row)
         return [copy.deepcopy(row)]
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         assert path == "observations", path
         self.posts.append(copy.deepcopy(payload))
         cloud_id = str(self._next_id)
@@ -151,7 +151,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self.rows[cloud_id] = row
         return [copy.deepcopy(row)]
 
-    def _rpc(self, function_name, payload=None):
+    def _rpc(self, function_name, payload=None, **_write_kw):
         payload = dict(payload or {})
         # D3: no observation-identity RPC exists besides save_observation
         # (served by ``install_save_rpc``); any other RPC is only recorded.

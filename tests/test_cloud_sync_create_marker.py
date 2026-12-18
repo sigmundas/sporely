@@ -64,7 +64,7 @@ class MarkerCloud(FakePostgrest):
             return _FakeResponse(503, {"message": "upstream unavailable"})
         return super().handle(method, url, headers=headers, payload=payload)
 
-    def _post(self, payload):
+    def _post(self, payload, **_write_kw):
         if self.local_id_for_marker is not None:
             record = cloud_sync.load_create_marker(self.local_id_for_marker)
             self.markers_at_post.append(copy.deepcopy(record))
@@ -155,12 +155,15 @@ def test_an_ambiguous_insert_failure_is_one_post_then_a_lookup(two_desktops, fai
     assert str(_local(local_id)["cloud_id"]) == str(cloud.rows_for()[0]["id"])
 
 
-def test_the_helper_still_retries_other_posts(two_desktops):
+def test_other_posts_are_sent_once_too(two_desktops):
+    """Rewritten in S2 (one write boundary): no POST is repeated below its
+    caller any more; a lost answer is the caller's (the next sync's) to settle."""
     cloud = MarkerCloud()
     client = cloud.client()
     cloud.connection_error_tables.add("calibrations")
-    client._post("calibrations", {"calibration_uuid": "x"})
-    assert [r["table"] for r in cloud.requests if r["method"] == "POST"] == ["calibrations", "calibrations"]
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        client._post("calibrations", {"calibration_uuid": "x"}, write="account.calibration")
+    assert [r["table"] for r in cloud.requests if r["method"] == "POST"] == ["calibrations"]
 
 
 def test_a_definite_refusal_ends_the_marker_and_the_next_sync_inserts_once(two_desktops):
@@ -686,7 +689,7 @@ def test_a_redirected_insert_is_not_followed_and_is_resolved_by_lookup(two_deskt
     seen = {}
     original = cloud._post
 
-    def redirected(payload):
+    def redirected(payload, **_write_kw):
         seen["answer"] = original(payload)
         return _FakeResponse(307, None, {"Location": "https://elsewhere.invalid/rest/v1/observations"})
 

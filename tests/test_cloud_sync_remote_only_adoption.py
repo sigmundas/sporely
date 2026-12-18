@@ -92,14 +92,14 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         return []
 
     # ── writes ───────────────────────────────────────────────────────────
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         self.patches.append(copy.deepcopy(payload))
         row = self.rows[cloud_id]
         row.update({k: v for k, v in payload.items() if k != "user_id"})
         row["updated_at"] = _now_text()
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         assert path == "observations", path
         self.posts.append(copy.deepcopy(payload))
         cloud_id = str(self._next_id)
@@ -109,7 +109,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self.rows[cloud_id] = row
         return [copy.deepcopy(row)]
 
-    def _rpc(self, function_name, payload=None):
+    def _rpc(self, function_name, payload=None, **_write_kw):
         self.rpcs.append((function_name, dict(payload or {})))
         return None
 

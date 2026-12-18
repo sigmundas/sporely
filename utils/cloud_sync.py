@@ -30,7 +30,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlparse, urlsplit
 
 import requests
 from PIL import Image, ImageOps, features
@@ -94,10 +94,8 @@ from utils.taxon_identity import (
     TaxonIdentity,
 )
 from utils.r2_storage import (
-    CloudflareR2Client,
     CloudflareMediaWorkerClient,
     R2_DIRECT_ACCESS_UNAVAILABLE_MESSAGE,
-    direct_r2_runtime_available,
     media_worker_base_url,
     media_variant_key,
     normalize_media_key,
@@ -111,6 +109,19 @@ from utils.spore_summary_sync import (
     sync_observation_spore_summaries,
 )
 
+from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export)
+    LEGACY_PATHS,
+    WriteNoAnswerError,
+    WriteTicket,
+    WriteTicketError,
+    _SEAL,
+    _target,
+    _verify,
+    file_digest,
+    legacy_ticket,
+    payload_digest,
+    send_once,
+)
 from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     AccountMismatchError,
     LinkInstallRefusedError,
@@ -1086,6 +1097,7 @@ from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.child_identity import (  # noqa: F401  (facade re-export)
     CHILD_CREATE_PENDING_SETTING_PREFIX,
+    _CREATE_WRITE_PATHS,
     CHILD_TABLES,
     ChildTable,
     LEGACY_LINK_FLAG,
@@ -2178,6 +2190,18 @@ def _response_indicates_auth_error(response: requests.Response) -> bool:
         return False
 
 
+def _require_read_request(method: str, url: str) -> None:
+    """The retried transport carries reads only: GET/HEAD, or a POST to a
+    read RPC. Every write goes through ``sync_writer.send_once``."""
+    verb = str(method or '').upper()
+    if verb in {'GET', 'HEAD'}:
+        return
+    path = urlsplit(str(url)).path
+    if verb == 'POST' and '/rest/v1/rpc/' in path and path.rsplit('/', 1)[-1] in _UPLOAD_REFUSAL_READ_RPCS:
+        return
+    raise WriteTicketError(f'{verb} {path}: a write is sent through sync_writer.send_once, never retried')
+
+
 def _request_with_transient_retry(
     request_callable,
     method: str,
@@ -2559,7 +2583,7 @@ def _post_new_observation(client, payload: dict, obs: dict, *, local_id: int | N
     the marker's before the one resend.
     """
     try:
-        return client._post('observations', payload)
+        return client._post('observations', payload, write='observation.create')
     except CreateTransportError:
         raise
     except CloudSyncError as exc:
@@ -2573,7 +2597,7 @@ def _post_new_observation(client, payload: dict, obs: dict, *, local_id: int | N
         marker['phase1'] = dict(reduced)
         if not persist_create_marker(int(local_id), marker, replace=True):
             raise LinkInstallRefusedError(int(local_id), '', 'create_marker')
-    return client._post('observations', reduced)
+    return client._post('observations', reduced, write='observation.create')
 
 
 def _normalize_observation_sync_field(field: str) -> str:
@@ -7246,7 +7270,6 @@ class SporelyCloudClient(
         self.user_id = user_id
         self.refresh_token = str(refresh_token or '').strip() or None
         self._s = requests.Session()
-        self._r2: CloudflareR2Client | None = None
         self._media_worker: CloudflareMediaWorkerClient | None = None
         self._column_support_cache: dict[tuple[str, str], bool] = {}
         self._cloud_image_storage_key_cache: dict[str, str] = {}
@@ -7261,14 +7284,10 @@ class SporelyCloudClient(
         self._upload_refusal: CloudUploadRefusedError | None = None
         self._sync_identity_ready = False
 
-    def _get_r2(self) -> CloudflareR2Client:
-        if self._r2 is None:
-            self._r2 = CloudflareR2Client.from_env()
-        return self._r2
-
     def _get_media_worker(self) -> CloudflareMediaWorkerClient:
         if self._media_worker is None:
             self._media_worker = CloudflareMediaWorkerClient.from_access_token(self.access_token)
+            self._media_worker.account = str(self.user_id or '')
             self._media_worker.on_upgrade_required = self._latch_media_upload_refusal
             self._media_worker.before_write = self._check_upload_refusal
         return self._media_worker
@@ -7348,11 +7367,6 @@ class SporelyCloudClient(
             raise
         self._sync_identity_ready = True
         return True
-
-    def _using_default_r2_loader(self) -> bool:
-        if "_get_r2" in self.__dict__:
-            return False
-        return type(self)._get_r2 is SporelyCloudClient._get_r2
 
     def _response_indicates_auth_error(self, response: requests.Response) -> bool:
         return _response_indicates_auth_error(response)
@@ -7521,6 +7535,9 @@ class SporelyCloudClient(
             return True
 
     def _request_with_refresh(self, method: str, url: str, *, refresh_on_auth_error: bool = True, **kwargs):
+        """A read, retried on transient failures. Writes never come here:
+        they go through :meth:`_send_write` (one request per ticket)."""
+        _require_read_request(method, url)
         return _request_with_transient_retry(
             self._s.request,
             method,
@@ -7728,7 +7745,7 @@ class SporelyCloudClient(
         if self._has_column('observations', 'thumb_key'):
             payload['thumb_key'] = media_variant_key(normalized_key, 'thumb')
         if payload:
-            self._patch(f'observations?id=eq.{obs_cloud_id}', payload)
+            self._patch(f'observations?id=eq.{obs_cloud_id}', payload, write='observation.cover_keys')
 
     def _restore_missing_observation_media_keys(self, obs_cloud_id: str, storage_key: str, sort_order) -> None:
         """Set the parent's cover keys only when it has none at all (the
@@ -7752,9 +7769,10 @@ class SporelyCloudClient(
         if not rows or any((rows[0] or {}).get(c) for c in columns):
             return
         still_null = ''.join(f'&{c}=is.null' for c in columns)
-        self._patch_with_precondition(
+        self._patch(
             f'observations?id=eq.{obs_cloud_id}&user_id=eq.{self.user_id}{still_null}',
             {c: wanted[c] for c in columns},
+            write='observation.cover_keys_restore', returning=True,
         )
 
     def _cloud_image_storage_key(self, cloud_image_id: str) -> str:
@@ -7968,7 +7986,7 @@ class SporelyCloudClient(
             payload['avatar_url'] = normalized or None
         if not payload:
             return
-        self._patch(f'profiles?id=eq.{self.user_id}', payload)
+        self._patch(f'profiles?id=eq.{self.user_id}', payload, write='account.profile')
 
     def upload_profile_avatar(self, jpeg_bytes: bytes) -> str:
         content = bytes(jpeg_bytes or b'')
@@ -7980,9 +7998,12 @@ class SporelyCloudClient(
             'Content-Type': 'image/jpeg',
             'x-upsert': 'true',
         }
-        resp = self._request_with_refresh('POST', url, data=content, headers=headers, timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
+        resp = self._send_write('account.profile_avatar', 'POST', url, data=content, headers=headers,
+                                timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
         if not resp.ok:
-            resp = self._request_with_refresh('PUT', url, data=content, headers=headers, timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
+            # A definite refusal of the create (the object exists): replace it.
+            resp = self._send_write('account.profile_avatar', 'PUT', url, data=content, headers=headers,
+                                    timeout=_SUPABASE_PROFILE_UPLOAD_TIMEOUT)
         if not resp.ok:
             raise CloudSyncError(f'Avatar upload failed: {resp.text}')
         public_url = f'{SUPABASE_URL}/storage/v1/object/public/avatars/{path}'
@@ -8062,36 +8083,56 @@ class SporelyCloudClient(
             raise CloudSyncError(f'GET {path}: {resp.text}')
         return resp.json()
 
-    def _post(self, path: str, payload: dict) -> list:
+    def _send_write(self, write: str, method: str, url: str, *, json_body=None, data=None,
+                    headers: dict | None = None, timeout=None):
+        """The client's only write: one request under a ticket of the
+        inventoried write path ``write`` (``sync_writer.LEGACY_PATHS``),
+        sent once. A gateway's transient answer is a temporary failure the
+        next sync retries from its own read; nothing here resends."""
+        ticket = legacy_ticket(write, account=self.user_id, method=method, url=url,
+                               json_body=json_body, data=data)
+        resp = send_once(
+            self._s.request, ticket, method, url, account=self.user_id, json_body=json_body, data=data,
+            headers=headers, timeout=timeout or _SUPABASE_REST_TIMEOUT,
+            refresh=self._refresh_session_if_possible,
+        )
+        if _response_indicates_transient_supabase_error(resp):
+            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from CloudSyncError(
+                f'{method} {url} status={getattr(resp, "status_code", "")}: {getattr(resp, "text", "")}'
+            )
+        return resp
+
+    def _post(self, path: str, payload: dict, *, write: str | None = None) -> list:
         if str(path) == 'observations':
             # D0 §10 point 2: an observation INSERT is sent once, never
             # repeated by the shared helper's transport retry.
             return post_observation_once(self, payload)
         self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'POST',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            json=payload,
+        if write is None:
+            raise WriteTicketError(f'POST {path}: a write names its write path')
+        resp = self._send_write(
+            write, 'POST', f'{SUPABASE_URL}/rest/v1/{path}', json_body=payload,
             headers={'Prefer': 'return=representation'},
-            timeout=_SUPABASE_REST_TIMEOUT,
         )
         if not resp.ok:
             self._raise_write_rejection(f'POST {path}', resp)
         return resp.json()
 
-    def _rpc(self, function_name: str, payload: dict | None = None):
+    def _rpc(self, function_name: str, payload: dict | None = None, *, write: str | None = None):
+        """A read RPC (retried like any read), or a write RPC, which names
+        its inventoried write path and is sent once."""
         rpc_name = str(function_name or '').strip()
         if not rpc_name:
             raise CloudSyncError('Missing RPC function name')
-        if rpc_name not in _UPLOAD_REFUSAL_READ_RPCS:
-            # Every RPC not known to be a read is treated as a write.
+        url = f'{SUPABASE_URL}/rest/v1/rpc/{rpc_name}'
+        if rpc_name in _UPLOAD_REFUSAL_READ_RPCS:
+            resp = self._request_with_refresh('POST', url, json=dict(payload or {}), timeout=_SUPABASE_REST_TIMEOUT)
+        else:
+            # Every RPC not known to be a read is a write.
             self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'POST',
-            f'{SUPABASE_URL}/rest/v1/rpc/{rpc_name}',
-            json=dict(payload or {}),
-            timeout=_SUPABASE_REST_TIMEOUT,
-        )
+            if write is None:
+                raise WriteTicketError(f'RPC {rpc_name}: a write RPC names its write path')
+            resp = self._send_write(write, 'POST', url, json_body=dict(payload or {}))
         if not resp.ok:
             self._raise_write_rejection(f'RPC {rpc_name}', resp)
         if not resp.content:
@@ -8102,20 +8143,20 @@ class SporelyCloudClient(
         return self._rpc('sync_reference_work', {
             'p_payload': payload,
             'p_expected_row_version': expected_row_version,
-        })
+        }, write='account.reference_library')
 
     def sync_reference_taxon_treatment(self, payload: dict, expected_row_version: int):
         return self._rpc('sync_reference_taxon_treatment', {
             'p_payload': payload,
             'p_expected_row_version': expected_row_version,
-        })
+        }, write='account.reference_library')
 
     def sync_reference_measurement_set(self, payload: dict, expected_row_version: int):
         return self._rpc('sync_reference_measurement_set', {
             'p_payload': payload,
             'p_expected_row_version': expected_row_version,
             'p_client_capabilities': _reference_client_capabilities(),
-        })
+        }, write='account.reference_library')
 
     def sync_observation_reference_use(
         self, payload: dict, expected_row_version: int, snapshot_mode: str = 'current'
@@ -8125,13 +8166,13 @@ class SporelyCloudClient(
             'p_expected_row_version': expected_row_version,
             'p_snapshot_mode': snapshot_mode,
             'p_client_capabilities': _reference_client_capabilities(),
-        })
+        }, write='observation.reference_use')
 
     def record_reference_client_capabilities(self, capabilities: dict) -> object:
         """Report this device's reference capability (Stage M)."""
         return self._rpc('record_reference_client_capabilities', {
             'p_client_capabilities': capabilities,
-        })
+        }, write='account.reference_capabilities')
 
     def list_reference_client_devices(self) -> list[dict]:
         """The owner's device capability records (owner SELECT only)."""
@@ -8325,7 +8366,7 @@ class SporelyCloudClient(
             'p_expected_work_revision': expected_work_revision,
             'p_expected_treatment_revision': expected_treatment_revision,
             'p_expected_measurement_set_revision': expected_measurement_set_revision,
-        })
+        }, write='account.reference_library')
 
     def list_my_reference_sharing(self) -> object:
         """The owner's reference sets with their sharing status.
@@ -8339,18 +8380,18 @@ class SporelyCloudClient(
         """Owner stop: the set is no longer shown publicly anywhere."""
         return self._rpc('stop_sharing_reference_set', {
             'p_source_measurement_set_id': source_measurement_set_id,
-        })
+        }, write='account.reference_library')
 
     def share_reference_set_again(self, source_measurement_set_id: str) -> object:
         """Owner undo of a stop. Never lifts a moderation hide."""
         return self._rpc('share_reference_set_again', {
             'p_source_measurement_set_id': source_measurement_set_id,
-        })
+        }, write='account.reference_library')
 
     def withdraw_reference_contribution(self, contribution_id: str) -> object:
         return self._rpc('withdraw_reference_contribution', {
             'p_contribution_id': contribution_id,
-        })
+        }, write='account.reference_library')
 
     def get_public_curated_reference_set(
         self, curated_measurement_set_id: str, bundle_revision: int,
@@ -8379,13 +8420,13 @@ class SporelyCloudClient(
             'p_attestation_version': attestation_version,
             'p_rights_confirmed': rights_confirmed,
             'p_curation_consent_confirmed': curation_consent_confirmed,
-        })
+        }, write='account.reference_library')
 
     def sync_reference_curated_fork(self, payload: dict, expected_row_version: int):
         return self._rpc('sync_reference_curated_fork', {
             'p_payload': payload,
             'p_expected_row_version': expected_row_version,
-        })
+        }, write='account.reference_library')
 
     def list_reference_curated_forks(self) -> list[dict]:
         fields = (
@@ -8401,57 +8442,36 @@ class SporelyCloudClient(
             max_response_bytes=64 * 1024 * 1024,
         )
 
-    def _patch(self, path: str, payload: dict) -> None:
+    def _patch(self, path: str, payload: dict, *, write: str | None = None,
+               returning: bool = False) -> list[dict] | None:
+        """PATCH under a ticket of ``write``. With ``returning`` the rows
+        PostgREST reports as updated are returned: a ``path`` that carries a
+        precondition filter (``...&storage_path=is.null``) matched nothing
+        when the list is empty, which is an ordinary 200, never an error, so
+        such a caller must inspect it."""
         self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'PATCH',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            json=payload,
-            headers={'Prefer': 'return=minimal'},
-            timeout=_SUPABASE_REST_TIMEOUT,
+        if write is None:
+            raise WriteTicketError(f'PATCH {path}: a write names its write path')
+        resp = self._send_write(
+            write, 'PATCH', f'{SUPABASE_URL}/rest/v1/{path}', json_body=payload,
+            headers={'Prefer': 'return=representation' if returning else 'return=minimal'},
         )
         if not resp.ok:
             self._raise_write_rejection(f'PATCH {path}', resp)
-
-    def _patch_with_precondition(self, path: str, payload: dict) -> list[dict]:
-        """Like ``_patch``, but for a PATCH whose ``path`` already carries an
-        equality-filter precondition (e.g. ``...&visibility=eq.<expected>``)
-        on a column the caller's decision was based on.
-
-        Requests ``Prefer: return=representation`` and returns the rows
-        PostgREST reports as updated. PostgREST reports a precondition that
-        matched zero rows as an ordinary 200 response with an empty array —
-        never an error — so a caller basing a write on a value it fetched
-        earlier in the sync cycle (Stage C review round 3: a bulk
-        ``remote_lookup`` built once before the per-observation push loop)
-        MUST inspect the returned rows to tell a lost race (the column
-        changed concurrently since that earlier fetch) apart from a normal
-        successful update; treating an empty result as success would
-        silently overwrite or ignore a concurrent write to the same column.
-        """
-        self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'PATCH',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            json=payload,
-            headers={'Prefer': 'return=representation'},
-            timeout=_SUPABASE_REST_TIMEOUT,
-        )
-        if not resp.ok:
-            self._raise_write_rejection(f'PATCH {path}', resp)
+        if not returning:
+            return None
         try:
             rows = resp.json()
         except Exception:
             rows = []
         return rows if isinstance(rows, list) else []
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, *, write: str | None = None) -> None:
         self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'DELETE',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            headers={'Prefer': 'return=minimal'},
-            timeout=_SUPABASE_REST_TIMEOUT,
+        if write is None:
+            raise WriteTicketError(f'DELETE {path}: a write names its write path')
+        resp = self._send_write(
+            write, 'DELETE', f'{SUPABASE_URL}/rest/v1/{path}', headers={'Prefer': 'return=minimal'},
         )
         if not resp.ok:
             self._raise_write_rejection(f'DELETE {path}', resp)
@@ -8601,46 +8621,37 @@ class SporelyCloudClient(
         )
         cache_control = 'public, max-age=31536000, immutable'
         try:
-            if direct_r2_runtime_available():
-                self._get_r2().put_bytes(
-                    image_bytes,
-                    storage_key,
-                    content_type=content_type,
-                    cache_control=cache_control,
-                    timeout=120,
-                )
-            else:
-                cloud_plan = 'free'
-                try:
-                    cloud_plan = str(self.fetch_cloud_plan_profile().get('cloud_plan') or cloud_plan).strip() or cloud_plan
-                except Exception:
-                    pass
-                self._get_media_worker().put_bytes(
-                    image_bytes,
-                    storage_key,
-                    content_type=content_type,
-                    cache_control=cache_control,
-                    upload_meta={
-                        'upload_mode': 'full',
-                        'quality_profile': 'standard',
-                        'encoding_quality': '',
-                        'encoding_format': content_type,
-                        'source_width': '',
-                        'source_height': '',
-                        'stored_width': '',
-                        'stored_height': '',
-                        'stored_bytes': str(len(image_bytes)),
-                    },
-                    options={
-                        'uploadMode': 'full',
-                        'uploadVariant': 'full',
-                        'cloudPlan': cloud_plan,
-                        'qualityProfile': 'standard',
-                        'encodingFormat': content_type,
-                    },
-                    timeout=120,
-                )
-                _increment_sync_summary(_cloud_sync_current_summary(), 'storage_quota_delta_rpc_calls')
+            cloud_plan = 'free'
+            try:
+                cloud_plan = str(self.fetch_cloud_plan_profile().get('cloud_plan') or cloud_plan).strip() or cloud_plan
+            except Exception:
+                pass
+            self._get_media_worker().put_bytes(
+                image_bytes,
+                storage_key,
+                content_type=content_type,
+                cache_control=cache_control,
+                upload_meta={
+                    'upload_mode': 'full',
+                    'quality_profile': 'standard',
+                    'encoding_quality': '',
+                    'encoding_format': content_type,
+                    'source_width': '',
+                    'source_height': '',
+                    'stored_width': '',
+                    'stored_height': '',
+                    'stored_bytes': str(len(image_bytes)),
+                },
+                options={
+                    'uploadMode': 'full',
+                    'uploadVariant': 'full',
+                    'cloudPlan': cloud_plan,
+                    'qualityProfile': 'standard',
+                    'encodingFormat': content_type,
+                },
+                timeout=120, write='account.calibration_image',
+            )
+            _increment_sync_summary(_cloud_sync_current_summary(), 'storage_quota_delta_rpc_calls')
         except Exception as exc:
             _log_slow_reference_image(had_storage_path=False, upload_attempted=True, outcome='r2_upload_failed')
             return (
@@ -8651,7 +8662,7 @@ class SporelyCloudClient(
         try:
             self._patch(
                 f'calibrations?user_id=eq.{self.user_id}&id=eq.{target_cloud_row_id}',
-                {'image_storage_path': _normalize_cloud_media_key(storage_key)},
+                {'image_storage_path': _normalize_cloud_media_key(storage_key)}, write='account.calibration',
             )
         except Exception as exc:
             _log_slow_reference_image(had_storage_path=False, upload_attempted=True, outcome='patch_failed')
@@ -8689,7 +8700,7 @@ class SporelyCloudClient(
             )
 
         try:
-            rows = self._post('calibrations', payload)
+            rows = self._post('calibrations', payload, write='account.calibration')
         except CloudSyncError:
             existing_row = self.find_remote_calibration(calibration_uuid)
             if existing_row and _calibration_payloads_match(payload, existing_row):
@@ -9127,7 +9138,7 @@ class SporelyCloudClient(
                 if rows:
                     remote_row = {**remote_row, **dict(rows[0])}
             if not _image_patch_matches_remote(payload, remote_row):
-                self._patch(f'observation_images?id=eq.{existing_id}&user_id=eq.{self.user_id}', payload)
+                self._patch(f'observation_images?id=eq.{existing_id}&user_id=eq.{self.user_id}', payload, write='photo.metadata')
             cloud_id = existing_id
         else:
             # State L0: POST with the committed key, or link this database's
@@ -9175,7 +9186,7 @@ class SporelyCloudClient(
             return
         self._patch(
             f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
-            {'original_storage_path': normalized_key},
+            {'original_storage_path': normalized_key}, write='photo.storage_keys',
         )
 
     def set_image_storage_path(
@@ -9205,7 +9216,7 @@ class SporelyCloudClient(
                     payload[key] = (upload_meta or {}).get(key)
         self._patch(
             f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
-            payload,
+            payload, write='photo.storage_keys',
         )
 
     def reserve_image_storage_path_for_promotion(
@@ -9237,17 +9248,7 @@ class SporelyCloudClient(
             f'&user_id=eq.{self.user_id}'
             f'&storage_path=is.null'
         )
-        self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'PATCH',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            json={'storage_path': normalized_key},
-            headers={'Prefer': 'return=representation'},
-            timeout=_SUPABASE_REST_TIMEOUT,
-        )
-        if not resp.ok:
-            self._raise_write_rejection(f'PATCH {path}', resp)
-        rows = resp.json() or []
+        rows = self._patch(path, {'storage_path': normalized_key}, write='photo.key_reservation', returning=True)
         return bool(rows)
 
     def release_image_storage_path_reservation(
@@ -9272,17 +9273,7 @@ class SporelyCloudClient(
             f'&user_id=eq.{self.user_id}'
             f'&storage_path=eq.{_encode_postgrest_filter_value(normalized_key)}'
         )
-        self._check_upload_refusal()
-        resp = self._request_with_refresh(
-            'PATCH',
-            f'{SUPABASE_URL}/rest/v1/{path}',
-            json={'storage_path': None},
-            headers={'Prefer': 'return=representation'},
-            timeout=_SUPABASE_REST_TIMEOUT,
-        )
-        if not resp.ok:
-            self._raise_write_rejection(f'PATCH {path}', resp)
-        rows = resp.json() or []
+        rows = self._patch(path, {'storage_path': None}, write='photo.key_reservation', returning=True)
         return bool(rows)
 
     def upload_image_file(
@@ -9420,7 +9411,7 @@ class SporelyCloudClient(
                         'sourceHeight': source_height,
                         'storedWidth': stored_width,
                         'storedHeight': stored_height,
-                    },
+                    }, write='media.upload',
                 )
                 _increment_sync_summary(_cloud_sync_current_summary(), 'storage_quota_delta_rpc_calls')
                 confirmed_key = _normalize_cloud_media_key(str((upload_response or {}).get('key') or storage_path))
@@ -9514,7 +9505,7 @@ class SporelyCloudClient(
                             'sourceHeight': source_height,
                             'storedWidth': target_w,
                             'storedHeight': target_h,
-                        },
+                        }, write='media.upload',
                     )
                     _increment_sync_summary(_cloud_sync_current_summary(), 'storage_quota_delta_rpc_calls')
                     confirmed_thumb_key = _normalize_cloud_media_key(str((thumb_response or {}).get('key') or variant_path))
@@ -9665,7 +9656,7 @@ class SporelyCloudClient(
                         'sourceHeight': source_height,
                         'storedWidth': stored_width,
                         'storedHeight': stored_height,
-                    },
+                    }, write='media.upload_original',
                 )
                 _increment_sync_summary(_cloud_sync_current_summary(), 'storage_quota_delta_rpc_calls')
                 confirmed_key = _normalize_cloud_media_key(str((upload_response or {}).get('key') or storage_path))
@@ -10001,7 +9992,7 @@ class SporelyCloudClient(
             raise CloudSyncError(f'Cloud image {normalized_id} not found')
         self._patch(
             f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
-            {'deleted_at': deleted_at_text},
+            {'deleted_at': deleted_at_text}, write='photo.tombstone',
         )
 
     def push_measurement(
@@ -10105,13 +10096,13 @@ class SporelyCloudClient(
                 f'[cloud_sync] Measurement {local_measurement_id} '
                 f'push diff fields: {", ".join(diff_fields)}'
             )
-        self._patch(f'spore_measurements?id=eq.{local_cloud_id}', payload)
+        self._patch(f'spore_measurements?id=eq.{local_cloud_id}', payload, write='measurement.update')
         _increment_sync_summary(summary, 'measurements_patched')
         return local_cloud_id
 
     def delete_cloud_measurements_for_image(self, cloud_image_id: str) -> None:
         """Delete all cloud spore_measurements rows for one image."""
-        self._delete(f'spore_measurements?image_id=eq.{cloud_image_id}&user_id=eq.{self.user_id}')
+        self._delete(f'spore_measurements?image_id=eq.{cloud_image_id}&user_id=eq.{self.user_id}', write='measurement.delete_for_photo')
 
     def delete_cloud_observation(self, obs_cloud_id: str) -> None:
         """Delete one cloud observation and its associated cloud image rows/files."""
@@ -10158,7 +10149,7 @@ class SporelyCloudClient(
                 detail=f'cloud_id={cloud_id} paths={len(storage_paths)}',
             )
         images_delete_start = _cloud_sync_perf_counter() if _CLOUD_DEBUG_TIMING else None
-        self._delete(f'observation_images?observation_id=eq.{cloud_id}')
+        self._delete(f'observation_images?observation_id=eq.{cloud_id}', write='observation.delete')
         _cloud_timing_log(
             'delete observation_images rows',
             images_delete_start,
@@ -10166,7 +10157,7 @@ class SporelyCloudClient(
         )
         sync_fault_point('between_deletes', table='observations')
         observation_delete_start = _cloud_sync_perf_counter() if _CLOUD_DEBUG_TIMING else None
-        self._delete(f'observations?id=eq.{cloud_id}')
+        self._delete(f'observations?id=eq.{cloud_id}', write='observation.delete')
         _cloud_timing_log(
             'delete observation row',
             observation_delete_start,
@@ -10444,6 +10435,7 @@ class SporelyReadOnlyCloudClient(SporelyCloudClient):
         # this client, regardless of what the caller asked.  Also strip the
         # refresh callback so an errant refactor cannot re-introduce a refresh
         # path through this instance.
+        _require_read_request(method, url)
         return _request_with_transient_retry(
             self._s.request,
             method,
@@ -10455,6 +10447,9 @@ class SporelyReadOnlyCloudClient(SporelyCloudClient):
 
     def _get(self, path):  # type: ignore[override]
         return self.get_read_only(path)
+
+    def _send_write(self, write, method, url, **_kwargs):  # type: ignore[override]
+        raise CloudSyncError(f'Read-only conflict-review client cannot write ({write}: {method})')
 
     def download_image_file_read_only(self, storage_path: str, dest_path):
         """Named read-only entry point for the conflict thumbnail worker.

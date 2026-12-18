@@ -442,13 +442,13 @@ class _StubClient:
     def _get(self, path):
         return []
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         return [{"id": 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         return None
 
 

@@ -1371,7 +1371,7 @@ def _push_images_for_observation(
                                 client._delete(
                                     f'observation_images?id=eq.{img_cloud_id}'
                                     f'&user_id=eq.{client.user_id}'
-                                )
+                                , write='photo.upload_rollback')
                         elif (
                             promotion_reserved_key
                             and img_cloud_id
@@ -1599,7 +1599,7 @@ def _push_images_for_observation(
                                     client._patch(
                                         f'observation_images?id=eq.{img_cloud_id}'
                                         f'&user_id=eq.{client.user_id}',
-                                        {'original_storage_path': None},
+                                        {'original_storage_path': None}, write='photo.storage_keys',
                                     )
                                 if profiler is not None:
                                     try:

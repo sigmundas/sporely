@@ -70,7 +70,7 @@ def _init_db(tmp_path: Path) -> Path:
     return db_path
 
 
-def _patch(monkeypatch, db_path: Path) -> None:
+def _patch(monkeypatch, db_path: Path, **_write_kw) -> None:
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
 

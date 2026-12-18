@@ -213,7 +213,7 @@ class _MemoryOriginalSyncClient(cloud_sync.SporelyCloudClient):
                 row.update(payload)
         return None
 
-    def _storage_remove(self, keys: list[str]) -> None:
+    def _storage_remove(self, keys: list[str], **_write_kw) -> None:
         pass
 
     def set_image_original_storage_path(self, cloud_image_id: str, original_storage_path: str) -> None:

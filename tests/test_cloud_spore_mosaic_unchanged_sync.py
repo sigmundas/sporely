@@ -116,7 +116,6 @@ def db(tmp_path, monkeypatch):
     db_path = _init_db(tmp_path)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_images_dir", lambda: tmp_path)
-    monkeypatch.setattr(cloud_sync, "direct_r2_runtime_available", lambda: False)
     return db_path
 
 
@@ -138,21 +137,21 @@ class _RecordingClient:
             return self._existing_tiles if self._existing_tiles is not None else []
         raise AssertionError(f"unexpected _get: {path!r}")
 
-    def _post(self, path: str, payload):
+    def _post(self, path: str, payload, **_write_kw):
         self.calls.append(("_post", (path, payload)))
         if path == "spore_measurement_mosaics":
             return [{"id": "mosaic-uuid-1"}]
         return None
 
-    def _patch(self, path: str, payload):
+    def _patch(self, path: str, payload, **_write_kw):
         self.calls.append(("_patch", (path, payload)))
         return None
 
-    def _delete(self, path: str):
+    def _delete(self, path: str, **_write_kw):
         self.calls.append(("_delete", path))
         return None
 
-    def _storage_remove(self, paths: list):
+    def _storage_remove(self, paths: list, **_write_kw):
         self.calls.append(("_storage_remove", paths))
         return None
 
@@ -335,7 +334,7 @@ def test_failed_tile_insert_does_not_poison_local_signature(
     assert _read_signature(db, obs_local) is None
 
     class _ExplodingClient(_RecordingClient):
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             self.calls.append(("_post", (path, payload)))
             if path == "spore_measurement_mosaic_tiles":
                 raise RuntimeError("tile insert boom")

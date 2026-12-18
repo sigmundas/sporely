@@ -295,13 +295,13 @@ class _PushAllImageClient(cloud_sync.SporelyCloudClient):
         self.measurement_push_calls.append((int(meas["id"]), str(cloud_image_id)))
         return f"cloud-measurement-{int(meas['id'])}"
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.delete_calls.append(str(path))
 
-    def _storage_remove(self, paths: list[str]) -> None:
+    def _storage_remove(self, paths: list[str], **_write_kw) -> None:
         self.storage_remove_calls.append([str(path) for path in paths])
 
-    def _patch(self, path: str, payload: dict):
+    def _patch(self, path: str, payload: dict, **_write_kw):
         body = dict(payload or {})
         self.patch_calls.append((str(path), body))
         if str(path).startswith("observation_images?id=eq."):
@@ -747,7 +747,7 @@ def test_push_observation_sends_private_visibility_for_local_private(monkeypatch
     posted_payloads = []
     sync_key = "6f1c2c44-6d7e-4a8b-9c0d-1e2f3a4b5c6d"
 
-    def fake_post(path, payload):
+    def fake_post(path, payload, **_write_kw):
         posted_payloads.append((path, dict(payload)))
         return [{"id": "cloud-obs-1"}]
 
@@ -952,7 +952,7 @@ def test_soft_delete_image_scopes_patch_to_user(monkeypatch):
         "_get",
         lambda path: fetched_paths.append(path) or [{"id": "cloud-img-1", "deleted_at": None}],
     )
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patched_payloads.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patched_payloads.append((path, dict(payload))))
 
     client.soft_delete_image("cloud-img-1", "2026-05-01 10:00:00")
 
@@ -1765,7 +1765,6 @@ def test_upload_image_file_records_summary_and_quota_rpc_calls(monkeypatch, tmp_
             upload_calls.append(("put_bytes", str(storage_path)))
             return {"key": storage_path}
 
-    monkeypatch.setattr(cloud_sync, "direct_r2_runtime_available", lambda: False)
     monkeypatch.setattr(client, "_get_media_worker", lambda: _FakeWorker())
     monkeypatch.setattr(
         cloud_sync,
@@ -5543,12 +5542,12 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
     monkeypatch.setattr(
         client,
         "_storage_remove",
-        lambda paths: storage_remove_calls.append(list(paths)),
+        lambda paths, **_write_kw: storage_remove_calls.append(list(paths)),
     )
     monkeypatch.setattr(
         client,
         "_delete",
-        lambda path: delete_calls.append(str(path)),
+        lambda path, **_write_kw: delete_calls.append(str(path)),
     )
     monkeypatch.setattr(
         client,

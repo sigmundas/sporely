@@ -522,12 +522,12 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}) or [],
     )
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-new"}],
+        lambda path, payload, **_write_kw: posted.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-new"}],
     )
 
     cloud_id = client.push_image_metadata(
@@ -581,7 +581,7 @@ def test_push_image_metadata_drops_sample_source_when_cloud_lacks_column(monkeyp
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}) or [],
     )
 
     client.push_image_metadata(

@@ -511,7 +511,7 @@ class _RecordingClient:
     def get_observation(self, cloud_id):
         return None
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         self.posts.append((path, dict(payload)))
         return [{"id": "cloud-new"}]
 

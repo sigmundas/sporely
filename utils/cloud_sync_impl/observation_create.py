@@ -37,12 +37,11 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-import requests
-
 from database import observation_sync_state as state
 from database.schema import get_connection
 
 import utils.cloud_sync_impl.reconciliation.compare as compare
+import utils.cloud_sync_impl.sync_writer as sync_writer
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.errors import CloudSyncError
 
@@ -107,24 +106,24 @@ def post_observation_once(client, payload: dict) -> list[dict]:
     """
     client._check_upload_refusal()
     url = f'{client._REST_BASE_URL}/rest/v1/observations'
-    refreshed = False
-    while True:
-        try:
-            response = client._s.request(
-                'POST', url, json=dict(payload),
-                headers={'Prefer': 'return=representation'}, timeout=client._REST_TIMEOUT,
-                allow_redirects=False,  # a followed redirect could repeat or drop the INSERT
-            )
-        except requests.RequestException as exc:
-            raise CreateTransportError(f'observation INSERT: no answer ({type(exc).__name__}: {exc})') from exc
-        status = int(getattr(response, 'status_code', 0) or 0)
-        if status == 401 and not refreshed:
-            refreshed = True
-            if client._refresh_session_if_possible():
-                continue
-        break
-    if 300 <= status < 400:
-        raise CreateTransportError(f'observation INSERT: HTTP {status} redirect; not followed')
+    body = dict(payload)
+    ticket = sync_writer.legacy_ticket(
+        'observation.create', account=client.user_id, method='POST', url=url, json_body=body)
+    try:
+        # One request; no redirect followed (it could repeat or drop the
+        # INSERT); the only resend is after a 401 (sync_writer).
+        response = sync_writer.send_once(
+            client._s.request, ticket, 'POST', url, account=client.user_id, json_body=body,
+            headers={'Prefer': 'return=representation'}, timeout=client._REST_TIMEOUT,
+            refresh=client._refresh_session_if_possible,
+        )
+    except sync_writer.WriteNoAnswerError as exc:
+        raise CreateTransportError(f'observation INSERT: no answer ({exc.__cause__ or exc})') from exc
+    except sync_writer.WriteTicketError as exc:
+        if 'redirect' in str(exc):
+            raise CreateTransportError(f'observation INSERT: {exc}') from exc
+        raise
+    status = int(getattr(response, 'status_code', 0) or 0)
     if getattr(response, 'ok', False):
         try:
             rows = response.json()

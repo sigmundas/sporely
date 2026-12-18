@@ -364,21 +364,21 @@ class _StubClient:
             return self._existing_tiles if self._existing_tiles is not None else []
         raise AssertionError(f'unexpected _get: {path!r}')
 
-    def _post(self, path: str, payload):
+    def _post(self, path: str, payload, **_write_kw):
         self.calls.append(('_post', (path, payload)))
         if path == 'spore_measurement_mosaics':
             return [{'id': 'mosaic-uuid-1'}]
         return None
 
-    def _patch(self, path: str, payload):
+    def _patch(self, path: str, payload, **_write_kw):
         self.calls.append(('_patch', (path, payload)))
         return None
 
-    def _delete(self, path: str):
+    def _delete(self, path: str, **_write_kw):
         self.calls.append(('_delete', path))
         return None
 
-    def _storage_remove(self, keys):
+    def _storage_remove(self, keys, **_write_kw):
         self.calls.append(('_storage_remove', list(keys)))
         return None
 
@@ -469,7 +469,6 @@ def _mock_render(monkeypatch, *, tiles_bytes=b'MOSAIC-BYTES'):
     monkeypatch.setattr(cloud_spore_mosaic, 'build_spore_mosaic', fake_build)
     # The R2 direct runtime is off in tests; ensure the media worker path is
     # what the pusher hits (or short-circuit both paths).
-    monkeypatch.setattr(cloud_sync, 'direct_r2_runtime_available', lambda: False)
 
     class _Worker:
         def put_bytes(self, *a, **kw):
@@ -693,7 +692,6 @@ def test_pusher_sends_none_for_non_positive_tile_geometry(tmp_path, db, monkeypa
             manifest=_EmptyCalibrationManifest(), skipped=[], reason=None,
         ),
     )
-    monkeypatch.setattr(cloud_sync, 'direct_r2_runtime_available', lambda: False)
 
     client = _StubClient(existing_mosaic=[], existing_tiles=[])
     monkeypatch.setattr(
@@ -764,7 +762,7 @@ def test_pusher_does_not_store_signature_on_tile_insert_failure(tmp_path, db, mo
     _mock_render(monkeypatch)
 
     class _BadTilesClient(_StubClient):
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             self.calls.append(('_post', (path, payload)))
             if path == 'spore_measurement_mosaic_tiles':
                 raise RuntimeError('tile insert boom')

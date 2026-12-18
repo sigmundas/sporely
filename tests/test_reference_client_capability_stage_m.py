@@ -93,7 +93,7 @@ def test_version_two_is_declared_only_when_every_v2_reader_ships(monkeypatch):
 def test_both_reference_writes_declare_capabilities(monkeypatch, method, args, rpc):
     client = SporelyCloudClient.__new__(SporelyCloudClient)
     calls = []
-    monkeypatch.setattr(client, "_rpc", lambda name, body: calls.append((name, body)) or {})
+    monkeypatch.setattr(client, "_rpc", lambda name, body, **_write_kw: calls.append((name, body)) or {})
     getattr(client, method)(*args)
     assert calls[0][0] == rpc
     assert calls[0][1]["p_client_capabilities"] == reference_client_capabilities()
@@ -103,7 +103,7 @@ def test_both_reference_writes_declare_capabilities(monkeypatch, method, args, r
 def test_unrelated_reference_writes_do_not_declare(monkeypatch):
     client = SporelyCloudClient.__new__(SporelyCloudClient)
     calls = []
-    monkeypatch.setattr(client, "_rpc", lambda name, body: calls.append((name, body)) or {})
+    monkeypatch.setattr(client, "_rpc", lambda name, body, **_write_kw: calls.append((name, body)) or {})
     client.sync_reference_work({"id": "w"}, 0)
     client.sync_reference_curated_fork({"id": "f"}, 0)
     assert all("p_client_capabilities" not in body for _name, body in calls)
@@ -175,7 +175,7 @@ def _paged_client(monkeypatch, pages: list[dict]):
     calls: list[tuple[str, dict]] = []
     responses = iter(pages)
     monkeypatch.setattr(
-        client, "_rpc", lambda name, body: calls.append((name, copy.deepcopy(body))) or next(responses)
+        client, "_rpc", lambda name, body, **_write_kw: calls.append((name, copy.deepcopy(body))) or next(responses)
     )
     monkeypatch.setattr(
         client, "_get_paginated",
@@ -236,7 +236,7 @@ def test_use_and_fork_readers_use_the_feed(monkeypatch, method, entity):
     calls = []
     monkeypatch.setattr(
         client, "_rpc",
-        lambda name, body: calls.append((name, body)) or _page([], entity=entity),
+        lambda name, body, **_write_kw: calls.append((name, body)) or _page([], entity=entity),
     )
     assert getattr(client, method)() == []
     assert calls[0][0] == "list_reference_library_feed"
@@ -604,7 +604,7 @@ TAXON = 2_100_000_081
 def test_public_reads_opt_in_to_snapshot_version_two(monkeypatch, method, args):
     client = SporelyCloudClient.__new__(SporelyCloudClient)
     calls = []
-    monkeypatch.setattr(client, "_rpc", lambda name, body: calls.append((name, body)) or [])
+    monkeypatch.setattr(client, "_rpc", lambda name, body, **_write_kw: calls.append((name, body)) or [])
     getattr(client, method)(*args)
     assert calls[0][0] == method
     assert calls[0][1]["p_accept_snapshot_versions"] == [1, 2]

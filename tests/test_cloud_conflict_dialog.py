@@ -860,7 +860,7 @@ def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recompu
 
     class Client:
         def get_observation(self, _id): return dict(remote_obs)
-        def _patch(self, path, payload): calls.append(("patch", path, payload))
+        def _patch(self, path, payload, **_write_kw): calls.append(("patch", path, payload))
 
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _id: [])
     local_meas = [{"id": 31, "cloud_id": "m31", "image_id": 0, "length_um": 5.0}]

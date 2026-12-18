@@ -103,7 +103,10 @@ def test_cloud_client_retries_transient_503_with_backoff(monkeypatch):
     assert sleep_calls == [0.5]
 
 
-def test_cloud_client_retries_429_using_retry_after_without_losing_request(monkeypatch):
+def test_cloud_client_sends_a_write_once_and_reports_a_429_as_temporary(monkeypatch):
+    """Rewritten in S2 (one write boundary): a write is never resent below
+    its caller, not after a rate limit either; the next sync decides from its
+    own read. (Reads keep their transient retry.)"""
     client = cloud_sync.SporelyCloudClient("access-token", "user-123")
     responses = iter([
         _FakeResponse(False, 429, '{"status":"rate_limited"}', headers={"Retry-After": "7"}),
@@ -119,12 +122,11 @@ def test_cloud_client_retries_429_using_retry_after_without_losing_request(monke
     monkeypatch.setattr(client._s, "request", fake_request)
     monkeypatch.setattr(cloud_sync.time, "sleep", lambda seconds: sleep_calls.append(seconds))
 
-    result = client.share_reference_contribution("set-1", 123, 1, 1, 1)
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        client.share_reference_contribution("set-1", 123, 1, 1, 1)
 
-    assert result == {"status": "updated"}
-    assert sleep_calls == [7.0]
-    assert len(requests_seen) == 2
-    assert requests_seen[0][2] == requests_seen[1][2]
+    assert sleep_calls == []
+    assert len(requests_seen) == 1
 
 
 def test_cloud_request_auth_refresh_failure_is_temporarily_unavailable(monkeypatch):

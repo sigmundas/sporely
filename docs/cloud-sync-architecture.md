@@ -53,7 +53,8 @@ Sibling modules that share sync responsibility (do **not** assume
 | --- | --- |
 | `utils/cloud_media_policy.py` | Field/microscope byte-eligibility policy helpers |
 | `utils/original_sync_policy.py` | Opt-in full-resolution original upload policy |
-| `utils/cloud_media_recovery.py` | Plan/apply pipeline for repairing broken cloud image rows |
+| `utils/cloud_sync_impl/sync_writer.py` | The one write boundary: write tickets, `send_once`, the inventory of write paths |
+| `utils/cloud_sync_impl/reconciliation/compare.py` | The one comparator: field equality and the drift rule for observations, photos and measurements |
 | `utils/cloud_media_audit.py` | Read-only audit of cloud media rows vs storage objects |
 | `utils/cloud_spore_mosaic.py`, `utils/cloud_spore_mosaic_backfill.py` | Spore-mosaic derivative sync and backfill |
 | `utils/spore_summary_sync.py` | Spore-summary derivative push/pull |
@@ -263,7 +264,6 @@ Inside `push_all` / `pull_all`:
 
 - `recover_full_original_for_image` (`utils/cloud_sync_impl/original_recovery.py`) — explicit, user-driven original
   recovery (uses `recovery_authorized=True` upload opt-in where applicable).
-- `utils/cloud_media_recovery.py` — plan/apply repair of broken cloud rows.
 - `utils/cloud_media_audit.py` + `scripts/audit_cloud_media.py` — read-only
   audit (see `docs/cloud-media-incident-audit.md`).
 - `backfill_public_spore_mosaics`,
@@ -589,7 +589,7 @@ State transitions are owned by: `set_image_cloud_selected` (uncheck/recheck
 lifecycle), `_push_pending_image_tombstones` (delete-pending → deleted),
 upload finalize (`set_image_storage_path` → uploaded),
 `_ensure_metadata_only_microscope_image_for_public_spores` (anchor
-creation), `utils/cloud_media_recovery.py` (broken → repaired).
+creation).
 
 ---
 
@@ -839,7 +839,7 @@ High-value safety tests by invariant (not an exhaustive listing):
 | Upload completeness vs render signature | `tests/test_cloud_sync_upload_completeness.py` (fast-path veto, intent-init ordering, non-pushable rows, cache-row identity repair without bytes, `sync_images=False` isolation); `tests/test_cloud_media_measurement_mosaic_chain.py` (image → measurement → mosaic convergence, and byte selection independent of measurement/mosaic participation) |
 | Measurements | `tests/test_cloud_measurement_sync_v1.py` |
 | Calibrations | `tests/test_cloud_calibration_sync.py` |
-| Media recovery / audit | `tests/test_cloud_media_recovery.py`, `tests/test_cloud_media_audit.py`, `tests/test_cloud_original_sync_recovery.py`, `tests/test_cloud_media_pull_retry.py` |
+| Media recovery / audit | `tests/test_cloud_media_audit.py`, `tests/test_cloud_original_sync_recovery.py`, `tests/test_cloud_media_pull_retry.py` |
 | Taxonomy identity representation unchanged by extraction | `tests/test_cloud_sync_taxonomy_identity_golden.py` against the frozen `tests/fixtures/cloud_sync_taxonomy_identity_golden.json` |
 
 ### Owner package `utils/cloud_sync_impl/` (Stage S3: leaf and boundary owners)

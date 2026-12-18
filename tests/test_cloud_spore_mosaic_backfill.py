@@ -606,15 +606,15 @@ class _RecordingClient:
             "image_type": "microscope", "storage_path": None, "deleted_at": None,
         }]
 
-    def _post(self, path: str, payload):
+    def _post(self, path: str, payload, **_write_kw):
         self.calls.append(('_post', (path, payload)))
         return [{'id': self._post_id}]
 
-    def _patch(self, path: str, payload):  # pragma: no cover — should not fire here
+    def _patch(self, path: str, payload, **_write_kw):  # pragma: no cover — should not fire here
         self.calls.append(('_patch', (path, payload)))
         return None
 
-    def _storage_remove(self, paths):
+    def _storage_remove(self, paths, **_write_kw):
         self.calls.append(('_storage_remove', list(paths)))
 
     def upload_image_file(self, *a, **kw):  # pragma: no cover — must never be called

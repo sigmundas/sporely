@@ -804,7 +804,7 @@ def _push_spore_mosaic_for_observation(
             mosaic_id = str(existing[0]['id'])
             previous_storage_key = _normalize_cloud_media_key(existing[0].get('storage_key'))
         else:
-            rows_ret = client._post('spore_measurement_mosaics', mosaic_payload)
+            rows_ret = client._post('spore_measurement_mosaics', mosaic_payload, write='mosaic.row')
             mosaic_id = str(rows_ret[0]['id']) if rows_ret else ''
             mosaic_row_reserved = bool(mosaic_id)
     except Exception as exc:
@@ -845,7 +845,7 @@ def _push_spore_mosaic_for_observation(
                 'sourceHeight': manifest.height_px,
                 'storedWidth': manifest.width_px,
                 'storedHeight': manifest.height_px,
-            },
+            }, write='media.mosaic_upload',
         )
         confirmed = _normalize_cloud_media_key(
             str((response or {}).get('key') or storage_key)
@@ -860,7 +860,7 @@ def _push_spore_mosaic_for_observation(
                 client._delete(
                     f'spore_measurement_mosaics?id=eq.{mosaic_id}'
                     f'&user_id=eq.{client.user_id}'
-                )
+                , write='mosaic.row')
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
             raise
         print(
@@ -879,7 +879,7 @@ def _push_spore_mosaic_for_observation(
         if existing:
             patch_payload = dict(mosaic_payload)
             patch_payload['updated_at'] = datetime.now(timezone.utc).isoformat()
-            client._patch(f'spore_measurement_mosaics?id=eq.{mosaic_id}', patch_payload)
+            client._patch(f'spore_measurement_mosaics?id=eq.{mosaic_id}', patch_payload, write='mosaic.row')
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
             raise
@@ -917,7 +917,7 @@ def _push_spore_mosaic_for_observation(
                 ids_expr = ','.join(chunk)
                 client._delete(
                     f'spore_measurement_mosaic_tiles?measurement_id=in.({ids_expr})'
-                )
+                , write='mosaic.row')
         except Exception as exc:
             if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                 raise
@@ -941,7 +941,7 @@ def _push_spore_mosaic_for_observation(
     ]
 
     try:
-        client._post('spore_measurement_mosaic_tiles', tile_payload)  # bulk insert
+        client._post('spore_measurement_mosaic_tiles', tile_payload, write='mosaic.row')  # bulk insert
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
             raise

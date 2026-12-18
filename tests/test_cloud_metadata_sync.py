@@ -653,7 +653,7 @@ def test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match
     monkeypatch.setattr(client, "pull_bulk_image_metadata", lambda obs_cloud_ids: [])
     monkeypatch.setattr(client, "pull_image_metadata", lambda cloud_id, include_deleted_for_sync=False: [])
     monkeypatch.setattr(client, "pull_measurements_for_images", lambda image_cloud_ids: [])
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patch_calls.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patch_calls.append((path, dict(payload))))
     monkeypatch.setattr(client, "_post", lambda *args, **kwargs: pytest.fail("no-op push should not POST"))
 
     first_result = cloud_sync.push_all(
@@ -871,7 +871,7 @@ def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted_payloads.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-image-11"}],
+        lambda path, payload, **_write_kw: posted_payloads.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-image-11"}],
     )
 
     monkeypatch.setattr(child_identity, "committed_parent_cloud_id", lambda table, row: "cloud-obs-1")

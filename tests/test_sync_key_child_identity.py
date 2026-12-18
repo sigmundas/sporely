@@ -238,7 +238,7 @@ class ChildCloud:
                                             f'"{table}_desktop_id_user_unique"')
         return None
 
-    def _post(self, table: str, payload: dict) -> _FakeResponse:
+    def _post(self, table: str, payload: dict, **_write_kw) -> _FakeResponse:
         injected = self.inject_post_error.pop(table, None) or self.refuse_posts.get(table)
         if injected is not None:
             return injected
@@ -255,7 +255,7 @@ class ChildCloud:
             raise requests.Timeout("read timed out after the INSERT landed")
         return _FakeResponse(201, [copy.deepcopy(row)])
 
-    def _patch(self, table, filters, payload: dict, headers: dict) -> _FakeResponse:
+    def _patch(self, table, filters, payload: dict, headers: dict, **_write_kw) -> _FakeResponse:
         updated = []
         for row in self._match(table, filters):
             candidate = {**row, **payload}
@@ -559,8 +559,10 @@ def test_timeout_after_a_successful_child_insert_adopts_without_a_duplicate(two_
 
     [row] = cloud.rows(table)
     assert str(_row(local_table, local_id)["cloud_id"]) == str(row["id"])
+    # S2: sent once; the lost answer is settled by the row's own key, never
+    # by a resend (the rewritten mechanics; the outcome is unchanged).
     posts = [w for w in cloud.writes(table, "POST")]
-    assert len(posts) == 2 and posts[0]["payload"]["sync_key"] == posts[1]["payload"]["sync_key"]
+    assert len(posts) == 1
     if table == "observation_images":
         assert len(cloud.objects) == 2
 

@@ -10,6 +10,7 @@ from PIL import Image
 
 from database import models
 from utils import cloud_sync
+import utils.r2_storage as r2_storage
 
 
 def _create_calibrations_table(conn: sqlite3.Connection) -> None:
@@ -92,7 +93,7 @@ def test_push_calibration_metadata_sends_calibration_uuid_and_omits_local_file_p
 
     monkeypatch.setattr(client, "find_remote_calibration", lambda calibration_uuid: None)
 
-    def fake_post(path, payload):
+    def fake_post(path, payload, **_write_kw):
         posted_payloads.append((path, dict(payload)))
         return [{"id": "cloud-cal-1"}]
 
@@ -163,7 +164,7 @@ def test_push_calibration_metadata_treats_normalized_same_uuid_payload_as_safe_n
     posted_payloads = []
 
     monkeypatch.setattr(client, "find_remote_calibration", lambda calibration_uuid: dict(remote_row))
-    monkeypatch.setattr(client, "_post", lambda path, payload: posted_payloads.append((path, dict(payload))) or [{"id": "new"}])
+    monkeypatch.setattr(client, "_post", lambda path, payload, **_write_kw: posted_payloads.append((path, dict(payload))) or [{"id": "new"}])
 
     cloud_id = client.push_calibration_metadata(
         {
@@ -261,7 +262,7 @@ def test_push_calibration_metadata_rejects_invalid_uuid(monkeypatch):
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted_payloads.append((path, dict(payload))) or [{"id": "new"}],
+        lambda path, payload, **_write_kw: posted_payloads.append((path, dict(payload))) or [{"id": "new"}],
     )
 
     with pytest.raises(cloud_sync.CloudSyncError, match="Missing calibration UUID"):
@@ -286,7 +287,7 @@ def test_push_calibration_metadata_normalizes_string_false_to_inactive(monkeypat
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted_payloads.append((path, dict(payload))) or [{"id": "cloud-cal-1"}],
+        lambda path, payload, **_write_kw: posted_payloads.append((path, dict(payload))) or [{"id": "cloud-cal-1"}],
     )
 
     client.push_calibration_metadata(
@@ -356,7 +357,7 @@ def test_push_calibration_reference_image_uploads_derivative_and_patches_relativ
     patches = []
 
     class DummyWorker:
-        def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None):
+        def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None, **_write_kw):
             uploads.append(
                 {
                     "data": bytes(data),
@@ -372,7 +373,7 @@ def test_push_calibration_reference_image_uploads_derivative_and_patches_relativ
 
     monkeypatch.setattr(client, "_get_media_worker", lambda: DummyWorker())
     monkeypatch.setattr(client, "fetch_cloud_plan_profile", lambda: {"cloud_plan": "free"})
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
 
     warning = client.push_calibration_reference_image(
         calibration,
@@ -415,7 +416,7 @@ def test_push_calibration_reference_image_uses_worker_when_direct_r2_config_is_m
     patches = []
 
     class DummyWorker:
-        def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None):
+        def put_bytes(self, data, key, *, content_type=None, cache_control=None, upload_meta=None, options=None, timeout=None, **_write_kw):
             uploads.append(
                 {
                     "data": bytes(data),
@@ -431,8 +432,8 @@ def test_push_calibration_reference_image_uses_worker_when_direct_r2_config_is_m
 
     monkeypatch.setattr(client, "_get_media_worker", lambda: DummyWorker())
     monkeypatch.setattr(client, "fetch_cloud_plan_profile", lambda: {"cloud_plan": "free"})
-    monkeypatch.setattr(cloud_sync.CloudflareR2Client, "from_env", classmethod(lambda cls: (_ for _ in ()).throw(AssertionError("from_env should not be called"))))
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(r2_storage.CloudflareR2Client, "from_env", classmethod(lambda cls: (_ for _ in ()).throw(AssertionError("from_env should not be called"))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
 
     warning = client.push_calibration_reference_image(
         calibration,
@@ -498,8 +499,8 @@ def test_push_calibration_reference_image_skips_with_warning_when_no_readable_im
         def put_bytes(self, *args, **kwargs):
             uploads.append((args, kwargs))
 
-    monkeypatch.setattr(client, "_get_r2", lambda: DummyR2())
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_get_media_worker", lambda: DummyR2())
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
 
     warning = client.push_calibration_reference_image(
         calibration,
@@ -566,8 +567,8 @@ def test_push_calibration_reference_image_respects_existing_cloud_image_storage_
         def put_file(self, *args, **kwargs):
             uploads.append(("put_file", args, kwargs))
 
-    monkeypatch.setattr(client, "_get_r2", lambda: DummyR2())
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_get_media_worker", lambda: DummyR2())
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
 
     warning = client.push_calibration_reference_image(
         calibration,
@@ -604,7 +605,7 @@ def test_push_calibration_reference_image_logs_slow_upload(monkeypatch, tmp_path
 
     monkeypatch.setattr(client, "_get_media_worker", lambda: DummyWorker())
     monkeypatch.setattr(client, "fetch_cloud_plan_profile", lambda: {"cloud_plan": "free"})
-    monkeypatch.setattr(client, "_patch", lambda path, payload: None)
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: None)
 
     # Simulate a slow upload: the first perf-counter read is the start, the next
     # is well past the slow-step threshold.
@@ -637,7 +638,7 @@ def test_push_calibration_reference_image_quiet_for_fast_no_op(monkeypatch, tmp_
         "measurements_json": {"images": []},
     }
     client = cloud_sync.SporelyCloudClient("token", "user-123")
-    monkeypatch.setattr(client, "_patch", lambda path, payload: None)
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: None)
 
     warning = client.push_calibration_reference_image(
         calibration,
@@ -764,7 +765,7 @@ def test_push_calibrations_still_pushes_metadata_when_reference_image_is_missing
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted_payloads.append((path, dict(payload))) or [{"id": "cloud-cal-1"}],
+        lambda path, payload, **_write_kw: posted_payloads.append((path, dict(payload))) or [{"id": "cloud-cal-1"}],
     )
 
     result = cloud_sync.push_calibrations(client, remote_calibrations=[])
@@ -1017,7 +1018,7 @@ def test_repair_calibrations_local_wins_updates_only_conflicting_fields(monkeypa
         def find_remote_calibration(self, calibration_uuid):
             return dict(remote_rows[0]) if calibration_uuid == remote_rows[0]["calibration_uuid"] else None
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             self.patches.append((path, dict(payload)))
 
     client = DummyClient()
@@ -1094,7 +1095,7 @@ def test_measurements_json_conflict_is_cleared_by_local_wins_repair_and_followup
         def find_remote_calibration(self, calibration_uuid):
             return dict(remote_rows[0]) if calibration_uuid == remote_rows[0]["calibration_uuid"] else None
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             self.patches.append((path, dict(payload)))
             if "measurements_json" in payload:
                 remote_rows[0]["measurements_json"] = copy.deepcopy(payload["measurements_json"])
@@ -1182,7 +1183,7 @@ def test_is_active_difference_does_not_produce_a_conflict(monkeypatch, tmp_path)
         def find_remote_calibration(self, calibration_uuid):
             return dict(remote_rows[0]) if calibration_uuid == remote_rows[0]["calibration_uuid"] else None
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             self.patches.append((path, dict(payload)))
 
     client = DummyClient()

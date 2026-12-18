@@ -80,10 +80,10 @@ def _make_client(monkeypatch, remote_rows: list[dict]) -> tuple[cloud_sync.Spore
     calls: dict[str, list] = {"patch": [], "post": [], "cloud": cloud}
     monkeypatch.setattr(client, "_get", cloud.get)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
 
-    def _fake_post(path, payload):
+    def _fake_post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": "new-cloud-id"}]
 
@@ -452,10 +452,10 @@ def _push_all_harness(monkeypatch, db_path, remote_rows: list[dict]):
     calls: dict[str, list] = {"patch": [], "post": [], "snapshots": snapshot_calls}
     monkeypatch.setattr(client, "_get", cloud.get)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
 
-    def _fake_post(path, payload):
+    def _fake_post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": "duplicate-cloud-id"}]
 

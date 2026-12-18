@@ -93,7 +93,7 @@ def _client(monkeypatch, remote):
     client = cloud_sync.SporelyCloudClient("token", USER_ID)
     patches = []
     client._get = lambda path: [dict(remote)] if path.startswith(f"observation_images?id=eq.{CID}") else []
-    client._patch = lambda path, payload: patches.append((path, dict(payload))) or [{}]
+    client._patch = lambda path, payload, **_write_kw: patches.append((path, dict(payload))) or [{}]
     client._set_observation_media_keys = lambda *a, **k: None
     baseline_mod._store_cloud_observation_snapshot(OBS, json.dumps({
         "schema_version": 2, "observation": {"id": OBS}, "images": [dict(remote)], "measurements": [],

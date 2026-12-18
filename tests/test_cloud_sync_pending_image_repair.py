@@ -187,10 +187,10 @@ class _MemorySyncClient(cloud_sync.SporelyCloudClient):
         self.push_metadata_calls.append({"cloud_id": cloud_id, "storage_path": storage_path})
         return cloud_id
 
-    def _storage_remove(self, storage_paths: list[str]) -> None:
+    def _storage_remove(self, storage_paths: list[str], **_write_kw) -> None:
         self.storage_remove_calls.append(list(storage_paths))
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.delete_calls.append(str(path))
 
 
@@ -201,14 +201,14 @@ def test_explicit_tombstone_restore_inserts_new_cloud_identity(monkeypatch):
     cleared: list[int] = []
 
     monkeypatch.setattr(client, "_get", lambda path: pytest.fail(f"unexpected lookup: {path}"))
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
     monkeypatch.setattr(
         cloud_sync, "committed_parent_cloud_id", lambda table, row: "cloud-observation-704",
     )
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posts.append((path, dict(payload))) or [{"id": "cloud-image-new"}],
+        lambda path, payload, **_write_kw: posts.append((path, dict(payload))) or [{"id": "cloud-image-new"}],
     )
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)

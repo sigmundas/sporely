@@ -12,6 +12,8 @@ from utils.cloud_sync_impl.errors import PullOnlyModeError
 
 _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     '_patch', '_post', '_delete', '_storage_remove',
+    # The one write method every writer above sends through (sync_writer).
+    '_send_write',
     'push_observation', '_create_observation', '_recover_create', '_adopt_keyed_copy',
     'save_observation_rpc', 'settle_save_attempt_rpc', '_send_rpc_once', '_save_answer', 'push_image_metadata', 'push_measurement',
     'upload_image_file', 'upload_original_image_file',
@@ -154,7 +156,7 @@ class PullOnlyCloudClient:
             )
         return _blocked
 
-    def _rpc(self, function_name: str, payload: dict | None = None):
+    def _rpc(self, function_name: str, payload: dict | None = None, *, write: str | None = None):
         rpc_name = str(function_name or '').strip()
         if rpc_name not in _PULL_ONLY_ALLOWED_RPC_NAMES:
             attempt = f'_rpc:{rpc_name or "<missing>"}'
@@ -163,7 +165,7 @@ class PullOnlyCloudClient:
                 f"Unrecognized or write-capable RPC '{rpc_name}' is not allowed "
                 "during Download from Cloud"
             )
-        return self._wrapped._rpc(rpc_name, payload)
+        return self._wrapped._rpc(rpc_name, payload, write=write)
 
     def __getattr__(self, name: str):
         # __getattr__ only fires for attributes not found on ``self``; the

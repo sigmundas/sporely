@@ -341,7 +341,7 @@ def _cloud_class():
             self.rows[cloud_id] = row
             return [copy.deepcopy(row)]
 
-        def _rpc(self, function_name, payload=None):
+        def _rpc(self, function_name, payload=None, **_write_kw):
             self.rpcs.append((function_name, dict(payload or {})))
             return None
 

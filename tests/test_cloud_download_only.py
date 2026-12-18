@@ -304,17 +304,17 @@ class _RecordingCloudClient:
         dest.write_bytes(b"cloud image bytes")
 
     # ---- writes (recorded; return None so callers don't crash) ---------
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         self.patched.append((str(path), dict(payload)))
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         self.posted.append((str(path), dict(payload)))
         return []
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         self.deleted.append(str(path))
 
-    def _storage_remove(self, storage_paths):
+    def _storage_remove(self, storage_paths, **_write_kw):
         self.storage_removed.append([str(p) for p in (storage_paths or [])])
 
     def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -529,7 +529,7 @@ def test_pull_only_wrapper_blocks_unrecognized_callable_even_if_it_would_write()
     outer call and never reaches that internal write path.
     """
     class _RealClient:
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             # If this ever runs during the wrapper test the test fails —
             # it proves the wrapper leaked.
             raise AssertionError(f"cloud write reached the wrapped client: PATCH {path}")

@@ -33,7 +33,7 @@ def test_push_serializes_capture_time_without_touching_created_at(monkeypatch):
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posts.append(dict(payload)) or [{"id": "cloud-image-new"}],
+        lambda path, payload, **_write_kw: posts.append(dict(payload)) or [{"id": "cloud-image-new"}],
     )
 
     monkeypatch.setattr(
@@ -59,7 +59,7 @@ def test_push_omits_null_capture_time_instead_of_falling_back_or_erasing(monkeyp
     client = _client(monkeypatch)
     _store_image_baseline("cloud-observation-1", ["cloud-image-1"])
     patches = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append(dict(payload)))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append(dict(payload)))
 
     client.push_image_metadata(
         {"id": 7, "image_type": "microscope", "captured_at": None},

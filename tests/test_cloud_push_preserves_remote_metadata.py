@@ -32,7 +32,7 @@ def _client(monkeypatch, remote_rows: dict[str, list[dict]] | None = None):
                 return [dict(r) for r in rows]
         return []  # column-support probes: column exists
 
-    def fake_patch(path, payload):
+    def fake_patch(path, payload, **_write_kw):
         patches.append((path, dict(payload)))
         return [{"id": "x"}]
 
@@ -780,7 +780,7 @@ def test_choke_point_skips_patch_when_nothing_changes(monkeypatch):
     local = _db_image(9606)
     client, patches = _client(monkeypatch)
     captured = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: captured.append(payload) or [{}])
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: captured.append(payload) or [{}])
     # Echo the first body back as the cloud row: an identical second push sends nothing.
     remote = dict(_cloud_image("c-9606", "cloud-obs-9506", notes="different"))
     _store_baseline("cloud-obs-9506", [remote])
@@ -796,7 +796,7 @@ def test_storage_exif_safe_false_in_cloud_is_not_skipped_as_noop(monkeypatch):
     local = _db_image(9608)
     client, _ = _client(monkeypatch)
     captured = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: captured.append(payload) or [{}])
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: captured.append(payload) or [{}])
     remote = dict(_cloud_image("c-9608", "cloud-obs-9508", notes="x"))
     _store_baseline("cloud-obs-9508", [remote])
     client.push_image_metadata(local, "cloud-obs-9508", "", remote_row=remote)

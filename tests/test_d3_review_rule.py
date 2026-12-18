@@ -1008,10 +1008,14 @@ def test_r11_10_a_gateway_word_is_no_proof_the_insert_was_refused():
 
     class Client:
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
+        user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
 
         def _check_upload_refusal(self):
             pass
+
+        def _refresh_session_if_possible(self):
+            return False
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})
@@ -1111,10 +1115,14 @@ def test_r12_9_a_gateway_code_outside_the_sqlstate_classes_proves_nothing():
 
     class Client:
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
+        user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
 
         def _check_upload_refusal(self):
             pass
+
+        def _refresh_session_if_possible(self):
+            return False
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})
@@ -1210,10 +1218,14 @@ def test_r13_8_no_definite_refusal_without_a_database_refusal(status, code):
 
     class Client:
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
+        user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
 
         def _check_upload_refusal(self):
             pass
+
+        def _refresh_session_if_possible(self):
+            return False
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})

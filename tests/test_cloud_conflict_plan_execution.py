@@ -76,7 +76,7 @@ class _RecordingClient:
     def get_observation(self, _cloud_id):
         return dict(self._remote_obs)
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         self.patches.append((path, dict(payload)))
 
 
@@ -3188,7 +3188,7 @@ class _StubClient:
     def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
         return [dict(r) for r in self.env.remote_images]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         if 'observations' in path:
             for k, v in payload.items():
                 self.env.remote_obs[k] = v

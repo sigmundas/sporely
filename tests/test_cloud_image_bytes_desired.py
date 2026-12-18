@@ -324,7 +324,7 @@ def test_unchecked_microscope_with_public_measurements_keeps_anchor(
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
             return []
 
-        def _post(self, endpoint, payload):
+        def _post(self, endpoint, payload, **_write_kw):
             self.posted.append((endpoint, dict(payload or {})))
             return [{"id": "cloud-img-anchor"}]
 
@@ -889,13 +889,13 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
         # Some downstream helpers touch ``_storage_remove`` and ``_patch``
         # on failure paths; provide no-op stubs so unrelated exceptions
         # don't mask the assertion we care about.
-        def _storage_remove(self, keys):
+        def _storage_remove(self, keys, **_write_kw):
             return None
 
-        def _patch(self, endpoint, payload):
+        def _patch(self, endpoint, payload, **_write_kw):
             return None
 
-        def _delete(self, endpoint):
+        def _delete(self, endpoint, **_write_kw):
             return None
 
     # Prevent the full-resolution original upload from asking for network.

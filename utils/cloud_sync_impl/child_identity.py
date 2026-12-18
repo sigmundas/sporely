@@ -30,6 +30,7 @@ from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.baseline import remember_judged_child_row
+from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     ChildParentNotLinkedError,
@@ -74,6 +75,13 @@ CHILD_TABLES = {
     ),
 }
 
+
+
+#: The inventoried write path of a child create, per table (sync_writer).
+_CREATE_WRITE_PATHS = {
+    'observation_images': 'photo.create',
+    'spore_measurements': 'measurement.create',
+}
 
 def _spec(table: str) -> ChildTable:
     spec = CHILD_TABLES.get(str(table or ''))
@@ -391,9 +399,16 @@ def create_child_row(
         mark_child_create_pending(local_row.get('observation_id'))
     sync_fault_point('before_request', table=spec.cloud_table)
     try:
-        rows = client._post(spec.cloud_table, body)
-    except CloudWriteRejectedError as exc:
-        if not is_sync_key_unique_violation(exc, spec.cloud_table):
+        rows = client._post(spec.cloud_table, body, write=_CREATE_WRITE_PATHS[spec.cloud_table])
+    except (CloudWriteRejectedError, WriteNoAnswerError) as exc:
+        if isinstance(exc, WriteNoAnswerError):
+            # Sent once and unanswered (sync_writer): the row's own key
+            # decides. Found: the INSERT landed and is adopted. Not found: it
+            # may not have landed (or landed and was deleted); nothing is
+            # resent here, the error goes to the caller and the next sync.
+            if not read_child_rows(client, table, f'sync_key=eq.{sync_key}', limit=2):
+                raise
+        elif not is_sync_key_unique_violation(exc, spec.cloud_table):
             raise
         remote = adopt_child_by_sync_key(
             client, table, local_row, sync_key,

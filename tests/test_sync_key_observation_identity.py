@@ -173,7 +173,7 @@ class FakePostgrest:
         "set_observation_selected_taxon_v2", "set_observation_identification_v2",
     })
 
-    def _rpc(self, name: str, payload: dict, headers: dict) -> _FakeResponse:
+    def _rpc(self, name: str, payload: dict, headers: dict, **_write_kw) -> _FakeResponse:
         if name in self._WRITE_RPCS or name in {"save_observation", "settle_save_attempt"}:
             refusal = self._write_block_refusal(headers)
             if refusal is not None:
@@ -263,7 +263,7 @@ class FakePostgrest:
                 )
         return None
 
-    def _post(self, payload: dict) -> _FakeResponse:
+    def _post(self, payload: dict, **_write_kw) -> _FakeResponse:
         if self.inject_post_error is not None:
             injected, self.inject_post_error = self.inject_post_error, None
             return injected
@@ -281,7 +281,7 @@ class FakePostgrest:
             raise requests.Timeout("read timed out after the INSERT landed")
         return _FakeResponse(201, [copy.deepcopy(row)])
 
-    def _patch(self, filters, payload: dict, headers: dict) -> _FakeResponse:
+    def _patch(self, filters, payload: dict, headers: dict, **_write_kw) -> _FakeResponse:
         updated = []
         for row in self._match(filters):
             candidate = {**row, **payload}
@@ -720,7 +720,7 @@ def test_write_stop_blocks_this_version_keeps_rows_dirty_and_unblock_uploads(two
     released = cloud.client()
     for header in ("x-sporely-sync-identity", "x-sporely-client-version"):
         released._s.headers.pop(header, None)
-    released._patch(f"observations?id=eq.{web_row['id']}", {"notes": "released desktop"})
+    released._patch(f"observations?id=eq.{web_row['id']}", {"notes": "released desktop"}, write="observation.cover_keys")
     assert cloud.rows_for()[-1]["notes"] == "released desktop"
 
     # The same long-lived client uploads again once the version is unblocked.
@@ -739,7 +739,7 @@ def test_identity_refusal_stops_every_later_write_without_a_request(two_desktops
     cloud_id = _local(local_id)["cloud_id"]
     client = cloud.client()
     with pytest.raises(cloud_sync.CloudUploadRefusedError) as refused:
-        client._patch(f"observations?id=eq.{cloud_id}", {"desktop_id": local_id})
+        client._patch(f"observations?id=eq.{cloud_id}", {"desktop_id": local_id}, write="observation.cover_keys")
     assert refused.value.hint == "sporely_sync_identity_refused"
     assert client.upload_refusal is not None
     sent = len(cloud.requests)

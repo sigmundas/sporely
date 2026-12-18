@@ -90,7 +90,7 @@ class _FakeClient:
                 return payload
         raise AssertionError(f'no stub _get for {path!r}')
 
-    def _rpc(self, name: str, payload: dict | None = None):
+    def _rpc(self, name: str, payload: dict | None = None, **_write_kw):
         self.calls.append(('_rpc', (name, payload)))
         return self._rpc_returns
 
@@ -246,7 +246,7 @@ def test_diagnose_records_remote_errors_without_raising(db):
         def _get(self, path: str):
             raise RuntimeError('supabase 500')
 
-        def _rpc(self, name: str, payload=None):
+        def _rpc(self, name: str, payload=None, **_write_kw):
             raise RuntimeError('rpc down')
 
     result = cloud_sync.diagnose_public_spore_mosaic_gates(

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from database import models, schema
 from utils import cloud_sync
+import utils.r2_storage as r2_storage
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
@@ -845,7 +846,7 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
     monkeypatch.setattr(
-        cloud_sync.CloudflareR2Client,
+        r2_storage.CloudflareR2Client,
         "from_env",
         classmethod(lambda cls: (_ for _ in ()).throw(AssertionError("from_env should not be called"))),
     )
