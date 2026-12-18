@@ -107,6 +107,14 @@ def _sync(args, *, pull_only=False):
     }
 
 
+def _client_activity(args):
+    from utils.client_activity import report_client_activity
+
+    client = _login(args)
+    client.save_credentials()  # as the app's sign-in does before it reports
+    return {"results": [report_client_activity(client, trigger) for trigger in args["triggers"]]}
+
+
 def _local_sets(_args):
     from database.reference_library import MeasurementSetRepository
 
@@ -369,6 +377,7 @@ ACTIONS = {
     "graph": _graph,
     "edit_set": _edit_set,
     "sync": _sync,
+    "client_activity": _client_activity,
     "pull_only": lambda args: _sync(args, pull_only=True),
     "local_sets": _local_sets,
     "create_set": _create_set,
