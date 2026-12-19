@@ -960,10 +960,15 @@ legacy entries are not done: they move to **S4c** (below).
   3 P2. Fixed in `1850662` (items 1, 2, 3, 6–11, 14–16, 20–22; item 12 by
   `4055835`); deferred (each named in S4c or S5 below): items 4, 5 (the
   landed-narrowing exemption narrowed to the resolution's authority until
-  S5's narrowing record), 13, 17, 18, 19. Round 2 on `ee404e8..1850662`:
-  see the S4c entry.
+  S5's narrowing record), 13, 17, 18, 19. Round 2 on `ee404e8..1850662`
+  (the gate lift and the round-1 fixes): 18 P1, 4 P2. Fixed in `5fdd78d`
+  and the next commit: items 4 (an automatic pull applied cloud photo
+  values over an unsent desktop photo edit, Download from Cloud included;
+  reproduced, pre-existing; now each photo's own decision decides), 8, 15,
+  16, 18, 19, 21, 22, and the widening's child-pending criterion replaced
+  by the unsent-mosaic-input check. The rest are S4c's or S5's (below).
 - Tests: the full suite (`pytest -n auto tests database`, screenshot tests
-  excluded) green at every pushed commit (11,012 passed at `1850662`).
+  excluded) green at every pushed commit.
 
 **S4c (not started; the rest of S4).**
 - Tombstones as child operations of their photo (pinned to parent and
@@ -986,9 +991,29 @@ legacy entries are not done: they move to **S4c** (below).
   retirement and verification of the delivered output before a job ends
   (an empty input set with an older mosaic delivered stays owed and holds
   widening; item 19).
+- Codex S4b round 2 open items owned here (each a path S4c moves to the
+  writer or the committer): a reviewed photo's replacement bytes uploaded
+  before its metadata decision (the upload needs the photo's
+  authorization; item 1); the anchor pass PATCHing, cancelling a tombstone
+  or retiring an anchor under a photo review (item 2); a tombstone without
+  an expected version, acknowledged after a zero-row answer (item 3); the
+  materializer re-applying cached metadata to an existing anchor and
+  acknowledging the media signature of a photo it skipped (items 4 part,
+  7); file installs not staged (V2 `sync_pending_file_installs`) and the
+  removal and EXIF checks outside their write transaction (item 5); the
+  pull's order normalization moving a reviewed photo (item 6); the stale
+  parent of a pulled or created measurement after a photo move (item 9);
+  an anchor failure ignored by the measurement push before a widening
+  (item 17); a held photo stalling the observation's measurement push
+  (item 20).
 - To S5: the widening hold for resolutions and the gate's automatic plan
-  (item 4); the narrowing record that ends the landed-narrowing question
-  (item 5); the resolver's mosaic call ("a resolution runs no job").
+  (round 1 item 4); the narrowing record that ends the landed-narrowing
+  question (round 1 item 5, round 2 item 13); the resolver's mosaic call
+  ("a resolution runs no job") and the mosaic backfill through the job
+  runner (round 2 item 14); Keep Cloud settling a review with a skipped new
+  measurement, key-pair linking under a review, and the automatic plan's
+  device choice skipping the spore-data narrowing hold (round 2 items
+  10–12).
 
 **Before the desktop release** (after D4a is in production):
 1. S0–S6 done; the final Codex challenge's findings are only
