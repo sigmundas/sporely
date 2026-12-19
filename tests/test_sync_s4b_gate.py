@@ -42,3 +42,23 @@ def test_a_photo_conflict_no_longer_holds_the_save_or_the_other_photos(two_deskt
     assert cloud_photos[second_cloud_id]["notes"] == "second note", "the other photo goes"
     [cloud_obs] = [r for r in cloud.rows("observations") if str(r["id"]) == str(obs_cloud_id)]
     assert cloud_obs["notes"] == "observation note", "the observation's own save goes"
+
+
+def test_a_pull_never_applies_a_cloud_photo_over_a_desktop_only_edit(two_desktops, tmp_path):
+    """Codex S4b round 2, item 4: Download from Cloud (or a pull before the
+    push) with an unsent desktop caption edit of another photo."""
+    from tests.test_cloud_sync_interleavings import _pull
+
+    cloud = VersionedCloud()
+    obs_id = _observation(notes="first")
+    first = _image(obs_id, tmp_path, image_type="field", name="a.jpg")
+    second = _image(obs_id, tmp_path, image_type="field", name="b.jpg")
+    assert _push(cloud.client())["errors"] == []
+    first_cloud_id = int(_row("images", first)["cloud_id"])
+    cloud.edit_elsewhere("observation_images", first_cloud_id, notes="web note")
+    ImageDB.update_image(second, notes="desktop note")
+
+    _pull(cloud.client())
+
+    assert _row("images", second)["notes"] == "desktop note"
+    assert _row("images", first)["notes"] == "web note", "the one-sided cloud edit is applied"

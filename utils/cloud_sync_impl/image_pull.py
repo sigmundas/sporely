@@ -763,6 +763,25 @@ def _photos_with_unsettled_writes(observation_id: int) -> set[str]:
     return {str(record['unit_key']) for record in records if record}
 
 
+def _local_photo_change_pending(observation_id: int, local_image: dict, remote_image: dict) -> bool:
+    """The photo's one decision (``photo_decision.classify_photo``) against
+    its own baseline is a local send or a review: a pull applies nothing to
+    it. Without a baseline the pull's existing no-baseline rules decide."""
+    from database import observation_sync_state as sync_state
+    from utils.cloud_sync_impl.photo_decision import REVIEW, SEND, classify_photo
+
+    cloud_id = str(local_image.get('cloud_id') or '').strip()
+    conn = get_connection()
+    try:
+        baseline = sync_state.child_baseline_row(conn.cursor(), int(observation_id), 'photo', cloud_id)
+    finally:
+        conn.close()
+    if baseline is None:
+        return False
+    decision = classify_photo(dict(local_image), dict(remote_image), baseline[0])
+    return decision.action in (SEND, REVIEW) or decision.order == SEND
+
+
 def _apply_remote_images_to_local(
     client: "SporelyCloudClient",
     local_id: int,
@@ -817,6 +836,15 @@ def _apply_remote_images_to_local(
             print(f'[cloud_sync] Warning: {warning}')
             continue
         local_image = local_cloud_map.get(cloud_image_id)
+        if local_image and authority == AUTOMATIC \
+                and _local_photo_change_pending(int(local_id), local_image, remote_image):
+            # This desktop changed the photo since it last acknowledged it
+            # (alone, or with the cloud: a review): no automatic pull applies
+            # the cloud's values over it (its push sends it, or the user
+            # decides; a resolution applies what its user chose).
+            warnings.append(f'obs {int(local_id)}: cloud image {cloud_image_id} not applied: '
+                            f'the local photo changed')
+            continue
         if local_image:
             _adopt_remote_ingest_method(local_image.get('id'), remote_image, local_image)
             if _is_metadata_only_microscope_cloud_image(remote_image):

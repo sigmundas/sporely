@@ -1076,6 +1076,7 @@ from utils.cloud_sync_impl.original_recovery import (  # noqa: F401  (facade re-
     recover_full_original_for_image,
 )
 from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
+    _local_photo_change_pending,
     _keep_pulled_capture_time_precision,
     _photos_with_unsettled_writes,
     _adopt_remote_ingest_method,
