@@ -1,7 +1,8 @@
 # Desktop sync executor redesign (2026-12-17)
 
 S0–S3 and S4a are implemented, S4b partly (stage record, §7); S4b's
-remainder (S4c), S5 and S6 are not. Branch `claude/desktop-sync-redesign`,
+remainder (S4c), S5 and S6 are not. **Paused 2026-12-20; a re-scope (R0–R5,
+replacing S4c–S6) is proposed in §11, for the owner's decision.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
 release candidate). That branch and its regression tests are preserved
 unchanged; this redesign starts from them.
@@ -1424,3 +1425,363 @@ values are narrower than the baseline becomes one row per narrower field
   no downgrade compatibility for the single desktop user, audit §0); going
   back means restoring the pre-upgrade backup. The migration's report
   (counts per table, skipped elements) is written to the log.
+
+## 11. Re-scope after S4b (proposal)
+
+Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
+Status: for the owner's decision (§11.6). Nothing here is implemented. The
+owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
+and the branch grows. This section measures why, and proposes the
+smallest remaining path to a releasable desktop, with option B deployed
+first and required.
+
+### 11.1 Where the lines went
+
+Measured with `git diff --numstat` over `utils/` and `database/`:
+
+| Range | Added | Removed | Net |
+|---|---|---|---|
+| `c46cee9` (main) → `8609c75` (the D3 release candidate the redesign starts from) | 6,912 | 2,064 | +4,848 |
+| `8609c75` → `6e79e99` (S0–S4b) | 5,756 | 2,328 | +3,428 |
+| total, main → branch head | 12,298 | 4,022 | +8,276 |
+
+So about 60 % of the branch's growth over main is the D3 release candidate
+(the `save_observation` client, attempts, the create marker), which the
+redesign kept by design. The redesign's own growth (+3,428) has two causes:
+
+1. **The deletions are back-loaded.** Most of §4's removals belong to S5,
+   which has not started. The S5 deletion targets of §4 measure 3,152 lines
+   of function bodies at `6e79e99` (AST count; `_resolve_conflict_plan_linked`
+   alone is 973), plus most of the rest of `conflict_plan.py` (1,876 lines).
+2. **The new modules are about twice the estimate.** §4 estimated 1,600
+   added lines; `reconcile_child.py` (841), `child_identity.py` additions,
+   `sync_writer.py` (425), `compare.py` (335), `jobs.py` (269),
+   `disclosure.py` (190), `photo_decision.py` (189), `child_writer.py`
+   (138), `measurement_decision.py` (64) and `observation_sync_state.py`
+   (+1,041) already exceed 3,400, before the planner, token and executor.
+
+### 11.2 What exists only because the server lacks child versions (option A')
+
+Measured on `6e79e99`. The A'-only code is small:
+
+| Code | Lines | What it does |
+|---|---|---|
+| `reconcile_child._precondition`, the `updated_at` branch | 4 | pins a photo write to its `updated_at` |
+| `reconcile_child._deliver`, the "first delivery, only an unversioned column moved" branch (re-authorize against the new read, send once more) | ~28 | exists because `updated_at` moves on every Worker key write and on the `media_version` cascade a visibility save runs over every photo (`20261214120000` `_media_bump_child_images_on_obs`); under B those leave the version alone |
+| `reconcile_child.settle_outstanding`, the "unversioned, old values" uncertain branch | ~8 | an unanswered photo PATCH under A' whose row shows the old values is held as uncertain |
+| `SporelyCloudClient._observation_image_select_columns` / `_spore_measurement_select_columns` / `_read_*_rows`: the `row_version`-unsupported fallbacks and `_MISSING_ROW_VERSION_COLUMN_PATTERN` | ~15 | reads without the column |
+| the implicit measurement hold (an empty precondition: measurements have no `updated_at`) | 0 extra | under A' **every measurement write is held**; measurement edits never sync |
+| tests: `test_without_a_row_version_an_unsettled_answer_is_uncertain_and_held`, `test_a_row_read_without_version_or_timestamp_is_never_written`, `test_without_a_row_version_a_dropped_request_is_uncertain_not_resent` (`tests/test_sync_s4_child_ops.py`) | 45 | |
+
+About **55 production lines and 3 tests (45 lines)**, of which the uncertain settlement stays under B for writes of unversioned columns only (a measurement PATCH carrying only `image_key`/`thumb_key`, a photo attachment: D6 does not version them, so a lost answer followed by a revert looks like non-delivery), so B deletes roughly 20–50 lines. The S4a round-3 P2 "an anchor
+promotion's reservation moves `updated_at`" exists only under A' too.
+
+Conclusion: **option A' is not why S4b does not converge.** B matters for
+three other reasons: (1) under A' measurement edits never sync at all; (2)
+"version unchanged" is the only proof that a lost write did not land
+(without it every lost PATCH is held for the user); (3) the
+`get_observation_child_inventory` RPC, which is in the same migration, is
+the only coherent read (§2), and **no desktop code calls it yet**
+(`git grep child_inventory -- utils` finds nothing): the jobs read local
+SQLite (S4b round 1 item 17), `Converge` and refinement are not built.
+
+### 11.3 The other complexity sources, essential or accidental
+
+The 44 S4b findings (round 1: 22, round 2: 22; `1.4` is round 1 item 4)
+cluster as follows; the "open" count is after the fixes in `1850662`, `5fdd78d`, `a19f566`.
+
+| Source | Findings (round.item) | Essential to an invariant? |
+|---|---|---|
+| **Widening hold as a split save**: the first save withholds the widening units, a second save in the same sync sends them (`_send_held_widening`, `children_done`, `only_units`, `_mosaic_inputs_unsent`), plus pending-job bookkeeping recorded at every acknowledgement path (`record_jobs_owed`, owed-by-default backfill, rebinding on link) | 1.1, 1.2, 1.3, 1.4, 1.10, 1.18, 1.19, 1.20, 1.21, 2.14, 2.15, 2.16, 2.17, 2.18, 2.21 (15; 6 open) | V8's ordering is essential; the split save and the recorded-owed bookkeeping are accidental. Each acknowledgement path that forgets to record a job is a finding (1.10, 2.16), and each way the second save differs from the first is one (1.1, 2.18). |
+| **Two child pipelines**: the pull's legacy bulk import (`_import_remote_measurements_for_observation` 434 lines, `_apply_remote_images_to_local` 224, `_sync_existing_remote_image_to_local` 129, the materializer 423) with per-row checks bolted on, beside the push's per-row reconciler; the observation snapshot still carries bulk child baselines (`held_child_rows`, `_store_child_parts`) beside `child_sync_baselines` | 1.6, 1.7, 1.8, 1.9, 1.12, 2.4, 2.8, 2.9, 2.19, 2.20 (10; 3 open) | Accidental. V5 ("rows, not passes") is what the invariant asks for; the pull never got it. |
+| **Observation-wide byte passes**: upload before the photo's decision, the anchor pass, the global tombstone queue, EXIF, order normalization, the media signature | 1.22, 2.1, 2.2, 2.3, 2.5, 2.6, 2.7 (7; 6 open) | Accidental (§1.2 item 2, still present). |
+| **The legacy resolver and its bridges** (`resolution_scope`, `local_metadata_chosen`, `resolution_photos`, `_hook_authority`, `chosen_local`, `RESOLUTION` authority on child operations, the gate's automatic plan) | 1.4 (part), 2.10, 2.11, 2.12, 2.14 (part); S4b step 1 items 3, 4 | Accidental: bridges kept the old resolver working until S5. Each bridge is a seam where an authority leaks or is missing. |
+| **The narrowing marker** (`NARROWING_SAVED` on the visibility review; the privacy hold compares local against the *baseline*, which a landed narrowing under review does not move) | 1.5, 2.13 (2; 2 open) | The hold is essential (V8); comparing against the baseline plus a marker is accidental. |
+| **Child creates on records** | 1.13, 1.14, 1.15, 1.16 (4; 1 open) | Essential (a lost INSERT is the one case B does not settle). |
+| **Unversioned media keys** | 1.11, 2.22 (fixed) | Essential, small, B-independent. |
+
+Essential and kept: the write boundary (V1), the comparator (V6), review
+ids and per-row child baselines (S3), per-row decisions and version-pinned
+child operation records (S4a), create records, the D3 save wire.
+
+### 11.4 Proposal
+
+**Principles.** (a) B is deployed to production before the desktop
+release and the desktop requires it; no A' code path. (b) One per-row
+child reconciler serves push, pull and Download from Cloud, from one
+coherent read. (c) A resolution writes nothing to the cloud: it is a
+local rebase, and every cloud write is ordinary sync's. (d) Owed derived
+work is derived (a digest mismatch), not recorded at every path. (e) The
+hold on child writes compares local disclosure with the cloud row just
+read, not with the baseline plus a marker; the narrowing *send* keeps its
+recorded per-unit intent and outcome.
+
+#### R0 (server, owner-gated production operation): deploy D6 option B
+
+Before any desktop stage is released (desktop stages can proceed in
+parallel on the isolated stack). Compatibility with deployed clients, read
+against the migration (`sporely-web` `20261218120000_child_row_version.sql`)
+and the code:
+
+- **Additive only.** Two `bigint NOT NULL DEFAULT 1` columns (constant
+  default: no table rewrite), two `BEFORE` triggers that always overwrite
+  `row_version`, one `SECURITY DEFINER` read RPC (with its own new `EXECUTE`
+  grant to `authenticated`). No table grant, policy, RLS, view or existing
+  function changes.
+- **Writes that could now fail: none found.** The trigger never raises; a
+  supplied `row_version` is overwritten. The triggers that sort after it
+  (`zzy_media_key_retirement_guard`, `zzz_sync_identity_guard_*`) compare
+  named columns (`_sync_identity_guard`: `sync_key`, `desktop_id`). The one
+  whole-row comparison on these tables, the banned-writer guard
+  (`20261125233000` line 65), runs only for a banned caller, before the
+  version trigger, and already excludes `row_version` for tombstones.
+  `SELECT * INTO v_img` (`20261126120000` lines 818, 987) reads a
+  `%ROWTYPE`, which gains the column. Community views list their columns
+  explicitly, so non-owners see no new column.
+- **Web 0.8.0**: child writes build explicit payloads (`images.js`
+  inserts and updates, `find_detail.js` soft delete); it never echoes a
+  read row back. S0's wire check ran released web child PATCHes with and
+  without the migration: identical.
+- **Old Android builds**: direct PATCH/POST with explicit fields under
+  unchanged RLS and table grants: expected unaffected; their writes move the
+  version as a side effect, which is the point. S0 recorded no installed
+  Android run: replay an old Android queued child write on the isolated
+  stack before production.
+- **Desktop v1.0.1**: wire-checked in S0 (pull, photo edit, quiet sync):
+  identical. **Desktop `c46cee9` (main) was not wire-checked.** Its photo
+  reads use the explicit `_OBSERVATION_IMAGE_SELECT_COLUMNS` (no
+  `row_version`); its `select=*` child reads (the existing-row read before a
+  photo PATCH, `cloud_sync.py:9667` at `c46cee9`, and measurement adoption
+  and recovery, `child_identity.py:224`) are compared by named field lists;
+  `v1.0.1..c46cee9` changes no child read or compare path (B2 adds guards
+  and `sync_owned` flags). Expected identical; run the S0 wire check against
+  `c46cee9`, including a measurement adoption, before production.
+- **D1 `save_observation`**: its trigger fingerprint is checked once, at its
+  own install (`20261214120000` lines ~1870–1895), not at run time, so a new
+  trigger on `observation_images` cannot disable it. Its child cascade bumps
+  only `media_version`, which is unversioned: an observation save does not
+  move photo versions.
+- **Risks, concretely**: (1) `ADD COLUMN` takes `ACCESS EXCLUSIVE` on both
+  tables; the migration sets `lock_timeout = 5s` and fails rather than
+  queueing image traffic: retry in a quiet window. (2) PostgREST's schema
+  cache must reload before a B-requiring desktop reads the column (the new
+  desktop treats a missing column as "cloud not ready", R1). (3) A logical
+  reload restarts every version at 1 (documented in the migration); a
+  desktop baseline at version N then sees a mismatch and re-reads, which is
+  safe, but "version unchanged proves not landed" assumes one uninterrupted
+  row history: a restore must be followed by a desktop rebaseline (stated
+  limit). (4) The pgTAP gate runs only with `npm run test:db` (no database
+  CI job): run it on the exact migration revision, D1's updated trigger
+  fingerprint and the inventory permission checks included, before deploy.
+
+Verdict: **no incompatibility found with any deployed client**; deploy as
+a gated operation: confirm D4a is the installed state of the target,
+backup, preflight (`lock_timeout`, column absence), the `c46cee9` and old
+Android wire checks, exact-revision pgTAP, and a post-deploy smoke read
+(`row_version` present; the RPC returns NULL for a foreign id).
+
+#### Desktop stages
+
+Order R1, R4, R2a, R2b, R3, R5: the resolver goes first (R4), so the
+largest deletion lands early and the row reconciler (R2) has no legacy
+resolver callers or bridges to keep working. Each stage keeps every outcome
+test green, lists its deletions with a `git grep -w` showing zero
+references, and ends with a Codex review. Estimates are production lines
+in `utils/` + `database/`, ±30 %; each stage records its measured diff
+stat.
+
+| Stage | Change | Deletion targets (zero references after) | Net (est.) | Enforces |
+|---|---|---|---|---|
+| **R1. B required** | A missing child `row_version` or inventory RPC is "cloud not ready": child writes and every decision that needs the inventory refuse; observation fields still sync. Every child content write pins `row_version`. The inventory RPC gets a client reader (`SporelyCloudClient.get_observation_child_inventory`) registered in the transport's read-RPC set and on the pull-only read allow-list, and a double in the shared PostgREST fake (NULL, `complete: false`, oversized). The child operation record persists the account (S4a round 3). The uncertain settlement stays for creates and for writes of unversioned columns (key-only measurement PATCH, photo attachment). | the `updated_at` branch of `_precondition`; `_observation_image_row_version_unsupported`, `_spore_measurement_row_version_unsupported`, `_MISSING_ROW_VERSION_COLUMN_PATTERN`; the three A' tests; `_deliver`'s first-delivery re-authorize branch, unless a test shows a B case for it (under B it can fire only for a moved storage key, which should be a review) | ~0 (−40, +60) | V1, V4 (pins) |
+| **R4. Resolution as a local rebase** | See "R4 in detail" below. The dialog and presets build decisions from one inventory read; Apply is one committer transaction with no network that rebases the decided units' baselines onto the shown cloud rows, applies cloud-side choices locally, records intents for local-side choices, and ends the decided reviews; then it starts an ordinary sync of the observation. | `_resolve_conflict_plan_linked` (973), `_resolve_conflict_plan`, `_resolve_conflict_preset` (replaced by preset builders), `_push_resolution_media`, `_restore_local_presentation`, `_narrow_resolution_first`, `_narrow_visibility_under_review`, the automatic branch of `finalize_sync_candidates`, `_build_plan_from_automatic_decisions`, `_copies_identical`, `_unlinked_copies_identical`, `_acknowledge_identical_copies`; in `conflict_plan.py` (1,876) everything except the identity-proof validation and the asymmetry builder; `save_resolution`, `resolution_classification`, `_resolution_state`, `narrow_resolution_visibility`, `_reviews_recorded_since`, `_open_review_units`; `resolution_scope`, `outside_resolution_scope`, `_Scope`, `_shown_for`, `shown_reviews`, `fresh_review_units`, `automatic_review_units`, `_note_own_reviews`, `attempt_shown_reviews`, `_attempt_fresh_units`, `in_resolution_scope`, `local_metadata_chosen`, `resolution_photos`, `_hook_authority`, the `chosen_local` parameters, the `RESOLUTION` authority of child operations, `observation_sync_tokens` | −2,500 to −3,000 (gross −3,000 to −3,500: the measured 3,152 lines of §4 targets overlap `conflict_plan.py` by ~960 and include partial functions; the remaining ~900 lines of that module mostly go too; +500) | V4, V3 |
+| **R2a. One child reconciler (rows)** | Per observation: one inventory read; each photo and measurement row (local, child baseline, cloud) gets one decision: none, send (PATCH pinned to the read's version), apply (local commit with its baseline at that version, decided inside the commit transaction against the current local row, its parent and its baseline), review, create, tombstone (PATCH `deleted_at` pinned to version and parent), restore, insert-local (a cloud-only row). Push, pull and Download from Cloud (apply and insert-local only) call it. Child baselines are written only by per-row commits; the observation snapshot carries no child parts. Tombstones reuse the record the local deletion already writes before removing the image (`database/models.py:4022`), read per observation; an observation with a queued tombstone is selected by the quiet sync. A landed create installs its link and baseline in the commit that consumes its record. A link installation checks the reviews of both the local and the cloud unit in its transaction. Each row reports its own outcome (a held photo does not stop other rows). | `_import_remote_measurements_for_observation` (434), `_apply_remote_images_to_local` (224), `_sync_existing_remote_image_to_local` (129), `_apply_remote_image_metadata_only_to_local`, `reconcile_cloud_photos`, `held_child_rows`, `_store_child_parts` and the child half of `_store_remote_snapshot`, `_push_pending_image_tombstones` (114) and the global queue drain, `_push_measurements_for_observation` (209), `_push_linked_photos_without_new_bytes`; legacy paths `photo.tombstone`, `measurement.delete_for_photo` | −1,000 (−1,600, +600) | V5, V3, V4, V6 |
+| **R2b. One child reconciler (bytes)** | Bytes are part of the photo's decision: an upload (key reservation, derivatives, original, attach) is authorized as that photo's operation before any reservation; a download stages the file and installs it under `sync_pending_file_installs`, rechecking the row, its reviews, the privacy hold and the old file's generation at install; EXIF is a per-row patch; metadata-only anchors are rows the reconciler creates or patches like any photo, and an anchor failure is that row's failed outcome; the per-photo byte state (storage key, local file generation) lives in the photo's child baseline. | the observation-wide body of `_push_images_for_observation` (861 lines today), `materialize_cloud_media_for_observation` (423, becomes per-row download), `_ensure_metadata_anchors_for_public_spore_observation` and the anchor retirement pass, `_backfill_missing_exif_on_cloud_images` (116), the pull's gallery order normalization and `_assign_downloaded_image_order` (a new row gets a free position on insert), the observation media signature as a sync decision; legacy paths `photo.anchor_metadata`, `photo.upload_rollback` (a failed upload keeps its row) | −700 (−1,300, +600) | V5, V2 (file installs), V3 |
+| **R3. Derived jobs, one save** | See "R3 in detail" below. Order of one sync: narrowing; child operations; jobs; one `save_observation`. Owed = the digest of the job's current inputs differs from its acknowledged output digest (absence = owed). Widening units are dropped from the save, in its authorization transaction and at every delivery of a waiting attempt, unless every disclosure job is acknowledged for the inputs the observation will have after the save and nothing local is unsent. No second save. | `_send_held_widening`, `_hold_widening`'s `children_done`/`only_units`, `_mosaic_inputs_unsent`, `record_jobs_owed` and its call sites, the owed-by-default backfill and relink rebinding, `_reconcile_missing_spore_summaries` (181), the mosaic backfill path, `NARROWING_SAVED`, `_audience_narrowing_landed` (the hold), the planned `observation_sync_narrowing` table (§10.2, not built) | −300 (−600, +300) | V8, V5 |
+| **R5. Closeout** (was S6) | committer exclusivity (V2 AST test), the remaining `legacy_ticket` entries, contract text in both repositories, the final Codex challenge | remaining `LEGACY_PATHS` entries | −200 | V1, V2 |
+
+Total about −4,700 to −5,200 from `6e79e99`: roughly −1,500 from `8609c75`
+and +3,300 from main (the D3 wire). §4's −3,300 from `8609c75` is not
+reached; the per-row operation records, review ids and create records cost
+more than §4 estimated and are kept.
+
+**R4 in detail.**
+- *Read and show.* The dialog reads the inventory once; the decisions
+  carry the shown cloud rows with their versions, the shown local rows'
+  edit sequence, the observation baseline revision and the ids of **every**
+  review covering each decided unit (the row's own, collective `images` /
+  `measurements`, `*`).
+- *Apply* (one `IMMEDIATE` transaction, `commit_sync_result`): refuse
+  unless the covering review set of each decided unit is exactly the shown
+  set (a new collective or `*` review refuses it), the baseline revision,
+  link generation and local edit sequence are unchanged, and no attempt or
+  child operation is outstanding on a decided unit. Then: each decided
+  unit's baseline becomes the shown cloud value at the shown version; a
+  cloud-side choice also writes the shown value locally (a cloud-only row is
+  inserted; its bytes come from the next sync) and ends that unit's intent;
+  a local-side choice records (or keeps) the unit's intent, so the row stays
+  pending if the app stops before the sync; a local-side narrowing records a
+  narrowing intent even without an earlier edit; dependent pairs (identity
+  with assessment, point with geography) are one decision group, and a
+  cloud-side dependent with a local-side dependency is recorded as a
+  restatement the ordinary save carries (today's `restate`, test
+  `test_a_restated_cloud_dependent_is_carried_by_the_save`); the decided
+  reviews end; a collective or `*` review whose rows are not all decided is
+  kept whole (no refinement read). A chosen statistics recompute runs
+  locally in the same commit, only when every measurement row is decided.
+- *Send.* Apply starts an ordinary sync of the observation. A local-side
+  unit then has `cloud = baseline ≠ local` and is sent through the ordinary
+  writer, pinned to the version it reads; if the cloud content changed
+  since the dialog read, both sides differ and the row is reviewed again.
+  Undecided units keep their reviews, so the lock (V3) holds them even
+  though no three-way difference is left.
+- *Limits, stated.* (1) The review ends at Apply, not at the cloud's
+  acknowledgement of the local-side value: this changes the contract's
+  review rule ("only the acknowledgement of the user's resolution ends a
+  review", `docs/supabase-sync-contract.md` near line 1147) and needs the
+  owner's decision. (2) Classification is by value (D3 sends with the
+  version of the current read): a cloud change that returns to the shown
+  value before the sync (A → C → A) is not seen, exactly as for an ordinary
+  local edit today. Pinning the send to the shown version instead needs a
+  persisted pending decision, which is what R4 removes; not proposed.
+
+**R3 in detail.**
+- *Jobs.* The mosaic, the spore summaries and cover keys read their inputs
+  from the inventory taken after the child operations, plus the local
+  source-file generation of every photo the renderer reads. Before a job
+  mutates an output it clears that output's acknowledged digest in its
+  start transaction, which also checks locks and the privacy hold (each job
+  separately). After writing it reads back what is served (every mosaic
+  version of the observation and its tiles, the summary rows; these tables
+  are not in the inventory) and stores the digest only when the served
+  output matches: older mosaic versions showing removed inputs retired; a
+  missing summary table is not an acknowledgement.
+- *Widening.* A widening unit is sent only when, in the save's
+  authorization transaction and again at each delivery of a waiting
+  attempt: every disclosure job's acknowledged digest equals the digest of
+  the inputs the observation will have **after** the save (the intended
+  disclosure values); the local disclosure inputs equal the cloud's
+  (compare.py, rows eligible for sync only, so an unselected slide does not
+  hold it); no child operation is outstanding and no removal intent is
+  queued; and the inventory read was complete. Otherwise the widening units
+  are dropped, keep their intents, and the row stays pending; the next sync
+  sends them. A failed or refused save never ends an intent it did not
+  acknowledge.
+- *Privacy hold.* A child write or a job waits while the local audience,
+  Public GPS or spore-data visibility is narrower than the cloud row read in
+  this sync (or the read failed). The narrowing itself is sent from the
+  recorded per-unit intent as today (audience and Public GPS share the
+  `visibility` unit; spore-data visibility has its own), with its
+  landed/stopped outcome, so a stopped or landed narrowing is not resent and
+  a web re-widening after it lands reads as a cloud change (applied, or a
+  review that holds child writes).
+
+#### Keep, revert or rewrite
+
+- **Keep** S0–S3 and the S4a core (`compare.py`, `sync_writer.py`, review ids
+  and `child_sync_baselines`, `photo_decision`, `measurement_decision`,
+  `child_writer`, operation records, create records), and S4b's gate lift
+  (child conflicts do not block the save) and measurement decision. They
+  hold V1, V6 and the per-row decisions; their reviews converged (S3 round
+  3: no data-loss P1 in single-desktop use).
+- **Rewrite forward, not `git revert`**: S4b's jobs and widening hold
+  (`ee404e8` and the fixes on it) are replaced in R3; S4b's pull-side
+  measurement apply in `_import_remote_measurements_for_observation` is
+  deleted in R2a. A revert would bring back `children_locked` and the
+  collective child gate, which S4b removed in the same commits.
+- **Do not restart from `c46cee9`.** A restart would rebuild the D3 wire
+  (twelve Codex rounds) and S1–S3, which converge, while the findings sit in
+  the parts R2–R4 replace.
+- **Stop patching S4b's open findings** one by one; each maps to a stage
+  below.
+- **Schema.** The S4 tables are unreleased: R3 and R4 change them in place
+  (`observation_sync_pending_jobs` becomes the acknowledged-output-digest
+  record, written only after verification; `observation_sync_tokens` and
+  the child operations' reference to it go), with the per-stage
+  foreign-key tests of §10.2. The supported upgrade is from a `c46cee9` /
+  v1.0.1 profile to the release; a profile migrated by a branch build is
+  not upgraded in place (restore its pre-upgrade backup), unless the owner
+  says one exists that must be, in which case the migration gets a fixture
+  with an outstanding child operation, a pending job with a digest and an
+  unsent tombstone.
+
+#### Open findings mapped
+
+| Finding | Disposition |
+|---|---|
+| S4b 1.4 (save authorization does not enforce the widening hold; resolver paths) | R4 (no resolver writes) and R3 (the save's authorization and every delivery are the widening check) |
+| S4b 1.5, 2.13 (privacy hold after a landed narrowing and an observed web widening) | R3: the hold compares with the cloud row read; the marker goes; the narrowing keeps its intent outcome |
+| S4b 1.13 (a landed create consumed before its link) | R2a |
+| S4b 1.17 (jobs from stale local inventory; mosaic digest without file generation) | R2b (file generation in the byte state) and R3 (inventory inputs; needs B) |
+| S4b 1.18 (no job after removing the last input) | R3: disappears as bookkeeping (owed is a digest mismatch; zero inputs with a served output is a mismatch until retirement is verified) |
+| S4b 1.19 (mosaic success does not prove retirement) | R3 (served-output verification); the retirement mechanism is owner decision 5 |
+| S4b 2.1 (replacement bytes uploaded before the photo's decision) | R2b |
+| S4b 2.2 (anchor pass under a review) | R2b (anchors are rows) |
+| S4b 2.3 (tombstone without expected version) | R2a, with B's version pin |
+| S4b 2.4 part, 2.7 (materializer re-applies metadata; acknowledges a skipped photo's signature) | R2b |
+| S4b 2.5 (file replacement, removal and EXIF checked outside their transaction) | R2b (staged installs) and R2a (removal in the reconciler's commit) |
+| S4b 2.6 (order normalization moves a reviewed photo) | R2b: deleted |
+| S4b 2.9 (stale parent of a pulled or created measurement) | R2a: the parent comes from the inventory and is checked in the commit and in the create's sending transaction |
+| S4b 2.10 (Keep Cloud skips a new spore) | disappears (R4) |
+| S4b 2.11 (key-pair linking under a review) | R4 (the preset's direct link call goes) and R2a (link installation checks both units) |
+| S4b 2.12 (automatic plan skips the spore-data hold) | disappears (R4: no automatic plan) |
+| S4b 2.14 (mosaic backfill and resolver bypass the job check) | R4 (resolver gone) and R3 (backfill deleted) |
+| S4b 2.17 (widening after a skipped measurement) | R2b (an anchor failure is a row outcome) and R3 (local inputs must equal the cloud's) |
+| S4b 2.20 (a held photo stalls other measurements) | R2a (per-row outcomes) |
+| S4b step 1 items 3, 4 (field-only resolution ends an undecided photo review; replayed cloud-chosen save keeps the old baseline) | disappear (R4) |
+| S4a round 3: A' anchor reservation | disappears (B, R1) |
+| S4a round 3: cover keys after a lost reorder | R3 (cover keys are a job) |
+| S4a round 3: operation record without the account | R1 |
+
+No open finding is left without a stage; owner decisions 3 and 5 below
+decide how R4 and R3 close theirs.
+
+#### Release conditions (replacing §7 "Before the desktop release")
+
+1. R1–R5 done; the final Codex challenge's P1s answered by the design.
+2. D6 option B in production (R0), before the release is published.
+3. The two-desktop plus web manual check of §7 (human-gated), plus: a
+   resolution whose local-side choice meets a web edit before the sync; a
+   widening after a mosaic input change.
+4. The owner's local database migrated from its `c46cee9` state, on a copy
+   first.
+
+### 11.5 Codex plan challenge (gpt-6.2-astra, high, read-only)
+
+Run on the first draft of this section. Verified against the code; the
+section above is the revised one.
+
+| # | Point | Verdict | Change |
+|---|---|---|---|
+| 1 | R0: "compatible with every client" overstated; `c46cee9` has a second `select=*` child read (measurement adoption, `child_identity.py:224`); no installed-Android run recorded; the RPC adds a grant; the banned-writer guard compares whole rows | adopted (the guard runs only for banned callers, before the version trigger, and excludes `row_version` for tombstones: no failure) | wording; wire checks for `c46cee9` adoption and an old Android queued write; D4a installed-state and exact-revision pgTAP checks |
+| 2 | R4 can overwrite a cloud revert (A → C → A) and loses dependent restatement (local point, cloud country) | restatement adopted; the A → C → A case is real but identical to an ordinary local edit under D3's value classification | the rebase records restatements; dependent pairs are one group; the A → C → A limit and the review-rule change are stated for the owner |
+| 3 | R4 Apply misses overlapping reviews and newer baselines; a crash before the sync strands a choice | adopted | covering-review-set, baseline-revision and edit-sequence checks; local-side choices recorded as intents in the same transaction; partly decided collective reviews kept whole |
+| 4 | R3/R4 lose narrowing authority and outcome if the hold is derived from the cloud read | adopted in part: the hold is derived; the send keeps its per-unit intent and landed/stopped outcome | R3 text; R4 records a narrowing intent for a dialog choice |
+| 5 | R3's digest can release a widening while a stale output is served (outputs are not in the inventory; the mosaic row is patched before its tiles); queued removals; the waiting-attempt resend | adopted | acknowledgement cleared before mutating an output, served-output read-back, removal intents and local file generation in the check, intended post-save inputs, the check at every delivery |
+| 6 | R1 cannot limit "uncertain" to creates: key-only measurement PATCHes and attachments are unversioned under B | adopted | uncertain kept for unversioned writes; A'-only count corrected |
+| 7 | the inventory RPC must be registered in the transport's read-RPC set, not only the pull-only allow-list | adopted | R1 |
+| 8 | sizing: the A' tests are 45 lines; the 3,152 overlaps `conflict_plan.py` and includes partial functions | adopted | §11.2 and R4 estimates |
+| 9 | ordering: the legacy resolver calls the bulk helpers R2a deletes; tombstones should reuse the deletion record and the quiet-sync selection | adopted | R4 moved before R2a; R2a tombstone text |
+| 10 | an upgrade fixture from the S4 state | adopted conditionally | the supported upgrade is from `c46cee9`; a branch-state fixture only if the owner has such a profile |
+
+### 11.6 Owner decisions
+
+1. **D6 option B in production (R0)**: a production schema write. Approval
+   for the specific operation after the `c46cee9` and old Android wire
+   checks, with backup and preflight.
+2. **The desktop requires B**; A' is dropped (§6's fallback is no longer
+   offered).
+3. **Resolution as a local rebase (R4)**, replacing the token and
+   `run_resolution` of §3.2 and §3.3(c). User-visible: Apply commits the
+   decisions and starts a sync; a row the cloud changed after the dialog
+   read comes back as a new review instead of a "stale group". Contract:
+   a review ends at Apply, not at the cloud's acknowledgement of the
+   local-side value.
+4. **Owed work derived from digests (R3)**, restating decision 5: the
+   persisted state is the verified output digest per job; a held widening
+   waits for the next sync instead of a second save in the same sync.
+5. **Mosaic retirement**: retiring older mosaic versions by deleting their
+   rows and objects from the desktop, or a small server rule that serves
+   only the current version.
+6. **SQLite schema changes** to the unreleased S4 tables (R3, R4), and
+   whether any profile migrated by a branch build must be upgraded in
+   place.
