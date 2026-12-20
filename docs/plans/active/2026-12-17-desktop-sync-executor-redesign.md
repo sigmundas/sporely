@@ -1429,7 +1429,7 @@ values are narrower than the baseline becomes one row per narrower field
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: for the owner's decision (§11.6). Nothing here is implemented. The
+Status: approved 2026-12-20 (§11.7); R1 done (§11.8). The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -1805,3 +1805,78 @@ The owner approved the §11 re-scope as recommended:
 
 Stage order: R0 (preparation in parallel with R1), R1, R4, R2a, R2b, R3, R5.
 S4c, S5 and S6 are replaced and will not be implemented.
+
+### 11.8 Stage records
+
+**R1 (2026-12-20, done; commits `d5b8b0c`, `8c1d43a`, `10cf11c`, `727c1c8`,
+`b6408cf`, `c4ca7a3`, and the docs commit after them).** The desktop requires
+D6 option B.
+- *Reader.* `SporelyCloudClient.get_observation_child_inventory` (read RPC in
+  `_UPLOAD_REFUSAL_READ_RPCS`, on both pull-only allow-lists): `None` for a
+  parent that is not the account's, `complete: False` with the reason and no
+  child lists, else the observation, photos and measurements. Not wired into
+  jobs (R2a, R3). The shared PostgREST double answers it (NULL, foreign
+  child, too large) and, with `child_row_version = False`, refuses the RPC
+  (PGRST202) and `row_version` reads.
+- *One capability check.* `child_versions_ready` probes the RPC once per
+  client (`p_observation_id = 0`, NULL); PostgREST's PGRST202 text names the
+  schema cache, so the read transport retries it as transient and the probe
+  reads the text from the cause. `capabilities._require_child_versions`
+  runs first in `sync_all` (both modes, after the account-binding check),
+  `resolve_conflict`, `materialize_cloud_media_for_observation` and
+  `backfill_public_spore_mosaics`; it raises
+  `CloudChildVersionsMissingError` before anything is read or written, and
+  the observations tab shows its own status line (nb, sv, de translated).
+- *Deviation from the R1 text, for the owner.* §11.4 says "observation fields
+  still sync" when B is missing. R1 refuses the whole run instead: the child
+  reads have no fallback (deleted), and an observation-only push and pull
+  would be a new mode. R0 deploys B before any release, so a released
+  desktop never meets a server without it; the deviation matters only for a
+  branch build against a pre-R0 server or a rollback. Codex flagged it (P1)
+  with the case of a visibility narrowing that cannot sync in that state.
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero):
+  `_MISSING_ROW_VERSION_COLUMN_PATTERN`,
+  `_observation_image_row_version_unsupported`,
+  `_spore_measurement_row_version_unsupported`, the `updated_at` branch of
+  `_precondition` (it now raises `ChildOpHeld` without a version), `_versioned`,
+  `_sent_unchanged`, `_deliver`'s first-delivery re-authorize branch (no B case:
+  under B it fired only for a moved storage key, now a review), the
+  `updated_at` column of the image read, and four A' tests (the three of §11.2
+  and `test_without_a_row_version_a_measurement_write_is_held_never_blind`).
+  `authorize_child` refuses a non-create without `row_version=eq.<expected>`.
+- *Settlement under B.* "Not landed" needs the pinned version and a sent
+  versioned column the row does not hold (`_pin_unmoved`, over the
+  migration's unversioned list `_UNVERSIONED_CHILD_COLUMNS`; so a lost
+  restore of `deleted_at` is resent, not uncertain). A write of unversioned
+  columns only over the old values stays uncertain whatever the version did.
+  Upload facts land only onto the storage key they were pinned to. A
+  zero-row restore is read again (`_deliver`).
+- *Account.* `observation_sync_child_ops.account TEXT NOT NULL` (unreleased
+  table changed in place, decision 6); the ticket refuses another account;
+  settlement, resend and a create's settlement by another account hold the
+  record (`reason='account'`).
+- *Measured* (`git diff --numstat e095814..` over `utils/` + `database/`,
+  before the docs commit): +232 −135, net +97 (estimate ~0). The additions
+  are the reader and probe (~50), the refusal (~30), the unversioned-column
+  list and its settlement (~35), the account (~30).
+- *Verification.* Stage tests `tests/test_sync_r1_child_versions.py` (17 tests, 18 cases);
+  S4/S4b child tests adapted (doubles carry `row_version`; two tests build an
+  uncertain record directly). Full suite (`pytest -n auto tests database`,
+  screenshot tests excluded) on the final code: 11 040 passed, 60 skipped, 6 xfailed. Mock
+  transport: client flow only; the server side is R0's pgTAP and wire checks.
+- *Codex review (gpt-6.2-sol, read-only), verified:* (1) P1 observation-only
+  sync blocked: the deviation above, for the owner; (2) P1 queued photo
+  tombstones not pinned to `row_version` and acknowledged on zero rows:
+  real, pre-existing legacy path, R2a (S4b 2.3); (3) P2 upload facts
+  acknowledged against a replaced object: fixed; the `metadata_purpose` half
+  rejected (not a field the desktop decides; the sent value did land);
+  (4) P2 another writer's version bump consumed an uncertain unversioned
+  write: fixed (an R1 regression); (5) P2 zero-row restore reviewed without a
+  reread: fixed; (6) P2 the probe checks the RPC, not the columns: rejected,
+  one migration installs both and a partial rollback is outside the model;
+  (7) P2 standalone `push_all`/`pull_all` and conflict detail bypass the
+  refusal: rejected, production calls them only through `sync_all` (or after
+  it), and the columns and RPC come together; (8) P2 "Upload again" ends
+  uncertain creates without an account check: rejected for R1, the database
+  is bound to one account and the resend is authorized afresh for the
+  signed-in account.

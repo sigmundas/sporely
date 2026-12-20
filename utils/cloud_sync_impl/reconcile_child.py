@@ -370,11 +370,11 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
     with the same fields and precondition; if that delivery cannot be
     authorized now (a review, the privacy hold, a moved photo), the proven
     undelivered operation is abandoned and the row is decided afresh. The
-    old values under the same version after a write of unversioned columns
-    only (a storage key, upload facts, measurement media keys): may be a
-    revert, uncertain, held and reported, never resent
+    old values after a write of unversioned columns only (a storage key,
+    upload facts, measurement media keys), whatever the version did: may be
+    a revert, uncertain, held and reported, never resent
     (:class:`ChildOpHeld`). Anything else (a moved version over the old
-    values is a revert): reviewed."""
+    values of a versioned write is a revert): reviewed."""
     conn = get_connection()
     try:
         record = state.load_child_op(conn.cursor(), kind, unit_key)
