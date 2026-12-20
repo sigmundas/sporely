@@ -73,8 +73,11 @@ _MEDIA_PREFIX = "/upload/"
 class ChildCloud:
     """Observations, images and measurements, plus media objects, for every client."""
 
-    #: Whether child rows carry the D6 version (False: option A', no column).
+    #: Whether the server has D6 option B: child ``row_version`` and the
+    #: inventory RPC (False: a server the desktop refuses child sync with).
     child_row_version = True
+    #: The inventory RPC's size limits (photo rows, measurement rows).
+    inventory_limits = (2000, 20000)
 
     def __init__(self):
         self.tables: dict[str, list[dict]] = {name: [] for name in _TABLES}
@@ -179,6 +182,8 @@ class ChildCloud:
         if table not in _TABLES:
             if method == "GET":
                 return _FakeResponse(200, [])
+            if table == "rpc" and path == "rpc/get_observation_child_inventory":
+                return self._child_inventory(str(headers.get("x-fake-user") or USER_ID), dict(payload or {}))
             if table == "rpc":
                 answered = self.saves.handle(
                     str(headers.get("x-fake-user") or USER_ID), path.split("/", 1)[-1], payload,
@@ -190,6 +195,9 @@ class ChildCloud:
             return _FakeResponse(201, [])
         filters = [(k, v) for k, v in params if k not in {"select", "order", "limit", "offset"}]
         if method == "GET":
+            if table in _CHILD_TABLES and not self.child_row_version and any(
+                    k == "select" and "row_version" in v.split(",") for k, v in params):
+                return _error(400, "42703", f"column {table}.row_version does not exist")
             failure = self.fail_get(table, filters) if self.fail_get is not None else None
             if failure is not None:
                 return failure
@@ -206,6 +214,35 @@ class ChildCloud:
             self.tables[table] = [r for r in self.tables[table] if r not in matched]
             return _FakeResponse(204)
         return _error(405, "PGRST000", "unsupported")
+
+    def _child_inventory(self, user_id: str, payload: dict) -> _FakeResponse:
+        """``get_observation_child_inventory`` (D6, one snapshot): NULL for a
+        parent that is not the caller's; ``complete: false`` for a child of
+        another owner or over the size limits; PGRST202 without option B."""
+        if not self.child_row_version:
+            return _error(404, "PGRST202", "Could not find the function "
+                                           "public.get_observation_child_inventory(p_observation_id) "
+                                           "in the schema cache")
+        obs_id = str(payload.get("p_observation_id"))
+        parent = next((r for r in self.tables["observations"]
+                       if str(r["id"]) == obs_id and r.get("user_id") == user_id), None)
+        if parent is None:
+            return _FakeResponse(200, None)
+        images = [r for r in self.tables["observation_images"] if str(r.get("observation_id")) == obs_id]
+        image_ids = {str(r["id"]) for r in images}
+        measurements = [r for r in self.tables["spore_measurements"] if str(r.get("image_id")) in image_ids]
+        reason = None
+        if any(r.get("user_id") != user_id for r in images + measurements):
+            reason = "foreign_child"
+        elif len(images) > self.inventory_limits[0] or len(measurements) > self.inventory_limits[1]:
+            reason = "too_large"
+        if reason is not None:
+            return _FakeResponse(200, {"observation": copy.deepcopy(parent), "complete": False, "reason": reason})
+        return _FakeResponse(200, {
+            "observation": copy.deepcopy(parent), "complete": True,
+            "images": copy.deepcopy(sorted(images, key=lambda r: r["id"])),
+            "measurements": copy.deepcopy(sorted(measurements, key=lambda r: r["id"])),
+        })
 
     def _match(self, table: str, filters) -> list[dict]:
         matched = list(self.tables[table])

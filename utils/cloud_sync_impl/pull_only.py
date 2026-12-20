@@ -78,6 +78,8 @@ _PULL_ONLY_ALLOWED_READ_METHODS = frozenset({
     'list_reference_client_devices',
     '_list_reference_library_feed',
     # Image / measurement metadata reads
+    'get_observation_child_inventory',
+    'child_versions_ready',
     'pull_bulk_image_metadata',
     'pull_image_metadata',
     # Image read helpers (select list with optional ``ingest_method``, and
@@ -122,6 +124,8 @@ _PULL_ONLY_ALLOWED_RPC_NAMES = frozenset({
     'get_public_reference_contribution_v2',
     # Stage M owner feed: read-only, does not refresh the device record.
     'list_reference_library_feed',
+    # D6: one observation's child inventory in one snapshot (read-only).
+    'get_observation_child_inventory',
 })
 
 

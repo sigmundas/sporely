@@ -4800,6 +4800,7 @@ _UPLOAD_REFUSAL_READ_RPCS = frozenset({
     'community_spore_taxon_summary',
     'get_community_spore_dataset',
     'get_public_curated_reference_set',
+    'get_observation_child_inventory',
     'get_public_observation',
     'get_public_reference_contribution_v2',
     'list_my_reference_sharing',
@@ -4818,6 +4819,12 @@ _MISSING_SYNC_KEY_COLUMN_PATTERN = re.compile(
 _MISSING_ROW_VERSION_COLUMN_PATTERN = re.compile(
     r"column \S*row_version does not exist"
     r"|could not find the '?row_version'? column"
+)
+
+
+#: PostgREST's PGRST202 for the D6 inventory RPC on a server without option B.
+_MISSING_CHILD_INVENTORY_RPC_PATTERN = re.compile(
+    r"could not find the function \S*get_observation_child_inventory"
 )
 
 
@@ -9980,6 +9987,49 @@ class SporelyCloudClient(
             for row in image_rows
             if not str(row.get('deleted_at') or '').strip()
         ]
+
+    def get_observation_child_inventory(self, obs_cloud_id) -> dict | None:
+        """One observation's row with every photo and measurement row of it
+        (tombstones included, each with its ``row_version``), read in one
+        snapshot by the D6 RPC (sporely-web ``20261218120000``).
+
+        ``None`` when the observation is not this account's (or the account
+        is being erased): never an empty inventory. A refused set is returned
+        as ``{"observation": ..., "complete": False, "reason": ...}`` with no
+        child lists (``foreign_child``, ``too_large``): no coherent read; the
+        caller leaves its work pending. Read-only."""
+        answer = self._rpc('get_observation_child_inventory', {'p_observation_id': int(obs_cloud_id)})
+        if answer is None:
+            return None
+        if not isinstance(answer, dict) or not isinstance(answer.get('observation'), dict):
+            raise CloudSyncError(f'child inventory of observation {obs_cloud_id}: malformed answer')
+        if answer.get('complete') is not True:
+            return {'observation': dict(answer['observation']), 'complete': False,
+                    'reason': str(answer.get('reason') or 'incomplete')}
+        images, measurements = answer.get('images'), answer.get('measurements')
+        if not isinstance(images, list) or not isinstance(measurements, list):
+            raise CloudSyncError(f'child inventory of observation {obs_cloud_id}: malformed answer')
+        return {'observation': dict(answer['observation']), 'complete': True,
+                'images': [dict(row) for row in images], 'measurements': [dict(row) for row in measurements]}
+
+    def child_versions_ready(self) -> bool:
+        """Whether the server has D6 option B (child ``row_version`` and the
+        inventory RPC, one migration): the one capability check child sync
+        requires. ``False`` only when the server proves the RPC missing; any
+        other failure raises. A positive answer is cached."""
+        if getattr(self, '_child_versions_ready', False):
+            return True
+        try:
+            self.get_observation_child_inventory(0)       # no observation 0: NULL
+        except CloudSyncError as exc:
+            # PostgREST's PGRST202 names the schema cache, so the read
+            # transport retries it as transient; its text is on the cause.
+            _code, texts = _collect_sync_error_details(exc)
+            if _MISSING_CHILD_INVENTORY_RPC_PATTERN.search(' '.join(texts).lower()):
+                return False
+            raise
+        self._child_versions_ready = True
+        return True
 
     def pull_observation_identifications(self, obs_cloud_id: str) -> list[dict]:
         cloud_value = str(obs_cloud_id or '').strip()
