@@ -1329,6 +1329,7 @@ from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
     _local_image_for_cloud_photo,
     _link_parent_photo,
     _locally_changed_units,
+    _restated_dependency_value,
     _measurement_local_columns,
     _observation_baseline_text,
     _photo_local_columns,
@@ -1364,6 +1365,7 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     choice_specs,
     item_unit,
     shown_state,
+    coverage_key,
 )
 
 
@@ -5048,7 +5050,7 @@ def finalize_sync_candidates(
         automatic = detail.get('automatic_decisions') or {}
         if _copies_identical(detail, False, bool(automatic.get('fields') or automatic.get('media'))):
             try:
-                apply_resolution(local_id, {'items': [], 'converge': True, 'baseline': detail.get('plan_baseline')})
+                apply_resolution(local_id, {'items': [], 'baseline': detail.get('plan_baseline')}, converge=True)
             except Exception as exc:
                 errors.append({'local_id': local_id, 'cloud_id': cloud_id, 'phase': 'execute', 'error': str(exc)})
             continue

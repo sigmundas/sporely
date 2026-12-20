@@ -204,14 +204,10 @@ def test_a_plan_that_narrows_writes_no_photo_before_the_visibility(two_desktops,
     cloud, client, obs_id, obs_cloud_id, events = _public_conflict_with_a_new_photo(tmp_path)
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     [image] = [row for row in _local_images(obs_id) if not row.get("cloud_id")]
-    plan = {
-        "baseline": detail["plan_baseline"],
-        "items": [
-            {"kind": "field", "field": "notes", "choice": "local"},
-            {"kind": "field", "field": "visibility", "choice": "local"},
-            {"kind": "image", "local_id": int(image["id"]), "choice": "upload"},
-        ],
-    }
+    # (A whole-row review is decided whole: every row, this device's side.)
+    plan = cloud_sync.preset_plan(detail, "keep_local")
+    assert {"field:visibility", "field:notes"} <= {cloud_sync.coverage_key(i) for i in plan["items"]}
+    assert int(image["id"]) in [i.get("local_id") for i in plan["items"] if i["kind"] == "image"]
 
     result = cloud_sync.resolve_conflict_plan(
         client, obs_id, cloud_id=obs_cloud_id, plan=plan, prepare_images_cb=_prepare_all,
@@ -234,14 +230,9 @@ def test_a_cloud_change_after_the_comparison_writes_no_media_under_the_wider_aud
     [image] = [row for row in _local_images(obs_id) if not row.get("cloud_id")]
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="second web note")
 
-    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [
-            {"kind": "field", "field": "notes", "choice": "local"},
-            {"kind": "field", "field": "visibility", "choice": "local"},
-            {"kind": "image", "local_id": int(image["id"]), "choice": "upload"},
-        ],
-    }, prepare_images_cb=_prepare_all)
+    assert int(image["id"])
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id,
+                                     plan=cloud_sync.preset_plan(detail, "keep_local"), prepare_images_cb=_prepare_all)
 
     row = _cloud(cloud, obs_cloud_id)
     assert row["notes"] == "second web note", "the newer web value is never overwritten unseen"

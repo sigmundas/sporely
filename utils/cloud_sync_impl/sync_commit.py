@@ -25,6 +25,7 @@ and resolutions. D3 adds the attempt record and receipts on top.
 from __future__ import annotations
 
 import contextvars
+import json
 import functools
 import sqlite3
 from dataclasses import dataclass
@@ -971,6 +972,7 @@ def commit_resolution(rebase) -> CommitResult:
                 name = state._review_unit_name(stored)
                 if name == state.WHOLE_ROW_REVIEW or stored in child_keys \
                         or (child_keys and name in {'images', 'measurements'}) \
+                        or (rebase.statistics and name == 'spore_statistics') \
                         or name in set(rebase.local_units) | set(rebase.cloud_units) | set(rebase.restate_units):
                     reason = 'review_opened'
         if reason:
@@ -1013,10 +1015,28 @@ def commit_resolution(rebase) -> CommitResult:
         local_units = set(rebase.local_units)
         if rebase.statistics:
             text = _local_statistics(cursor, obs_id)
+            if text is None:
+                # Nothing to recompute from: existing statistics are never
+                # cleared by a recompute.
+                conn.rollback()
+                return CommitResult(False, 'no_statistics_source')
             cursor.execute('UPDATE observations SET spore_statistics = ? WHERE id = ?', (text, obs_id))
             if (text or None) != (rebase.cloud_observation.get('spore_statistics') or None):
                 local_units.add('spore_statistics')
-        state.write_baseline(cursor, obs_id, rebase.cloud_id, rebase.baseline_text, generation)
+        # The child arrays as they are in this transaction (a per-row
+        # acknowledgement committed since the rebase was built is kept), with
+        # both parts present so a first child baseline is readable.
+        document = json.loads(rebase.baseline_text)
+        current_text = state.load_baseline(cursor, rebase.cloud_id) if not rebase.install_link else ''
+        try:
+            current = json.loads(current_text) if str(current_text or '').strip() else {}
+        except (TypeError, ValueError):
+            current = {}
+        for part in ('images', 'measurements'):
+            document[part] = current.get(part) if isinstance(current.get(part), list) else []
+        state.write_baseline(cursor, obs_id, rebase.cloud_id,
+                             json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(',', ':')),
+                             generation)
         for child in rebase.children:
             if child.cloud_id and child.baseline is not None:
                 state.write_child_baseline(
@@ -1041,8 +1061,9 @@ def commit_resolution(rebase) -> CommitResult:
         local_row = dict(zip(names, current.fetchone()))
         now = datetime.now(timezone.utc).isoformat()
         for unit in sorted(local_units | set(rebase.restate_units)):
-            context = {'restate': True} if unit in rebase.restate_units else {
-                dep: state._unit_value(local_row, dep) for dep in state.UNIT_DEPENDENCIES.get(unit, ())}
+            context = dict(rebase.restate_context.get(unit) or {'restate': True}) \
+                if unit in rebase.restate_units else {
+                    dep: state._unit_value(local_row, dep) for dep in state.UNIT_DEPENDENCIES.get(unit, ())}
             if unit in local_units:
                 context['chosen'] = True        # the user's choice (``save_linked_observation``)
             cursor.execute(

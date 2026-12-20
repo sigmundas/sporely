@@ -48,7 +48,8 @@ from utils.cloud_sync_impl.baseline import (
     measurement_snapshot_element,
 )
 from utils.cloud_sync_impl.common import _safe_int
-from utils.cloud_sync_impl.conflict_detail import STATISTICS_UNIT, choice_specs, item_unit as _item_unit
+from utils.cloud_sync_impl.conflict_detail import STATISTICS_UNIT, choice_specs, coverage_key
+from utils.cloud_sync_impl.conflict_detail import item_unit as _item_unit
 from utils.cloud_sync_impl.conflict_plan import (
     _build_accepted_asymmetry_from_plan,
     _validate_plan_field_items,
@@ -104,7 +105,8 @@ def preset_plan(detail: dict, preset: str) -> dict:
     split = any(item['kind'] == 'measurement' and item['choice'] in {'keep_local', 'keep_cloud'} for item in items)
     return {
         'items': items,
-        'derived_statistics': _RECOMPUTE if detail.get('derived_statistics') and not split else 'unchanged',
+        'derived_statistics': _RECOMPUTE if (detail.get('derived_statistics') or {}).get('status') == _RECOMPUTE
+        and not split else 'unchanged',
         'baseline': dict(detail.get('plan_baseline') or {}),
     }
 
@@ -144,6 +146,7 @@ class Rebase:
     apply_cloud_fields: object      # ``(cursor) -> None``: writes ``cloud_fields`` locally
     local_units: set[str]           # B2 intent units recorded (local side)
     restate_units: set[str]         # B2 intent units recorded as restatements
+    restate_context: dict           # unit -> the intent context of its restatement
     cloud_units: set[str]           # B2 intent units retired (cloud side)
     children: list[ChildRebase]
     statistics: bool                # recompute the spore statistics locally
@@ -178,7 +181,7 @@ def _field_choices(items: list[dict]) -> dict[str, str]:
 
 
 def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set[str],
-                               asymmetry_additions: dict | None) -> str:
+                               asymmetry_additions: dict | None, *, full: bool) -> str:
     """The observation baseline after the rebase: the shown cloud row for the
     decided units, the previous baseline for every other unit (unrecorded
     where it had none), the previous child arrays and accepted asymmetry
@@ -189,6 +192,12 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
     previous_section = previous.get('observation') if isinstance(previous.get('observation'), dict) else {}
     keep = {key for key in set(section) | set(previous_section)
             if key != 'row_version' and _snapshot_key_unit(key) not in decided}
+    if not full or any(section.get(key) != previous_section.get(key) for key in keep if key in section):
+        # The shown version acknowledges the whole row only when every
+        # differing unit was decided and no undecided unit moved in the
+        # cloud; otherwise the previous version stays, so the pull still
+        # reads the row again for a cloud change of an undecided unit.
+        keep.add('row_version')
     if GUESS_CHOICE not in decided and BUNDLE_IDENTITY not in decided:
         keep.add('species_guess')
     text = _with_previous_observation_fields(rebased, previous, keep) if keep else rebased
@@ -251,7 +260,7 @@ def _local_image_for_cloud_photo(cloud_photo_id: str, local_images: list[dict]) 
     return None
 
 
-def build_rebase(local_id: int, plan: dict) -> Rebase:
+def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase:
     """The rebase a plan asks for, checked against the local rows as they are
     now (the committer checks again, in its transaction)."""
     plan = dict(plan or {})
@@ -285,7 +294,7 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
     measurements = {str(k): dict(v) for k, v in (shown.get('cloud_measurements') or {}).items()}
     local_images = [dict(row) for row in ImageDB.get_images_for_observation(int(local_id))]
     local_measurements = [dict(row) for row in MeasurementDB.get_measurements_for_observation(int(local_id))]
-    converge = bool(plan.get('converge'))
+    converge = bool(converge)
     if any(item.get('kind') in {'image', 'image_metadata', 'measurement'} for item in items):
         _validate_plan_identity_state(
             local_images=local_images, remote_images=list(photos.values()),
@@ -298,8 +307,15 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
         # Identical copies (``_copies_identical``): every unit is the cloud's.
         choices = {unit: CHOICE_CLOUD for unit in {_snapshot_key_unit(key) for key in cloud_obs} if unit}
     stats_decided = (plan.get('derived_statistics') == _RECOMPUTE
+                     and shown.get('statistics') == _RECOMPUTE
                      and not any(item.get('kind') == 'measurement' and item.get('choice') == 'download'
                                  for item in items))
+    offered_units = set(shown.get('field_units') or ())
+    for dependent, dependency in _DEPENDENT_PAIRS:
+        if {dependent, dependency} <= offered_units and (dependent in choices) != (dependency in choices):
+            raise CloudSyncError(
+                f'Observation {local_id}: {dependency} and {dependent} are decided together; '
+                f'choose both, then apply.')
     previous_text = _load_cloud_observation_snapshot(cloud_id)
     restate: set[str] = set()
     locally_changed = _locally_changed_units(local, cloud_obs, previous_text)
@@ -377,7 +393,6 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
         keep_items, local_images=local_images, remote_images=list(photos.values()),
         local_measurements=local_measurements, remote_measurements=list(measurements.values()),
     ) if keep_items else None
-    baseline_text = _observation_baseline_text(previous_text, cloud_obs, decided, asymmetry)
 
     # Which reviews this Apply decides.
     decided_child_keys = {key for child in children for key in child.unit_keys}
@@ -392,6 +407,17 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
     all_children = offered_children <= decided_spec_keys
     every_row = converge or (offered_units <= decided and all_children
                              and (not shown.get('statistics') or stats_decided))
+    if not every_row and state.WHOLE_ROW_REVIEW in {state._review_unit_name(u) for u in shown_ids}:
+        # A whole-row review (an adoption, a row without a baseline) is
+        # decided whole: a partial plan would rebase units the review keeps
+        # locked (their cloud values could not be taken locally).
+        raise CloudSyncError(f'Observation {local_id}: every difference shown is decided together; '
+                             f'choose all of them, then apply.')
+    if install_link and not every_row:
+        raise CloudSyncError(f'Observation {local_id}: linking to its cloud copy needs every difference decided.')
+    baseline_text = _observation_baseline_text(previous_text, cloud_obs, decided, asymmetry,
+                                               full=every_row)
+
     end: set[str] = set()
     covered: set[str] = set()
     for stored in shown_ids:
@@ -410,8 +436,10 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
             if every_row:
                 end.add(stored)
         elif name in decided_review_names or (stats_decided and name == STATISTICS_UNIT):
-            end.add(stored)
             covered.add(stored)
+            covering = {unit for unit in offered_units if name in _b2_review_units({unit})}
+            if covering <= decided:
+                end.add(stored)
         elif every_row:
             end.add(stored)         # shown, nothing left to decide in it
     return Rebase(
@@ -424,6 +452,8 @@ def build_rebase(local_id: int, plan: dict) -> Rebase:
             int(local_id), cloud_obs, fields=set(cloud_fields), cursor=cursor),
         local_units=_b2_units(local_side - {GUESS_CHOICE}),
         restate_units=_b2_units(restate),
+        restate_context={unit: {'restate': True, 'dependency': _restated_dependency_value(unit, local)}
+                         for unit in _b2_units(restate)},
         cloud_units=_b2_units(cloud_side - {GUESS_CHOICE}),
         children=children, statistics=stats_decided, converge=converge,
         clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
@@ -437,12 +467,7 @@ def _version(row: dict) -> int | None:
 
 
 def _spec_key(item: dict) -> str:
-    if item.get('key'):
-        return str(item['key'])
-    kind = item.get('kind')
-    if kind == 'field':
-        return f"field:{item.get('field')}"
-    return f"{kind}:{item.get('identity') or item.get('local_id') or item.get('cloud_id') or ''}"
+    return coverage_key(item)
 
 
 def _decided_child(kind: str, local_id: int | None, cloud_id: str | None, choice: str, photos: dict,
@@ -513,13 +538,15 @@ def _decided_measurement(local_id: int | None, cloud_id: str | None, choice: str
     )
 
 
-def apply_resolution(local_id: int, plan: dict) -> dict:
+def apply_resolution(local_id: int, plan: dict, *, converge: bool = False) -> dict:
     """Apply a plan as a local rebase (module docstring): no network. Raises
     ``CloudSyncError`` when anything it decides on changed since the
-    comparison (nothing is then written)."""
+    comparison (nothing is then written). ``converge``: the gate's
+    acknowledgement of identical copies (``finalize_sync_candidates``, after
+    its own equality check); never a plan's."""
     from utils.cloud_sync_impl.sync_commit import commit_resolution
 
-    rebase = build_rebase(int(local_id), plan)
+    rebase = build_rebase(int(local_id), plan, converge=converge)
     result = commit_resolution(rebase)
     if not result.committed:
         raise CloudSyncError(
@@ -533,3 +560,11 @@ def apply_resolution(local_id: int, plan: dict) -> dict:
                         or any(child.pending for child in rebase.children)),
         'downloads': any(child.download for child in rebase.children),
     }
+
+
+def _restated_dependency_value(unit: str, local: dict) -> dict:
+    """The dependency value a restatement was chosen beside (the point for
+    the country, the identity for the assessment): a later edit of it ends
+    the restatement (``observation_save_push._restated_units``)."""
+    dependency = dict((dependent, dep) for dependent, dep in _DEPENDENT_PAIRS).get(unit)
+    return state._unit_value(local, dependency) if dependency else {}

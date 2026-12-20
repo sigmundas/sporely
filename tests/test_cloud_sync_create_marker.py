@@ -1234,12 +1234,15 @@ def test_an_adoption_plan_never_decides_a_difference_it_omits(two_desktops):
     detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
     assert {"notes", "citation"} <= {r["field"] for r in detail["field_rows"]}
 
-    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
-        "baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
-    })
+    # R4: an unlinked (adoption) row is decided whole: a partial plan is
+    # refused before anything is linked or written.
+    with pytest.raises(cloud_sync.CloudSyncError, match="decided together|every difference"):
+        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
+            "baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+        })
     _push(client)
 
-    assert not result["settled"], result
+    assert _local(local_id)["cloud_id"] is None
     assert cloud.rows_for()[0]["citation"] == "web citation"
 
 
@@ -1361,7 +1364,8 @@ def test_an_adoption_resolution_without_a_guess_choice_keeps_the_guess_review(tw
     [row] = cloud.rows_for()
     client = cloud.client()
     detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
-    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
-        "baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
-    })
-    assert not result["settled"], result
+    with pytest.raises(cloud_sync.CloudSyncError, match="decided together|every difference"):
+        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=str(row["id"]), plan={
+            "baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}],
+        })
+    assert _local(local_id)["species_guess"] == "desktop guess"

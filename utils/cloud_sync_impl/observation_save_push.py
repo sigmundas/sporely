@@ -1326,13 +1326,19 @@ def _chosen_identity_unsent(local: dict, remote: dict, baseline_obs: dict | None
             and _baseline_identity_key(baseline_obs) == remote_key)
 
 
-def _restated_units(observation_id: int) -> set[str]:
+def _restated_units(observation_id: int, local: dict | None = None) -> set[str]:
     """The units a resolution recorded as restatements (their intent's
-    context says so, ``sync_commit.commit_resolution``)."""
-    return _resolution_intents(observation_id, 'restate')
+    context says so, ``sync_commit.commit_resolution``), while the local
+    dependency still holds the value the restatement was chosen beside (a
+    later edit of the point or taxon ends it)."""
+    units = _resolution_intents(observation_id, 'restate', contexts=True)
+    dependency_of = {dependent: dependency for dependent, dependency in _DEPENDENT_PAIRS}
+    return {unit for unit, context in units.items()
+            if local is None or 'dependency' not in context
+            or context['dependency'] == state._unit_value(local, dependency_of.get(unit, unit))}
 
 
-def _resolution_intents(observation_id: int, flag: str) -> set[str]:
+def _resolution_intents(observation_id: int, flag: str, *, contexts: bool = False):
     """The units whose live intent a resolution recorded with ``flag``
     (``restate`` or ``chosen``) in its context."""
     conn = get_connection()
@@ -1343,15 +1349,15 @@ def _resolution_intents(observation_id: int, flag: str) -> set[str]:
         conn.commit()
     finally:
         conn.close()
-    units = set()
+    units: dict = {}
     for unit, context in rows:
         try:
             value = json.loads(context or '{}')
         except (TypeError, ValueError):
             continue
         if isinstance(value, dict) and value.get(flag) is True:
-            units.add(str(unit))
-    return units
+            units[str(unit)] = value
+    return units if contexts else set(units)
 
 
 def send_save(client, guard: SyncGuard, local: dict, remote: dict, classification: Classification, *,
@@ -1372,7 +1378,7 @@ def send_save(client, guard: SyncGuard, local: dict, remote: dict, classificatio
         # A resolution's restatement (R4: a cloud dependent the user chose
         # beside this device's dependency, recorded as an intent) travels the
         # same way.
-        restated = _restated_units(observation_id)
+        restated = _restated_units(observation_id, local)
         restate = {dependent for dependent, dependency in _DEPENDENT_PAIRS
                    if classification.decisions.get(dependency) == DECISION_SEND
                    and (classification.decisions.get(dependent) == DECISION_APPLY_REMOTE

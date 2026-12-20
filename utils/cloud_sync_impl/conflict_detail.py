@@ -1651,9 +1651,23 @@ def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote
                                if row.get('id') is not None},
         'field_units': sorted({unit for spec in specs if spec['kind'] == 'field'
                                for unit in [item_unit(spec['field'])] if unit}),
-        'child_keys': sorted(spec['key'] for spec in specs if spec['kind'] != 'field'),
-        'statistics': bool(detail.get('derived_statistics')),
+        'child_keys': sorted(coverage_key(spec) for spec in specs if spec['kind'] != 'field'),
+        'statistics': (detail.get('derived_statistics') or {}).get('status'),
     }
+
+
+def coverage_key(item: dict) -> str:
+    """The identity of one offered choice, for a resolution's coverage:
+    kind, side and both ids (never one integer standing for either side)."""
+    kind = item.get('kind')
+    if kind == 'field':
+        return f"field:{item.get('field')}"
+    local_id = item.get('local_id')
+    try:
+        local_id = int(local_id) if local_id not in (None, '') else ''
+    except (TypeError, ValueError):
+        local_id = ''
+    return f"{kind}:{item.get('side') or ''}:{local_id or ''}:{str(item.get('cloud_id') or '').strip()}"
 
 
 def choice_specs(detail: dict) -> list[dict]:

@@ -171,7 +171,7 @@ def test_a_cloud_country_beside_a_local_point_is_restated_by_the_save(two_deskto
 
     cloud_sync.apply_resolution(obs_id, _plan(detail, gps_latitude="local", country_code="cloud"))
 
-    assert _intents(obs_id).get("geography") == {"restate": True}
+    assert _intents(obs_id).get("geography", {}).get("restate") is True
     cloud.requests.clear()
     _push(cloud.client(), images=False)
     [save] = _saves(cloud)
@@ -223,3 +223,119 @@ def test_a_plan_without_its_comparison_or_with_media_deletion_is_refused(two_des
     with pytest.raises(cloud_sync.CloudSyncError, match="media deletion"):
         cloud_sync.apply_resolution(obs_id, {**_plan(detail, notes="local"), "allow_media_deletion": True})
     assert under_review(_row("observations", obs_id))
+
+
+# ── Codex challenge round 1 (R4) regressions ────────────────────────────────
+
+def test_a_shared_review_stays_while_a_member_it_covers_is_undecided(two_desktops):
+    """Finding 2: deciding the audience never releases an undecided Public
+    GPS change the same review covers."""
+    cloud, obs_id, obs_cloud_id = _linked(notes="first", sharing_scope="public", location_public=False)
+    _set("observations", obs_id, notes="desktop", location_public=True, sharing_scope="friends",
+         sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web", visibility="private")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["visibility", "notes"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    fields = {row["field"] for row in detail["field_rows"]}
+    assert {"visibility", "location_public"} <= fields, fields
+
+    cloud_sync.apply_resolution(obs_id, _plan(detail, visibility="cloud", notes="local"))
+    _push(cloud.client(), images=False)
+
+    assert _cloud(cloud, obs_cloud_id)["location_public"] is False, "the undecided GPS change was not sent"
+    assert "visibility" in state.review_units(get_connection().cursor(), obs_id)
+
+
+def test_a_dependent_pair_offered_whole_is_decided_whole(two_desktops):
+    """Finding 8: a cloud point chosen without the country shown beside it is
+    refused (the local country would go with the cloud point)."""
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _desktop_edit(obs_id, gps_latitude=51.10, gps_longitude=10.40, country_code="DE")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=60.30, country_code="SE")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="decided together"):
+        cloud_sync.apply_resolution(obs_id, _plan(detail, gps_latitude="cloud"))
+
+
+def test_a_restatement_ends_when_its_point_is_edited_again(two_desktops):
+    """Finding 9: the cloud country chosen beside this device's point is not
+    restated beside another point the user sets afterwards."""
+    cloud, obs_id, obs_cloud_id = _linked(gps_latitude=60.10, gps_longitude=10.20, country_code="NO")
+    _desktop_edit(obs_id, gps_latitude=51.10, gps_longitude=10.40, country_code="DE")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), gps_latitude=60.30, country_code="SE")
+    client = cloud.client()
+    _push(client, images=False)
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud_sync.apply_resolution(obs_id, _plan(detail, gps_latitude="local", country_code="cloud"))
+    _desktop_edit(obs_id, gps_latitude=48.85, gps_longitude=2.35)
+    cloud.requests.clear()
+
+    _push(cloud.client(), images=False)
+
+    for save in _saves(cloud):
+        assert (save.get("p_location") or {}).get("country_code") != "SE", save
+
+
+def test_a_partial_rebase_keeps_the_row_version_so_the_pull_reads_the_row_again(two_desktops):
+    """Finding 10: a cloud change of an undecided unit is not hidden from the
+    fast pull by the shown version."""
+    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
+    before = _baseline(obs_cloud_id).get("row_version")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    assert detail["plan_baseline"]["shown"]["cloud_observation"]["habitat"] == "web habitat"
+
+    cloud_sync.apply_resolution(obs_id, _plan(detail, notes="cloud"))
+
+    baseline = _baseline(obs_cloud_id)
+    assert baseline["notes"] == "web note" and baseline["habitat"] == "first habitat"
+    assert baseline.get("row_version") == before
+
+
+def test_converge_is_never_taken_from_a_plan(two_desktops):
+    """Finding 15: only the gate's own acknowledgement converges."""
+    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    cloud_sync.apply_resolution(obs_id, {"items": [], "converge": True, "baseline": detail["plan_baseline"]})
+
+    assert "notes" in state.review_units(get_connection().cursor(), obs_id)
+
+
+def test_a_diagnostic_statistics_row_is_never_recomputed_by_a_preset(two_desktops):
+    """Finding 5: without measurements a preset never clears statistics."""
+    cloud, obs_id, obs_cloud_id = _linked(notes="first")
+    _set("observations", obs_id, spore_statistics="Spores: desktop", sync_status="dirty")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), spore_statistics="Spores: web")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["spore_statistics"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    assert (detail["derived_statistics"] or {}).get("status") == "diagnostic_without_measurements"
+    plan = cloud_sync.preset_plan(detail, "keep_cloud")
+    assert plan["derived_statistics"] == "unchanged"
+    try:
+        cloud_sync.apply_resolution(obs_id, {**plan, "derived_statistics": "recompute_from_measurements"})
+    except cloud_sync.CloudSyncError:
+        pass
+    assert _row("observations", obs_id)["spore_statistics"] == "Spores: desktop"
+
+
+def test_coverage_keys_never_mix_a_local_and_a_cloud_id():
+    """Finding 14."""
+    local = {"kind": "image", "side": "local_only", "local_id": 5002, "cloud_id": None}
+    remote = {"kind": "image", "side": "cloud_only", "local_id": None, "cloud_id": "5002"}
+    assert cloud_sync.coverage_key(local) != cloud_sync.coverage_key(remote)

@@ -304,7 +304,7 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
     monkeypatch.setattr(cloud_sync, "_observation_under_review", lambda _local_id: True)
     acknowledged = []
     monkeypatch.setattr(cloud_sync, "apply_resolution",
-                        lambda local_id, plan: acknowledged.append((local_id, plan.get("converge"))))
+                        lambda local_id, plan, converge=False: acknowledged.append((local_id, converge)))
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
