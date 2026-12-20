@@ -238,6 +238,13 @@ def _local_measurements_by_cloud_id(observation_id: int) -> dict[str, dict]:
     return {str(row.get('cloud_id') or '').strip(): row for row in rows if str(row.get('cloud_id') or '').strip()}
 
 
+def _queued_removals(cloud_ids: set[str]) -> set[str]:
+    from database.models import get_image_tombstones_by_deleted_cloud_id
+
+    pending = get_image_tombstones_by_deleted_cloud_id(sorted(cloud_ids - {''})) if cloud_ids - {''} else {}
+    return {cloud_id for cloud_id, row in pending.items() if not (row or {}).get('delete_synced_at')}
+
+
 def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: list[dict] | None
                     ) -> tuple[list[dict] | None, list[dict] | None, dict[str, list[str]]]:
     """Split the cloud child rows a bulk snapshot read into the ones it may
@@ -258,6 +265,9 @@ def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: l
         return images, measurements, held
     kept_images = None
     if images is not None:
+        # A photo whose removal is queued here keeps the baseline it was
+        # removed against: a cloud edit since must still read as one.
+        queued = _queued_removals({str(row.get('id') or '').strip() for row in images})
         local_by_cloud_id = {
             str(img.get('cloud_id') or '').strip(): dict(img)
             for img in ImageDB.get_images_for_observation(int(observation_id))
@@ -266,6 +276,9 @@ def held_child_rows(cloud_value: str, images: list[dict] | None, measurements: l
         kept_images = []
         for row in images:
             cloud_id = str(row.get('id') or '').strip()
+            if cloud_id in queued:
+                held['photo'].append(cloud_id)
+                continue
             img = local_by_cloud_id.get(cloud_id)
             if img is not None:
                 decision = classify_photo(img, row, None)
@@ -625,7 +638,8 @@ def _store_remote_snapshot(
         # Best-effort resolve local observation id from cloud id so we can
         # apply local-side pruning rules (row deleted / relinked).  If we
         # cannot resolve it, we degrade gracefully to remote-only pruning.
-        local_observation_id = _local_observation_id_by_cloud_id(cloud_value)
+        # (A failed lookup raises: it is no evidence that kept rows are gone.)
+        local_observation_id = _linked_observation_id_strict(cloud_value)
         current_local_images: list[dict] = []
         current_local_measurements: list[dict] = []
         if local_observation_id:

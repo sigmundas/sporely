@@ -410,8 +410,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
             elif choice in {'download', 'keep_cloud'} and item_cloud:
                 children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
                                             download=choice == 'download'))
-                if child_kind == 'photo':
-                    cancel_removals.append(item_cloud)
+                if child_kind == 'photo' and item_cloud in photos:
+                    cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
                 if choice == 'download':
                     withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
             else:

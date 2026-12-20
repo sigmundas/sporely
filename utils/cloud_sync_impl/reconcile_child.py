@@ -311,8 +311,9 @@ def _send(client, op: ChildOp, cloud_id: str):
             raise ChildOpHeld(f'{op.unit_key}: an unanswered write may still land; held ({exc})',
                               reason='in_flight', units=[op.unit_key]) from exc
         # A definite refusal of the only delivery: nothing landed; the next
-        # sync classifies the values as they are then.
-        abandon_child_op(op)
+        # sync classifies the values as they are then (unless another
+        # delivery was made meanwhile: the record stays for it).
+        abandon_child_op(op, expect_delivery=1)
         raise
 
 
@@ -383,13 +384,8 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
         abandon_child_op(op)
         return None
     if _sent_landed(kind, op.sent, op.before, current):
-        cancelled = op.op == 'tombstone' and not _removal_queued(cloud_id)
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline)
-        if cancelled:
-            # The removal landed after the user cancelled it here: reported
-            # as a review of the photo, never left unseen.
-            record_child_review(op.observation_id, [unit_key], reasons=['removal_landed_after_cancel'])
         return current
     if record.get('state') == 'uncertain':
         raise ChildOpHeld(f'{unit_key}: the outcome of an earlier write is uncertain; held',
@@ -945,7 +941,7 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
         cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
         if not cloud_image_id:
             continue
-        local_image_id = _safe_int(tombstone.get('local_image_id'))
+        local_image_id = _safe_int(tombstone.get('local_image_id')) or _retained_image_id(cloud_image_id)
         if local_image_id > 0 and (
             microscope_image_requires_public_spore_anchor(local_image_id)
             or (microscope_image_requires_owner_sync_anchor(local_image_id)
@@ -985,28 +981,24 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
     return warnings
 
 
-def _removal_queued(cloud_id: str) -> bool:
+def _retained_image_id(cloud_id: str) -> int:
+    """The local image still holding ``cloud_id`` (a "delete cloud copy"
+    removal keeps it: its queued record names no local image)."""
     conn = get_connection()
     try:
-        row = conn.execute('SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL',
-                           (str(cloud_id),)).fetchone()
+        row = conn.execute('SELECT id FROM images WHERE cloud_id = ? LIMIT 1', (str(cloud_id),)).fetchone()
         conn.commit()
     finally:
         conn.close()
-    return row is not None
+    return int(row[0]) if row else 0
 
 
 def _bound_account() -> str:
-    """The account this database syncs with (``linked_cloud_user_id``)."""
-    conn = get_connection()
-    try:
-        if not state._table_exists(conn.cursor(), 'settings'):
-            return ''
-        row = conn.execute("SELECT value FROM settings WHERE key = 'linked_cloud_user_id'").fetchone()
-        conn.commit()
-    finally:
-        conn.close()
-    return str((row or [''])[0] or '').strip()
+    """The account this database syncs with (``linked_cloud_user_id``, in the
+    profile settings where the binding check keeps it)."""
+    from database.schema import get_app_settings
+
+    return str((get_app_settings() or {}).get('linked_cloud_user_id') or '').strip()
 
 
 def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: str) -> dict | None:

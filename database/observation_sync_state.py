@@ -1650,21 +1650,27 @@ def clear_review(cursor, observation_id: int) -> None:
 
 # ── Baselines ────────────────────────────────────────────────────────────────
 
-def kept_only_here(cursor, cloud_id: str, kind: str, local_id: int) -> bool:
-    """Whether the user chose to keep this local photo or measurement only on
+def kept_local_ids(cursor, cloud_id: str, kind: str) -> set[int]:
+    """The local photo (or measurement) ids the user chose to keep only on
     this device (the observation baseline's accepted asymmetry), read in the
     caller's transaction (a database without baselines has none)."""
     if not _table_exists(cursor, "observation_sync_baselines"):
-        return False
+        return set()
+    cursor.execute("SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?", (str(cloud_id or ""),))
+    row = cursor.fetchone()
     try:
-        document = json.loads(_load_baseline(cursor, cloud_id) or "null")
+        document = json.loads(str(row[0] or "null")) if row else None
     except (TypeError, ValueError):
-        return False
+        return set()
     asymmetry = document.get("accepted_asymmetry") if isinstance(document, dict) else None
     key = "local_only_images" if kind == "photo" else "local_only_measurements"
     entries = asymmetry.get(key) if isinstance(asymmetry, dict) else None
-    return any(isinstance(entry, dict) and str(entry.get("local_id") or "") == str(int(local_id))
-               for entry in entries or [])
+    return {int(entry["local_id"]) for entry in entries or []
+            if isinstance(entry, dict) and str(entry.get("local_id") or "").isdigit()}
+
+
+def kept_only_here(cursor, cloud_id: str, kind: str, local_id: int) -> bool:
+    return int(local_id) in kept_local_ids(cursor, cloud_id, kind)
 
 
 @_self_healing

@@ -445,13 +445,9 @@ def test_another_accounts_client_sends_and_ends_no_removal(two_desktops, tmp_pat
     cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _remove_locally(image_id)
-    conn = get_connection()
-    try:
-        conn.execute("INSERT INTO settings (key, value) VALUES ('linked_cloud_user_id', ?) "
-                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (cloud.client().user_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    from database.schema import update_app_settings
+
+    update_app_settings({"linked_cloud_user_id": cloud.client().user_id})   # where the binding check keeps it
 
     warnings = cloud_sync.push_photo_tombstones(cloud.client("someone-else"))
 
@@ -496,3 +492,64 @@ def test_keeping_a_cloud_photo_cancels_this_devices_queued_removal(two_desktops,
     _push(cloud.client())
 
     assert _photo_patches(cloud) == [] and not cloud.rows("observation_images")[0]["deleted_at"]
+
+
+
+# ── Codex challenge round 2 of R2a part 1 ───────────────────────────────────
+
+
+def test_a_retained_microscope_anchor_keeps_its_protection(two_desktops, tmp_path, monkeypatch):
+    """Round 2 item 8: "delete cloud copy" keeps the local image (its queued
+    record names none); the anchor protection resolves it by cloud id."""
+    from utils.cloud_sync_impl import image_policy
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    ImageDB.queue_image_tombstones_for_local_images([image_id])
+    monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor",
+                        lambda local_id: int(local_id) == int(image_id))
+    cloud.requests.clear()
+
+    cloud_sync.push_photo_tombstones(cloud.client())
+
+    assert _photo_patches(cloud) == [] and list_pending_image_tombstones() == []
+
+
+def test_a_removal_landing_after_its_cancellation_on_an_answered_request_is_reviewed(
+        two_desktops, tmp_path, monkeypatch):
+    """Round 2 item 6: the user rechecks the photo while its removal awaits
+    its answer; the answer arrives: the photo is reviewed."""
+    from utils.cloud_sync_impl import reconcile_child
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+    real_send = reconcile_child._send
+
+    def cancel_while_in_flight(client, op, cloud_id):
+        answer = real_send(client, op, cloud_id)
+        ImageDB.clear_image_tombstone_by_deleted_cloud_id(str(row["id"]))
+        return answer
+
+    monkeypatch.setattr(reconcile_child, "_send", cancel_while_in_flight)
+    cloud_sync.push_photo_tombstones(cloud.client())
+
+    assert f"photo:{row['id']}" in state.review_ids(get_connection().cursor(), obs_id)
+
+
+def test_a_pull_keeps_the_baseline_a_queued_removal_was_decided_against(two_desktops, tmp_path):
+    """Round 2 item 4: Download from Cloud before the push must not take the
+    web edit into the baseline of a photo removed here."""
+    from tests.test_cloud_sync_interleavings import _pull
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+    cloud.edit_elsewhere("observation_images", row["id"], notes="web caption")
+    _pull(cloud.client(), full=True)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == [] and not cloud.rows("observation_images")[0]["deleted_at"]
+    assert f"photo:{row['id']}" in state.review_ids(get_connection().cursor(), obs_id)
