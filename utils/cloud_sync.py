@@ -7814,6 +7814,13 @@ class SporelyCloudClient(
             'p_client_capabilities': capabilities,
         })
 
+    def record_client_activity(self, client: str, app_version: str | None) -> object:
+        """Record this account's daily client activity (utils/client_activity)."""
+        return self._rpc('record_client_activity', {
+            'p_client': client,
+            'p_app_version': app_version,
+        })
+
     def list_reference_client_devices(self) -> list[dict]:
         """The owner's device capability records (owner SELECT only)."""
         return self._get_paginated(

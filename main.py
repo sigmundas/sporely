@@ -367,6 +367,13 @@ def main():
     if splash:
         splash.finish(window)
     window.start_update_check()
+    try:
+        # Best effort, on a daemon thread; no stored session sends nothing.
+        from utils.client_activity import report_stored_session_in_background
+
+        report_stored_session_in_background("startup")
+    except Exception:
+        pass
 
     _exec_started = True
     exit_code = app.exec()
