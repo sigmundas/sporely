@@ -128,6 +128,8 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     send_once,
 )
 from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
+    CHILD_VERSIONS_MISSING_MESSAGE,
+    CloudChildVersionsMissingError,
     AccountMismatchError,
     LinkInstallRefusedError,
     CloudImageBytesNotDesiredError,
@@ -388,6 +390,7 @@ from utils.cloud_sync_impl.capabilities import (  # noqa: F401  (facade re-expor
     METADATA_PURPOSE_PUBLIC_MICROSCOPY,
     _owner_sync_parents_supported,
     _remote_metadata_purpose,
+    _require_child_versions,
 )
 from utils.cloud_sync_impl.remote_reads import (  # noqa: F401  (facade re-export)
     _group_remote_measurements_by_observation,
@@ -1244,7 +1247,6 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     restore_photo_row,
     settle_create,
     _RESOLUTION_PHOTOS,
-    _sent_unchanged,
     _send,
     resolution_photos,
     PHOTO_CONTENT_FIELDS,
@@ -1254,11 +1256,11 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _STRUCTURE,
     _hook_authority,
     _pin_unmoved,
+    _UNVERSIONED_CHILD_COLUMNS,
     _acknowledge,
     _acknowledged_baseline,
     _review_and_hold,
     _same_text,
-    _versioned,
     _content_unchanged,
     _deliver,
     _link_generation,
@@ -3272,6 +3274,8 @@ def sync_all(
             repair_legacy_location_precision()
         except Exception:
             logger.exception('Location precision repair failed')
+        # R1: no part of a sync runs against a server without option B.
+        _require_child_versions(client)
 
         if pull_only:
             # Download from Cloud: strict cloud → desktop. Skip both push
@@ -4814,12 +4818,6 @@ _MISSING_SYNC_KEY_COLUMN_PATTERN = re.compile(
     r"column \S*sync_key does not exist"
     r"|could not find the '?sync_key'? column"
 )
-#: The D6 child version (redesign option B): read when the server has it;
-#: without it the precondition of a photo write is its ``updated_at`` (A').
-_MISSING_ROW_VERSION_COLUMN_PATTERN = re.compile(
-    r"column \S*row_version does not exist"
-    r"|could not find the '?row_version'? column"
-)
 
 
 #: PostgREST's PGRST202 for the D6 inventory RPC on a server without option B.
@@ -5699,6 +5697,7 @@ def resolve_conflict(
     cloud lacks), ``merge`` (this device's fields, both sides' media) and
     ``plan`` (the dialog's per-item plan, ``resolve_conflict_plan``).
     """
+    _require_child_versions(client)
     # S4: a child write left outstanding by an earlier sync is settled from
     # its record first; while one remains (uncertain, or under review now),
     # the legacy resolver does not start (every writer of a row refuses
@@ -7828,16 +7827,15 @@ class SporelyCloudClient(
         )
 
     def _observation_image_select_columns(self) -> str:
-        """Image read columns, with ``ingest_method`` and ``sync_key`` unless absent."""
+        """Image read columns, with ``ingest_method`` and ``sync_key`` unless
+        absent, and always ``row_version``, which pins a photo write (D6
+        option B, required: ``child_versions_ready``)."""
         columns = [_OBSERVATION_IMAGE_SELECT_COLUMNS]
         if not getattr(self, '_observation_image_ingest_method_unsupported', False):
             columns.append(INGEST_METHOD_FIELD)
         if not getattr(self, '_sync_key_column_unsupported', False):
             columns.append('sync_key')
-        # S4: what pins the row a photo write expects (row_version, else updated_at).
-        columns.append('updated_at')
-        if not getattr(self, '_observation_image_row_version_unsupported', False):
-            columns.append('row_version')
+        columns.append('row_version')
         return _join_select_columns(*columns)
 
     def _read_with_optional_columns(self, read, path_for, select_columns, optional_groups):
@@ -7868,26 +7866,23 @@ class SporelyCloudClient(
             (
                 ('_observation_image_ingest_method_unsupported', _MISSING_INGEST_METHOD_COLUMN_PATTERN),
                 ('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),
-                ('_observation_image_row_version_unsupported', _MISSING_ROW_VERSION_COLUMN_PATTERN),
             ),
         )
 
     def _spore_measurement_select_columns(self) -> str:
-        """Measurement read columns, with ``sync_key`` and ``row_version``
-        (what pins a measurement write, S4b) unless the server lacks them."""
+        """Measurement read columns, with ``sync_key`` unless the server lacks
+        it, and always ``row_version`` (what pins a measurement write)."""
         columns = [_SPORE_MEASUREMENT_SELECT_COLUMNS]
         if not getattr(self, '_sync_key_column_unsupported', False):
             columns.append('sync_key')
-        if not getattr(self, '_spore_measurement_row_version_unsupported', False):
-            columns.append('row_version')
+        columns.append('row_version')
         return _join_select_columns(*columns)
 
     def _read_spore_measurement_rows(self, read, path_for):
-        """``read(path_for(select))``, retried without ``sync_key`` / ``row_version``."""
+        """``read(path_for(select))``, retried without ``sync_key``."""
         return self._read_with_optional_columns(
             read, path_for, self._spore_measurement_select_columns,
-            (('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),
-             ('_spore_measurement_row_version_unsupported', _MISSING_ROW_VERSION_COLUMN_PATTERN)),
+            (('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),),
         )
 
     def _observation_supports_media_keys(self) -> bool:
@@ -14439,6 +14434,7 @@ def materialize_cloud_media_for_observation(
     local_observation_id: int | str,
     progress_cb: ProgressCallback | None = None,
 ) -> dict:
+    _require_child_versions(client)
     summary = {
         'status': 'skipped',
         'reason': None,

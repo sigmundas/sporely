@@ -47,6 +47,22 @@ class CloudTemporarilyUnavailableError(CloudSyncError):
     pass
 
 
+#: The user-facing refusal of a sync against a server without D6 option B.
+CHILD_VERSIONS_MISSING_MESSAGE = (
+    'Sporely Cloud is not ready for this version yet: syncing photos and measurements '
+    'needs a cloud update. Nothing was synced; your local data is unchanged.'
+)
+
+
+class CloudChildVersionsMissingError(CloudSyncError):
+    """The server lacks D6 option B (child ``row_version`` and the child
+    inventory RPC), which this desktop requires (redesign §11, R1): the
+    sync refuses before anything is read or written."""
+
+    def __init__(self):
+        super().__init__(CHILD_VERSIONS_MISSING_MESSAGE)
+
+
 class CloudReauthRequiredError(CloudSyncError):
     """Raised when the refresh endpoint proves the refresh token is dead.
 

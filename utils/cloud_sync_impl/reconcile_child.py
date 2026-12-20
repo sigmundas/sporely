@@ -17,9 +17,13 @@ A lost answer is settled from the operation record and a new read, never
 from the local diff (§6 "Lost answer with B"): the sent values with
 nothing else changed mean it landed; a version that a landed write would
 have moved, unchanged over the old values, means it did not land, and it is
-delivered again with the same fields and precondition; under option A'
-(no child version) old values are uncertain, held and reported, never
-resent; anything else (a revert included) is a review.
+delivered again with the same fields and precondition; a write of
+unversioned columns only (a storage key, upload facts, measurement media
+keys) over the old values is uncertain, held and reported, never resent;
+anything else (a revert included) is a review.
+
+D6 option B is required (redesign §11, R1): every row read carries its
+``row_version`` and every write is pinned to it; there is no fallback.
 """
 
 from __future__ import annotations
@@ -118,20 +122,14 @@ class resolution_photos:
 
 # ── The cloud write of one row ───────────────────────────────────────────────
 
-def _precondition(remote_row: dict) -> tuple[str, int | None]:
+def _precondition(remote_row: dict, unit: str) -> tuple[str, int]:
     """The PATCH precondition that pins the row read: its ``row_version``
-    (D6 version half, option B), else its ``updated_at`` (option A'). A row
-    read without either is never written (``ChildOpHeld``)."""
+    (D6 option B). A row read without one is never written (``ChildOpHeld``)."""
     version = remote_row.get('row_version')
-    if version is not None and not isinstance(version, bool):
-        try:
-            return f'row_version=eq.{int(version)}', int(version)
-        except (TypeError, ValueError):
-            pass
-    updated_at = str(remote_row.get('updated_at') or '').strip()
-    if updated_at:
-        return f'updated_at=eq.{quote(updated_at, safe="")}', None
-    return '', None
+    if isinstance(version, int) and not isinstance(version, bool):
+        return f'row_version=eq.{version}', version
+    raise ChildOpHeld(f'{unit}: the row was read without its version; not written', reason='precondition',
+                      units=[unit])
 
 
 def _returned_row(rows, remote_row: dict, body: dict) -> dict | None:
@@ -158,17 +156,6 @@ def _content_unchanged(kind: str, before: dict, current: dict) -> bool:
         and all(_same_text(before.get(key), current.get(key)) for key in _STRUCTURE if key in before)
 
 
-def _sent_unchanged(kind: str, sent: dict, before: dict, current: dict) -> bool:
-    """Every column the operation sends still holds its pre-write value
-    (another writer did not change what this one intends to replace)."""
-    fields = compare.PHOTO_FIELDS if kind == 'photo' else compare.MEASUREMENT_FIELDS
-    return all(
-        (compare.same(kind, key, before.get(key), current.get(key)) if key in fields
-         else _same_text(before.get(key), current.get(key)))
-        for key in (sent or {})
-    )
-
-
 def _sent_landed(kind: str, sent: dict, before: dict, current: dict) -> bool:
     """The row holds the sent values and nothing else (content, parent,
     live state) changed against the row as read before the write."""
@@ -183,19 +170,36 @@ def _sent_landed(kind: str, sent: dict, before: dict, current: dict) -> bool:
     return _content_unchanged(kind, rest, current)
 
 
-def _versioned(op: ChildOp) -> bool:
-    """Whether this write, had it landed, moved the row's version: it is
-    pinned by a version (option B) and sent a versioned (content) field."""
-    fields = compare.PHOTO_FIELDS if op.kind == 'photo' else compare.MEASUREMENT_FIELDS
-    return op.expected_row_version is not None and any(key in fields for key in op.sent)
+#: The columns D6 does not version (sporely-web ``20261218120000``,
+#: ``private.observation_images_row_version`` and
+#: ``private.spore_measurements_row_version``): a write of only these leaves
+#: ``row_version`` alone, so an unchanged version proves nothing about it.
+_UNVERSIONED_CHILD_COLUMNS = {
+    'photo': frozenset({
+        'id', 'user_id', 'created_at', 'updated_at', 'desktop_id', 'sync_key', 'row_version',
+        'media_version', 'canonical_bucket', 'storage_path', 'original_storage_path', 'storage_exif_safe',
+        'upload_mode', 'source_width', 'source_height', 'stored_width', 'stored_height', 'stored_bytes',
+        'purged_at', 'purge_attempted_at', 'purge_error', 'purge_accounting_bytes', 'purge_claimed_at',
+        'purge_retirement_id',
+    }),
+    'measurement': frozenset({'id', 'user_id', 'desktop_id', 'sync_key', 'row_version', 'image_key', 'thumb_key'}),
+}
 
 
 def _pin_unmoved(op: ChildOp, current: dict) -> bool:
-    """Whether the row's version shows that no delivery of ``op`` landed: a
-    versioned write would have moved it. Under option A' nothing proves it
-    (``updated_at`` alone is not taken as proof), so old values are
-    uncertain there."""
-    return _versioned(op) and current.get('row_version') == op.expected_row_version
+    """Whether the row's version shows that no delivery of ``op`` landed: it
+    is still the version the write was pinned to, and the write sends a
+    versioned column the row does not hold (landed, it would have moved the
+    version)."""
+    if current.get('row_version') != op.expected_row_version:
+        return False
+    fields = compare.PHOTO_FIELDS if op.kind == 'photo' else compare.MEASUREMENT_FIELDS
+    return any(
+        key not in _UNVERSIONED_CHILD_COLUMNS[op.kind] and key in current
+        and not (compare.same(op.kind, key, value, current.get(key)) if key in fields
+                 else _same_text(value, current.get(key)))
+        for key, value in (op.sent or {}).items()
+    )
 
 
 def _table(kind: str) -> str:
@@ -254,12 +258,7 @@ def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_gen
     decided; a definite refusal abandons the operation; no answer leaves it
     outstanding for the next sync to settle."""
     unit = state.photo_unit(cloud_id) if kind == 'photo' else state.measurement_unit(cloud_id)
-    precondition, expected = _precondition(remote_row)
-    if not precondition:
-        # A read that pins nothing: a write after it could overwrite an edit
-        # made since. The next read decides.
-        raise ChildOpHeld(f'{unit}: the row was read without a version or timestamp; not written',
-                          reason='precondition', units=[unit])
+    precondition, expected = _precondition(remote_row, unit)
     before = {key: remote_row.get(key) for key in remote_row}
     op = child_writer.authorize_child(
         observation_id=observation_id, cloud_observation_id=obs_cloud_id, link_generation=link_generation,
@@ -329,9 +328,10 @@ def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote
         _acknowledge(op, returned, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline, pending_jobs=pending_jobs)
         return returned
-    # Zero rows: the row moved since the read (its version, timestamp,
-    # parent or live state). The record stays until the new read decides (a
-    # crash in between leaves it for the next sync).
+    # Zero rows: the row moved since the read (its version, parent, live
+    # state, or an unversioned key the write is pinned to). The record stays
+    # until the new read decides (a crash in between leaves it for the next
+    # sync).
     current = _read_row(client, op.kind, cloud_id)
     if current is None:
         abandon_child_op(op)
@@ -343,35 +343,8 @@ def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline, pending_jobs=pending_jobs)
         return current
-    if op.delivery == 1 and _content_unchanged(op.kind, op.before, current) \
-            and _sent_unchanged(op.kind, op.sent, op.before, current) \
-            and (op.expected_row_version is None or current.get('row_version') == op.expected_row_version):
-        # First delivery, and only an unversioned column this operation does
-        # not write moved (``updated_at`` or a media key the Worker wrote):
-        # no delivery of it can have landed. Authorized again against the
-        # new read, once; its zero rows are read again before a review.
-        precondition, expected = _precondition(current)
-        abandon_child_op(op)
-        if precondition:
-            retry = child_writer.authorize_child(
-                observation_id=op.observation_id, cloud_observation_id=_obs_cloud_id(op.observation_id),
-                link_generation=op.link_generation, kind=op.kind, unit_key=op.unit_key, op=op.op,
-                authority=op.authority, expected_row_version=expected, sent=op.sent,
-                before={key: current.get(key) for key in current}, precondition=precondition,
-                local_id=local_id,
-            )
-            returned = _returned_row(_send(client, retry, cloud_id), current, retry.sent)
-            if returned is not None:
-                _acknowledge(retry, returned, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
-                             previous_baseline=previous_baseline, pending_jobs=pending_jobs)
-                return returned
-            current = _read_row(client, retry.kind, cloud_id) or {}
-            op = retry
-            if _sent_landed(op.kind, op.sent, op.before, current):
-                _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
-                             previous_baseline=previous_baseline, pending_jobs=pending_jobs)
-                return current
-    # Both sides changed the row: the user decides.
+    # Someone else changed the row (its content, or a storage or media key
+    # this write is pinned to): the user decides.
     _review_and_hold(op, 'changed_during_write', 'changed in the cloud since it was read; not written')
 
 
@@ -387,10 +360,11 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
     with the same fields and precondition; if that delivery cannot be
     authorized now (a review, the privacy hold, a moved photo), the proven
     undelivered operation is abandoned and the row is decided afresh. The
-    old values otherwise (option A', a write of unversioned columns): may be
-    a revert, uncertain, held and reported, never resent
-    (:class:`ChildOpHeld`). Anything else (with a version: a revert
-    included): reviewed."""
+    old values under the same version after a write of unversioned columns
+    only (a storage key, upload facts, measurement media keys): may be a
+    revert, uncertain, held and reported, never resent
+    (:class:`ChildOpHeld`). Anything else (a moved version over the old
+    values is a revert): reviewed."""
     conn = get_connection()
     try:
         record = state.load_child_op(conn.cursor(), kind, unit_key)
@@ -428,10 +402,9 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
             raise
         return _deliver(client, resent, cloud_id=cloud_id, local_id=local_id, remote_row=current,
                         baseline_of=baseline_of, previous_baseline=previous_baseline)
-    if not _versioned(op) and _content_unchanged(kind, op.before, current):
-        # Option A' (or a write of unversioned columns): the old values may
-        # mean never landed, or landed and reverted. Uncertain. (With a
-        # version, a moved version over the old values is a revert: review.)
+    if current.get('row_version') == op.expected_row_version and _content_unchanged(kind, op.before, current):
+        # A write of unversioned columns only: the old values may mean never
+        # landed, or landed and reverted. Uncertain.
         hold_child_op_uncertain(op)
         raise ChildOpHeld(f'{unit_key}: the outcome of an earlier write is uncertain; held',
                           reason='uncertain', units=[unit_key])
@@ -823,10 +796,7 @@ def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: 
         return current
     if str(current.get('observation_id') or '').strip() != str(obs_cloud_id or '').strip():
         raise ChildOpHeld(f'{unit}: moved to another observation; not restored', reason='stale', units=[unit])
-    precondition, expected = _precondition(current)
-    if not precondition:
-        raise ChildOpHeld(f'{unit}: read without a version or timestamp; not restored', reason='precondition',
-                          units=[unit])
+    precondition, expected = _precondition(current, unit)
     op = child_writer.authorize_child(
         observation_id=int(observation_id), cloud_observation_id=obs_cloud_id,
         link_generation=_link_generation(int(observation_id)), kind='photo', unit_key=unit, op='patch',

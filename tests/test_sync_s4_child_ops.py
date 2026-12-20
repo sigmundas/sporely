@@ -38,13 +38,12 @@ from utils.cloud_sync_impl.sync_writer import ChildOp, WriteTicketError
 
 
 class VersionedCloud(ChildCloud):
-    """The shared double (photo rows versioned as option B; ``versioned=False``
-    is option A'), plus a PATCH that loses its answer after it landed
-    (``lose_next_patch_answer``) or before (``drop_next_patch``)."""
+    """The shared double (child rows versioned as option B), plus a PATCH
+    that loses its answer after it landed (``lose_next_patch_answer``) or
+    before (``drop_next_patch``)."""
 
-    def __init__(self, *, versioned: bool = True):
+    def __init__(self):
         super().__init__()
-        self.child_row_version = versioned
         self.lose_next_patch_answer = False
         self.drop_next_patch = False
 
@@ -209,28 +208,6 @@ def test_a_revert_after_a_lost_answer_is_reviewed_never_resent(two_desktops, tmp
     assert _child_op("photo", f"photo:{row['id']}") is None
 
 
-def test_without_a_row_version_an_unsettled_answer_is_uncertain_and_held(two_desktops, tmp_path):
-    # Option A' (no D6 column): the precondition is updated_at; a row that
-    # shows the old values under another timestamp may have been reverted.
-    cloud = VersionedCloud(versioned=False)
-    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
-    _edit_locally(image_id, notes="desktop note")
-    cloud.lose_next_patch_answer = True
-    _push_without_answer(cloud.client())
-    op = _child_op("photo", f"photo:{row['id']}")
-    assert op is not None and op["sent"]["precondition"].startswith("updated_at=eq.")
-    cloud.edit_elsewhere("observation_images", row["id"], notes=None)
-    cloud.requests.clear()
-
-    result = _push(cloud.client())
-
-    assert _photo_patches(cloud) == []
-    assert _child_op("photo", f"photo:{row['id']}")["state"] == "uncertain"
-    assert any("uncertain" in str(error) for error in result["errors"])
-    cloud.requests.clear()
-    _push(cloud.client())
-    assert _photo_patches(cloud) == [], "an uncertain write is never resent automatically"
-
 
 def test_a_cloud_only_edit_is_applied_with_the_rows_own_baseline(two_desktops, tmp_path):
     cloud = VersionedCloud()
@@ -378,25 +355,10 @@ def _authorize(obs_id, unit, **overrides):
     return child_writer.authorize_child(**kwargs)
 
 
-def test_the_image_read_selects_what_pins_a_photo_write():
+def test_the_child_reads_select_what_pins_a_child_write():
     client = cloud_sync.SporelyCloudClient("token", "u")
-    columns = client._observation_image_select_columns().split(",")
-    assert "updated_at" in columns and "row_version" in columns
-    client._observation_image_row_version_unsupported = True
-    assert "row_version" not in client._observation_image_select_columns().split(",")
-
-
-def test_a_row_read_without_version_or_timestamp_is_never_written(two_desktops, tmp_path):
-    cloud = VersionedCloud()
-    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
-    with pytest.raises(sync_writer.ChildOpHeld) as held:
-        cloud_sync.send_child_patch(
-            cloud.client(), observation_id=obs_id, obs_cloud_id=_row("observations", obs_id)["cloud_id"],
-            link_generation=0, kind="photo", cloud_id=str(row["id"]), local_id=image_id, body={"notes": "x"},
-            remote_row={"id": row["id"]}, authority=AUTOMATIC, baseline_of=dict, previous_baseline=None,
-        )
-    assert held.value.reason == "precondition"
-    assert _child_op("photo", f"photo:{row['id']}") is None
+    assert "row_version" in client._observation_image_select_columns().split(",")
+    assert "row_version" in client._spore_measurement_select_columns().split(",")
 
 
 @pytest.mark.parametrize("narrowing", [{"location_public": 0}, {"spore_data_visibility": "private"}])
@@ -472,13 +434,24 @@ def test_an_authorized_operation_keeps_its_observation_pending(two_desktops, tmp
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
 
+def _hold_uncertain(unit):
+    """The operation's outcome is uncertain (under B: a lost write of
+    unversioned columns over a row that shows the old values)."""
+    conn = get_connection()
+    try:
+        state.set_child_op_state(conn.cursor(), _child_op(unit.split(":")[0], unit)["op_id"], "uncertain")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_a_resolution_does_not_start_while_a_photo_write_is_unsettled(two_desktops, tmp_path):
-    cloud = VersionedCloud(versioned=False)
+    cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _edit_locally(image_id, notes="desktop note")
-    cloud.lose_next_patch_answer = True
+    cloud.drop_next_patch = True
     _push_without_answer(cloud.client())
-    cloud.edit_elsewhere("observation_images", row["id"], notes=None)
+    _hold_uncertain(f"photo:{row['id']}")
     cloud.requests.clear()
     with pytest.raises(cloud_sync.CloudSyncError, match="unsettled"):
         cloud_sync.resolve_conflict(cloud.client(), obs_id, "keep_cloud")
@@ -486,21 +459,6 @@ def test_a_resolution_does_not_start_while_a_photo_write_is_unsettled(two_deskto
 
 
 # ── Codex S4 round 2 regressions ───────────────────────────────────────────
-
-
-def test_without_a_row_version_a_dropped_request_is_uncertain_not_resent(two_desktops, tmp_path):
-    # Option A': nothing proves a write did not land, so it is never resent.
-    cloud = VersionedCloud(versioned=False)
-    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
-    _edit_locally(image_id, notes="desktop note")
-    cloud.drop_next_patch = True
-    _push_without_answer(cloud.client())
-    cloud.requests.clear()
-
-    _push(cloud.client())
-
-    assert _photo_patches(cloud) == []
-    assert _child_op("photo", f"photo:{row['id']}")["state"] == "uncertain"
 
 
 def test_a_photo_moved_or_deleted_in_the_cloud_is_never_restored_by_a_metadata_write(two_desktops, tmp_path):
@@ -553,13 +511,12 @@ def test_inside_a_resolution_only_the_decided_photos_apply_with_its_authority(tw
 
 
 def test_an_unsettled_photo_write_holds_its_bytes(two_desktops, tmp_path):
-    cloud = VersionedCloud(versioned=False)
+    cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _edit_locally(image_id, notes="desktop note")
-    cloud.lose_next_patch_answer = True
+    cloud.drop_next_patch = True
     _push_without_answer(cloud.client())
-    cloud.edit_elsewhere("observation_images", row["id"], notes=None)
-    _push(cloud.client())                       # now uncertain
+    _hold_uncertain(f"photo:{row['id']}")
     cloud.media_requests.clear()
     ImageDB.update_image(image_id, notes="another edit")
 

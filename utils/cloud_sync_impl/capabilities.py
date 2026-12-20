@@ -6,6 +6,19 @@ in Stage S3 of the cloud-sync extraction.
 
 from __future__ import annotations
 
+from utils.cloud_sync_impl.errors import CloudChildVersionsMissingError
+
+
+def _require_child_versions(client) -> None:
+    """Refuse, before anything is read or written, a sync of observations
+    with a server that lacks D6 option B (redesign §11, R1): child reads
+    select ``row_version`` and every child write is pinned to it; there is
+    no fallback. One cached probe per client (``child_versions_ready``);
+    every entry point that reads or writes child rows calls this first."""
+    probe = getattr(client, 'child_versions_ready', None)
+    if callable(probe) and not probe():
+        print('[cloud_sync] refused: the cloud lacks child row versions (D6 option B)', flush=True)
+        raise CloudChildVersionsMissingError()
 
 
 def _owner_sync_parents_supported(client) -> bool:

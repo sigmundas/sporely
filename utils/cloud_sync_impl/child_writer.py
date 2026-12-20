@@ -77,8 +77,10 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
     if op == 'create':
         if not str(sync_key or '').strip() or ':local:' not in unit_key:
             raise WriteTicketError(f'{unit_key}: a child create names its unlinked row and sync key')
-    elif not str(precondition or '').strip():
-        raise ChildOpHeld(f'{unit_key}: a child write needs the version or timestamp it expects',
+    elif expected_row_version is None or precondition != f'row_version=eq.{int(expected_row_version)}':
+        # D6 option B is required (R1): every write of an existing row is
+        # pinned to the version it read.
+        raise ChildOpHeld(f'{unit_key}: a child write needs the version it expects',
                           reason='precondition', units=[unit_key])
     conn = get_connection()
     try:

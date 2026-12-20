@@ -139,7 +139,7 @@ def test_local_cloud_id_valid_remote_desktop_id_null(monkeypatch):
     """Rule A: verified direct link wins even when remote desktop_id is NULL."""
     client, calls = _make_client(
         monkeypatch,
-        [{"id": "img-200", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
+        [{"id": "img-200", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
     )
 
     cloud_id = client.push_image_metadata(_local_img(42, cloud_id="img-200"), OBS_CLOUD_ID, "")
@@ -165,7 +165,7 @@ def test_local_cloud_id_valid_ignores_a_desktop_id_match_elsewhere(monkeypatch):
     client, calls = _make_client(
         monkeypatch,
         [
-            {"id": "img-200", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
+            {"id": "img-200", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
             {"id": "img-201", "desktop_id": 42, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
         ],
     )
@@ -173,9 +173,9 @@ def test_local_cloud_id_valid_ignores_a_desktop_id_match_elsewhere(monkeypatch):
     cloud_id = client.push_image_metadata(_local_img(42, cloud_id="img-200"), OBS_CLOUD_ID, "")
 
     assert cloud_id == "img-200"
-    # S4: conditional on the row read (its updated_at, option A').
+    # S4/R1: conditional on the row read (its D6 row_version).
     assert [p for p, _ in calls["patch"]] == [
-        f"observation_images?id=eq.img-200&user_id=eq.{USER}&updated_at=eq.2026-10-16T00%3A00%3A00%2B00%3A00"
+        f"observation_images?id=eq.img-200&user_id=eq.{USER}&row_version=eq.1"
         f"&observation_id=eq.{OBS_CLOUD_ID}&deleted_at=is.null"]
     assert all("desktop_id" not in body for _, body in calls["patch"])
     assert calls["post"] == []
@@ -255,7 +255,7 @@ def test_remote_row_trusted_when_ids_match(monkeypatch):
     """Caller-supplied remote_row is trusted (no extra GET) when both ids match."""
     client, calls = _make_client(monkeypatch, [])
     # No rows in the fake store; resolver must trust remote_row for direct leg.
-    remote_row = {"id": "img-800", "updated_at": "2026-10-16T00:00:00+00:00", "observation_id": OBS_CLOUD_ID, "desktop_id": None, "deleted_at": None}
+    remote_row = {"id": "img-800", "row_version": 1, "observation_id": OBS_CLOUD_ID, "desktop_id": None, "deleted_at": None}
 
     cloud_id = client.push_image_metadata(
         _local_img(55, cloud_id="img-800"),
@@ -278,11 +278,11 @@ def test_remote_row_trusted_when_ids_match(monkeypatch):
 
 def test_remote_row_not_trusted_when_obs_id_mismatches(monkeypatch):
     """remote_row with wrong observation_id falls back to independent GET."""
-    remote_row = {"id": "img-800", "updated_at": "2026-10-16T00:00:00+00:00", "observation_id": "cloud-obs-WRONG", "desktop_id": None, "deleted_at": None}
+    remote_row = {"id": "img-800", "row_version": 1, "observation_id": "cloud-obs-WRONG", "desktop_id": None, "deleted_at": None}
     # Provide the actual row in the store so independent GET succeeds
     client, calls = _make_client(
         monkeypatch,
-        [{"id": "img-800", "updated_at": "2026-10-16T00:00:00+00:00", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
+        [{"id": "img-800", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
     )
 
     cloud_id = client.push_image_metadata(

@@ -16,6 +16,7 @@ from database.schema import get_connection, get_images_dir
 from utils.cloud_sync_impl.anchors import (
     _ensure_metadata_only_microscope_images_for_observation,
 )
+from utils.cloud_sync_impl.capabilities import _require_child_versions
 from utils.cloud_sync_impl.common import _normalize_cloud_media_key
 from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
@@ -1043,6 +1044,7 @@ def backfill_public_spore_mosaics(
       skipped_no_measurement_cloud_ids, skipped_missing_source_images,
       failed.
     """
+    _require_child_versions(client)
     id_filter: set[str] | None = None
     if observation_cloud_ids is not None:
         id_filter = {

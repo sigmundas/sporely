@@ -288,6 +288,7 @@ def _cloud_class():
 
             self.user_id = SYNC_USER
             self._sync_identity_ready = True
+            self._child_versions_ready = True   # D6 option B (R1)
             self.rows: dict[str, dict] = {}
             self.patches: list[dict] = []
             self.posts: list[dict] = []

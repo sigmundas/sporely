@@ -56,7 +56,7 @@ EDIT = {
 def _web_row() -> dict:
     return {
         "id": CID, "observation_id": OBS, "user_id": USER_ID, "deleted_at": None,
-        "updated_at": "2026-10-16T00:00:00+00:00",
+        "updated_at": "2026-10-16T00:00:00+00:00", "row_version": 3,
         "storage_path": f"{USER_ID}/{OBS}/0_web.webp", "storage_exif_safe": True,
         "upload_mode": "full", "source_width": 540, "source_height": 960,
         "stored_width": 540, "stored_height": 960, "stored_bytes": 22946, **WEB,

@@ -38,15 +38,6 @@ class MeasurementCloud(VersionedCloud):
         super().__init__(**kwargs)
         self.lose_next_measurement_answer = False
 
-    def _get(self, table, params, filters):
-        response = super()._get(table, params, filters)
-        if table == "spore_measurements" and not self.child_row_version:
-            # The cloud's measurement rows have no updated_at (option A'
-            # leaves them unversioned).
-            rows = [{k: v for k, v in row.items() if k != "updated_at"} for row in response.json() or []]
-            response = type(response)(response.status_code, rows, response.headers)
-        return response
-
     def _patch(self, table, filters, payload, headers, **kw):
         matched = bool(self._match(table, filters))
         response = super()._patch(table, filters, payload, headers, **kw)
@@ -198,17 +189,6 @@ def test_a_pull_never_applies_a_measurement_with_an_unsettled_write(two_desktops
     assert _row("spore_measurements", measurement_id)["length_um"] == 13.0
     assert _child_op(f"measurement:{row['id']}") is not None
 
-
-def test_without_a_row_version_a_measurement_write_is_held_never_blind(two_desktops, tmp_path):
-    cloud = MeasurementCloud(versioned=False)
-    obs_id, _image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
-    _edit_measurement(measurement_id, length_um=12.5)
-    cloud.requests.clear()
-
-    result = _push(cloud.client())
-
-    assert _measurement_patches(cloud) == []
-    assert any("version" in str(error) for error in result["errors"])
 
 
 def test_a_bulk_baseline_never_takes_a_cloud_measurement_value_the_local_row_does_not_hold(two_desktops, tmp_path):

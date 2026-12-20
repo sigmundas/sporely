@@ -20,8 +20,9 @@ OWNER_LAYERS: dict[str, int] = {
     # Stage S3: leaf and boundary owners.
     "utils.cloud_sync_impl": 0,
     "utils.cloud_sync_impl.common": 0,
-    "utils.cloud_sync_impl.capabilities": 0,
     "utils.cloud_sync_impl.errors": 1,
+    # R1: the option-B refusal raises a typed error.
+    "utils.cloud_sync_impl.capabilities": 2,
     "utils.cloud_sync_impl.sync_state": 1,
     # Sync-integrity B2: the guarded sync commit is a leaf over the database
     # state store.

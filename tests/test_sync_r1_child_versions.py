@@ -17,6 +17,7 @@ from tests.test_sync_key_child_identity import (
     ChildCloud,
     _image,
     _observation,
+    _prepare_all,
     _push,
     _row,
     two_desktops,  # noqa: F401  (fixture)
@@ -116,3 +117,156 @@ def test_any_other_probe_failure_raises(two_desktops, monkeypatch):
     with pytest.raises(cloud_sync.CloudSyncError, match="503"):
         client.child_versions_ready()
 
+
+
+# ── A server without option B: the sync refuses, nothing written ─────────
+
+
+def _writes(cloud) -> list[dict]:
+    return [r for r in cloud.requests if r["method"] in {"POST", "PATCH", "DELETE"}
+            and r["path"] != "rpc/get_observation_child_inventory"]
+
+
+@pytest.mark.parametrize("pull_only", [False, True])
+def test_a_sync_with_a_server_without_option_b_refuses_before_any_read_or_write(two_desktops, tmp_path, pull_only):
+    cloud = ChildCloud()
+    obs_id, _cloud_id = _linked(tmp_path, cloud)
+    image_id = _image(obs_id, tmp_path / "later", image_type="field", name="b.jpg")
+    cloud.child_row_version = False
+    cloud.requests.clear()
+    cloud.media_requests.clear()
+    before = _row("observations", obs_id)
+
+    with pytest.raises(cloud_sync.CloudChildVersionsMissingError) as refused:
+        cloud_sync.sync_all(cloud.client(), sync_images=True, materialize_remote_images=True,
+                            full_pull=False, pull_only=pull_only)
+
+    assert str(refused.value) == cloud_sync.CHILD_VERSIONS_MISSING_MESSAGE
+    assert _writes(cloud) == [] and cloud.media_requests == []
+    assert {(r["method"], r["table"]) for r in cloud.requests} <= {("GET", "observations"), ("POST", "rpc")}, \
+        "the account-binding check and the probe only: no child read"
+    assert _row("observations", obs_id) == before
+    assert _row("images", image_id)["cloud_id"] in (None, "")
+
+
+def test_the_resolver_and_media_download_refuse_without_option_b(two_desktops, tmp_path):
+    cloud = ChildCloud()
+    obs_id, _cloud_id = _linked(tmp_path, cloud)
+    cloud.child_row_version = False
+    cloud.requests.clear()
+
+    with pytest.raises(cloud_sync.CloudChildVersionsMissingError):
+        cloud_sync.resolve_conflict(cloud.client(), obs_id, "keep_cloud")
+    with pytest.raises(cloud_sync.CloudChildVersionsMissingError):
+        cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+    with pytest.raises(cloud_sync.CloudChildVersionsMissingError):
+        cloud_sync.backfill_public_spore_mosaics(cloud.client())
+    assert _writes(cloud) == []
+
+
+def test_a_sync_with_option_b_runs_after_one_probe(two_desktops, tmp_path):
+    cloud = ChildCloud()
+    obs_id = _observation()
+    _image(obs_id, tmp_path, image_type="field", name="p.jpg")
+    client = cloud.client()
+
+    result = cloud_sync.sync_all(client, sync_images=True, prepare_images_cb=_prepare_all,
+                                 materialize_remote_images=False, full_pull=False)
+
+    assert [e for e in result["errors"] if "reference" not in str(e)] == []   # (the double has no reference feed)
+    assert [r["path"] for r in cloud.requests].count("rpc/get_observation_child_inventory") == 1
+    assert cloud.rows("observation_images"), "the photo row was created"
+
+
+# ── Lost answers under option B ───────────────────────────────────────────
+
+
+def _send(cloud, obs_id, image_id, row, body):
+    from utils.cloud_sync_impl.sync_commit import AUTOMATIC
+
+    return cloud_sync.send_child_patch(
+        cloud.client(), observation_id=obs_id, obs_cloud_id=_row("observations", obs_id)["cloud_id"],
+        link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo",
+        cloud_id=str(row["id"]), local_id=image_id, body=body, remote_row=row, authority=AUTOMATIC,
+        baseline_of=cloud_sync.photo_baseline_of, previous_baseline=None,
+    )
+
+
+def _linked_photo(tmp_path, cloud):
+    obs_id = _observation()
+    image_id = _image(obs_id, tmp_path, image_type="field", name="p.jpg")
+    assert _push(cloud.client())["errors"] == []
+    [row] = cloud.rows("observation_images")
+    return obs_id, image_id, row
+
+
+def _settle(cloud, row):
+    return cloud_sync.settle_outstanding(cloud.client(), "photo", f"photo:{row['id']}", local_id=None,
+                                         baseline_of=cloud_sync.photo_baseline_of)
+
+
+def _op(row):
+    from database import observation_sync_state as state
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        return state.load_child_op(conn.cursor(), "photo", f"photo:{row['id']}")
+    finally:
+        conn.close()
+
+
+def test_a_lost_write_of_unversioned_columns_only_is_uncertain_never_resent(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"storage_exif_safe": not row.get("storage_exif_safe")})
+    cloud.requests.clear()
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _settle(cloud, row)
+
+    assert held.value.reason == "uncertain"
+    assert _op(row)["state"] == "uncertain"
+    assert cloud.writes("observation_images") == [], "the version proves nothing about it: never resent"
+
+
+def test_a_lost_restore_is_proven_undelivered_by_the_version_and_sent_again(two_desktops, tmp_path):
+    # deleted_at is versioned by D6 though it is no content field.
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.edit_elsewhere("observation_images", row["id"], deleted_at="2026-12-20T10:00:00+00:00")
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        cloud_sync.restore_photo_row(cloud.client(), obs_id, obs_cloud_id, str(row["id"]))
+    cloud.requests.clear()
+
+    restored = _settle(cloud, row)
+
+    [patch] = cloud.writes("observation_images", "PATCH")
+    assert patch["payload"] == {"deleted_at": None}
+    assert restored["deleted_at"] is None and _op(row) is None
+
+
+def test_a_write_whose_storage_key_moved_is_reviewed_never_sent_onto_the_new_key(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.edit_elsewhere("observation_images", row["id"], storage_path="u/replaced-by-another-writer.webp")
+    assert cloud.rows("observation_images")[0]["row_version"] == row["row_version"], "a key is unversioned"
+    cloud.requests.clear()
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _send(cloud, obs_id, image_id, row, {"storage_exif_safe": not row.get("storage_exif_safe")})
+
+    assert held.value.reason == "review"
+    assert len(cloud.writes("observation_images", "PATCH")) == 1, "one delivery, pinned to the key it read"
+    assert cloud.rows("observation_images")[0]["storage_exif_safe"] == row.get("storage_exif_safe")
+    assert _op(row) is None

@@ -53,7 +53,7 @@ def _web_remote_image() -> dict:
     # Shape of web-created image 357 at the time of the desktop push.
     return {
         "id": "357",
-        "updated_at": "2026-10-16T00:00:00+00:00",   # what a photo write expects (S4)
+        "row_version": 1,   # what a photo write expects (D6 option B)
         "observation_id": "366",
         "user_id": USER_ID,
         "deleted_at": None,
@@ -403,7 +403,7 @@ def _cloud_image(cloud_image_id: str, obs_cloud_id: str, **fields) -> dict:
         "id": cloud_image_id, "observation_id": obs_cloud_id, "sort_order": 0, "image_type": "field",
         "notes": None, "stain": None, "captured_at": None,
         "storage_path": f"{USER_ID}/{obs_cloud_id}/{cloud_image_id}.webp",
-        "updated_at": "2026-10-16T00:00:00+00:00",   # what a photo write expects (S4)
+        "row_version": 1,   # what a photo write expects (D6 option B)
     }
     row.update(fields)
     return row

@@ -1038,9 +1038,10 @@ def _create_row_still_live(cursor, op) -> bool:
 
 
 def hold_child_op_uncertain(op) -> bool:
-    """A lost answer the evidence cannot settle (option A': a row that
-    shows the old values may have been reverted): the record stays,
-    ``uncertain``; nothing resends it and the row is reported."""
+    """A lost answer the evidence cannot settle (a write of unversioned
+    columns only, over a row that shows the old values: it may have landed
+    and been reverted): the record stays, ``uncertain``; nothing resends it
+    and the row is reported."""
     conn = get_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')

@@ -95,6 +95,7 @@ class FakePostgrest:
     # ── wiring ──────────────────────────────────────────────────────────
     def client(self, user_id: str = USER_ID) -> cloud_sync.SporelyCloudClient:
         client = cloud_sync.SporelyCloudClient("token", user_id)
+        client._child_versions_ready = True   # D6 option B (R1); this double has no child tables
         session = client._s
 
         def request(method, url, **kwargs):

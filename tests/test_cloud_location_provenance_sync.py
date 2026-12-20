@@ -299,7 +299,7 @@ def test_image_reads_include_ingest_method_and_drop_it_on_a_pre_migration_target
     assert ",ingest_method" in paths[0]
     assert "ingest_method" not in paths[1]
     assert ",sync_key," in paths[1], "the key column is kept"
-    assert paths[1].endswith(",updated_at,row_version"), "what pins a photo write (S4)"
+    assert paths[1].endswith(",row_version"), "what pins a photo write (D6 option B, R1)"
 
 
 # ── Three-way bundle rules ──────────────────────────────────────────────────
