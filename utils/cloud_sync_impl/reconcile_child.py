@@ -262,8 +262,9 @@ def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_gen
     before = {key: remote_row.get(key) for key in remote_row}
     op = child_writer.authorize_child(
         observation_id=observation_id, cloud_observation_id=obs_cloud_id, link_generation=link_generation,
-        kind=kind, unit_key=unit, op=op_name, authority=authority, expected_row_version=expected,
-        sent=dict(body), before=before, precondition=precondition, local_id=local_id,
+        kind=kind, unit_key=unit, op=op_name, authority=authority, account=client.user_id,
+        expected_row_version=expected, sent=dict(body), before=before, precondition=precondition,
+        local_id=local_id,
     )
     return _deliver(client, op, cloud_id=cloud_id, local_id=local_id, remote_row=remote_row,
                     baseline_of=baseline_of, previous_baseline=previous_baseline, pending_jobs=pending_jobs)
@@ -374,6 +375,7 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
     if record is None:
         return None
     op = ChildOp.from_record(record)
+    _same_account(client, op)
     local_id = op.local_id if op.local_id is not None else local_id
     cloud_id = unit_key.split(':', 1)[1]
     current = _read_row(client, kind, cloud_id)
@@ -393,8 +395,8 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
             resent = child_writer.authorize_child(
                 observation_id=op.observation_id, cloud_observation_id=_obs_cloud_id(op.observation_id),
                 link_generation=op.link_generation, kind=kind, unit_key=unit_key, op=op.op,
-                authority=op.authority, expected_row_version=op.expected_row_version, sent=op.sent,
-                before=op.before, precondition=op.precondition, resend=op, local_id=local_id,
+                authority=op.authority, account=client.user_id, expected_row_version=op.expected_row_version,
+                sent=op.sent, before=op.before, precondition=op.precondition, resend=op, local_id=local_id,
             )
         except ChildOpHeld:
             # Proven undelivered and not deliverable now: nothing to settle.
@@ -410,6 +412,15 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
                           reason='uncertain', units=[unit_key])
     # Changed by someone else (a revert included): the user decides.
     _review_and_hold(op, 'changed_after_lost_answer', 'changed in the cloud after an unanswered write; review')
+
+
+def _same_account(client, op: ChildOp) -> None:
+    """Only the account an operation was recorded for reads its row to
+    settle it or sends it again (another account's read would not see the
+    row, which is no evidence)."""
+    if op.account != str(getattr(client, 'user_id', '') or '').strip():
+        raise ChildOpHeld(f'{op.unit_key}: its earlier write was made for another account; held',
+                          reason='account', units=[op.unit_key])
 
 
 def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str]:
@@ -451,6 +462,10 @@ def settle_create(client, record: dict) -> str | None:
     from utils.cloud_sync_impl.child_identity import read_child_rows
 
     op = ChildOp.from_record(record)
+    try:
+        _same_account(client, op)
+    except ChildOpHeld as exc:
+        return str(exc)
     if record.get('state') == 'authorized':
         abandon_child_op(op)
         return None
@@ -800,7 +815,7 @@ def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: 
     op = child_writer.authorize_child(
         observation_id=int(observation_id), cloud_observation_id=obs_cloud_id,
         link_generation=_link_generation(int(observation_id)), kind='photo', unit_key=unit, op='patch',
-        authority=AUTOMATIC, expected_row_version=expected, sent={'deleted_at': None},
+        authority=AUTOMATIC, account=client.user_id, expected_row_version=expected, sent={'deleted_at': None},
         before={key: current.get(key) for key in current}, precondition=precondition,
     )
     returned = _returned_row(_send(client, op, cloud_id), current, op.sent)

@@ -270,3 +270,29 @@ def test_a_write_whose_storage_key_moved_is_reviewed_never_sent_onto_the_new_key
     assert len(cloud.writes("observation_images", "PATCH")) == 1, "one delivery, pinned to the key it read"
     assert cloud.rows("observation_images")[0]["storage_exif_safe"] == row.get("storage_exif_safe")
     assert _op(row) is None
+
+
+# ── The operation record persists its account (S4a round 3) ──────────────
+
+
+def test_an_operation_record_keeps_its_account_and_only_that_account_settles_it(two_desktops, tmp_path):
+    from tests.test_sync_key_observation_identity import OTHER_USER_ID
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"notes": "desktop note"})
+    record = _op(row)
+    assert record["account"] == cloud.client().user_id
+    cloud.requests.clear()
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        cloud_sync.settle_outstanding(cloud.client(OTHER_USER_ID), "photo", f"photo:{row['id']}", local_id=None,
+                                      baseline_of=cloud_sync.photo_baseline_of)
+
+    assert held.value.reason == "account"
+    assert cloud.requests == [], "another account neither reads nor sends it"
+    assert _op(row)["state"] == "sending", "kept for its own account"
+    assert _settle(cloud, row)["notes"] == "desktop note", "its own account delivers it again"

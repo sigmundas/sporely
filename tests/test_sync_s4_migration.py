@@ -121,7 +121,7 @@ def test_a_fresh_database_has_the_s4_tables_and_no_owed_job(tmp_path):
 
 def _insert_op(conn, **overrides):
     values = dict(observation_id=1, kind="photo", unit_key="photo:7001", op="patch", authority="automatic",
-                  token_id=None, link_generation=0, expected_row_version=3, sent="{}", before="{}",
+                  token_id=None, link_generation=0, account="user-1", expected_row_version=3, sent="{}", before="{}",
                   delivery=1, state="sending", created_at="2026-12-18T00:00:00+00:00")
     values.update(overrides)
     columns = ", ".join(values)
@@ -244,3 +244,13 @@ def test_portable_export_and_the_archive_inventory_cover_the_s4_tables():
     for table in _S4_TABLES:
         assert table in source
         assert inventory.MAIN_DATABASE_TABLES[table].portable.name == "EXCLUDE"
+
+
+def test_a_child_operation_names_its_account(tmp_path):
+    # R1 (S4a round 3): the record persists the account it is sent for.
+    path = _s3_state_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert_op(conn, account=None)
+    conn.close()

@@ -521,7 +521,7 @@ def _authorize_create(table: str, local_row: dict, body: dict, sync_key: str):
         raise ChildOpHeld(f'{unit}: its observation is not linked; not created', reason='binding', units=[unit])
     return child_writer.authorize_child(
         observation_id=observation_id, cloud_observation_id=obs_cloud_id, link_generation=generation,
-        kind=kind, unit_key=unit, op='create',
+        kind=kind, unit_key=unit, op='create', account=str(body.get('user_id') or ''),
         authority=RESOLUTION if in_resolution_scope() else AUTOMATIC,
         expected_row_version=None, sent=dict(body), before={}, sync_key=sync_key, local_id=local_id,
     )

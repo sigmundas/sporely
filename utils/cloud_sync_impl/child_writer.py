@@ -58,7 +58,7 @@ def _local_row_still_bound(cursor, kind: str, local_id: int, observation_id: int
 
 
 def authorize_child(*, observation_id: int, cloud_observation_id: str, link_generation: int, kind: str,
-                    unit_key: str, op: str, authority: str, expected_row_version: int | None,
+                    unit_key: str, op: str, authority: str, account: str, expected_row_version: int | None,
                     sent: dict, before: dict, precondition: str = '', sync_key: str | None = None,
                     resend: ChildOp | None = None, local_id: int | None = None) -> ChildOp:
     """Authorize one child write and persist its operation record, in one
@@ -71,9 +71,16 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
     ``local_id``: the local row the decision was made for; it must still be
     this observation's row of that cloud id (a photo moved to another
     observation takes its reviews with it, so a decision of the old owner
-    is stale)."""
+    is stale). ``account``: the signed-in account the write is for; the
+    record keeps it, and only that account delivers or settles it."""
     if (kind, op) not in _CHILD_OP_RULES:
         raise WriteTicketError(f'no child operation {kind}.{op}')
+    account = str(account or '').strip()
+    if not account:
+        raise WriteTicketError(f'{unit_key}: a child write names its signed-in account')
+    if resend is not None and resend.account != account:
+        raise ChildOpHeld(f'{unit_key}: its operation was recorded for another account; not sent',
+                          reason='account', units=[unit_key])
     if op == 'create':
         if not str(sync_key or '').strip() or ':local:' not in unit_key:
             raise WriteTicketError(f'{unit_key}: a child create names its unlinked row and sync key')
@@ -123,7 +130,7 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
                   'local_id': None if local_id is None else int(local_id)}
         op_id = state.insert_child_op(
             cursor, observation_id=int(observation_id), kind=kind, unit_key=unit_key, op=op,
-            authority=authority, link_generation=int(link_generation),
+            authority=authority, link_generation=int(link_generation), account=account,
             expected_row_version=expected_row_version, sent=record, before=dict(before or {}),
             sync_key=sync_key, state='authorized' if op == 'create' else 'sending',
         )
@@ -137,4 +144,4 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
                    authority=authority, link_generation=int(link_generation),
                    expected_row_version=expected_row_version, sent=dict(sent or {}), before=dict(before or {}),
                    delivery=1, sync_key=sync_key, precondition=str(precondition or ''),
-                   local_id=None if local_id is None else int(local_id))
+                   local_id=None if local_id is None else int(local_id), account=account)

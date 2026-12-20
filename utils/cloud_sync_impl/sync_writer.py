@@ -329,6 +329,7 @@ class ChildOp:
     sync_key: str | None = None
     precondition: str = ''
     local_id: int | None = None
+    account: str = ''
 
     @classmethod
     def from_record(cls, record: dict) -> 'ChildOp':
@@ -343,6 +344,7 @@ class ChildOp:
             before=dict(record.get('before') or {}), delivery=int(record.get('delivery') or 0),
             sync_key=record.get('sync_key'), precondition=str(sent.get('precondition') or ''),
             local_id=(int(sent['local_id']) if sent.get('local_id') not in (None, '') else None),
+            account=str(record.get('account') or ''),
         )
 
 
@@ -378,6 +380,8 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
             or int(record['delivery'] or 0) != int(op.delivery):
         raise WriteTicketError(f'child operation {op.op_id}: not outstanding at delivery {op.delivery}')
     persisted = ChildOp.from_record(record)
+    if persisted.account != str(account or '').strip():
+        raise WriteTicketError(f'child operation {op.op_id}: recorded for another account')
     if json_body != persisted.sent or persisted.precondition != op.precondition \
             or (persisted.precondition and persisted.precondition not in query.split('&')):
         raise WriteTicketError(f'child operation {op.op_id}: the request differs from the persisted authorization')
@@ -417,6 +421,8 @@ def _create_ticket(op: ChildOp, *, account: str, verb: str, url: str, query: str
     if record is None or int(record['op_id']) != int(op.op_id) or record['state'] != 'sending' \
             or int(record['delivery'] or 0) != int(op.delivery) or record.get('sync_key') != op.sync_key:
         raise WriteTicketError(f'child operation {op.op_id}: not outstanding at delivery {op.delivery}')
+    if ChildOp.from_record(record).account != account:
+        raise WriteTicketError(f'child operation {op.op_id}: recorded for another account')
     if json_body != op.sent or json_body != ChildOp.from_record(record).sent:
         raise WriteTicketError(f'child operation {op.op_id}: the body differs from the persisted authorization')
     ticket = WriteTicket(path=f'child.{op.kind}.create', account=account, method=verb, target=_target(url),

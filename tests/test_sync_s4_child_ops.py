@@ -24,6 +24,7 @@ from database.models import ImageDB
 from database.schema import get_connection
 from tests.test_cloud_sync_interleavings import _pull
 from tests.test_sync_key_child_identity import (
+    USER_ID,
     ChildCloud,
     _image,
     _observation,
@@ -246,7 +247,7 @@ def test_a_review_opened_after_authorization_is_neither_baselined_nor_ended(two_
     op = child_writer.authorize_child(
         observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
         link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo", unit_key=unit,
-        op="patch", authority=AUTOMATIC, expected_row_version=1, sent={"notes": "x"},
+        op="patch", authority=AUTOMATIC, account=USER_ID, expected_row_version=1, sent={"notes": "x"},
         before={}, precondition="row_version=eq.1",
     )
     cloud_sync.record_child_review(obs_id, [unit], reasons=["opened meanwhile"])
@@ -265,7 +266,7 @@ def test_a_row_with_an_outstanding_operation_refuses_a_second_writer(two_desktop
     kwargs = dict(
         observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
         link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo",
-        unit_key=f"photo:{row['id']}", op="patch", authority=AUTOMATIC,
+        unit_key=f"photo:{row['id']}", op="patch", authority=AUTOMATIC, account=USER_ID,
         expected_row_version=1, sent={"notes": "x"}, before={}, precondition="row_version=eq.1",
     )
     child_writer.authorize_child(**kwargs)
@@ -289,7 +290,7 @@ def test_a_reviewed_row_is_never_authorized_automatically(two_desktops, tmp_path
             child_writer.authorize_child(
                 observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
                 link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo",
-                unit_key=unit, op="patch", authority=AUTOMATIC, expected_row_version=1,
+                unit_key=unit, op="patch", authority=AUTOMATIC, account=USER_ID, expected_row_version=1,
                 sent={"notes": "x"}, before={}, precondition="row_version=eq.1",
             )
         assert held.value.reason == "review"
@@ -305,7 +306,7 @@ def test_a_reviewed_row_is_never_authorized_automatically(two_desktops, tmp_path
     child_writer.authorize_child(
         observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
         link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo",
-        unit_key=unit, op="patch", authority=AUTOMATIC, expected_row_version=1,
+        unit_key=unit, op="patch", authority=AUTOMATIC, account=USER_ID, expected_row_version=1,
         sent={"notes": "x"}, before={}, precondition="row_version=eq.1",
     )
 
@@ -316,10 +317,14 @@ def test_a_child_ticket_binds_its_row_precondition_and_body(two_desktops, tmp_pa
     op = child_writer.authorize_child(
         observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
         link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo",
-        unit_key=f"photo:{row['id']}", op="patch", authority=AUTOMATIC, expected_row_version=3,
+        unit_key=f"photo:{row['id']}", op="patch", authority=AUTOMATIC, account="u", expected_row_version=3,
         sent={"notes": "x"}, before={}, precondition="row_version=eq.3",
     )
     base = f"https://example.test/rest/v1/observation_images?id=eq.{row['id']}&user_id=eq.u"
+    with pytest.raises(WriteTicketError):         # another account than the record's (R1)
+        sync_writer.child_op_ticket(op, account="v", method="PATCH",
+                                    url=base.replace("user_id=eq.u", "user_id=eq.v") + "&row_version=eq.3",
+                                    json_body={"notes": "x"})
     with pytest.raises(WriteTicketError):         # no precondition
         sync_writer.child_op_ticket(op, account="u", method="PATCH", url=base, json_body={"notes": "x"})
     with pytest.raises(WriteTicketError):         # another row
@@ -348,7 +353,7 @@ def _authorize(obs_id, unit, **overrides):
     kwargs = dict(
         observation_id=obs_id, cloud_observation_id=_row("observations", obs_id)["cloud_id"],
         link_generation=_row("observations", obs_id)["sync_link_generation"], kind="photo", unit_key=unit,
-        op="patch", authority=AUTOMATIC, expected_row_version=1, sent={"notes": "x"}, before={},
+        op="patch", authority=AUTOMATIC, account=USER_ID, expected_row_version=1, sent={"notes": "x"}, before={},
         precondition="row_version=eq.1",
     )
     kwargs.update(overrides)
@@ -603,7 +608,7 @@ def test_order_normalization_never_moves_a_photo_with_an_unsettled_write(two_des
         conn.execute("UPDATE observations SET cloud_id = 'c-obs' WHERE id = ?", (obs_id,))
         conn.commit()
         state.insert_child_op(conn.cursor(), observation_id=obs_id, kind="photo", unit_key="photo:c-micro",
-                              op="patch", authority="automatic", link_generation=0, expected_row_version=1,
+                              op="patch", authority="automatic", link_generation=0, account=USER_ID, expected_row_version=1,
                               sent={"fields": {"sort_order": 0}}, before={})
         conn.commit()
     finally:

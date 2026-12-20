@@ -911,6 +911,7 @@ _S4_TABLES_SQL = (
                                                                    'delete_intent')),
         token_id             INTEGER REFERENCES observation_sync_tokens(token_id),
         link_generation      INTEGER NOT NULL,
+        account              TEXT    NOT NULL,
         expected_row_version INTEGER,
         sync_key             TEXT,
         sent                 TEXT    NOT NULL,
@@ -1001,7 +1002,7 @@ def _ensure_s4_structure(cursor, counts: dict) -> None:
 def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     """The outstanding operation of one child row, or ``None``."""
     cursor.execute(
-        "SELECT op_id, observation_id, kind, unit_key, op, authority, token_id, link_generation, "
+        "SELECT op_id, observation_id, kind, unit_key, op, authority, token_id, link_generation, account, "
         "expected_row_version, sync_key, sent, before, delivery, state, created_at "
         "FROM observation_sync_child_ops WHERE kind = ? AND unit_key = ?",
         (str(kind), str(unit_key)),
@@ -1010,7 +1011,7 @@ def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     if row is None:
         return None
     names = ("op_id", "observation_id", "kind", "unit_key", "op", "authority", "token_id", "link_generation",
-             "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at")
+             "account", "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at")
     record = dict(zip(names, row))
     for name in ("sent", "before"):
         try:
@@ -1031,22 +1032,26 @@ def observation_child_ops(cursor, observation_id: int) -> list[dict]:
 
 
 def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op: str, authority: str,
-                    link_generation: int, expected_row_version: int | None, sent: dict, before: dict,
+                    link_generation: int, account: str, expected_row_version: int | None, sent: dict, before: dict,
                     sync_key: str | None = None, token_id: int | None = None, state: str = "sending") -> int:
     """Persist a child operation (only ``child_writer.authorize_child``, in
     its authorization transaction). Raises ``sqlite3.IntegrityError`` when
     the row already has one outstanding. A create starts ``authorized``
     (not sent yet) and turns ``sending`` in its own commit just before its
-    one request, so a crash before that commit proves it was never sent."""
+    one request, so a crash before that commit proves it was never sent.
+    ``account``: the signed-in account it is sent for; only that account
+    delivers or settles it."""
     if state not in CHILD_OP_STATES:
         raise ValueError(f"unknown child operation state {state!r}")
+    if not str(account or "").strip():
+        raise ValueError("a child operation names its account")
     cursor.execute(
         "INSERT INTO observation_sync_child_ops "
-        "(observation_id, kind, unit_key, op, authority, token_id, link_generation, expected_row_version, "
-        "sync_key, sent, before, delivery, state, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        "(observation_id, kind, unit_key, op, authority, token_id, link_generation, account, "
+        "expected_row_version, sync_key, sent, before, delivery, state, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
         (int(observation_id), str(kind), str(unit_key), str(op), str(authority), token_id,
-         int(link_generation), None if expected_row_version is None else int(expected_row_version),
+         int(link_generation), str(account).strip(), None if expected_row_version is None else int(expected_row_version),
          sync_key, _value_text(sent or {}), _value_text(before or {}), str(state), _now()),
     )
     return int(cursor.lastrowid)
