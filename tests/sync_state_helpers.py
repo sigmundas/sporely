@@ -170,3 +170,23 @@ def route_tombstones_to_fake(monkeypatch) -> None:
         return True
 
     monkeypatch.setattr(reconcile_child, "send_photo_tombstone", _send)
+
+
+def inventory_from_reads(client, obs_cloud_id):
+    """``get_observation_child_inventory`` for older test doubles that keep
+    their cloud rows behind ``get_observation`` / ``pull_image_metadata`` /
+    ``pull_measurements_for_images``: the double's own rows, as the one
+    snapshot the server would answer (production has no such fallback)."""
+    observation = client.get_observation(str(obs_cloud_id))
+    if observation is None:
+        return None
+    try:
+        images = client.pull_image_metadata(str(obs_cloud_id), include_deleted_for_sync=True) or []
+    except TypeError:
+        images = client.pull_image_metadata(str(obs_cloud_id)) or []
+    images = [dict(row or {}) for row in images]
+    ids = [str(row.get("id") or "").strip() for row in images if str(row.get("id") or "").strip()]
+    fetch = getattr(client, "pull_measurements_for_images", None)
+    measurements = [dict(row or {}) for row in (fetch(ids) or [])] if callable(fetch) and ids else []
+    return {"observation": dict(observation or {}), "complete": True, "images": images,
+            "measurements": measurements}

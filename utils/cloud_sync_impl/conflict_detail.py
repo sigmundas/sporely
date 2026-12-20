@@ -89,7 +89,7 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
     _normalize_sync_key_value,
 )
-from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
+from utils.cloud_sync_impl.capabilities import read_child_inventory
 
 
 # The per-field rows (``CONFLICT_DIALOG_FIELDS``) and their labels
@@ -602,9 +602,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         raise CloudSyncError(f'Local observation {local_id} not found')
 
     resolved_cloud_id = str(cloud_id or local_obs.get('cloud_id') or '').strip()
-    remote_obs = client.get_observation(resolved_cloud_id)
-
-    remote_images_raw = client.pull_image_metadata(resolved_cloud_id, include_deleted_for_sync=True) or []
+    # One coherent read (R2a): the observation, its photos and their
+    # measurements from one snapshot, never several GETs.
+    inventory = read_child_inventory(client, resolved_cloud_id)
+    remote_obs = dict(inventory['observation'])
+    remote_images_raw = [dict(row) for row in inventory['images']]
     snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(resolved_cloud_id))
     baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
     baseline_images = [dict(row or {}) for row in (snapshot.get('images') or [])]
@@ -617,10 +619,9 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         for row in remote_images_raw
         if not str(row.get('deleted_at') or '').strip() and should_pull_cloud_image_to_desktop(row)
     ]
-    remote_measurements = _pull_remote_measurements_for_images(
-        client,
-        [str(row.get('id') or '').strip() for row in remote_images if str(row.get('id') or '').strip()],
-    )
+    shown_photo_ids = {str(row.get('id') or '').strip() for row in remote_images}
+    remote_measurements = [dict(row) for row in inventory['measurements']
+                           if str(row.get('image_id') or '').strip() in shown_photo_ids]
 
     # 1. Field comparisons — simplified sync model.
     #

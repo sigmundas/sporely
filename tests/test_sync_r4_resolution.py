@@ -196,7 +196,8 @@ def test_identical_copies_under_review_are_acknowledged_by_the_gate(two_desktops
 
     assert manual == [] and errors == []
     assert not under_review(_row("observations", obs_id))
-    assert _saves(cloud) == [] and not [r for r in cloud.requests if r["method"] in {"POST", "PATCH"}]
+    assert _saves(cloud) == [] and not [r for r in cloud.requests if r["method"] in {"POST", "PATCH"}
+                                        and r["path"] != "rpc/get_observation_child_inventory"]
 
 
 def test_the_gate_runs_no_automatic_plan(two_desktops):
@@ -212,7 +213,8 @@ def test_the_gate_runs_no_automatic_plan(two_desktops):
     manual, errors = cloud_sync.finalize_sync_candidates(client, [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
 
     assert [m["local_id"] for m in manual] == [obs_id] and errors == []
-    assert not [r for r in cloud.requests if r["method"] in {"POST", "PATCH"}]
+    assert not [r for r in cloud.requests if r["method"] in {"POST", "PATCH"}
+                and r["path"] != "rpc/get_observation_child_inventory"], "reads only"
 
 
 def test_a_plan_without_its_comparison_or_with_media_deletion_is_refused(two_desktops):
@@ -432,7 +434,7 @@ def test_a_local_child_write_during_the_comparison_refuses_the_apply(two_desktop
     finally:
         conn.close()
     client = cloud.client()
-    read = client.get_observation
+    read = client.get_observation_child_inventory
 
     def _read_while_a_sync_writes(cloud_id):
         conn = get_connection()
@@ -443,7 +445,7 @@ def test_a_local_child_write_during_the_comparison_refuses_the_apply(two_desktop
             conn.close()
         return read(cloud_id)
 
-    client.get_observation = _read_while_a_sync_writes
+    client.get_observation_child_inventory = _read_while_a_sync_writes
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
 
     with pytest.raises(cloud_sync.CloudSyncError, match="child_changed"):

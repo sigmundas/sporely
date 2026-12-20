@@ -175,6 +175,14 @@ class FakePostgrest:
     })
 
     def _rpc(self, name: str, payload: dict, headers: dict, **_write_kw) -> _FakeResponse:
+        if name == "get_observation_child_inventory":
+            # D6 (one snapshot): this double has no child tables, so an
+            # observation of the caller's is the whole inventory.
+            row = next((r for r in self.rows if str(r["id"]) == str(payload.get("p_observation_id"))
+                        and r.get("user_id") == str(headers.get("x-fake-user") or USER_ID)), None)
+            body = None if row is None else {"observation": copy.deepcopy(row), "complete": True,
+                                             "images": [], "measurements": []}
+            return _FakeResponse(200, body)
         if name in self._WRITE_RPCS or name in {"save_observation", "settle_save_attempt"}:
             refusal = self._write_block_refusal(headers)
             if refusal is not None:

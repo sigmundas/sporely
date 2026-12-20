@@ -8,6 +8,8 @@ from utils.cloud_sync_impl import child_identity
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
+from tests.sync_state_helpers import inventory_from_reads
+
 def _create_calibrations_table(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -361,6 +363,7 @@ def test_get_conflict_detail_uses_calibration_uuid_for_image_matching(monkeypatc
     )
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, cloud_id):
             return dict(remote_obs)
 

@@ -23,6 +23,8 @@ from utils import cloud_sync
 CLOUD_ID = "obs-cloud-precision"
 
 
+from tests.sync_state_helpers import inventory_from_reads
+
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     path = tmp_path / "mushrooms.db"
@@ -80,6 +82,7 @@ def test_conflict_detail_does_not_auto_push_legacy_exact(db):
     _seed(db)
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid):
             return _remote()
 

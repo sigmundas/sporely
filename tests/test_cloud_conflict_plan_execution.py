@@ -36,6 +36,8 @@ from database import schema as db_schema
 # These tests mock the snapshot store; the wrappers run the commit the
 # production code hands to it, and record a settle as the old "stamp".
 
+from tests.sync_state_helpers import inventory_from_reads
+
 def _committing(store):
     def wrapped(*args, **kwargs):
         result = store(*args, **kwargs)
@@ -69,6 +71,7 @@ class _RecordingClient:
         self._remote_obs = dict(remote_obs)
         self.patches = patches if patches is not None else []
 
+    get_observation_child_inventory = inventory_from_reads
     def get_observation(self, _cloud_id):
         return dict(self._remote_obs)
 
@@ -530,6 +533,7 @@ def test_ordinary_snapshot_write_prunes_accepted_asymmetry_when_counterpart_appe
                         lambda _oid: [])
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
             return [{"id": "c9", "desktop_id": 9, "image_type": "microscope"}]
@@ -562,6 +566,7 @@ def test_ordinary_snapshot_never_creates_acceptance(monkeypatch):
                         lambda _oid: [])
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
 
@@ -608,6 +613,7 @@ def test_ordinary_snapshot_write_prunes_measurement_asymmetry_when_owner_changes
                         lambda _oid: [{"id": 31, "image_id": 7, "length_um": 5.0}])
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
 
@@ -687,6 +693,7 @@ def test_sqlite_snapshot_round_trip_prunes_acceptance_across_connections(isolate
     conn.close()
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
             return [{"id": "c9", "desktop_id": 9, "image_type": "microscope"}]
@@ -738,6 +745,7 @@ def test_sqlite_ordinary_sync_never_creates_acceptance(isolated_sqlite_profile):
     """Ordinary sync's _store_remote_snapshot must not invent acceptance entries."""
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
 
@@ -803,6 +811,7 @@ def test_sqlite_snapshot_round_trip_prunes_measurement_when_owner_changes(isolat
     conn.close()
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return {"id": _cid}
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
 
@@ -833,8 +842,6 @@ def _make_get_conflict_detail_env(monkeypatch, *, local_obs, remote_obs,
                         lambda _id: [dict(r) for r in (local_images or [])])
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
                         lambda _id: [dict(r) for r in (local_measurements or [])])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
-                        lambda *a: [dict(r) for r in (remote_measurements or [])])
     def _lookup(_id):
         by_cloud = {}
         by_local = {}
@@ -851,9 +858,11 @@ def _make_get_conflict_detail_env(monkeypatch, *, local_obs, remote_obs,
                         lambda _cid: snapshot or "")
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cid): return dict(remote_obs)
         def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
             return [dict(r) for r in (remote_images or [])]
+        def pull_measurements_for_images(self, _ids): return [dict(r) for r in (remote_measurements or [])]
 
     return Client()
 
@@ -1367,6 +1376,7 @@ class _StubClient:
     def __init__(self, env):
         self.env = env
 
+    get_observation_child_inventory = inventory_from_reads
     def get_observation(self, _cid):
         return dict(self.env.remote_obs)
 

@@ -224,3 +224,35 @@ def test_rows_kept_only_on_this_device_are_never_uploaded_by_the_ordinary_push(t
     assert len(cloud.rows("spore_measurements")) == measurements, "the kept measurement is not created"
     assert not cloud.media_requests or all(new_photo != m for m in cloud.media_requests)
 
+
+# ── The comparison is one coherent read (R4 round 1 item 13, mapped to R2a) ──
+
+
+def test_the_comparison_is_one_inventory_read_never_separate_reads(two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, _image_id, _row_ = _linked_photo(tmp_path, cloud)
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    cloud.requests.clear()
+
+    cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+
+    assert [r["path"] for r in cloud.requests] == ["rpc/get_observation_child_inventory"]
+
+
+@pytest.mark.parametrize("reason", ["too_large", "foreign_child"])
+def test_a_refused_inventory_refuses_the_comparison_with_its_status(two_desktops, tmp_path, reason):
+    cloud = VersionedCloud()
+    obs_id, _image_id, _row_ = _linked_photo(tmp_path, cloud)
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    if reason == "too_large":
+        cloud.inventory_limits = (0, 20000)
+    else:
+        cloud.tables["observation_images"][0]["user_id"] = "someone-else"
+    cloud.requests.clear()
+
+    with pytest.raises(cloud_sync.ChildInventoryRefusedError) as refused:
+        cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+
+    assert refused.value.reason == reason and "not synced" in str(refused.value)
+    assert [r["path"] for r in cloud.requests] == ["rpc/get_observation_child_inventory"], \
+        "no fallback to separate reads"

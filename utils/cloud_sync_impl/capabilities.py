@@ -6,7 +6,7 @@ in Stage S3 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-from utils.cloud_sync_impl.errors import CloudChildVersionsMissingError
+from utils.cloud_sync_impl.errors import ChildInventoryRefusedError, CloudChildVersionsMissingError
 
 
 def _require_child_versions(client) -> None:
@@ -54,3 +54,17 @@ METADATA_PURPOSE_OWNER_SYNC = 'owner_sync'
 
 
 METADATA_PURPOSE_PUBLIC_MICROSCOPY = 'public_microscopy'
+
+
+def read_child_inventory(client: "SporelyCloudClient", obs_cloud_id) -> dict:
+    """One observation's coherent read (redesign §2): its row, every photo
+    (tombstones included) and every measurement of them, from one snapshot.
+    Raises :class:`ChildInventoryRefusedError` when the server refuses it
+    (not the account's, a foreign child, too large): that observation's
+    child sync is refused, never served by separate reads."""
+    inventory = client.get_observation_child_inventory(obs_cloud_id)
+    if inventory is None:
+        raise ChildInventoryRefusedError(obs_cloud_id, 'missing')
+    if not inventory.get('complete'):
+        raise ChildInventoryRefusedError(obs_cloud_id, inventory.get('reason'))
+    return inventory

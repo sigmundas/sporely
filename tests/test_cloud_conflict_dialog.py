@@ -20,6 +20,8 @@ import ui.cloud_conflict_dialog as conflict_ui
 import utils.cloud_sync as cloud_sync
 
 
+from tests.sync_state_helpers import inventory_from_reads
+
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
@@ -356,15 +358,18 @@ def test_detail_model_pairs_only_stable_identity_and_exposes_measurement_values(
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _id: copy.deepcopy(local_images))
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation", lambda _id: [dict(local_measurement), dict(local_only_measurement)])
     monkeypatch.setattr(cloud_sync, "_load_local_measurement_lookup", lambda _id: ({}, {31: dict(local_measurement), 32: dict(local_only_measurement)}))
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args: [dict(remote_measurement), dict(cloud_only_measurement)])
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _id: __import__("json").dumps(snapshot))
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _id):
             return dict(remote_obs)
 
         def pull_image_metadata(self, _id, include_deleted_for_sync=False):
             return copy.deepcopy(remote_images)
+
+        def pull_measurements_for_images(self, _ids):
+            return [dict(remote_measurement), dict(cloud_only_measurement)]
 
     detail = cloud_sync.get_conflict_detail(Client(), 1, "obs-cloud")
     matched = next(pair for pair in detail["image_pairs"] if pair["local"] and pair["local"].get("local_id") == 8)
@@ -612,6 +617,7 @@ def test_duplicate_local_cloud_identity_is_reported_and_disables_actions(monkeyp
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _id: "")
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _id): return dict(local_obs)
         def pull_image_metadata(self, _id, include_deleted_for_sync=False): return copy.deepcopy(remote_images)
 

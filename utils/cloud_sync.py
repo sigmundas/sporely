@@ -130,6 +130,7 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
 from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     CHILD_VERSIONS_MISSING_MESSAGE,
     CloudChildVersionsMissingError,
+    ChildInventoryRefusedError,
     AccountMismatchError,
     LinkInstallRefusedError,
     CloudImageBytesNotDesiredError,
@@ -377,6 +378,7 @@ from utils.cloud_sync_impl.capabilities import (  # noqa: F401  (facade re-expor
     _owner_sync_parents_supported,
     _remote_metadata_purpose,
     _require_child_versions,
+    read_child_inventory,
 )
 from utils.cloud_sync_impl.remote_reads import (  # noqa: F401  (facade re-export)
     _group_remote_measurements_by_observation,

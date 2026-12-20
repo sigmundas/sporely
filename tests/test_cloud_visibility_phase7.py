@@ -11,6 +11,8 @@ import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 
 
+from tests.sync_state_helpers import inventory_from_reads
+
 @pytest.fixture(autouse=True)
 def _d3_observation_saves_accepted(monkeypatch):
     """D3: these tests' subject is not the observation write; it succeeds as
@@ -3330,6 +3332,7 @@ def test_get_conflict_detail_ignores_file_size_differences(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: json.dumps(baseline_snapshot))
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, cloud_id):
             return dict(remote_obs)
 
@@ -4320,6 +4323,7 @@ def test_get_conflict_detail_ignores_tombstoned_image_changes_for_cloud_id_and_s
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: json.dumps(baseline_snapshot))
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, cloud_id):
             return dict(remote_obs)
 
@@ -4370,6 +4374,7 @@ def test_get_conflict_detail_suppresses_equivalent_local_and_cloud_image_removal
     )
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, _cloud_id):
             return dict(remote_obs)
 

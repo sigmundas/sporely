@@ -63,6 +63,25 @@ class CloudChildVersionsMissingError(CloudSyncError):
         super().__init__(CHILD_VERSIONS_MISSING_MESSAGE)
 
 
+class ChildInventoryRefusedError(CloudSyncError):
+    """One observation's coherent child read (``get_observation_child_inventory``)
+    was refused: the observation is not this account's, a child row belongs to
+    another account, or it has more photos or measurements than one read
+    serves. Its child sync is refused with this status; nothing falls back to
+    separate reads (several reads are several snapshots)."""
+
+    def __init__(self, obs_cloud_id, reason: str):
+        self.obs_cloud_id = str(obs_cloud_id or '').strip()
+        self.reason = str(reason or 'incomplete')
+        text = {
+            'missing': 'is not in this Sporely Cloud account',
+            'foreign_child': 'has a photo or measurement owned by another account',
+            'too_large': 'has more photos or measurements than one sync read serves',
+        }.get(self.reason, 'could not be read as one consistent set')
+        super().__init__(f'Cloud observation {self.obs_cloud_id} {text}; its photos and measurements '
+                         f'are not synced ({self.reason}).')
+
+
 class CloudReauthRequiredError(CloudSyncError):
     """Raised when the refresh endpoint proves the refresh token is dead.
 

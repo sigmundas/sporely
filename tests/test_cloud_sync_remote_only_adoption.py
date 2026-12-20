@@ -70,6 +70,11 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
     def list_remote_observations(self):
         return [copy.deepcopy(row) for row in self.rows.values()]
 
+    def get_observation_child_inventory(self, cloud_id):
+        from tests.sync_state_helpers import inventory_from_reads
+
+        return inventory_from_reads(self, cloud_id)
+
     def get_observation(self, cloud_id):
         row = self.rows.get(str(cloud_id or "").strip())
         return copy.deepcopy(row) if row else None
