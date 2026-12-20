@@ -1,8 +1,8 @@
 # Desktop sync executor redesign (2026-12-17)
 
 S0–S3 and S4a are implemented, S4b partly (stage record, §7); S4b's
-remainder (S4c), S5 and S6 are not. **Paused 2026-12-20; a re-scope (R0–R5,
-replacing S4c–S6) is proposed in §11, for the owner's decision.** Branch `claude/desktop-sync-redesign`,
+remainder (S4c), S5 and S6 are not. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
+S4c–S6); see §11.7.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
 release candidate). That branch and its regression tests are preserved
 unchanged; this redesign starts from them.
@@ -1785,3 +1785,23 @@ section above is the revised one.
 6. **SQLite schema changes** to the unreleased S4 tables (R3, R4), and
    whether any profile migrated by a branch build must be upgraded in
    place.
+
+### 11.7 Owner decisions recorded (2026-12-20)
+
+The owner approved the §11 re-scope as recommended:
+
+1. R0 preparation is approved: the `c46cee9` and old-Android wire checks
+   and pgTAP on the exact migration revision, on the isolated stack, and a
+   production runbook. The production migration itself is a separate,
+   specific approval.
+2. Approved: the desktop requires B; A' paths are removed.
+3. Approved: resolution as a local rebase; a review ends at Apply.
+4. Approved: owed work derived from verified digests; a held widening waits
+   for the next sync.
+5. Deferred to the start of R3, with both options worked out.
+6. Approved: SQLite changes to the unreleased S4 tables. No real profile
+   holds them (the owner's real database was migrated only by the main
+   build `c46cee9`), so no in-place upgrade path is needed.
+
+Stage order: R0 (preparation in parallel with R1), R1, R4, R2a, R2b, R3, R5.
+S4c, S5 and S6 are replaced and will not be implemented.
