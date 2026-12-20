@@ -272,22 +272,23 @@ Inside `push_all` / `pull_all`:
 ### Conflict resolution surface
 
 ```
-finalize_sync_candidates()          (facade)
+finalize_sync_candidates()          (facade: the gate; no automatic plan, identical copies converge)
+get_conflict_detail()               (utils/cloud_sync_impl/conflict_detail.py: the comparison and what it showed)
 build_conflict_plan_baseline()      (utils/cloud_sync_impl/conflict_plan.py)
-resolve_conflict()                  (facade: the one executor; presets keep_local/keep_cloud/merge/plan)
+apply_resolution(), preset_plan()   (utils/cloud_sync_impl/resolution.py: the rebase, no network)
+commit_resolution()                 (utils/cloud_sync_impl/sync_commit.py: its one transaction)
+resolve_conflict()                  (facade: read for a preset, Apply, then the ordinary push)
 resolve_conflict_plan()             (facade: the plan preset)
-save_resolution()                   (utils/cloud_sync_impl/observation_save_push.py: the one field save)
-get_conflict_detail()               (utils/cloud_sync_impl/conflict_detail.py)
 ```
 
-D3 (sync-integrity audit §7.3): every resolution runs its media step, then
-one `save_observation` (`save_resolution`) with every observation field
-choice; its acknowledgement ends the review. The narrowing under review is
-`save_visibility_narrowing` in the same owner.
-
-Conflict *execution* (`resolve_conflict_*`, `finalize_sync_candidates`) stays
-in the facade with the observation-completion and conflict-review marker
-writers; it calls the read-only detail and plan-model owners downward.
+R4 (desktop sync redesign §11.4): a resolution is a local rebase. Apply
+checks what the comparison showed (`plan_baseline.shown`), moves the decided
+units' baselines to the cloud values shown, takes cloud-side choices
+locally, records local-side choices as intents, and ends the decided reviews,
+in one transaction; the ordinary sync then sends what is left. The dialog's
+Apply worker calls `apply_resolution` only; the observations tab starts the
+ordinary sync after the dialog. The narrowing under review is
+`save_visibility_narrowing` in `observation_save_push.py`.
 
 ### Other public state-mutation entry points (called from UI)
 
@@ -322,7 +323,7 @@ writers; it calls the read-only detail and plan-model owners downward.
 | Three-way conflict analysis | `_analyze_observation_push_conflicts` (`utils/cloud_sync_impl/preflight.py`), `ObservationPushConflictReport` (`utils/cloud_sync_impl/reconciliation/report.py`), `build_conflict_plan_baseline` (`utils/cloud_sync_impl/conflict_plan.py`), `get_conflict_detail` (`utils/cloud_sync_impl/conflict_detail.py`) | Compare local vs cloud vs baseline; block writes on both-changed | Push loops writing without preflight | A conflict plan's baseline keeps the old value of every field it left undecided (`_unsettled_observation_fields_after_plan`, `utils/cloud_sync_impl/conflict_plan.py`). "Needs review" marker: set by `_set_observation_conflict_review_pending`; cleared only by the sync-state writers that stamp the row (`_set_observation_sync_state`) |
 | Local-vs-cloud change analysis | `_local_has_real_changes_since_snapshot` (`utils/cloud_sync_impl/preflight.py`), `_remote_snapshot_has_meaningful_changes` (L9111), `_clear_observation_dirty_if_no_real_changes` (L4360) | Distinguish real edits from no-op noise | — | Feeds the no-op fast path |
 | Observation push identity resolution | `SporelyCloudClient._resolve_existing_observation_for_push` (`CloudSyncPushIdentityMixin`, `utils/cloud_sync_impl/image_identity.py`), `ObservationIdentityConflictError` (`utils/cloud_sync_impl/errors.py`) | Decide which existing cloud observation a push targets: the verified local `cloud_id` only; a `cloud_id` that does not verify raises (never POST, never PATCH blindly) | Callers doing their own `cloud_id`/`desktop_id` fallback logic | See "Observation identity model" below. `desktop_id` is retired as an observation identity (per-record sync keys) |
-| Observation create identity (state L0) | `SporelyCloudClient._create_observation`, `_recover_create`; `adopt_observation_by_sync_key`, `recover_legacy_observation`, `is_sync_key_unique_violation` (`utils/cloud_sync_impl/observation_identity.py`); the frozen create marker and the single-send INSERT, `freeze_create_marker`, `classify_found_row`, `phase_two_attempt`, `post_observation_once`, `recreate_uncertain_creates` (`utils/cloud_sync_impl/observation_create.py`, D0 §10); `ObservationAdoptionConflictError`, `CreateUncertainError` | POST only with the committed local `sync_key`, once, after the marker is persisted; an ambiguous answer is resolved by a lookup judged against the marker (never re-INSERTed; nothing found is "create uncertain" until the user chooses Upload again); `23505` on `observations_user_sync_key_uidx` adopts this database's own row (equal content → link; different → conflict, never PATCH); one-time read-only legacy recovery for `legacy_recovery_pending` rows | POSTs without a key; matching on SQLSTATE alone; resending an INSERT | Every other refusal is a plain error. Conflict resolution links the keyed row first (`_link_sync_key_adoption_conflict`). The link ends the marker and stores its phase 2 as the row's attempt (`install_link`) |
+| Observation create identity (state L0) | `SporelyCloudClient._create_observation`, `_recover_create`; `adopt_observation_by_sync_key`, `recover_legacy_observation`, `is_sync_key_unique_violation` (`utils/cloud_sync_impl/observation_identity.py`); the frozen create marker and the single-send INSERT, `freeze_create_marker`, `classify_found_row`, `phase_two_attempt`, `post_observation_once`, `recreate_uncertain_creates` (`utils/cloud_sync_impl/observation_create.py`, D0 §10); `ObservationAdoptionConflictError`, `CreateUncertainError` | POST only with the committed local `sync_key`, once, after the marker is persisted; an ambiguous answer is resolved by a lookup judged against the marker (never re-INSERTed; nothing found is "create uncertain" until the user chooses Upload again); `23505` on `observations_user_sync_key_uidx` adopts this database's own row (equal content → link; different → conflict, never PATCH); one-time read-only legacy recovery for `legacy_recovery_pending` rows | POSTs without a key; matching on SQLSTATE alone; resending an INSERT | Every other refusal is a plain error. A conflict resolution's Apply links the keyed row shown (`commit_resolution`, `sync_key` checked) and ends the marker; an automatic link ends the marker and stores its phase 2 as the row's attempt (`install_link`) |
 | Upload gate | `SporelyCloudClient.sync_identity_ready` ("cloud not ready" probe), `_raise_write_rejection` / `_check_upload_refusal` (refusal latch), `sync_all` upload phase, `utils/sync_client_identity.py` (headers, hints, banner reason) | Probe `select=sync_key&limit=0` before uploading; stop the run's upload phase on `P0001` `sporely_upgrade_required` / `sporely_sync_identity_refused` or a media `426`; keep pull | Treating a refusal as an auth or transient error | Reason persisted in `cloud_upload_blocked_reason`; the observations tab shows it until uploads run again |
 | Image push identity resolution | `SporelyCloudClient._resolve_existing_image_for_push` (`CloudSyncPushIdentityMixin`, `utils/cloud_sync_impl/image_identity.py`), `ImageIdentityConflictError` (`utils/cloud_sync_impl/errors.py`) | Decide which existing cloud image a push targets: the verified local `images.cloud_id` only, under the same cloud observation; a linked row that is gone, soft-deleted or under another observation raises (no PATCH/POST, stays dirty) | Callers doing their own `cloud_id`/`desktop_id` fallback logic | `desktop_id` is retired as an image identity: never looked up, released or written by push. An unlinked image takes the child create path below |
 | Child create identity (state L0) | `create_child_row`, `adopt_child_by_sync_key`, `recover_legacy_child`, `require_committed_parent`, `redirty_interrupted_child_creates` (`utils/cloud_sync_impl/child_identity.py`); `ChildAdoptionConflictError`, `ChildParentNotLinkedError` | Images (upload and metadata-only anchors) and measurements: created only under a parent whose `cloud_id` is committed locally; POST with the committed `sync_key`; `23505` on the table's `*_user_sync_key_uidx` adopts this database's own row after the parent check (never re-parented), the tombstone check (never resurrected) and a content check (different → error, never PATCH); one-time read-only legacy recovery restricted to the linked parent | POSTs without a key or before the parent link; matching on SQLSTATE alone | An adopted image reuses the row's reserved `storage_path`: its bytes go to that key and the row is not written; when the parent observation has no cover keys at all (a crash before its media-key PATCH), they are set with a PATCH that matches only while both are still NULL (`_restore_missing_observation_media_keys`). A one-time legacy recovery link (`is_legacy_link`) receives no write of any kind: no confirming byte upload, no cover repair. A new reservation or an anchor promotion's reserved key is kept, not rolled back, when the upload outcome is uncertain (timeout, lost connection, worker 5xx), and the observation stays dirty. An adopted child's fetched row is its baseline (`remember_judged_child_row`, used once by `_store_remote_snapshot`, kept even when a later read no longer lists the row); `push_all` drops unused judged rows on every exit and `pull_all` at its start. A linked anchor whose cloud row is deleted is refused, never un-deleted. The local link commits only after the row's work, with the cleared legacy marker. An interrupted image create or anchor promotion re-dirties its observation on the next push (`sporely_cloud_child_create_pending_obs_<id>`, set before every image create, promotion reservation and byte upload, including a resumed promotion, and cleared with the image's link commit) |
@@ -359,9 +360,10 @@ writers; it calls the read-only detail and plan-model owners downward.
    writes an identity onto an existing cloud row; nothing heals `desktop_id`.
    Conflict detail and conflict plans pair child rows by cloud id, then by key.
    On explicit resolution (a reviewed plan, keep-device, keep-cloud or merge)
-   the key-paired children are linked locally first
-   (`link_reviewed_key_pairs`: same key, already-linked parent, not deleted;
-   no cloud write), so either choice runs on the verified `cloud_id` path.
+   the decided key-paired children (and a decided measurement's unlinked
+   parent photo of the same key) are linked in the Apply's own transaction
+   (same key as the cloud row shown under this observation; no cloud write),
+   so either choice runs on the verified `cloud_id` path.
    The cloud-inbox import keeps each cloud row's key and links every image by
    the cloud row it came from.
 4. **Download from Cloud creates local rows with `cloud_id` set and the cloud
@@ -644,7 +646,7 @@ and `_remote_snapshot_has_meaningful_changes` (L9111).
 **Both changed** → conflict: automatic push and pull for that observation
 are blocked, `_record_observation_review` opens its review (the
 `observation_sync_reviews` rows, a state of its own), and the UI offers
-keep-local / keep-cloud / merge via the `resolve_conflict_*` family. "Needs
+keep-local / keep-cloud / merge and the per-item plan (`apply_resolution`). "Needs
 review" means: no writes in either direction for that observation until the
 user chooses. An ordinary edit never ends a review (audit D7); a resolution
 does, and so does a classification that finds the sides converged.
@@ -661,8 +663,8 @@ work failed.**
   `docs/cloud-sync-orchestration-design.md` sections 1 and 2):
   `push_all` stamps `synced` right after the observation PATCH/POST, before
   child work and the snapshot. Pull, keep-local, keep-cloud and merge also
-  stamp before storing the snapshot. Only `resolve_conflict_plan` stores the
-  snapshot first.
+  stamp before storing the snapshot. A resolution (R4) writes its rebased
+  baseline and the row's state in one transaction.
 - **Child-operation failure**: per-observation push catches child errors,
   records them in the result's `errors`, and compensates with
   `mark_observation_dirty` after the stamp. Other observations continue. The

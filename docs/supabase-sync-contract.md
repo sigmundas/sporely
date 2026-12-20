@@ -1129,7 +1129,11 @@ direct writes and their own baselines until D6.
   applies and baselines nothing, the child repair passes wait, the gate
   runs no automatic plan, and no other reader marks the review read; the
   review keeps showing every difference as a choice (also a differing
-  location pair and the unpaired media). A linked adoption review whose
+  location pair and the unpaired media). Since R4 an unlinked row is linked
+  by the Apply of its resolution (to the shown keyed copy, its `sync_key`
+  checked in the commit), which ends the create marker; no resolution
+  leaves an `adoption_link` review behind any more (one from an older
+  branch build is ended by the Apply that decides the row). A linked adoption review whose
   copies no longer differ at all (statistics included) is acknowledged by
   the gate (nothing is left to decide). An undone link keeps the row's
   pending edits and reviews; a refusal ends only the marker its own
@@ -1162,8 +1166,9 @@ direct writes and their own baselines until D6.
   child and image repairs, the tombstones, receipt recovery, replays)
   applies a value to, sends, or re-baselines a unit with an open review of
   any kind (adoption, stale editor, field conflict, receipt, dependent,
-  whole row); only the acknowledgement of the user's resolution ends a
-  review. It is enforced where every path goes through: the guarded sync
+  whole row); only the user's resolution ends a review, and since R4 it
+  ends it at Apply (owner decision 2026-12-20, see "Conflict resolution as
+  a local rebase"). It is enforced where every path goes through: the guarded sync
   commit (outside a resolution a baseline keeps each reviewed field's
   previous value, none is written for a whole-row review or without a
   previous baseline, reviewed intents stay, and no review ends), the
@@ -1236,14 +1241,62 @@ direct writes and their own baselines until D6.
   INSERT with a review older than its marker is sent: it creates the
   cloud copy and overwrites no cloud value; the review stays for the
   user.
-- **Conflict resolution: one executor** (`resolve_conflict`; presets
-  `keep_local`, `keep_cloud`, `merge` and the dialog's `plan`). A strictly
-  narrower visibility is saved first (see "Privacy narrowing comes first"
-  below). Media operations run next and keep their retries. Then one save
-  carries every other observation field decision at the version the
-  resolution read (or the narrowing returned): a local choice is sent, a
-  cloud choice is applied locally from the acknowledged row, in the
-  transaction that consumes the attempt and ends the review.
+- **Conflict resolution as a local rebase** (desktop sync redesign R4,
+  owner decision 2026-12-20; it replaces the one executor of D3).
+  The dialog (or a preset: `keep_local`, `keep_cloud`, `merge`) decides on
+  one comparison (`get_conflict_detail`), whose `plan_baseline.shown`
+  records the cloud rows it read with their `row_version`s, the local
+  row's revision, link and baseline revision, and the ids of the reviews
+  it read. **Apply writes nothing to the cloud.** In one committer
+  transaction (`sync_commit.commit_resolution`) it refuses, writing
+  nothing, unless the row is still what the comparison showed: the same
+  link (or an unlinked row whose `sync_key` is the shown copy's), link
+  generation, local revision and baseline revision, no outstanding save
+  attempt, no outstanding child operation on a decided row, and every open
+  review covering a decided unit (its own, a collective `images` /
+  `measurements` review, `*`) or one it ends is the one shown, by id (a
+  review opened since over a decided unit, a new collective or whole-row
+  review included, refuses it). Then: each decided unit's baseline becomes
+  the cloud value shown (an observation unit in the observation baseline,
+  a photo or measurement in its own child baseline at the shown version);
+  a cloud-side choice also writes the shown value locally and retires the
+  unit's intent; a local-side choice records the unit's intent (a new
+  revision: the row stays pending if the app stops before the sync, and a
+  narrowing chosen now is not held back by an earlier stopped one); the
+  decided reviews end. A review ends only when every offered unit it
+  covers is decided (an audience choice never releases an undecided Public
+  GPS change under the same review); a collective review only when every
+  row the comparison showed is decided, otherwise it is kept whole (no
+  refinement). A whole-row review (an adoption, a row without a baseline),
+  the link of an unlinked row and a dependent pair shown together (the
+  point with the country, the taxon with the assessment) are decided whole,
+  or Apply is refused. The shown `row_version` is baselined only for a
+  whole decision with no undecided unit moved in the cloud, so the pull
+  still reads the row for such a change. A one-sided local or cloud row ends its row's review and
+  is left to the ordinary sync (an upload or download; keep-only choices
+  record accepted asymmetry). A chosen statistics recompute is computed
+  locally in the same transaction, unless a measurement download is
+  pending. Then the ordinary sync sends what is left: a local-side unit has
+  `cloud = baseline != local` and is sent through the ordinary writer (once
+  no review of the row is left open: the review rule) at
+  the version it reads; if the cloud changed since the comparison, both
+  sides differ and the unit is reviewed again ("a row the cloud changed
+  after the dialog read comes back as a new review"). **Known limit:** a
+  cloud change that returns to the shown value before the sync (A -> C ->
+  A) is not seen, as for an ordinary local edit. Two choices the value
+  classification alone cannot express are recorded on the intent: a cloud
+  dependent chosen beside this device's dependency (`restate`: the save
+  carries the cloud's assessment or country with the new taxon or point,
+  only while the local taxon or point is still the one it was chosen
+  beside),
+  and this device's identity (`chosen`: it is sent even where it is no
+  proven concept, and it sets the explicit-clear rule aside, while the
+  cloud still holds the identity shown). This device's side of a
+  dependent it never changed, chosen with this device's new taxon or
+  point, is the old one's and is cleared by the replacement (D0 §4.4,
+  §5.1). The gate (`finalize_sync_candidates`) runs no automatic plan:
+  one-sided work is the ordinary sync's; a row under review whose copies
+  are identical is acknowledged by an empty rebase (`converge`).
   Members of one unit are never chosen from different sides (the plan is
   refused before any write). A unit the resolution did not choose keeps its
   baseline: a conflict leaves the review open, a one-sided change waits for
@@ -1331,12 +1384,11 @@ direct writes and their own baselines until D6.
   settle needs to finish the resolution (the review it leaves, the plan's
   media decisions, the guess choice, the child work read) is persisted with
   the attempt.
-- **A `conflict` answer during a resolution** means the cloud changed after
-  the resolution read it: nothing more is written, the review stays open,
-  and the user is told to reopen the conflict. A save failure after the
-  media step is a partial failure (the media operations are carried for a
-  retry; a field choice is never a completed operation). A privacy quota
-  refusal blocks the row as before.
+- **A `conflict` answer** of the ordinary save after a resolution's Apply
+  is handled like any save: the row is reclassified, and a unit the cloud
+  changed again is reviewed. There is no partial resolution to retry: Apply
+  either commits whole or writes nothing. A privacy quota refusal blocks
+  the row as before.
 - **Visibility narrowing under review** (the no-baseline identity
   contradiction, "Case F"): a versioned save of `visibility` alone at the
   classified version (D0 §8), only for a recorded visibility edit of the
@@ -1349,7 +1401,12 @@ direct writes and their own baselines until D6.
 
 - **Privacy narrowing comes first (owner decision 2026-12-17).** This
   extends "Visibility narrowing under review" beyond Case F.
-  *Resolution order:* when a resolution's choices send a `visibility`
+  *Resolution order (R4):* a resolution writes nothing itself; a narrower
+  visibility chosen from this device is a local intent against the shown
+  (wider) baseline, so the ordinary sync's privacy hold keeps every child
+  write of the observation until the save carrying the narrowing has
+  landed. The paragraph below describes the executor R4 replaced and is
+  kept for the narrowing rules it states: when a resolution's choices send a `visibility`
   strictly narrower than the cloud audience it read (public > friends >
   private), the order is (1) a save of `visibility` alone at the version
   the resolution read, (2) the media operations (images, image metadata,
@@ -1685,7 +1742,7 @@ desktop on `save_observation` (D3)"). What remains:
 - Linked measurements get one decision per row the same way (S4b, `measurement_decision.classify_measurement` over `compare.MEASUREMENT_FIELDS`, the parent compared as the local photo's cloud id; `gallery_rotation` never decides): only this desktop changed it, one PATCH of the changed fields pinned by `row_version` and the parent photo (media keys only onto the keys read); only the cloud changed it, the pull applies it (and makes the mosaic and summary jobs owed) in one transaction that reads the local row, its parent and its baseline again and checks the review lock and any outstanding write; both, or no baseline and the sides differ, one review of that measurement (`measurement:<cloud id>`). A lost key-only measurement write (`image_key`/`thumb_key`, unversioned) over the old keys is uncertain, held and reported, never resent. A new cloud measurement is not imported under a collective or whole-row review. A bulk baseline holds a measurement whose local row differs and a cloud measurement of a linked photo not imported yet.
 - Every child create (a photo or measurement INSERT) is an operation record authorized under the same lock and the privacy hold, `authorized` until a commit turns it `sending` just before its one request (only while its local row still exists unlinked with its key). A lost answer is settled by the row's `sync_key`: found, the next push links it by its key; not found, the create is uncertain: held, reported and sent again only by the user's "Upload again", which keeps the child work owed. A definite refusal ends the record.
 - Jobs (S4b): the public spore mosaic and the structured spore summaries are owed while their record exists (`observation_sync_pending_jobs`), recorded by the commit that makes them owed (an acknowledged measurement write or create, a microscope photo write, a pull that inserts or applies a cloud measurement, the S4 migration, a link, a repair pass that finds the output stale), run only by the ordinary sync, never while an input is under review, a child write is outstanding or a narrowing is unacknowledged (checked again as each job starts), and ended only by the commit that acknowledges the output for the input digest recorded before the run. A media sync visits every observation that owes a job. A missing summary table, and an empty input set while an older mosaic is still delivered, are no acknowledged output.
-- Widening last (V8, S4b): an ordinary save withholds a unit that widens the observation's disclosure (a wider audience, Public GPS on, a wider spore-data visibility, publishing a draft) while a disclosure job is pending, a child write is outstanding, a photo removal is queued, or a measurement or microscope photo differs from what this desktop acknowledged; the rest of the save goes. The sync that sent the children and acknowledged the jobs sends the held units, and only them, in a second save; otherwise the row stays pending with its intents and the hold is reported. Resolutions do not apply this hold yet (S5).
+- Widening last (V8, S4b): an ordinary save withholds a unit that widens the observation's disclosure (a wider audience, Public GPS on, a wider spore-data visibility, publishing a draft) while a disclosure job is pending, a child write is outstanding, a photo removal is queued, or a measurement or microscope photo differs from what this desktop acknowledged; the rest of the save goes. The sync that sent the children and acknowledged the jobs sends the held units, and only them, in a second save; otherwise the row stays pending with its intents and the hold is reported. A resolution's choices go through this same save (R4: a resolution writes nothing itself).
 - Known limitations (accepted by the plan owner, 2026-10-16, for the limited release): the no-baseline refusal is not yet honoured on two desktop paths — the prepared-upload loop can absorb the refusal and still store a baseline, and automatic conflict finalization can snapshot an unresolved image — so a stale local value can be pushed on a later sync. Other inherited desktop silent-overwrite risks (derived `species_guess`, pulls that ignore cloud clears, writers outside `push_image_metadata`, unconditional writes) are listed in sporely-py `docs/verification/2026-10-desktop-metadata-known-risks.md`. The whole-image conflict check can report false conflicts; those stop safely. A structural redesign (edit intent, conditional writes, atomic refusal state, reliable baselines, one enforcement point) is a separate future project.
 - Refresh the baseline after success: an observation's from the save's acknowledged row (D3).
 
@@ -1697,10 +1754,9 @@ desktop on `save_observation` (D3)"). What remains:
 - Offer "use this device," "use Sporely Cloud," or a future field-level merge.
 - A resolution moves the baseline only for what it settled. Every
   resolution ("use this device", "use Sporely Cloud", merge and the per-item
-  plan) runs through one executor (`resolve_conflict`): a strictly narrower
-  visibility saved alone first (owner decision 2026-12-17), its media step,
-  then one `save_observation` with every other observation field decision at
-  the version the resolution read or the narrowing returned (D3). A unit the resolution did not choose keeps its
+  plan) is a local rebase since R4 ("Conflict resolution as a local
+  rebase"): the decided units' baselines move to the cloud values shown,
+  and the ordinary sync sends the local choices. A unit the resolution did not choose keeps its
   old baseline: a field changed on both sides leaves the review open, and a
   one-sided change waits for ordinary sync. A fresh cloud value there would
   turn a two-sided edit into a local-only change, pushed over the cloud edit
@@ -2473,10 +2529,11 @@ round-trip, where the swap was proven to be the sole trigger.
 
 Normal `push_all` runs the canonical public-spore-mosaic helper
 (`_push_spore_mosaic_for_observation`) as an owed job after the children
-(S4b, `jobs.run_jobs`; "Jobs" above); the legacy whole-observation
-`resolve_conflict_keep_local` still calls it right after a measurement push
-(until S5: a resolution runs no job). The
-per-item conflict resolver, `resolve_conflict_plan`, now does the same for a
+(S4b, `jobs.run_jobs`; "Jobs" above). **Since R4 a resolution runs no job:**
+it is a local rebase, and the ordinary sync after it runs the owed mosaic
+like any other. The rest of this section describes the resolver R4 removed
+and is kept as history. The
+per-item conflict resolver, `resolve_conflict_plan`, then did the same for a
 **reviewed local-to-cloud measurement upload**, including a verified partial
 retry where the upload already completed and only mosaic work remained:
 

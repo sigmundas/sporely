@@ -1429,7 +1429,7 @@ values are narrower than the baseline becomes one row per narrower field
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: approved 2026-12-20 (§11.7); R1 done (§11.8). The
+Status: approved 2026-12-20 (§11.7); R1 and R4 done (§11.8). The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -1806,6 +1806,28 @@ The owner approved the §11 re-scope as recommended:
 Stage order: R0 (preparation in parallel with R1), R1, R4, R2a, R2b, R3, R5.
 S4c, S5 and S6 are replaced and will not be implemented.
 
+7. (Later the same day.) The owner accepted R1's deviation from §11.4:
+   against a server without option B the desktop refuses the whole sync
+   run (`CloudChildVersionsMissingError`) instead of syncing observation
+   fields only. No observation-only mode is planned: B reaches production
+   before any desktop release, and the rollout strategy is fix-forward.
+
+**Open items from the R0 Codex challenge (2026-12-20), mapped:**
+- *In-flight PATCH* (R2a). An unchanged `row_version` on a reread does not
+  prove that a lost PATCH did not land: the request can still commit
+  afterwards. The lost-answer rule must keep such a write uncertain and
+  resend it, or settle it only once the request can no longer commit (a
+  later write by this same client, or a server receipt); "version
+  unchanged" alone is never proof of "did not land". R1's rule
+  (`reconcile_child._pin_unmoved`, the resend in `settle_outstanding`, and
+  `sync_writer`) treats it as proof and is to be checked against this in
+  R2a.
+- *Logical restore* (R5). A restore resets every child `row_version` to 1,
+  so a version this desktop holds can match different content. It needs an
+  enforced rebaseline, for example a server generation value that a
+  restore rotates and the desktop checks, not only the documented limit of
+  R0 risk (3).
+
 ### 11.8 Stage records
 
 **R1 (2026-12-20, done; commits `d5b8b0c`, `8c1d43a`, `10cf11c`, `727c1c8`,
@@ -1880,3 +1902,184 @@ D6 option B.
   uncertain creates without an account check: rejected for R1, the database
   is bound to one account and the resend is authorized afresh for the
   signed-in account.
+
+**R4 (2026-12-20, done; commits `d3e3981`, `2fcd1d2`, `b3141ef`, the
+translation refreshes `8591c45` and `ee4cead`, and the docs commit after
+them).** A conflict resolution is a
+local rebase.
+- *Apply* (`resolution.apply_resolution`, committed by
+  `sync_commit.commit_resolution`) makes no network call. The comparison
+  (`get_conflict_detail`) records what it showed in `plan_baseline.shown`:
+  the cloud observation, photo and measurement rows read (with their
+  `row_version`s), the local revision, link generation and baseline revision
+  read before them, the review ids, the offered field units and child
+  choices (`coverage_key`: kind, side and both ids) and the statistics
+  status. One `IMMEDIATE` transaction refuses unless all of that holds (link
+  or the keyed copy for an unlinked row, revision, baseline revision, no
+  save attempt, no child operation on a decided row, every review covering
+  a decided unit or ended by it is the one shown, no review opened since
+  over a decided unit), then rebases the decided units' baselines onto the
+  shown rows (observation section; per-row child baselines at the shown
+  version; the child arrays read inside the transaction), writes cloud-side
+  values locally, records local-side choices as intents under a new
+  revision, links decided key-paired children (and a decided measurement's
+  unlinked parent photo of the same key), records keep-only choices as
+  accepted asymmetry, ends the decided reviews, and clears the stored local
+  media signature when a photo was chosen from this device. A review ends
+  only when every offered unit it covers is decided; a collective or `*`
+  review only when every offered row is; a whole-row review, an adoption
+  link and an offered dependent pair are decided whole or refused. The
+  shown `row_version` is baselined only for a whole decision with no
+  undecided unit moved in the cloud. A recompute needs a recomputable
+  comparison and a statistics source (existing statistics are never
+  cleared).
+- *Two intents the value classification cannot express:* `restate` (a cloud
+  dependent chosen beside this device's dependency; carried by the save
+  only while the local dependency still holds the value it was chosen
+  beside) and `chosen` for this device's identity (sent even where it is no
+  proven concept, and the explicit-clear rule set aside, while the cloud
+  still holds the identity shown). This device's side of a dependent it
+  never changed, chosen with its new taxon or point, is taken as the old
+  one's and cleared by the replacement (D0 §4.4, §5.1).
+- *Send.* `resolve_conflict` (presets read the comparison first, an
+  unlinked row's keyed copy by `sync_key`) applies, then runs `push_all`
+  (and a pull for downloads). The dialog's worker calls `apply_resolution`
+  only; the observations tab starts the ordinary sync after the dialog
+  (the Refresh mode: `sync_images=True`, `materialize_remote_images=True`,
+  `full_pull=False`). The gate (`finalize_sync_candidates`) runs no
+  automatic plan; identical copies under review are acknowledged by an
+  empty rebase (`converge`, a keyword only the gate passes, after
+  `_copies_identical`).
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero
+  references, except the S3 migration's stripping of old attempt keys and
+  one unrelated `RESOLUTION` in a taxonomy test comment):
+  `_resolve_conflict_plan_linked`, `_resolve_conflict_plan`,
+  `_resolve_conflict_preset`, `_push_resolution_media`,
+  `_restore_local_presentation`, `_capture_local_presentation`,
+  `_assign_downloaded_image_order`, `_paired_remote_row`,
+  `_narrow_resolution_first`, `narrow_resolution_visibility`,
+  `ResolutionNarrowing`, `_build_plan_from_automatic_decisions`,
+  `_acknowledge_identical_copies`, `save_resolution`,
+  `resolution_classification`, `_resolution_state`,
+  `_reviews_recorded_since`, `_adoption_review_is_open`,
+  `ResolutionConflictError`, `PartialConflictPlanError`, `resolution_scope`,
+  `outside_resolution_scope`, `_Scope`, `_shown_for`, `shown_reviews`,
+  `fresh_review_units`, `automatic_review_units`, `_note_own_reviews`,
+  `attempt_shown_reviews`, `_attempt_fresh_units`, `_attempt_sends_reviewed`,
+  `in_resolution_scope`, `local_metadata_chosen`, `local_metadata_chosen_ids`,
+  `resolution_photos`, `_hook_authority`, the `chosen_local` parameters, the
+  `RESOLUTION` child authority (and its CHECK value), the retry and drift
+  machinery of `conflict_plan.py` (`_verify_completed_ops_and_rebase`,
+  `_reconcile_verification_pending_op`, `_validate_prior_op_expected_after`,
+  `_require_full_material_expected`, `_stable_op_key`,
+  `_op_already_completed`, `_plan_dispatch_keys`,
+  `_plan_item_matches_completed_op`, `_verify_plan_baseline`,
+  `_validate_plan_baseline_shape`, `_as_reviewed_local_rows`,
+  `_build_plan_operations`, `_bundle_coordinate_field_ops`,
+  `_mosaic_render_state_unverified`, the material/intended helpers),
+  `_link_sync_key_adoption_conflict`, `_install_adoption_link`,
+  `_revert_sync_key_adoption_link`, `_AdoptionLink`,
+  `link_reviewed_key_pairs`, `_link_reviewed_child_key_pairs`,
+  `_settle_child_ops_before_resolution`, `_resolution_start`,
+  `_resolution_read`, `_preset_field_choices`, `_plans_in_progress`,
+  `_plan_wrote_anything`, `_as_explicit_resolution`,
+  `_explicit_conflict_resolution`, `_format_recomputed_spore_statistics`
+  (now `MeasurementDB.format_spore_statistics`), `_audience_narrowing_landed`
+  (dead once the resolution branch of `privacy_hold` went),
+  `_unread_review_open`, `_statistics_reviewed_now`,
+  `_plan_children_reviewed`, `_resolution_blocked_result`,
+  `_plan_field_choices`, `ConflictResolutionWorker` (no production caller),
+  the dialog's `prior_result` retry, and the `observation_sync_tokens`
+  table with the child operations' `token_id` (decision 6: changed in
+  place, no upgrade path).
+- *Kept, with reasons (§11.4 listed them):* `_copies_identical` (the gate's
+  converge predicate; §4's "Converge"), `_unlinked_copies_identical` (the
+  create path's adoption check), `_narrow_visibility_under_review` (the
+  ordinary push's narrowing under review, V8; not resolver code),
+  `_open_review_units` (the ordinary push; simplified), the conflict-plan
+  fingerprints (`plan_baseline`, read by `_copies_identical`), and the
+  identity, field-item and asymmetry helpers of `conflict_plan.py`. The
+  `adoption_link` review checks in automatic paths stay; nothing records
+  that review any more (R5 removes them).
+- *Deviations, mapped.* (1) The comparison still reads the observation,
+  photos and measurements by separate GETs (not the inventory RPC); each
+  child row is pinned by its own version, but the set is not one snapshot
+  (Codex round 1 item 13): R2a, which introduces the one inventory read. (2)
+  A cloud-only row chosen for download is imported by the following pull,
+  not inserted by Apply (round 1 item 7): R2a's insert-local. (3) The
+  follow-up sync is the ordinary, database-wide sync, not one of the
+  observation alone (round 1 item 4): it writes only the user's own pending
+  work, as any sync; a per-observation entry is R2a's. (4) A child choice
+  from this device needs a media sync (`sync_images=True`); the dialog's
+  follow-up sync is one.
+- *Behaviour changes.* A review ends at Apply (owner decision 3). A row the
+  cloud changed after the comparison comes back as a new review instead of
+  a "reopen" error. A partial plan under a whole-row review, an adoption
+  link, or a dependent pair shown together is refused. While any unit of
+  the row is still under review, the ordinary save waits (unchanged review
+  rule), so a decided unit is sent once the last review of the row ends.
+  The gate no longer applies one-sided changes itself. No resolution runs a
+  job or uploads bytes itself.
+- *Measured* (`git diff --numstat 9e10de2..b3141ef` over `utils/` +
+  `database/`): +1,323 −4,538, net −3,215 (estimate −2,500 to −3,000).
+  Tests: +611 −4,111 (old-executor and scope-pinning tests deleted,
+  behavioural ones rewritten to the rebase; `tests/test_sync_r4_resolution.py`
+  19 tests). UI: the dialog layout is unchanged (no screenshot needed); the
+  unused presentation-warning status text and the retry state went.
+- *Verification.* Full suite (`pytest -n auto tests database`, screenshot
+  tests excluded) on `2fcd1d2`: 10 871 passed, 60 skipped, 6 xfailed; on
+  `b3141ef`: 10 875 passed, 60 skipped, 6 xfailed. Fakes and in-memory
+  doubles only: no live Supabase. The two-desktop plus web manual check of
+  §11.4's release conditions (a resolution whose local-side choice meets a
+  web edit before the sync) stays human-gated.
+- *Codex challenge (gpt-6.2-astra), round 1 on `d3e3981`:* 5 P1, 10 P2,
+  verified. Fixed in `2fcd1d2` (with regression tests): 2 (a shared review
+  released an undecided Public GPS change), 5 (a preset cleared statistics
+  without measurements; recompute under a review opened since), 6 (partial
+  cloud choice under `*`), 8 (partial point/country decision), 9
+  (restatement survived a point edit), 10 (partial baseline hid a cloud
+  edit from the fast pull), 11 (concurrent child baseline erased), 12
+  (first child baseline invisible), 14 (local/cloud id collision in
+  coverage keys), 15 (`converge` trusted from a plan). Mapped: 1 (the
+  privacy hold reads the local baseline, so a web re-widening after the
+  narrowing landed is not seen before a child write) to R3, whose hold
+  compares the cloud row read, and to D6's server-side conditioning; 3
+  ("keep only on this device" for a measurement is still uploaded by the
+  ordinary push: pre-existing, the push never honoured accepted asymmetry)
+  to R2a; 4, 7, 13 as the deviations above.
+- *Codex challenge round 2 on `2fcd1d2`:* 4 P1, 10 P2, 1 P3, verified.
+  Fixed in the commit after it, without a third round (the stage limit):
+  2 (a chosen identity was forced over newer cloud names: the whole name
+  projection must be unmoved), 3 (an Apply over a create marker the
+  recovery changed since the comparison: the marker's state and freeze
+  time are part of `shown`), 4 (a refusal after the observation writer had
+  renamed the image folder: the statistics check now runs before the cloud
+  fields are written, the last step that can refuse), 5 (audience and
+  Public GPS share one review: decided together or refused), 6 (a
+  sync-owned child write since the comparison: each local child row and
+  its child baseline are fingerprinted in `shown` and compared in the
+  commit), 7 (a measurement-only plan linked a parent photo under review or
+  with a create in flight: the parent's keys are checked), 8 (a first child
+  acknowledgement erased by a field-only Apply: the child arrays are read
+  from `child_sync_baselines` itself), 9 (a recompute with a differing
+  measurement undecided: every offered measurement must be decided), 10 (a
+  whole-row review with a cloud-only measurement and statistics had no
+  valid plan: a requested recompute counts as decided and is deferred while
+  the download waits), 11 (a guess review opened, or a shown review gone,
+  since the comparison), 12 (the dialog's local-only and cloud-only photo
+  and measurement choices shared a key: the keys carry the side), 13 (the
+  dialog recorded the precision confirmation before Apply: now only after
+  it succeeded), 14 (a success removed the selected conflict instead of the
+  applied one), 15 (a restatement revived by editing the point away and
+  back: bound to the dependency's intent revision). Mapped: 1 ("keep only
+  on this device" for a photo is still uploaded, as round 1 item 3 for a
+  measurement: the ordinary push has never honoured accepted asymmetry) to
+  R2a.
+- *What the two rounds say about the design.* Most findings were Apply's
+  checks catching up with state that moves without a revision (child
+  baselines, markers, sync-owned child writes) and with groupings the
+  dialog shows but the units do not encode (shared reviews, dependent
+  pairs, coverage keys). The rebase itself held: no finding needed a cloud
+  write in Apply. The open structural items are the ones §11.4 already
+  assigns elsewhere: a privacy hold that reads the cloud row (R3), one
+  coherent inventory read and keep-only rows in the reconciler (R2a).
