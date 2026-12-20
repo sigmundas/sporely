@@ -2201,17 +2201,17 @@ Denne handlingen kan ikke angres.</translation>
         <translation>Konfliktplaner per punkt kan ikke brukes blindt på andre observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1684"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1692"/>
         <source>Applying selected changes…</source>
         <translation>Bruker valgte endringer …</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1710"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1723"/>
         <source>Applied.</source>
         <translation>Utført.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1716"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1729"/>
         <source>Apply failed: {message}. Review the plan and try again.</source>
         <translation>Påføring mislyktes: {message}. Se gjennom planen og prøv igjen.</translation>
     </message>

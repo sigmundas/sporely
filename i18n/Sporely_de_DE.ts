@@ -2201,17 +2201,17 @@ Diese Aktion kann nicht rückgängig gemacht werden.</translation>
         <translation>Konfliktpläne pro Item können nicht blind auf andere Beobachtungen angewendet werden.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1684"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1692"/>
         <source>Applying selected changes…</source>
         <translation>Ausgewählte Änderungen werden übernommen…</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1710"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1723"/>
         <source>Applied.</source>
         <translation>Angewandt.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1716"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1729"/>
         <source>Apply failed: {message}. Review the plan and try again.</source>
         <translation>Anwenden fehlgeschlagen: {message}. Prüfe den Plan und versuche es erneut.</translation>
     </message>
