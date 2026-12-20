@@ -483,7 +483,7 @@ def test_spore_statistics_follow_the_measurements(two_desktops, tmp_path):
     client = cloud.client()
     assert _push(client)["errors"] == []
     obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    expected = cloud_sync._format_recomputed_spore_statistics(obs_id)
+    expected = _stats_of(obs_id)
     assert expected, "the fixture's measurement yields statistics"
     stale = '{"stale": true}'
     _set("observations", obs_id, spore_statistics=stale, sync_status="dirty")
@@ -624,3 +624,10 @@ def test_a_bundle_is_never_split_between_the_sides(two_desktops, bundle):
         else:
             pytest.fail(f"{member.name} holds neither side's edit: {row[member.local_column]!r}")
     assert len(sides) == 1, f"{first.name} and {second.name} came from different sides"
+
+
+def _stats_of(observation_id):
+    """The observation's spore statistics text (``MeasurementDB.format_spore_statistics``)."""
+    from database.models import MeasurementDB
+
+    return MeasurementDB.format_spore_statistics(MeasurementDB.get_measurements_for_observation(int(observation_id)))

@@ -39,17 +39,14 @@ def _narrowing_target(local: dict, remote: dict) -> tuple[str | None, str | None
     return target, observed
 
 
-def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -> str | None:
+def privacy_hold(cursor, observation_id: int) -> str | None:
     """Why a child write of this observation must wait for a narrower
     disclosure to reach the cloud (owner decision 2026-12-17, V8), read on
     the caller's transaction; ``None`` when nothing holds it: an outstanding
     save, a local audience, Public GPS or spore-data visibility narrower
     than the stored baseline's (a narrowing not yet acknowledged), or,
-    without a baseline, an open review.
-
-    S4 bridge: a user's resolution sends only the audience narrowing first
-    (``_narrow_resolution_first``), so for ``authority='resolution'`` only
-    the audience holds; S5 narrows all three first in every resolution."""
+    without a baseline, an open review. (A resolution writes nothing to the
+    cloud, R4: every writer here is automatic.)"""
     observation_id = int(observation_id)
     if state.load_save_attempt(cursor, observation_id) is not None:
         return 'an outstanding save'
@@ -71,13 +68,10 @@ def privacy_hold(cursor, observation_id: int, *, authority: str = 'automatic') -
         ).fetchone() is not None
         return 'a review of an observation without a baseline' if reviewed else None
     target, _observed = _narrowing_target(local, baseline_obs)
-    if target is not None and not (authority == 'resolution' and _audience_narrowing_landed(cursor, observation_id)):
-        # (A user's resolution continues after its own narrowing landed; an
-        # automatic write waits for the narrower baseline: the cloud may
-        # have been widened again since, S5's narrowing record decides.)
+    if target is not None:
+        # An automatic write waits for the narrower baseline (the cloud may
+        # have been widened again since; R3's hold compares the cloud read).
         return 'an unacknowledged privacy narrowing'
-    if authority == 'resolution':
-        return None
     narrower = _narrower_disclosure_fields(local, baseline_obs, cursor=cursor, observation_id=observation_id)
     return f'an unacknowledged narrowing of {", ".join(narrower)}' if narrower else None
 
@@ -106,29 +100,6 @@ def _narrower_disclosure_fields(local: dict, baseline_obs: dict, *, cursor=None,
             _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
         fields.append('spore-data visibility')
     return fields
-
-
-def _audience_narrowing_landed(cursor, observation_id: int) -> bool:
-    """Whether the current audience edit's narrowing landed (its visibility
-    review records ``NARROWING_SAVED`` with the edit's intent): the cloud's
-    audience is the narrower one, though the baseline is not stored yet
-    (the rest of the row may be under review)."""
-    unit = state.unit_for_column('sharing_scope') or 'visibility'
-    intent = cursor.execute(
-        'SELECT intent_id FROM observation_sync_intents WHERE observation_id = ? AND unit = ?',
-        (int(observation_id), unit),
-    ).fetchone()
-    marker = f'intent:{intent[0]}' if intent else 'intent:none'
-    for (reasons,) in cursor.execute(
-            'SELECT reasons FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
-            (int(observation_id), unit)).fetchall():
-        try:
-            values = json.loads(reasons) if reasons else []
-        except (TypeError, ValueError):
-            values = []
-        if NARROWING_SAVED in values and marker in values:
-            return True
-    return False
 
 
 # ── Widening (V8: privacy first, widening last) ──────────────────────────────

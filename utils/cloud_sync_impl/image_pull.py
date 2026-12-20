@@ -791,12 +791,12 @@ def _apply_remote_images_to_local(
     materialize_remote_images: bool = True,
 ) -> list[str]:
     warnings: list[str] = []
-    from utils.cloud_sync_impl.sync_commit import AUTOMATIC, RESOLUTION, child_unit_locked, in_resolution_scope
+    from utils.cloud_sync_impl.sync_commit import AUTOMATIC, child_unit_locked
 
     # The review rule, per photo (S4b): a reviewed photo, or one under a
     # collective or whole-row review, gets no cloud value applied by an
-    # automatic path; a user's resolution applies the photos it showed.
-    authority = RESOLUTION if in_resolution_scope() else AUTOMATIC
+    # automatic path (a resolution rebases locally, R4).
+    authority = AUTOMATIC
 
     def _locked(cloud_image_id: str) -> bool:
         return bool(child_unit_locked(int(local_id), f'photo:{cloud_image_id}', authority))

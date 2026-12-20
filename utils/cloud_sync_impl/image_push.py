@@ -10,7 +10,6 @@ in Stage S6 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import contextvars
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -410,33 +409,6 @@ def _local_image_source_bytes_unchanged(
     return _cmp_key(stored_sig) == _cmp_key(current_sig)
 
 
-# Local image ids whose metadata the running conflict plan chose from this
-# device (``local_metadata_chosen``). S4 bridge: S5 replaces it with the
-# resolution token.
-_LOCAL_METADATA_CHOSEN: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
-    'local_metadata_chosen', default=frozenset(),
-)
-
-
-class local_metadata_chosen:
-    """Run a conflict plan whose user chose these photos' device metadata."""
-
-    def __init__(self, image_ids):
-        self._ids = frozenset(int(i) for i in image_ids or () if int(i or 0) > 0)
-
-    def __enter__(self):
-        self._token = _LOCAL_METADATA_CHOSEN.set(self._ids)
-        return self
-
-    def __exit__(self, *exc):
-        _LOCAL_METADATA_CHOSEN.reset(self._token)
-        return False
-
-
-def local_metadata_chosen_ids() -> frozenset:
-    return _LOCAL_METADATA_CHOSEN.get()
-
-
 def _push_linked_photos_without_new_bytes(
     client: SporelyCloudClient,
     obs: dict,
@@ -599,12 +571,8 @@ def _push_images_for_observation(
         for value in (anchor_result.get('metadata_only_cloud_ids') or [])
         if str(value or '').strip()
     }
-    from utils.cloud_sync_impl.sync_commit import outside_resolution_scope
-
-    with outside_resolution_scope():
-        # The tombstone queue is automatic work, also inside a resolution
-        # (it decides no photo the user chose; a reviewed one waits).
-        warnings.extend(_push_pending_image_tombstones(client))
+    # The tombstone queue is automatic work (a reviewed photo waits).
+    warnings.extend(_push_pending_image_tombstones(client))
     # Storage-intent initialization is a sync prerequisite — not a UI
     # concern. Before any prepare_images_cb runs, before any candidate
     # filtering, before any byte-upload boundary, ensure every local image

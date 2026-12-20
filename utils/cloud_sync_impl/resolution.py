@@ -1,0 +1,535 @@
+"""A conflict resolution as a local rebase (redesign §11.4, stage R4).
+
+The dialog (or a preset) decides from one comparison (``get_conflict_detail``),
+whose ``plan_baseline['shown']`` records what it showed: the cloud rows with
+their versions, the local row's revision, link and baseline revision, and the
+ids of the reviews it read. Apply writes nothing to the cloud. In one
+committer transaction (``sync_commit.commit_resolution``) it refuses unless
+all of that is unchanged, then:
+
+- moves each decided unit's baseline to the cloud value shown (observation
+  units in the observation baseline, each decided photo and measurement in
+  its own child baseline at the shown ``row_version``);
+- a cloud-side choice also writes the shown value locally and ends that
+  unit's intent;
+- a local-side choice records the unit's intent (the row stays pending if
+  the app stops before the sync); a cloud dependent chosen beside a local
+  dependency (a local point with the cloud's country) is recorded as a
+  restatement the ordinary save carries;
+- ends the reviews it decided: a collective or ``*`` review only when every
+  row the comparison showed is decided.
+
+Then the ordinary sync sends what is left: a local-side unit has ``cloud =
+baseline != local`` and is sent through the ordinary writer at the version
+it reads; if the cloud changed since the comparison, both sides differ and
+the unit is reviewed again. Known limit: a cloud change that returns to the
+shown value before the sync (A -> C -> A) is not seen.
+
+Manual resolution stays isolated to the explicitly selected rows and fields:
+nothing outside the plan's items is decided, and undecided units keep their
+baseline and their reviews.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from database import observation_sync_state as state
+from database.models import ImageDB, MeasurementDB, ObservationDB
+
+from utils.cloud_sync_impl.baseline import (
+    _cloud_observation_snapshot,
+    _load_cloud_observation_snapshot,
+    _normalize_accepted_asymmetry_for_snapshot,
+    _parse_cloud_observation_snapshot,
+    _with_previous_observation_fields,
+    image_snapshot_element,
+    measurement_snapshot_element,
+)
+from utils.cloud_sync_impl.common import _safe_int
+from utils.cloud_sync_impl.conflict_detail import STATISTICS_UNIT, choice_specs, item_unit as _item_unit
+from utils.cloud_sync_impl.conflict_plan import (
+    _build_accepted_asymmetry_from_plan,
+    _validate_plan_field_items,
+    _validate_plan_identity_state,
+)
+from utils.cloud_sync_impl.errors import CloudSyncError
+from utils.cloud_sync_impl.observation_save_push import (
+    _DEPENDENT_PAIRS,
+    _FACADE_HOOKS,
+    _b2_review_units,
+    _b2_units,
+    CHOICE_CLOUD,
+    CHOICE_LOCAL,
+    GUESS_CHOICE,
+    dependency_replaces_dependent,
+    unit_fields,
+)
+from utils.cloud_sync_impl.photo_decision import classify_photo
+from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_IDENTITY, BUNDLE_POINT
+from utils.cloud_sync_impl.reconciliation.measurements import _normalize_measurement_type_value
+from utils.cloud_sync_impl.sync_state import _cloud_local_media_signature_key
+
+_RECOMPUTE = 'recompute_from_measurements'
+#: The measurement columns a cloud-side choice writes (presentation stays).
+_MEASUREMENT_VALUE_COLUMNS = (
+    'length_um', 'width_um', 'measurement_type', 'p1_x', 'p1_y', 'p2_x', 'p2_y',
+    'p3_x', 'p3_y', 'p4_x', 'p4_y', 'measured_at',
+)
+
+
+#: The dialog's presets (``CloudConflictDialog._apply_preset``), by choice
+#: kind: ``(field and photo metadata, local-only row, cloud-only row)``.
+_PRESET_CHOICES = {
+    'keep_local': ('local', 'upload', 'keep_cloud'),
+    'keep_cloud': ('cloud', 'keep_local', 'download'),
+    'merge': ('local', 'upload', 'download'),
+}
+
+
+def preset_plan(detail: dict, preset: str) -> dict:
+    """A whole-observation preset as a plan over the comparison's choices."""
+    if preset not in _PRESET_CHOICES:
+        raise CloudSyncError(f'Unknown conflict resolution {preset!r}')
+    side_choice, local_only, cloud_only = _PRESET_CHOICES[preset]
+    items = []
+    for spec in choice_specs(detail):
+        side = spec.get('side')
+        if spec['kind'] in {'field', 'image_metadata'} or side == 'matched':
+            choice = side_choice
+        else:
+            choice = local_only if side == 'local_only' else cloud_only
+        items.append({**spec, 'choice': choice})
+    split = any(item['kind'] == 'measurement' and item['choice'] in {'keep_local', 'keep_cloud'} for item in items)
+    return {
+        'items': items,
+        'derived_statistics': _RECOMPUTE if detail.get('derived_statistics') and not split else 'unchanged',
+        'baseline': dict(detail.get('plan_baseline') or {}),
+    }
+
+
+# ── The rebase ───────────────────────────────────────────────────────────────
+
+@dataclass
+class ChildRebase:
+    kind: str                       # 'photo' or 'measurement'
+    unit_keys: tuple[str, ...]      # the unit keys whose reviews it decides
+    cloud_id: str | None = None     # the cloud row it is rebased onto (None: one-sided local)
+    local_id: int | None = None
+    baseline: dict | None = None    # the shown cloud row's baseline element
+    row_version: int | None = None
+    link: bool = False              # install the local row's link to ``cloud_id``
+    sync_key: str | None = None
+    local_columns: dict = field(default_factory=dict)   # cloud-side values written locally
+    pending: bool = False           # local-side: the row stays pending for the sync
+    download: bool = False          # a cloud-only row: the pull imports it
+
+
+@dataclass
+class Rebase:
+    observation_id: int
+    cloud_id: str
+    install_link: bool
+    sync_key: str | None
+    edit_seq: int
+    link_generation: int
+    baseline_revision: int
+    shown_review_ids: dict[str, int]
+    end_reviews: set[str]           # stored review units this Apply ends
+    covered_reviews: set[str]       # stored review units covering a decided unit (must be as shown)
+    baseline_text: str
+    cloud_fields: set[str]          # observation fields written locally from the shown cloud row
+    cloud_observation: dict
+    apply_cloud_fields: object      # ``(cursor) -> None``: writes ``cloud_fields`` locally
+    local_units: set[str]           # B2 intent units recorded (local side)
+    restate_units: set[str]         # B2 intent units recorded as restatements
+    cloud_units: set[str]           # B2 intent units retired (cloud side)
+    children: list[ChildRebase]
+    statistics: bool                # recompute the spore statistics locally
+    converge: bool = False
+    #: Settings keys cleared in the commit: the stored local media signature,
+    #: so the ordinary push looks at a photo chosen from this device even
+    #: when its local row did not change since the last sync.
+    clear_settings: tuple[str, ...] = ()
+
+
+def _snapshot_key_unit(key: str) -> str | None:
+    if key == 'explicit_guess':
+        return GUESS_CHOICE
+    return _item_unit(key)
+
+
+def _field_choices(items: list[dict]) -> dict[str, str]:
+    choices: dict[str, str] = {}
+    for item in items:
+        if item.get('kind') != 'field' or item.get('choice') not in (CHOICE_LOCAL, CHOICE_CLOUD):
+            continue
+        unit = _item_unit(str(item.get('field') or ''))
+        if unit is None:
+            raise CloudSyncError(f"Conflict plan decides an unknown field {item.get('field')!r}")
+        if choices.get(unit, item['choice']) != item['choice']:
+            raise CloudSyncError(
+                f'The fields of one group must be resolved from the same side ({unit}). '
+                f'Refresh the comparison before applying.'
+            )
+        choices[unit] = str(item['choice'])
+    return choices
+
+
+def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set[str],
+                               asymmetry_additions: dict | None) -> str:
+    """The observation baseline after the rebase: the shown cloud row for the
+    decided units, the previous baseline for every other unit (unrecorded
+    where it had none), the previous child arrays and accepted asymmetry
+    (with this plan's keep-only choices added)."""
+    previous = _parse_cloud_observation_snapshot(previous_text)
+    rebased = _cloud_observation_snapshot(cloud_obs, None, None, include_images=False, include_measurements=False)
+    section = json.loads(rebased).get('observation') or {}
+    previous_section = previous.get('observation') if isinstance(previous.get('observation'), dict) else {}
+    keep = {key for key in set(section) | set(previous_section)
+            if key != 'row_version' and _snapshot_key_unit(key) not in decided}
+    if GUESS_CHOICE not in decided and BUNDLE_IDENTITY not in decided:
+        keep.add('species_guess')
+    text = _with_previous_observation_fields(rebased, previous, keep) if keep else rebased
+    document = json.loads(text)
+    for part in ('images', 'measurements'):
+        if isinstance(previous.get(part), list):
+            document[part] = previous[part]
+    asymmetry = previous.get('accepted_asymmetry') if isinstance(previous.get('accepted_asymmetry'), dict) else {}
+    if asymmetry_additions:
+        merged = {key: list(asymmetry.get(key) or []) for key in (
+            'local_only_images', 'cloud_only_images', 'local_only_measurements', 'cloud_only_measurements')}
+        for key, entries in asymmetry_additions.items():
+            merged.setdefault(key, []).extend(entries or [])
+        asymmetry = merged
+    if any(asymmetry.get(key) for key in asymmetry or {}):
+        document['accepted_asymmetry'] = _normalize_accepted_asymmetry_for_snapshot(asymmetry)
+    else:
+        document.pop('accepted_asymmetry', None)
+    return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+
+
+def _locally_changed_units(local: dict, cloud_obs: dict, previous_text: str) -> set[str] | None:
+    """The units this device changed since its baseline (``None`` without
+    one: unknown, every difference is then the user's)."""
+    from utils.cloud_sync_impl.baseline import _baseline_observation_compare_payload
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
+
+    previous = _parse_cloud_observation_snapshot(previous_text).get('observation')
+    if not isinstance(previous, dict) or not previous:
+        return None
+    changes = _analyze_observation_field_changes(local, cloud_obs, _baseline_observation_compare_payload(previous))
+    return {_item_unit(name) for key in ('local_only_fields', 'conflict_fields', 'shared_same_fields')
+            for name in changes.get(key) or ()} - {None}
+
+
+def _photo_local_columns(img: dict, cloud_row: dict) -> dict:
+    """The local photo columns a cloud-side choice writes: the content
+    fields that differ (presentation, ``sort_order``, stays this desktop's)."""
+    from utils.cloud_sync_impl.reconcile_child import _photo_apply, photo_baseline_of
+
+    decision = classify_photo(img, cloud_row, photo_baseline_of(cloud_row))
+    fields = [name for name in decision.fields if name != 'sort_order']
+    if not fields:
+        return {}
+    columns, values = _photo_apply(_safe_int(img.get('id')), cloud_row, fields)
+    return dict(zip(columns, values))
+
+
+def _measurement_local_columns(cloud_row: dict, local_image_id: int) -> dict:
+    values = {name: cloud_row.get(name) for name in _MEASUREMENT_VALUE_COLUMNS}
+    values['measurement_type'] = _normalize_measurement_type_value(cloud_row.get('measurement_type'))
+    values['image_id'] = int(local_image_id)
+    return values
+
+
+def _local_image_for_cloud_photo(cloud_photo_id: str, local_images: list[dict]) -> dict | None:
+    for row in local_images:
+        if str(row.get('cloud_id') or '').strip() == str(cloud_photo_id):
+            return row
+    return None
+
+
+def build_rebase(local_id: int, plan: dict) -> Rebase:
+    """The rebase a plan asks for, checked against the local rows as they are
+    now (the committer checks again, in its transaction)."""
+    plan = dict(plan or {})
+    if plan.get('allow_media_deletion'):
+        raise CloudSyncError('Conflict plans cannot authorize media deletion')
+    items = [dict(item) for item in plan.get('items') or [] if isinstance(item, dict)]
+    _validate_plan_field_items(items)
+    shown = (plan.get('baseline') or {}).get('shown') if isinstance(plan.get('baseline'), dict) else None
+    if not isinstance(shown, dict) or not shown.get('cloud_observation'):
+        raise CloudSyncError('The conflict plan does not carry the comparison it decides on; reopen the conflict')
+    if int(shown.get('observation_id') or 0) != int(local_id):
+        raise CloudSyncError('The conflict plan belongs to another observation; reopen the conflict')
+    local = ObservationDB.get_observation(int(local_id))
+    if not local:
+        raise CloudSyncError(f'Local observation {local_id} not found')
+    cloud_obs = dict(shown['cloud_observation'])
+    if cloud_obs.get('row_version') is None or cloud_obs.get('id') is None:
+        raise CloudSyncError(f'Observation {local_id}: the cloud row was not read with its row_version; '
+                             f'reopen the conflict')
+    cloud_id = str(cloud_obs['id']).strip()
+    linked = str(local.get('cloud_id') or '').strip()
+    install_link = not linked
+    if linked and linked != cloud_id:
+        raise CloudSyncError(f'Observation {local_id} is now linked to cloud {linked}, not {cloud_id}; '
+                             f'reopen the conflict')
+    sync_key = str(local.get('sync_key') or '').strip() or None
+    if install_link and (not sync_key or str(cloud_obs.get('sync_key') or '').strip() != sync_key):
+        raise CloudSyncError(f'Observation {local_id} is not linked to Sporely Cloud and the cloud row '
+                             f'is not its keyed copy; reopen the conflict')
+    photos = {str(k): dict(v) for k, v in (shown.get('cloud_photos') or {}).items()}
+    measurements = {str(k): dict(v) for k, v in (shown.get('cloud_measurements') or {}).items()}
+    local_images = [dict(row) for row in ImageDB.get_images_for_observation(int(local_id))]
+    local_measurements = [dict(row) for row in MeasurementDB.get_measurements_for_observation(int(local_id))]
+    converge = bool(plan.get('converge'))
+    if any(item.get('kind') in {'image', 'image_metadata', 'measurement'} for item in items):
+        _validate_plan_identity_state(
+            local_images=local_images, remote_images=list(photos.values()),
+            local_measurements=local_measurements, remote_measurements=list(measurements.values()),
+            items=items,
+        )
+
+    choices = _field_choices(items)
+    if converge:
+        # Identical copies (``_copies_identical``): every unit is the cloud's.
+        choices = {unit: CHOICE_CLOUD for unit in {_snapshot_key_unit(key) for key in cloud_obs} if unit}
+    stats_decided = (plan.get('derived_statistics') == _RECOMPUTE
+                     and not any(item.get('kind') == 'measurement' and item.get('choice') == 'download'
+                                 for item in items))
+    previous_text = _load_cloud_observation_snapshot(cloud_id)
+    restate: set[str] = set()
+    locally_changed = _locally_changed_units(local, cloud_obs, previous_text)
+    for dependent, dependency in _DEPENDENT_PAIRS:
+        if choices.get(dependency) != CHOICE_LOCAL or not dependency_replaces_dependent(dependency, local, cloud_obs):
+            continue
+        if choices.get(dependent) == CHOICE_CLOUD:
+            # The cloud's assessment (country) beside this device's new taxon
+            # (point): the ordinary save carries it as a restatement.
+            restate.add(dependent)
+        elif choices.get(dependent) == CHOICE_LOCAL and locally_changed is not None \
+                and dependent not in locally_changed:
+            # This device's side of a dependent it never changed is the old
+            # taxon's (point's): the replacement clears it, as the dialog row
+            # shows (D0 §4.4, §5.1). Taken as the cloud's, never restated: the
+            # save then carries the server's clear.
+            choices[dependent] = CHOICE_CLOUD
+    decided = set(choices) | ({STATISTICS_UNIT} if stats_decided else set())
+    cloud_side = {unit for unit, choice in choices.items() if choice == CHOICE_CLOUD}
+    local_side = {unit for unit, choice in choices.items() if choice == CHOICE_LOCAL}
+    cloud_fields: set[str] = set()
+    if not converge:
+        for unit in cloud_side - {GUESS_CHOICE}:
+            cloud_fields |= set(unit_fields(unit))
+        if BUNDLE_POINT in cloud_side:
+            cloud_fields |= {'gps_latitude', 'gps_longitude'}
+        if BUNDLE_GEOGRAPHY in cloud_side:
+            cloud_fields |= {'country_code', 'region_id'}
+        cloud_fields.discard('species_guess')
+        if choices.get(GUESS_CHOICE) == CHOICE_CLOUD:
+            cloud_fields.add('species_guess')
+    elif str(local.get('region_id') or '').strip() != str(cloud_obs.get('region_id') or '').strip():
+        cloud_fields.add('region_id')        # the server-derived region of the same country
+
+    children: list[ChildRebase] = []
+    keep_items = [item for item in items if item.get('choice') in {'keep_local', 'keep_cloud'}]
+    # Photos first: a measurement's parent may be a photo this Apply links.
+    for item in sorted(items, key=lambda entry: entry.get('kind') == 'measurement'):
+        kind, choice, side = item.get('kind'), item.get('choice'), item.get('side')
+        item_local = _safe_int(item.get('local_id')) or None
+        item_cloud = str(item.get('cloud_id') or '').strip() or None
+        if kind == 'measurement' and side == 'matched':
+            _link_parent_photo(measurements.get(str(item_cloud or '')), photos, local_images, children)
+        if kind == 'image_metadata':
+            children.append(_decided_child('photo', item_local, item_cloud, choice, photos, local_images))
+        elif kind == 'measurement' and side == 'matched':
+            children.append(_decided_measurement(item_local, item_cloud, choice, measurements,
+                                                 local_measurements, local_images, children))
+        elif kind in {'image', 'measurement'}:
+            child_kind = 'photo' if kind == 'image' else 'measurement'
+            if choice in {'upload', 'keep_local'} and item_local:
+                children.append(ChildRebase(child_kind, (f'{child_kind}:local:{item_local}',),
+                                            local_id=item_local, pending=choice == 'upload'))
+            elif choice in {'download', 'keep_cloud'} and item_cloud:
+                children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
+                                            download=choice == 'download'))
+            else:
+                raise CloudSyncError(f'Conflict plan item {item.get("key") or kind} has no row to decide')
+    if converge:
+        for cloud_photo_id, row in photos.items():
+            img = _local_image_for_cloud_photo(cloud_photo_id, local_images)
+            if img is not None:
+                children.append(ChildRebase('photo', (state.photo_unit(cloud_photo_id),), cloud_photo_id,
+                                            _safe_int(img.get('id')), image_snapshot_element(row),
+                                            _version(row)))
+        for cloud_meas_id, row in measurements.items():
+            match = next((m for m in local_measurements if str(m.get('cloud_id') or '').strip() == cloud_meas_id),
+                         None)
+            if match is not None:
+                children.append(ChildRebase('measurement', (state.measurement_unit(cloud_meas_id),), cloud_meas_id,
+                                            _safe_int(match.get('id')), measurement_snapshot_element(row),
+                                            _version(row)))
+
+    asymmetry = _build_accepted_asymmetry_from_plan(
+        keep_items, local_images=local_images, remote_images=list(photos.values()),
+        local_measurements=local_measurements, remote_measurements=list(measurements.values()),
+    ) if keep_items else None
+    baseline_text = _observation_baseline_text(previous_text, cloud_obs, decided, asymmetry)
+
+    # Which reviews this Apply decides.
+    decided_child_keys = {key for child in children for key in child.unit_keys}
+    shown_ids = {str(unit): int(review_id) for unit, review_id in (shown.get('review_ids') or {}).items()}
+    decided_review_names = _b2_review_units(decided - {GUESS_CHOICE}) | (
+        {'species_guess'} if GUESS_CHOICE in decided or BUNDLE_IDENTITY in decided else set())
+    if BUNDLE_IDENTITY in decided:
+        decided_review_names.add(BUNDLE_IDENTITY)
+    offered_units = set(shown.get('field_units') or ())
+    offered_children = set(shown.get('child_keys') or ())
+    decided_spec_keys = {_spec_key(item) for item in items}
+    all_children = offered_children <= decided_spec_keys
+    every_row = converge or (offered_units <= decided and all_children
+                             and (not shown.get('statistics') or stats_decided))
+    end: set[str] = set()
+    covered: set[str] = set()
+    for stored in shown_ids:
+        name = state._review_unit_name(stored)
+        if state.is_child_unit(stored):
+            if stored in decided_child_keys:
+                end.add(stored)
+                covered.add(stored)
+        elif name in {'images', 'measurements'}:
+            if decided_child_keys:
+                covered.add(stored)
+            if all_children or converge:
+                end.add(stored)
+        elif name == state.WHOLE_ROW_REVIEW:
+            covered.add(stored)
+            if every_row:
+                end.add(stored)
+        elif name in decided_review_names or (stats_decided and name == STATISTICS_UNIT):
+            end.add(stored)
+            covered.add(stored)
+        elif every_row:
+            end.add(stored)         # shown, nothing left to decide in it
+    return Rebase(
+        observation_id=int(local_id), cloud_id=cloud_id, install_link=install_link, sync_key=sync_key,
+        edit_seq=int(shown.get('edit_seq') or 0), link_generation=int(shown.get('link_generation') or 0),
+        baseline_revision=int(shown.get('baseline_revision') or 0), shown_review_ids=shown_ids,
+        end_reviews=end, covered_reviews=covered | end, baseline_text=baseline_text,
+        cloud_fields=cloud_fields, cloud_observation=cloud_obs,
+        apply_cloud_fields=lambda cursor: _FACADE_HOOKS['apply_remote_fields'](
+            int(local_id), cloud_obs, fields=set(cloud_fields), cursor=cursor),
+        local_units=_b2_units(local_side - {GUESS_CHOICE}),
+        restate_units=_b2_units(restate),
+        cloud_units=_b2_units(cloud_side - {GUESS_CHOICE}),
+        children=children, statistics=stats_decided, converge=converge,
+        clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
+        if any(child.pending and child.kind == 'photo' for child in children) else (),
+    )
+
+
+def _version(row: dict) -> int | None:
+    value = (row or {}).get('row_version')
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _spec_key(item: dict) -> str:
+    if item.get('key'):
+        return str(item['key'])
+    kind = item.get('kind')
+    if kind == 'field':
+        return f"field:{item.get('field')}"
+    return f"{kind}:{item.get('identity') or item.get('local_id') or item.get('cloud_id') or ''}"
+
+
+def _decided_child(kind: str, local_id: int | None, cloud_id: str | None, choice: str, photos: dict,
+                   local_images: list[dict]) -> ChildRebase:
+    row = photos.get(str(cloud_id or ''))
+    img = next((r for r in local_images if _safe_int(r.get('id')) == local_id), None)
+    if row is None or img is None or choice not in (CHOICE_LOCAL, CHOICE_CLOUD):
+        raise CloudSyncError(f'Photo {local_id or cloud_id}: not in the comparison; reopen the conflict')
+    linked = str(img.get('cloud_id') or '').strip()
+    link = not linked
+    if linked and linked != str(cloud_id):
+        raise CloudSyncError(f'Photo {local_id} is linked to another cloud photo; reopen the conflict')
+    key = str(img.get('sync_key') or '').strip() or None
+    if link and (not key or str(row.get('sync_key') or '').strip() != key):
+        raise CloudSyncError(f'Photo {local_id} is not linked to cloud photo {cloud_id}; reopen the conflict')
+    units = (state.photo_unit(cloud_id),) + ((f'photo:local:{local_id}',) if link else ())
+    return ChildRebase(
+        'photo', units, str(cloud_id), local_id, image_snapshot_element(row), _version(row), link=link,
+        sync_key=key, local_columns=_photo_local_columns(img, row) if choice == CHOICE_CLOUD else {},
+        pending=choice == CHOICE_LOCAL,
+    )
+
+
+def _link_parent_photo(cloud_row: dict | None, photos: dict, local_images: list[dict],
+                       children: list[ChildRebase]) -> None:
+    """A measurement decided under a photo whose local row is not linked yet
+    but carries the cloud photo's own key: the photo is linked in the same
+    commit (identity by ``sync_key``; nothing of the photo is decided)."""
+    parent_id = str((cloud_row or {}).get('image_id') or '').strip()
+    if not parent_id or _local_image_for_cloud_photo(parent_id, local_images) is not None \
+            or any(child.kind == 'photo' and child.link and child.cloud_id == parent_id for child in children):
+        return
+    key = str((photos.get(parent_id) or {}).get('sync_key') or '').strip()
+    match = [row for row in local_images if key and not str(row.get('cloud_id') or '').strip()
+             and str(row.get('sync_key') or '').strip() == key]
+    if len(match) == 1:
+        children.append(ChildRebase('photo', (), parent_id, _safe_int(match[0].get('id')), link=True, sync_key=key))
+
+
+def _decided_measurement(local_id: int | None, cloud_id: str | None, choice: str, measurements: dict,
+                         local_measurements: list[dict], local_images: list[dict],
+                         children: list[ChildRebase]) -> ChildRebase:
+    row = measurements.get(str(cloud_id or ''))
+    meas = next((m for m in local_measurements if _safe_int(m.get('id')) == local_id), None)
+    if row is None or meas is None or choice not in (CHOICE_LOCAL, CHOICE_CLOUD):
+        raise CloudSyncError(f'Measurement {local_id or cloud_id}: not in the comparison; reopen the conflict')
+    linked = str(meas.get('cloud_id') or '').strip()
+    link = not linked
+    if linked and linked != str(cloud_id):
+        raise CloudSyncError(f'Measurement {local_id} is linked to another cloud row; reopen the conflict')
+    key = str(meas.get('sync_key') or '').strip() or None
+    if link and (not key or str(row.get('sync_key') or '').strip() != key):
+        raise CloudSyncError(f'Measurement {local_id} is not linked to cloud row {cloud_id}; reopen the conflict')
+    columns: dict = {}
+    if choice == CHOICE_CLOUD:
+        parent_id = str(row.get('image_id') or '')
+        parent = _local_image_for_cloud_photo(parent_id, local_images) or next(
+            ({'id': child.local_id} for child in children if child.kind == 'photo' and child.link
+             and child.cloud_id == parent_id), None)
+        if parent is None:
+            raise CloudSyncError(f'Measurement {local_id}: its cloud photo is not on this device; '
+                                 f'download the photo first')
+        columns = _measurement_local_columns(row, _safe_int(parent.get('id')))
+    units = (state.measurement_unit(cloud_id),) + ((f'measurement:local:{local_id}',) if link else ())
+    return ChildRebase(
+        'measurement', units, str(cloud_id), local_id, measurement_snapshot_element(row), _version(row),
+        link=link, sync_key=key, local_columns=columns, pending=choice == CHOICE_LOCAL,
+    )
+
+
+def apply_resolution(local_id: int, plan: dict) -> dict:
+    """Apply a plan as a local rebase (module docstring): no network. Raises
+    ``CloudSyncError`` when anything it decides on changed since the
+    comparison (nothing is then written)."""
+    from utils.cloud_sync_impl.sync_commit import commit_resolution
+
+    rebase = build_rebase(int(local_id), plan)
+    result = commit_resolution(rebase)
+    if not result.committed:
+        raise CloudSyncError(
+            f'Observation {int(local_id)} changed since the comparison was read ({result.reason}); '
+            f'nothing was applied. Reopen the conflict.'
+        )
+    return {
+        'local_id': int(local_id), 'cloud_id': rebase.cloud_id, 'applied': True,
+        'reviews_ended': sorted(rebase.end_reviews),
+        'pending': bool(rebase.local_units or rebase.restate_units
+                        or any(child.pending for child in rebase.children)),
+        'downloads': any(child.download for child in rebase.children),
+    }

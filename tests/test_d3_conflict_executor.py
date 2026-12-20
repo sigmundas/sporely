@@ -61,20 +61,24 @@ def test_every_preset_ends_the_review_with_at_most_one_save(two_desktops, preset
         assert saves[0]["p_expected_row_version"] is not None
 
 
-def test_a_cloud_change_after_the_read_writes_nothing_more_and_keeps_the_review(two_desktops):
+def test_a_cloud_change_after_the_read_comes_back_as_a_review(two_desktops):
+    """R4: Apply rebases onto the comparison; a cloud change of the decided
+    unit after it is never overwritten unseen: the ordinary sync finds both
+    sides changed and reviews the unit again."""
     cloud, client, obs_id, obs_cloud_id = _notes_conflict()
-    cloud.at("before", "POST", "rpc/save_observation", lambda: cloud.edit_elsewhere(
-        "observations", int(obs_cloud_id), habitat="second web habitat",
-    ))
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="second web note")
 
-    with pytest.raises(cloud_sync.ResolutionConflictError, match="reopen"):
-        cloud_sync.resolve_conflict(client, obs_id, "keep_local", cloud_id=obs_cloud_id)
+    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+        "baseline": detail["plan_baseline"],
+        "items": [{"kind": "field", "field": "notes", "choice": "local"}],
+    })
 
-    assert _cloud(cloud, obs_cloud_id)["notes"] == "web note"
-    assert _cloud(cloud, obs_cloud_id)["habitat"] == "second web habitat"
+    assert not result["settled"], result
+    assert _cloud(cloud, obs_cloud_id)["notes"] == "second web note"
     local = _row("observations", obs_id)
     assert local["notes"] == "desktop note"
-    assert under_review(local), "the review stays open for the user to reopen"
+    assert under_review(local), "the new cloud value is the user's to decide"
     assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
 
 
@@ -92,23 +96,6 @@ def test_a_plan_unit_chosen_from_both_sides_is_refused_before_any_write(two_desk
             ],
         })
     assert _saves(cloud) == [] and cloud.writes("observations") == []
-
-
-def test_an_automatic_choice_never_decides_a_unit_changed_on_both_sides():
-    baseline = {"id": "1", "notes": "base"}
-    local = {"id": 1, "notes": "desktop"}
-    remote = {"id": "1", "notes": "web", "row_version": 2}
-    unit = cloud_sync.field_unit("notes")
-
-    automatic, open_automatic = cloud_sync.resolution_classification(
-        local, remote, baseline, {unit: cloud_sync.CHOICE_LOCAL}, automatic={unit},
-    )
-    chosen, open_chosen = cloud_sync.resolution_classification(
-        local, remote, baseline, {unit: cloud_sync.CHOICE_LOCAL},
-    )
-
-    assert automatic.decisions[unit] == cloud_sync.DECISION_CONFLICT and open_automatic == {unit}
-    assert chosen.decisions[unit] == cloud_sync.DECISION_SEND and open_chosen == set()
 
 
 def test_an_unknown_local_country_at_an_unmoved_point_takes_the_cloud_country():
@@ -175,19 +162,6 @@ def test_a_same_concept_save_restates_the_cloud_provider_tuple():
     assert request.changes["red_list_category"] == "LC", "the same concept keeps its assessment"
 
 
-def test_the_automatic_plan_leaves_out_a_unit_changed_on_both_sides():
-    """Codex D3-S2 finding 12: a desktop genus and a web species are one
-    identity unit changed on both sides; the gate's automatic plan does not
-    split it (which the executor would refuse), it leaves it in review."""
-    detail = {"automatic_decisions": {"fields": [
-        {"field": "genus", "action": "push_local"},
-        {"field": "species", "action": "pull_cloud"},
-        {"field": "notes", "action": "push_local"},
-    ]}, "plan_baseline": {}}
-    plan = cloud_sync._build_plan_from_automatic_decisions(detail)
-    assert [item["field"] for item in plan["items"]] == ["notes"]
-
-
 @pytest.mark.parametrize(("choice", "kept"), [("cloud", False), ("local", True)])
 def test_a_guess_only_choice_is_applied_and_ends_the_review(two_desktops, choice, kept):
     """Codex D3-S2 finding 13: the guess is no save input, but the user's
@@ -213,57 +187,6 @@ def test_a_guess_only_choice_is_applied_and_ends_the_review(two_desktops, choice
     assert not under_review(_row("observations", obs_id))
     assert _saves(cloud) == [] and cloud.writes("observations") == []
     assert _cloud(cloud, obs_cloud_id)["species_guess"] == "Mycena haematopus"
-
-
-def test_a_resolution_finished_by_a_later_settle_keeps_its_review_and_media_decisions(two_desktops, monkeypatch):
-    """Codex D3-S2 finding 10: a resolution whose save waits (a clean 429) is
-    finished by a later sync. What the acknowledgement needs is persisted
-    with the attempt: the review it leaves, the plan's accepted asymmetry and
-    undecided images, and the child work read before the media step."""
-    from utils.cloud_sync_impl import observation_save as wire
-
-    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
-    real = client.save_observation_rpc
-    answers = iter(["429"])
-
-    def wait_once(request):
-        if next(answers, None) == "429":
-            return wire.SaveAnswer.parse({"status": "rate_limited", "retry_after_seconds": 1,
-                                          "reason": "taxon_rate"})
-        return real(request)
-
-    monkeypatch.setattr(client, "save_observation_rpc", wait_once)
-    asymmetry = {"local_only_images": [], "cloud_only_images": [],
-                 "local_only_measurements": [{"local_id": 7}], "cloud_only_measurements": []}
-    start = cloud_sync.read_guard(obs_id)
-    remote = client.get_observation(obs_cloud_id)
-    with cloud_sync.resolution_scope(obs_id):       # the user's resolution
-        outcome = cloud_sync.save_resolution(
-        client, obs_id, obs_cloud_id, remote, {"notes": cloud_sync.CHOICE_LOCAL},
-        review_after={"images"}, start=start,
-        resolution={"snapshot": {"accepted_asymmetry": asymmetry, "withhold_image_ids": {"c9"}}},
-    )
-    assert outcome.status == "pending"
-    attempt = cloud_sync.load_outstanding_save_attempt(obs_id)
-    assert attempt["review_after"] == ["images"]
-    assert attempt["resolution_snapshot"] == {"accepted_asymmetry": asymmetry, "withhold_image_ids": ["c9"]}
-    assert attempt["child_pending"] == start.child_pending
-
-    stored = []
-    real_store = cloud_sync._store_remote_snapshot
-
-    def spy(*args, **kwargs):
-        stored.append({k: kwargs.get(k) for k in ("accepted_asymmetry", "withhold_image_ids")})
-        return real_store(*args, **kwargs)
-
-    monkeypatch.setattr("utils.cloud_sync_impl.baseline._store_remote_snapshot", spy)
-    cloud_sync.update_save_attempt(obs_id, attempt["mutation_id"], not_before=None)
-    _push(client, images=False)
-
-    assert cloud_sync.load_outstanding_save_attempt(obs_id) is None
-    assert stored and stored[0] == {"accepted_asymmetry": asymmetry, "withhold_image_ids": {"c9"}}
-    assert _cloud(cloud, obs_cloud_id)["notes"] == "desktop note"
-
 
 
 def _proven_linked_rename_beside_a_notes_conflict():
@@ -310,23 +233,6 @@ def _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, *, automatic:
     return _saves(cloud)
 
 
-def test_an_automatic_identity_choice_keeps_the_explicit_clear_rule(two_desktops):
-    """Codex contract review (rule 28): only a user's choice of this device's
-    identity sets the explicit-clear rule aside. A choice of the gate's
-    automatic plan (no user saw it) carries a one-sided local identity
-    change the way the ordinary push does: a concept the cloud holds is
-    never dropped unless the rule allows it (here the baseline is unknown)."""
-    cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
-
-    saves = _resolve_rename_and_notes(cloud, client, obs_id, obs_cloud_id, automatic=True)
-
-    assert saves and all("p_identity" not in save for save in saves), saves
-    assert all("red_list_category" not in save["p_changes"] for save in saves), (
-        "the assessment never travels without its identity"
-    )
-    assert _cloud(cloud, obs_cloud_id)["selected_sporely_taxon_id"] == 4242
-
-
 def test_a_users_identity_choice_still_sets_the_explicit_clear_rule_aside(two_desktops):
     cloud, client, obs_id, obs_cloud_id = _proven_linked_rename_beside_a_notes_conflict()
 
@@ -336,72 +242,6 @@ def test_a_users_identity_choice_still_sets_the_explicit_clear_rule_aside(two_de
     assert save["p_identity"]["action"] == "clear" and save["p_identity"]["genus"] == "Mycena"
     row = _cloud(cloud, obs_cloud_id)
     assert row["selected_sporely_taxon_id"] is None and row["genus"] == "Mycena"
-
-
-def test_an_assessment_is_never_chosen_for_an_identity_left_undecided():
-    """Codex challenge of the contract fixes: a dependent travels alone only
-    when its dependency is unchanged; a one-sided identity change the plan
-    leaves undecided (withheld) holds the assessment chosen for it."""
-    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
-                "red_list_category": "VU", "notes": "base"}
-    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "desktop"}
-    remote = {**baseline, "notes": "web", "row_version": 2}
-    assessment = cloud_sync.field_unit("red_list_category")
-    notes = cloud_sync.field_unit("notes")
-    identity = cloud_sync.field_unit("genus")
-
-    chosen, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL, notes: cloud_sync.CHOICE_LOCAL},
-    )
-
-    assert chosen.decisions[identity] == cloud_sync.DECISION_WITHHELD
-    assert chosen.decisions[assessment] == cloud_sync.DECISION_CONFLICT and assessment in review
-    assert chosen.decisions[notes] == cloud_sync.DECISION_SEND
-
-
-def test_an_assessment_edit_with_its_identity_unchanged_still_travels_alone():
-    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
-                "red_list_category": "VU", "notes": "base"}
-    local = {**baseline, "id": 1, "red_list_category": "EN", "notes": "desktop"}
-    remote = {**baseline, "notes": "web", "row_version": 2}
-    assessment = cloud_sync.field_unit("red_list_category")
-
-    chosen, _review = cloud_sync.resolution_classification(
-        local, remote, baseline, {assessment: cloud_sync.CHOICE_LOCAL},
-    )
-
-    assert chosen.decisions[assessment] == cloud_sync.DECISION_SEND
-
-
-def test_a_taxon_sent_automatically_carries_or_holds_its_assessment():
-    """The automatic plan's taxon carries the assessment this device changed
-    with it (the ordinary push sends them together); it never replaces an
-    assessment the cloud changed: that pair stays in review (Codex RC
-    findings 3 and 5, and the second challenge's finding 1)."""
-    baseline = {"id": "1", "genus": "Cortinarius", "species": "violaceus",
-                "red_list_category": "LC", "notes": "base"}
-    local = {"id": 1, "genus": "Mycena", "species": "pura", "red_list_category": "EN", "notes": "base"}
-    identity = cloud_sync.field_unit("genus")
-    assessment = cloud_sync.field_unit("red_list_category")
-
-    for cloud_assessment, carried in (("LC", True), ("EN", True), ("VU", False)):
-        remote = {**baseline, "red_list_category": cloud_assessment, "row_version": 2}
-        automatic, review = cloud_sync.resolution_classification(
-            local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL}, automatic={identity},
-        )
-        if carried:
-            assert automatic.decisions[identity] == automatic.decisions[assessment] == cloud_sync.DECISION_SEND
-            assert review == set()
-        else:
-            assert automatic.decisions[identity] == automatic.decisions[assessment] == cloud_sync.DECISION_CONFLICT
-            assert {identity, assessment} <= review
-
-        # A user's choice of the taxon decides it, with the local assessment.
-        chosen, review = cloud_sync.resolution_classification(
-            local, remote, baseline, {identity: cloud_sync.CHOICE_LOCAL},
-        )
-        assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_SEND
-        assert review == set()
 
 
 def test_a_chosen_taxon_with_a_locally_cleared_assessment_settles_the_review(two_desktops):
@@ -551,20 +391,6 @@ def test_a_point_sent_without_a_move_never_takes_the_cloud_country_by_default():
     push.build_save_request({**local, "gps_latitude": 61.0}, remote, {"point"}, explicit=True,
                             defaults=moved)
     assert "geography" in moved, "a move clears the country on the server"
-
-
-def test_a_chosen_local_point_carries_a_one_sided_local_country():
-    baseline = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
-    local = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "SE"}
-    remote = {**baseline, "gps_latitude": 52.37, "gps_longitude": 4.9, "row_version": 2}
-    point, geography = cloud_sync.field_unit("gps_latitude"), "geography"
-
-    chosen, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {point: cloud_sync.CHOICE_LOCAL},
-    )
-
-    assert chosen.decisions[point] == chosen.decisions[geography] == cloud_sync.DECISION_SEND
-    assert review == set()
 
 
 def test_an_automatic_taxon_keeps_an_assessment_both_sides_agree_on(two_desktops):
@@ -740,32 +566,12 @@ def test_ordinary_push_carries_a_country_both_sides_agree_on_with_a_move(two_des
     assert _row("observations", obs_id)["country_code"] == "SE"
 
 
-def test_an_explicit_dependent_choice_against_its_dependency_is_held():
-    """Round 1, finding 2: a cloud country chosen beside the local point
-    (which clears it), or a local country beside the cloud's point (which
-    would land on the other point), keeps the pair in review."""
-    baseline = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
-    point, geography = cloud_sync.field_unit("gps_latitude"), "geography"
-
-    local = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "NO"}
-    remote = {**baseline, "country_code": "FI", "row_version": 2}
-    merged, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {point: cloud_sync.CHOICE_LOCAL, geography: cloud_sync.CHOICE_CLOUD},
-    )
-    assert merged.decisions[point] == merged.decisions[geography] == cloud_sync.DECISION_CONFLICT
-    assert {point, geography} <= review
-
-    remote = {**baseline, "gps_latitude": 52.37, "gps_longitude": 4.9, "country_code": "FI", "row_version": 2}
-    crossed, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {point: cloud_sync.CHOICE_CLOUD, geography: cloud_sync.CHOICE_LOCAL},
-    )
-    assert crossed.decisions[geography] == cloud_sync.DECISION_CONFLICT and geography in review
-
-
-def test_merge_reports_a_held_pair_as_unsettled(two_desktops):
-    """Round 1, findings 2 and 12: Merge (local fields, cloud-only changes
-    taken) on a local taxon beside a cloud assessment correction holds the
-    pair and says so."""
+def test_merge_decides_a_shown_dependent_pair_from_this_device(two_desktops):
+    """Round 1, findings 2 and 12, under R4: the comparison shows the local
+    taxon with the cloud's assessment correction as rows; Merge (this
+    device's side of every row) sends the local taxon, and this device's
+    side of an assessment it never changed is the old taxon's, cleared with
+    the replacement as the row shows (D0 §4.4). Decided whole, never half."""
     cloud, obs_id, obs_cloud_id = _linked(genus="Amanita", species="muscaria", red_list_category="LC",
                                           notes="first")
     _set("observations", obs_id, genus="Mycena", notes="desktop", sync_status="dirty")
@@ -775,9 +581,10 @@ def test_merge_reports_a_held_pair_as_unsettled(two_desktops):
 
     result = cloud_sync.resolve_conflict(client, obs_id, "merge", cloud_id=obs_cloud_id)
 
-    assert not result["settled"], result
-    assert _cloud(cloud, obs_cloud_id)["red_list_category"] == "VU"
-    assert under_review(_row("observations", obs_id))
+    assert result["settled"], result
+    row = _cloud(cloud, obs_cloud_id)
+    assert (row["genus"], row["red_list_category"], row["notes"]) == ("Mycena", None, "desktop")
+    assert not under_review(_row("observations", obs_id))
 
 
 def test_the_pull_never_makes_the_clouds_assessment_look_local(two_desktops):
@@ -924,42 +731,6 @@ def test_the_pull_never_splits_an_assessment_across_two_taxa(two_desktops):
     assert "VU" not in str(local.get("red_list_categories_json") or "")
 
 
-def test_a_cloud_taxon_choice_takes_a_cloud_only_assessment_with_it():
-    """Round 2, finding 13: the cloud's taxon chosen by the user brings the
-    assessment the cloud changed; a cloud country chosen while the points
-    are left undecided is held."""
-    baseline = {"id": "1", "genus": "Amanita", "species": "muscaria", "red_list_category": "LC"}
-    local = {"id": 1, "genus": "Mycena", "species": "muscaria", "red_list_category": "LC"}
-    remote = {**baseline, "genus": "Boletus", "red_list_category": "EN", "row_version": 2}
-    identity, assessment = cloud_sync.field_unit("genus"), "assessment"
-    chosen, review = cloud_sync.resolution_classification(
-        local, remote, baseline, {identity: cloud_sync.CHOICE_CLOUD},
-    )
-    assert chosen.decisions[identity] == chosen.decisions[assessment] == cloud_sync.DECISION_APPLY_REMOTE
-
-    pbase = {"id": "1", "gps_latitude": 60.1, "gps_longitude": 10.2, "country_code": "NO"}
-    plocal = {"id": 1, "gps_latitude": 51.1, "gps_longitude": 10.4, "country_code": "NO"}
-    premote = {**pbase, "gps_latitude": 52.37, "gps_longitude": 4.9, "country_code": "FI", "row_version": 2}
-    held, review = cloud_sync.resolution_classification(
-        plocal, premote, pbase, {"geography": cloud_sync.CHOICE_CLOUD},
-    )
-    assert held.decisions["geography"] == cloud_sync.DECISION_CONFLICT and "geography" in review
-
-
-def test_a_same_taxon_choice_carries_an_assessment_changed_on_both_sides():
-    """Round 2, finding 14: choosing either spelling of the same taxon in the
-    dialog decides the assessment both sides changed with it (no stranded,
-    unreviewable assessment conflict)."""
-    baseline = {"id": "1", "genus": "Mycena", "species": "pura", "red_list_category": "LC"}
-    local = {"id": 1, "genus": "MYCENA", "species": "pura", "red_list_category": "EN"}
-    remote = {**baseline, "genus": "mycena", "red_list_category": "VU", "row_version": 2}
-    identity = cloud_sync.field_unit("genus")
-    for choice, expected in ((cloud_sync.CHOICE_CLOUD, cloud_sync.DECISION_APPLY_REMOTE),
-                             (cloud_sync.CHOICE_LOCAL, cloud_sync.DECISION_SEND)):
-        chosen, review = cloud_sync.resolution_classification(local, remote, baseline, {identity: choice})
-        assert chosen.decisions["assessment"] == expected and review == set()
-
-
 def test_a_restated_concept_needs_the_sporely_namespace():
     """Round 2, finding 12."""
     import utils.cloud_sync_impl.observation_save_push as push
@@ -994,23 +765,6 @@ def test_a_point_moved_during_a_save_never_takes_the_clouds_country(two_desktops
     assert _row("observations", obs_id)["country_code"] != "FI"
     _push(cloud.client(), images=False)
     assert _cloud(cloud, obs_cloud_id)["country_code"] == "FI", "the correction is never cleared unseen"
-
-
-def test_a_resolution_that_leaves_a_review_is_not_resolved(two_desktops):
-    """Round 2, finding 15: undecided media left in review keep the
-    resolution unsettled."""
-    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
-    start = cloud_sync.read_guard(obs_id)
-    remote = client.get_observation(obs_cloud_id)
-
-    with cloud_sync.resolution_scope(obs_id):       # the user's resolution
-        outcome = cloud_sync.save_resolution(
-        client, obs_id, obs_cloud_id, remote, {"notes": cloud_sync.CHOICE_LOCAL},
-        review_after={"images"}, start=start,
-    )
-
-    assert outcome.settled and not outcome.resolved
-    assert under_review(_row("observations", obs_id))
 
 
 # ── Codex re-challenge, round 3 (dependents) ────────────────────────────
@@ -1068,48 +822,6 @@ def test_the_pull_never_assembles_a_taxon_neither_side_chose(two_desktops):
     assert (local["genus"], local["species"]) == ("Mycena", "muscaria")
     fields = {r["field"] for r in cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)["field_rows"]}
     assert {"genus", "species"} <= fields
-
-
-def test_a_local_taxon_choice_carries_a_category_beside_a_cloud_per_country_value():
-    """Round 3, D4: a shared category with a cloud-only per-country value
-    is an assessment changed on both sides, carried with the user's local
-    taxon (not read as cloud-only and cleared)."""
-    baseline = {"id": "1", "genus": "Amanita", "species": "muscaria", "red_list_category": "LC",
-                "red_list_categories_json": None}
-    local = {**baseline, "id": 1, "genus": "Mycena", "red_list_category": "EN"}
-    remote = {**baseline, "red_list_category": "EN", "red_list_categories_json": {"NO": "EN"}, "row_version": 2}
-    identity = cloud_sync.field_unit("genus")
-    chosen, review = cloud_sync.resolution_classification(local, remote, baseline,
-                                                          {identity: cloud_sync.CHOICE_LOCAL})
-    assert chosen.decisions["assessment"] == cloud_sync.DECISION_SEND and review == set()
-
-
-def test_an_assessment_default_never_lands_on_a_taxon_edited_during_the_save(two_desktops, monkeypatch):
-    """Round 3, D6: the automatic plan sends a same-taxon rename (restating
-    the cloud's corrected assessment) while the desktop changes the taxon
-    during the dispatch: the cloud's assessment of the old taxon is not
-    applied to the new one, and the resolution is not settled."""
-    from tests.test_cloud_sync_interleavings import _desktop_edit
-
-    cloud, obs_id, obs_cloud_id = _linked(genus="Mycena", species="pura", red_list_category="LC",
-                                          notes="first")
-    _desktop_edit(obs_id, genus="MYCENA", notes="desktop")
-    cloud.edit_elsewhere("observations", int(obs_cloud_id), red_list_category="EN", notes="web")
-    client = cloud.client()
-    _push(client, images=False)
-    real = client.save_observation_rpc
-
-    def edit_during(request):
-        _desktop_edit(obs_id, genus="Boletus")
-        return real(request)
-
-    monkeypatch.setattr(client, "save_observation_rpc", edit_during)
-    cloud_sync.finalize_sync_candidates(client, [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
-    monkeypatch.undo()
-    two_desktops["A"].activate(monkeypatch)
-
-    local = _row("observations", obs_id)
-    assert local["genus"] == "Boletus" and local["red_list_category"] == "LC"
 
 
 def test_an_automatic_cloud_taxon_brings_its_cloud_only_assessment(two_desktops):

@@ -12,8 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 import utils.cloud_sync_impl.reconciliation.compare as compare
-from tests.sync_state_helpers import committing, patch_commit
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -127,8 +126,7 @@ def test_review_later_escape_and_close_perform_no_writes_when_idle(dialog, monke
     currently-pending (unfired) plan for the visible conflict is discarded.
     """
     calls = []
-    monkeypatch.setattr(conflict_ui, "resolve_conflict", lambda *args, **kwargs: calls.append("preset"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", lambda *a, **k: calls.append("plan"))
+    monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *a, **k: calls.append("plan"))
     dialog._list.setCurrentRow(1)
     dialog.reject()
     assert calls == []
@@ -174,7 +172,7 @@ def test_measurement_details_include_owner_identities_fields_values_and_geometry
 def test_presets_do_not_write_and_apply_all_is_disabled(dialog, monkeypatch):
     dialog._populate_detail(_detail())
     writes = []
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", lambda *a, **k: writes.append((a, k)))
+    monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *a, **k: writes.append((a, k)))
     dialog._keep_local_btn.click()
     assert writes == []
     assert dialog._selected_choice("measurement:31") == "local"
@@ -248,8 +246,7 @@ def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
 
 def test_refresh_and_detail_loading_do_not_call_write_apis(dialog, monkeypatch):
     writes = []
-    monkeypatch.setattr(conflict_ui, "resolve_conflict", lambda *args, **kwargs: writes.append("preset"))
-    monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", lambda *args, **kwargs: writes.append("plan"))
+    monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *args, **kwargs: writes.append("plan"))
     dialog._refresh_current_detail()
     assert writes == []
 
@@ -264,7 +261,7 @@ def test_safe_additions_preset_leaves_scientific_conflict_unresolved(dialog):
 
 
 def _patch_inline_apply(monkeypatch, *, resolver=None):
-    """Run the per-conflict apply worker synchronously and route resolve_conflict_plan."""
+    """Run the per-conflict apply worker synchronously and route apply_resolution."""
     monkeypatch.setattr(
         conflict_ui.ConflictPlanApplyWorker, "start",
         lambda self: self.run(),
@@ -274,7 +271,7 @@ def _patch_inline_apply(monkeypatch, *, resolver=None):
         lambda: SimpleNamespace(get_observation=lambda _id: {}),
     )
     if resolver is not None:
-        monkeypatch.setattr(conflict_ui, "resolve_conflict_plan", resolver)
+        monkeypatch.setattr(conflict_ui, "apply_resolution", resolver)
 
 
 def test_apply_directly_accumulates_selected_plan_without_confirmation_dialog(dialog, monkeypatch):
@@ -289,9 +286,7 @@ def test_apply_directly_accumulates_selected_plan_without_confirmation_dialog(di
     monkeypatch.setattr(QMessageBox, "warning", _fail_on_question)
     monkeypatch.setattr(QMessageBox, "information", _fail_on_question)
     monkeypatch.setattr(QMessageBox, "critical", _fail_on_question)
-    _patch_inline_apply(monkeypatch, resolver=lambda *a, **k: {
-        'plan_applied': True, 'operations': [], 'presentation_warnings': [],
-    })
+    _patch_inline_apply(monkeypatch, resolver=lambda *a, **k: {'applied': True})
     dialog._apply_selected_changes()
     assert dialog.decisions[0]["action"] == "plan"
     assert dialog.decisions[0]["plan"]["allow_media_deletion"] is False
@@ -300,23 +295,6 @@ def test_apply_directly_accumulates_selected_plan_without_confirmation_dialog(di
     assert dialog._current_conflict() is None or (
         dialog._current_conflict() != {"local_id": 593, "cloud_id": "902"}
     )
-
-
-@pytest.mark.parametrize("result", [
-    {"plan_applied": True, "settled": False, "save_status": "pending", "operations": []},
-    {"local_id": 593, "cloud_id": None, "blocked": True, "blocked_reason": "privacy quota"},
-])
-def test_a_pending_or_blocked_save_keeps_the_conflict(dialog, monkeypatch, result):
-    """Codex D3-S2 finding 11: a resolution whose save is still pending or
-    was refused is not "Applied": the conflict and its choices stay."""
-    dialog._populate_detail(_detail())
-    dialog._keep_local_btn.click()
-    before = dialog._current_conflict()
-    _patch_inline_apply(monkeypatch, resolver=lambda *a, **k: dict(result))
-    dialog._apply_selected_changes()
-    assert dialog.decisions == []
-    assert dialog._current_conflict() == before
-    assert dialog._apply_btn.isEnabled()
 
 
 def test_apply_is_disabled_and_ignored_when_plan_incomplete(dialog, monkeypatch):
@@ -354,45 +332,6 @@ def test_apply_failure_keeps_conflict_and_choices(dialog, monkeypatch):
     assert dialog._selected_choice("measurement:31") == "local"
     # Status label surfaces the error inline.
     assert "Apply failed" in dialog._status_label.text()
-
-
-def test_apply_partial_failure_carries_prior_result_into_retry(dialog, monkeypatch):
-    """B2: on retry, the resolver receives prior_result so completed ops are skipped."""
-    dialog._populate_detail(_detail())
-    dialog._keep_local_btn.click()
-    seen_prior = []
-
-    def _first_call(*a, **k):
-        raise conflict_ui.PartialConflictPlanError(
-            "half-done",
-            partial_result={
-                'local_id': 593, 'cloud_id': '902', 'plan_applied': False,
-                'operations': [
-                    {'op': 'push_field', 'field': 'notes', 'status': 'completed'},
-                ],
-            },
-        )
-
-    def _second_call(*a, **k):
-        seen_prior.append(k.get('prior_result'))
-        return {'plan_applied': True, 'operations': [], 'presentation_warnings': []}
-
-    resolver = {'n': 0}
-
-    def _resolver(*a, **k):
-        resolver['n'] += 1
-        return _first_call(*a, **k) if resolver['n'] == 1 else _second_call(*a, **k)
-
-    _patch_inline_apply(monkeypatch, resolver=_resolver)
-    dialog._apply_selected_changes()  # first — fails
-    assert dialog.decisions == []
-    assert dialog._pending_prior_result is not None
-    # Retry.
-    dialog._apply_selected_changes()
-    assert dialog.decisions and dialog.decisions[0]["action"] == "plan"
-    assert seen_prior and seen_prior[0].get('operations') == [
-        {'op': 'push_field', 'field': 'notes', 'status': 'completed'},
-    ]
 
 
 def test_detail_model_pairs_only_stable_identity_and_exposes_measurement_values(monkeypatch):
@@ -787,146 +726,6 @@ def test_every_displayed_coordinate_difference_is_visible():
     cloud = 59.9139050
     assert not compare.same_observation("gps_latitude", local, cloud)
     assert conflict_ui._format_compare_value("gps_latitude", local) != conflict_ui._format_compare_value("gps_latitude", cloud)
-
-
-def _recording_save(saves):
-    """A stand-in for the executor's one save (``save_resolution``): records
-    the unit choices and acknowledges the read, for these mocked tests."""
-    def save(client, local_id, cloud_id, remote, choices, **kwargs):
-        saves.append({"choices": dict(choices), **kwargs})
-        return cloud_sync.SaveOutcome("acknowledged", acknowledged_row=dict(remote or {}))
-    return save
-
-
-def test_keep_cloud_disables_deletion_preserves_local_file_and_overwrites_remote_measurements(monkeypatch, tmp_path):
-    source = tmp_path / "local-only.jpg"
-    source.write_bytes(b"local source")
-    local_obs = {"id": 1, "cloud_id": "obs-cloud", "sync_status": "dirty"}
-    remote_obs = {"id": "obs-cloud", "desktop_id": 1}
-    remote_images = [{"id": "remote-image", "image_type": "microscope"}]
-    calls = {}
-
-    monkeypatch.setattr(cloud_sync.ObservationDB, "get_observation", lambda _id: dict(local_obs))
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda *args: copy.deepcopy(remote_images))
-    monkeypatch.setattr(cloud_sync, "_record_remote_image_tombstones", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
-    def apply_images(client, local_id, images, *, allow_delete=True, **kwargs):
-        calls["allow_delete"] = allow_delete
-        return []
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", apply_images)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args: [{"id": "remote-measurement"}])
-    def import_measurements(*args, **kwargs):
-        calls["overwrite_conflicts"] = kwargs.get("overwrite_conflicts")
-        return {"warnings": [], "failed": 0}
-    monkeypatch.setattr(cloud_sync, "_import_remote_measurements_for_observation", import_measurements)
-    patch_commit(monkeypatch, lambda *args: calls.setdefault("stamped", True))
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args: calls.setdefault("signature", True))
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
-                        committing(lambda *args, **kwargs: calls.setdefault("snapshot", kwargs)))
-
-    class Client:
-        def get_observation(self, _id): return dict(remote_obs)
-
-    saves = []
-    monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
-    monkeypatch.setattr(cloud_sync, "_resolution_start",
-                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
-    result = cloud_sync.resolve_conflict(Client(), 1, "keep_cloud", allow_delete=False)
-    assert saves and set(saves[0]["choices"].values()) <= {"cloud"}
-    assert result["cloud_id"] == "obs-cloud"
-    assert calls["allow_delete"] is False
-    assert calls["overwrite_conflicts"] is True
-    assert calls["signature"]  # the settle is the save's acknowledgement (D3)
-    assert source.read_bytes() == b"local source"
-
-
-def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recomputes(monkeypatch):
-    calls = []
-    local_obs = {"id": 1, "cloud_id": "obs-cloud", "common_name": "local"}
-    remote_obs = {"id": "obs-cloud", "common_name": "cloud"}
-    monkeypatch.setattr(cloud_sync.ObservationDB, "get_observation", lambda _id: dict(local_obs))
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda *a: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *a: [])
-    monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields",
-                        lambda *a, **k: calls.append(("cloud_fields", k["fields"])))
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation",
-                        lambda *a, **k: calls.append(("push_measurements", k["measurement_ids"])))
-    monkeypatch.setattr(cloud_sync, "_format_recomputed_spore_statistics", lambda _id: "recomputed")
-    monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
-                        lambda _id, value, **_k: calls.append(("statistics_local", value)))
-    patch_commit(monkeypatch, lambda *a: calls.append(("stamp",)))
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", committing(lambda *a, **k: None))
-
-    class Client:
-        def get_observation(self, _id): return dict(remote_obs)
-        def _patch(self, path, payload, **_write_kw): calls.append(("patch", path, payload))
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _id: [])
-    local_meas = [{"id": 31, "cloud_id": "m31", "image_id": 0, "length_um": 5.0}]
-    remote_meas = [{"id": "m31", "desktop_id": 31, "image_id": None, "length_um": 5.0}]
-    monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
-                        lambda _id: list(local_meas))
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
-                        lambda *a: list(remote_meas))
-    baseline = cloud_sync.build_conflict_plan_baseline(
-        local_obs=local_obs, remote_obs=remote_obs,
-        local_images=[], remote_images=[],
-        local_measurements=local_meas, remote_measurements=remote_meas,
-    )
-    saves = []
-    monkeypatch.setattr(cloud_sync, "save_resolution", _recording_save(saves))
-    monkeypatch.setattr(cloud_sync, "_resolution_start",
-                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
-    result = cloud_sync.resolve_conflict_plan(Client(), 1, plan={
-        "allow_media_deletion": False,
-        "derived_statistics": "recompute_from_measurements",
-        "baseline": baseline,
-        "items": [
-            {"kind": "field", "field": "common_name", "choice": "cloud"},
-            {"kind": "measurement", "side": "matched", "local_id": 31,
-             "cloud_id": "m31", "choice": "local"},
-        ],
-    })
-    # D3: the field choice and the recomputed statistics travel in one save
-    # after the media step (the name chooses the whole identity unit).
-    assert [save["choices"] for save in saves] == [{"identity": "cloud", "spore_statistics": "local"}]
-    assert ("push_measurements", {31}) in calls
-    assert ("statistics_local", "recomputed") in calls
-    assert not any(call[0] == "patch" for call in calls), "no direct PATCH beside the save"
-    assert result["media_deleted"] is False
-
-
-def test_resolution_plan_requires_image_preparer_and_never_deletes(monkeypatch):
-    monkeypatch.setattr(cloud_sync.ObservationDB, "get_observation",
-                        lambda _id: {"id": 1, "cloud_id": "obs-cloud"})
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda *a: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *a: [])
-
-    class Client:
-        def get_observation(self, _id): return {"id": "obs-cloud"}
-
-    monkeypatch.setattr(cloud_sync, "_resolution_start",
-                        lambda local_id: cloud_sync.SyncGuard(int(local_id), 0, None, 0, 0, None))
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation",
-                        lambda _id: [{"id": 9, "image_type": "microscope"}])
-    monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
-                        lambda _id: [])
-    baseline = cloud_sync.build_conflict_plan_baseline(
-        local_obs={"id": 1, "cloud_id": "obs-cloud"},
-        remote_obs={"id": "obs-cloud"},
-        local_images=[{"id": 9, "image_type": "microscope"}],
-        remote_images=[], local_measurements=[], remote_measurements=[],
-    )
-    with pytest.raises(cloud_sync.CloudSyncError, match="image preparer"):
-        cloud_sync.resolve_conflict_plan(Client(), 1, plan={
-            "baseline": baseline,
-            "items": [{"kind": "image", "side": "local_only", "local_id": 9,
-                       "choice": "upload"}],
-            "allow_media_deletion": False,
-        })
-    with pytest.raises(cloud_sync.CloudSyncError, match="cannot authorize media deletion"):
-        cloud_sync.resolve_conflict_plan(Client(), 1, plan={"allow_media_deletion": True})
 
 
 def test_a_statistics_only_review_can_be_applied(dialog):

@@ -296,7 +296,9 @@ def test_keep_device_changes_only_the_paired_rows(two_desktops, monkeypatch, tmp
     rows = {str(row["id"]): row for row in cloud.rows("observations")}
     assert rows[copy_cloud_id]["notes"] == "B's version"
     _b_row_unchanged(cloud, before, str(b_own["cloud_id"]))
-    assert _row("observations", b_obs) == b_own
+    # (R4: the ordinary sync after Apply may settle B's own row's sync
+    # state; its content stays as it was.)
+    assert _row("observations", b_obs)["notes"] == b_own["notes"]
     assert cloud.identity_writes() == []
 
 
@@ -553,19 +555,6 @@ def test_keep_device_on_key_paired_children_patches_the_keyed_rows_by_id(two_des
     assert [w for t in ("observation_images", "spore_measurements") for w in cloud.writes(t, "POST")] == []
 
 
-def test_review_never_links_a_key_pair_under_another_parent(two_desktops, tmp_path):
-    cloud, obs_id, image_id, measurement_id, cloud_image, _cloud_measurement = (
-        _lost_link_child_conflict(tmp_path)
-    )
-    # The keyed cloud image now claims another observation: no link.
-    links = cloud_sync.link_reviewed_key_pairs(
-        obs_id, "another-observation",
-        remote_images=[cloud_image], remote_measurements=[],
-    )
-    assert links == {"images": [], "spore_measurements": []}
-    assert _row("images", image_id)["cloud_id"] is None
-
-
 def test_whole_observation_take_cloud_links_key_paired_children(two_desktops, tmp_path):
     cloud, obs_id, image_id, measurement_id, cloud_image, cloud_measurement = (
         _lost_link_child_conflict(tmp_path)
@@ -588,7 +577,6 @@ def test_whole_observation_keep_device_patches_key_paired_children(two_desktops,
     assert cloud.rows("spore_measurements")[0]["length_um"] == 12.0
     assert cloud.rows("observation_images")[0]["notes"] == "local note"
     assert [w for t in ("observation_images", "spore_measurements") for w in cloud.writes(t, "POST")] == []
-
 
 
 def _measurement_only_plan(cloud, obs_id, choice: str) -> dict:
@@ -654,58 +642,6 @@ def _fail_once(monkeypatch, name: str) -> list[int]:
     return calls
 
 
-@pytest.mark.parametrize(
-    "edit_image,failing",
-    [
-        # The only operation fails right after the links are committed.
-        (False, "_import_remote_measurements_for_observation"),
-        # The image operation completes; the measurement operation fails.
-        (True, "_import_remote_measurements_for_observation"),
-    ],
-)
-def test_a_retry_after_committed_key_links_completes_the_plan(
-    two_desktops, tmp_path, monkeypatch, edit_image, failing,
-):
-    cloud, obs_id, image_id, measurement_id, cloud_image, cloud_measurement = (
-        _lost_link_child_conflict(tmp_path, edit_image=edit_image)
-    )
-    plan = _plan_for(cloud, obs_id, "cloud") if edit_image else _measurement_only_plan(cloud, obs_id, "cloud")
-    calls = _fail_once(monkeypatch, failing)
-    cloud.requests.clear()
-
-    with pytest.raises(cloud_sync.PartialConflictPlanError) as failure:
-        cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, plan=plan)
-    # The links were committed before the failing operation.
-    assert str(_row("images", image_id)["cloud_id"]) == str(cloud_image["id"])
-    assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(cloud_measurement["id"])
-    assert _row("spore_measurements", measurement_id)["length_um"] == 12.0
-
-    cloud_sync.resolve_conflict_plan(
-        cloud.client(), obs_id, plan=plan, prior_result=failure.value.partial_result,
-    )
-    assert len(calls) == 2
-    assert _row("spore_measurements", measurement_id)["length_um"] == 14.0
-    if edit_image:
-        assert _row("images", image_id)["notes"] == "cloud note"
-    assert [w for t in ("observation_images", "spore_measurements") for w in cloud.writes(t)] == []
-
-
-def test_a_retry_still_refuses_content_drift_after_committed_key_links(two_desktops, tmp_path, monkeypatch):
-    cloud, obs_id, image_id, measurement_id, _cloud_image, cloud_measurement = (
-        _lost_link_child_conflict(tmp_path, edit_image=False)
-    )
-    plan = _measurement_only_plan(cloud, obs_id, "cloud")
-    _fail_once(monkeypatch, "_import_remote_measurements_for_observation")
-    with pytest.raises(cloud_sync.PartialConflictPlanError) as failure:
-        cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, plan=plan)
-    cloud.edit_elsewhere("spore_measurements", cloud_measurement["id"], length_um=99.0)
-    with pytest.raises(cloud_sync.CloudSyncError, match="changed after this comparison"):
-        cloud_sync.resolve_conflict_plan(
-            cloud.client(), obs_id, plan=plan, prior_result=failure.value.partial_result,
-        )
-    assert _row("spore_measurements", measurement_id)["length_um"] == 12.0
-
-
 def _fail_verification_read_once(monkeypatch, apply_name: str, db_class, reader_name: str) -> list[int]:
     """The real ``apply_name`` runs; the next ``db_class.reader_name`` read fails once."""
     real_apply = getattr(cloud_sync, apply_name)
@@ -729,48 +665,3 @@ def _fail_verification_read_once(monkeypatch, apply_name: str, db_class, reader_
     monkeypatch.setattr(db_class, reader_name, staticmethod(read))
     return applied
 
-
-@pytest.mark.parametrize("which", ["measurement", "image"])
-def test_a_retry_after_a_failed_verification_read_completes_without_replaying_the_import(
-    two_desktops, tmp_path, monkeypatch, which,
-):
-    cloud, obs_id, image_id, measurement_id, cloud_image, cloud_measurement = (
-        _lost_link_child_conflict(tmp_path, edit_image=(which == "image"))
-    )
-    if which == "measurement":
-        plan = _measurement_only_plan(cloud, obs_id, "cloud")
-        applied = _fail_verification_read_once(
-            monkeypatch, "_import_remote_measurements_for_observation",
-            cloud_sync.MeasurementDB, "get_measurements_for_observation",
-        )
-    else:
-        plan = _plan_for(cloud, obs_id, "cloud")
-        plan["items"] = [item for item in plan["items"] if item["kind"] == "image_metadata"]
-        applied = _fail_verification_read_once(
-            monkeypatch, "_apply_remote_images_to_local",
-            cloud_sync.ImageDB, "get_images_for_observation",
-        )
-    cloud.requests.clear()
-
-    with pytest.raises(cloud_sync.PartialConflictPlanError) as failure:
-        cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, plan=plan)
-    pending = [op for op in failure.value.partial_result["operations"]
-               if op.get("status") == "verification_pending"]
-    assert pending and all(not op.get("local_id") for op in pending), "the pending record names only the cloud row"
-    assert len(applied) == 1
-    if which == "measurement":
-        assert _row("spore_measurements", measurement_id)["length_um"] == 14.0
-    else:
-        assert _row("images", image_id)["notes"] == "cloud note"
-
-    cloud_sync.resolve_conflict_plan(
-        cloud.client(), obs_id, plan=plan, prior_result=failure.value.partial_result,
-    )
-    assert len(applied) == 1, "the import is never replayed"
-    assert str(_row("images", image_id)["cloud_id"]) == str(cloud_image["id"])
-    if which == "measurement":
-        assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(cloud_measurement["id"])
-        assert _row("spore_measurements", measurement_id)["length_um"] == 14.0
-    else:
-        assert _row("images", image_id)["notes"] == "cloud note"
-    assert [w for t in ("observation_images", "spore_measurements") for w in cloud.writes(t)] == []

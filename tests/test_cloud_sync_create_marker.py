@@ -914,39 +914,6 @@ def test_the_dialogs_identity_choice_settles_a_create_mismatch(two_desktops, cho
     assert not under_review(local) and _posts(cloud) == []
 
 
-def test_a_resolution_failing_after_the_adoption_link_restores_the_frozen_marker(two_desktops, monkeypatch):
-    """Codex RC finding 6: the undone link puts the create marker back, so no
-    sync sends a second INSERT (which would recreate a row deleted
-    elsewhere)."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
-    frozen = _marker(local_id)["marker"]
-
-    def refuse(*_args, **_kwargs):
-        raise cloud_sync.CloudSyncError("refused before any write")
-
-    with monkeypatch.context() as patched, pytest.raises(cloud_sync.CloudSyncError, match="before any write"):
-        patched.setattr(cloud_sync, "_resolve_conflict_plan_linked", refuse)
-        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
-            "baseline": detail["plan_baseline"],
-            "items": [{"kind": "field", "field": row["field"], "choice": "local"}
-                      for row in detail["field_rows"]],
-        })
-
-    local = _local(local_id)
-    assert local["cloud_id"] is None
-    restored = _marker(local_id)
-    assert restored is not None and restored["marker"]["phase1"] == frozen["phase1"]
-    assert restored["link_generation"] == local["sync_link_generation"]
-    cloud.requests.clear()
-    cloud.rows.clear()          # deleted elsewhere
-    _push(client)
-    _push(client)
-    assert _posts(cloud) == [], "an observation INSERT is never repeated automatically"
-    assert _local(local_id)["cloud_id"] is None
-
-
 @pytest.mark.parametrize(("preset", "expected"), [("keep_local", "111"), ("keep_cloud", "222")])
 def test_a_preset_never_settles_a_create_mismatch_with_the_identities_still_apart(two_desktops, preset,
                                                                                     expected):
@@ -1055,58 +1022,6 @@ def test_an_adoption_review_shows_a_local_clear_as_a_choice(two_desktops):
     assert cloud.rows_for()[0]["notes"] in (None, "")
 
 
-def test_the_plan_check_accepts_only_its_own_adoption_link():
-    from utils.cloud_sync_impl.conflict_plan import (
-        _conflict_plan_local_observation_fingerprint as local_fp,
-        _conflict_plan_remote_observation_fingerprint as remote_fp,
-        _verify_plan_baseline,
-    )
-
-    remote = {"id": "7", "notes": "B"}
-    items = [{"kind": "field", "field": "notes", "choice": "local"}]
-
-    def verify(reviewed_cloud_id, current_cloud_id, adopted="7"):
-        baseline = {"local_observation": local_fp({"cloud_id": reviewed_cloud_id, "notes": "A"}),
-                    "remote_observation": remote_fp(remote)}
-        _verify_plan_baseline(baseline, items, local_obs={"cloud_id": current_cloud_id, "notes": "A"},
-                              remote_obs=remote, local_images=[], remote_images=[],
-                              local_measurements=[], remote_measurements=[], adopted_cloud_id=adopted)
-
-    verify(None, "7")                       # the resolution's own link
-    for reviewed, current, adopted in ((None, "8", "7"), ("7", "8", "7"), (None, "7", None)):
-        with pytest.raises(cloud_sync.CloudSyncError):
-            verify(reviewed, current, adopted)   # another link, a relink, a link not made by this plan
-
-
-def test_a_push_that_read_the_row_before_a_marker_was_restored_never_deletes_it(two_desktops, monkeypatch):
-    """Codex RC round 1, finding 8: a push holding the row as read before a
-    resolution's undone link (generation 0) must not delete the marker the
-    undo restored (generation 1), nor INSERT."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    client = cloud.client()
-    stale = dict(ObservationDB.get_observation(local_id))
-    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
-
-    def refuse(*_args, **_kwargs):
-        raise cloud_sync.CloudSyncError("refused before any write")
-
-    with monkeypatch.context() as patched, pytest.raises(cloud_sync.CloudSyncError):
-        patched.setattr(cloud_sync, "_resolve_conflict_plan_linked", refuse)
-        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
-            "baseline": detail["plan_baseline"], "items": [],
-        })
-    restored = _marker(local_id)
-    assert restored is not None and restored["link_generation"] != int(stale["sync_link_generation"] or 0)
-    cloud.requests.clear()
-    cloud.rows.clear()          # deleted elsewhere
-
-    with pytest.raises(cloud_sync.CloudSyncError):
-        client.push_observation(stale)
-
-    assert _marker(local_id) == restored
-    assert _posts(cloud) == []
-
-
 def test_a_sync_key_conflict_with_a_differing_copy_keeps_the_marker(two_desktops):
     """Codex RC round 1, finding 9: a 23505 whose keyed copy differs is an
     adoption review; the marker stays, so a copy deleted elsewhere is never
@@ -1171,45 +1086,6 @@ def test_a_sync_key_conflict_whose_lookup_fails_keeps_the_marker(two_desktops):
     assert _posts(cloud) == []
 
 
-def test_an_interrupted_adoption_resolution_never_lets_the_push_overwrite_the_copy(two_desktops):
-    """Codex re-challenge round 2, finding 7: a resolution that linked the
-    keyed copy and stopped before its acknowledgement leaves an unread
-    review; the ordinary push sends nothing over the copy, and the review
-    still shows every difference as a choice."""
-    cloud = MarkerCloud()
-    local_id = _create(notes="A")
-    cloud.timeout_after_next_insert = True
-    cloud.after_insert = lambda row: cloud.edit_elsewhere(row["id"], notes="B")
-    _push(cloud.client())
-    [row] = cloud.rows_for()
-    client = cloud.client()
-
-    cloud_sync._link_sync_key_adoption_conflict(client, local_id, str(row["id"]))   # then interrupted
-    assert str(_local(local_id)["cloud_id"]) == str(row["id"])
-    _push(client)
-    _push(client)
-
-    assert cloud.rows_for()[0]["notes"] == "B"
-    assert _local(local_id)["notes"] == "A"
-    detail = cloud_sync.get_conflict_detail(client, local_id, str(row["id"]))
-    assert [r["field"] for r in detail["field_rows"]] == ["notes"]
-
-
-def test_an_old_adoption_undo_never_erases_a_newer_binding(two_desktops):
-    """Codex re-challenge round 2, finding 10."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    client = cloud.client()
-    link = cloud_sync._link_sync_key_adoption_conflict(client, local_id, cloud_id)
-    import sqlite3 as _sqlite
-    with _sqlite.connect(schema.get_database_path()) as connection:
-        connection.execute("UPDATE observations SET sync_link_generation = sync_link_generation + 1 "
-                           "WHERE id = ?", (local_id,))
-
-    cloud_sync._revert_sync_key_adoption_link(local_id, link)
-
-    assert str(_local(local_id)["cloud_id"]) == cloud_id, "another binding's link is left alone"
-
-
 # ── Codex re-challenge, round 3 (create adoption) ───────────────────────
 
 def _notes_adoption_review():
@@ -1242,140 +1118,6 @@ def test_the_gate_never_runs_an_automatic_plan_on_an_adoption_review(two_desktop
 
     assert errors == [] and [m["local_id"] for m in manual] == [local_id]
     assert _local(local_id)["cloud_id"] is None
-
-
-def _interrupted_adoption(cloud, local_id, cloud_id):
-    cloud_sync._link_sync_key_adoption_conflict(cloud.client(), local_id, cloud_id)   # then interrupted
-    assert str(_local(local_id)["cloud_id"]) == cloud_id
-
-
-def test_no_reader_marks_an_adoption_review_read(two_desktops):
-    """Round 3, A2: a later review record of the row (a habitat conflict)
-    keeps the adoption review unread; the push never sends notes A."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    ObservationDB.update_observation(local_id, habitat="desktop habitat")
-    cloud.edit_elsewhere(int(cloud_id), habitat="web habitat")
-    cloud_sync._record_observation_review(local_id)
-    _push(cloud.client())
-    ObservationDB.update_observation(local_id, habitat="web habitat")
-    _push(cloud.client())
-
-    assert cloud.rows_for()[0]["notes"] == "B"
-    with sqlite3.connect(schema.get_database_path()) as connection:
-        assert connection.execute("SELECT cloud_read FROM observation_sync_reviews WHERE observation_id = ? "
-                                  "AND unit = '*'", (local_id,)).fetchone()[0] == 0
-
-
-def test_an_edit_during_the_link_still_leaves_the_adoption_review(two_desktops, monkeypatch):
-    """Round 3, A3."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    client = cloud.client()
-    real = client.pull_image_metadata
-
-    def edit_during(*args, **kwargs):
-        ObservationDB.update_observation(local_id, habitat="edited during the link")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(client, "pull_image_metadata", edit_during)
-    cloud_sync._link_sync_key_adoption_conflict(client, local_id, cloud_id)
-    monkeypatch.undo()
-    two_desktops["A"].activate(monkeypatch)
-
-    assert cloud_sync._adoption_review_open(local_id)
-    _push(cloud.client())
-    assert cloud.rows_for()[0]["notes"] == "B"
-
-
-def test_an_adoption_review_blocks_cloud_applies_too(two_desktops):
-    """Round 3, A4: the push and the pull apply no cloud value to the row
-    (a local identity clear is never replaced by the copy's tuple)."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    with sqlite3.connect(schema.get_database_path()) as connection:
-        connection.execute(
-            "UPDATE observations SET taxon_identity_state = NULL, taxon_identity_source_system = NULL, "
-            "taxon_identity_namespace = NULL, taxon_identity_external_id = NULL, "
-            "taxon_identity_raw_external_id = NULL WHERE id = ?", (local_id,))
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    _push(cloud.client())
-    client = cloud.client()
-    cloud_sync.pull_all(client, remote_obs=client.list_remote_observations(), sync_calibrations=False,
-                        materialize_remote_images=False, sync_images=False, full_pull=True)
-
-    assert _local(local_id)["taxon_identity_external_id"] is None
-    assert cloud_sync._adoption_review_open(local_id)
-
-
-def test_the_adoption_link_keeps_the_marker_until_the_resolution_ends(two_desktops, monkeypatch):
-    """Round 3, A5: the link never consumes the marker (whenever it was
-    frozen); an undone link keeps whatever marker the row holds; the
-    resolution's acknowledgement ends it."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    client = cloud.client()
-    link = cloud_sync._link_sync_key_adoption_conflict(client, local_id, cloud_id)
-    assert _marker(local_id) is not None, "the link keeps the marker"
-    cloud_sync._revert_sync_key_adoption_link(local_id, link)
-    restored = _marker(local_id)
-    assert restored is not None and restored["link_generation"] == _local(local_id)["sync_link_generation"]
-
-    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
-    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [{"kind": "field", "field": r["field"], "choice": "cloud"} for r in detail["field_rows"]
-                  if r.get("bundle_leader", True)],
-    })
-    assert result["settled"], result
-    assert _marker(local_id) is None and not cloud_sync._adoption_review_open(local_id)
-
-
-def test_the_undo_holds_its_transaction_across_the_binding_check(two_desktops, monkeypatch):
-    """Round 3, A6: no other connection writes between the undo's binding
-    check and its unlink."""
-    cloud, local_id, cloud_id = _unresolved_mismatch_review()
-    link = cloud_sync._link_sync_key_adoption_conflict(cloud.client(), local_id, cloud_id)
-    from database import observation_sync_state as state
-    real = state.forget_cloud_binding
-    blocked = []
-
-    def concurrent_relink(cursor, observation_id, *, status):
-        other = sqlite3.connect(schema.get_database_path(), timeout=0.05)
-        try:
-            other.execute("UPDATE observations SET cloud_id = '9999' WHERE id = ?", (local_id,))
-            other.commit()
-        except sqlite3.OperationalError:
-            blocked.append(True)
-        finally:
-            other.close()
-        return real(cursor, observation_id, status=status)
-
-    monkeypatch.setattr(state, "forget_cloud_binding", concurrent_relink)
-    cloud_sync._revert_sync_key_adoption_link(local_id, link)
-
-    assert blocked == [True]
-
-
-def test_a_second_plan_for_the_same_observation_is_refused(two_desktops, monkeypatch):
-    """Round 3, A7."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
-    plan = {"baseline": detail["plan_baseline"],
-            "items": [{"kind": "field", "field": "notes", "choice": "cloud"}]}
-    real = cloud_sync._resolve_conflict_plan_linked
-    inner = []
-
-    def overlapping(*args, **kwargs):
-        try:
-            cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan=plan)
-        except cloud_sync.CloudSyncError as exc:
-            inner.append(str(exc))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(cloud_sync, "_resolve_conflict_plan_linked", overlapping)
-    result = cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan=plan)
-
-    assert inner and "already being resolved" in inner[0]
-    assert result["settled"], result
 
 
 def test_a_local_sporely_namespace_tuple_matches_the_clouds_concept():
@@ -1442,37 +1184,6 @@ def test_a_failed_lookup_after_a_sync_key_conflict_still_adopts_an_older_upload(
 
 # ── Codex re-challenge, round 4 (create adoption) ───────────────────────
 
-def test_a_preset_waits_for_a_plan_in_progress_and_a_settled_link_is_never_undone(two_desktops, monkeypatch):
-    """Round 4, finding 1."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, local_id, cloud_id)
-    plan = {"baseline": detail["plan_baseline"], "items": [{"kind": "field", "field": "notes", "choice": "cloud"}]}
-    inner = []
-
-    def overlapping(*args, **kwargs):
-        try:
-            cloud_sync.resolve_conflict(client, local_id, "keep_cloud", cloud_id=cloud_id)
-        except cloud_sync.CloudSyncError as exc:
-            inner.append(str(exc))
-        raise cloud_sync.CloudSyncError("the stale plan fails before any write")
-
-    with monkeypatch.context() as patched, pytest.raises(cloud_sync.CloudSyncError):
-        patched.setattr(cloud_sync, "_resolve_conflict_plan_linked", overlapping)
-        cloud_sync.resolve_conflict_plan(client, local_id, cloud_id=cloud_id, plan=plan)
-    assert inner and "already being resolved" in inner[0]
-
-    # A link a resolution settled (its review ended) is never undone.
-    link = cloud_sync._link_sync_key_adoption_conflict(client, local_id, cloud_id)
-    result = cloud_sync.resolve_conflict(client, local_id, "keep_cloud", cloud_id=cloud_id)
-    assert result["settled"], result
-    cloud_sync._revert_sync_key_adoption_link(local_id, link)
-    assert str(_local(local_id)["cloud_id"]) == cloud_id
-    cloud.requests.clear()
-    _push(client)
-    assert _posts(cloud) == []
-
-
 def test_an_unlinked_adoption_review_is_never_adopted_by_the_push(two_desktops):
     """Round 4, finding 2: only identical copies link; the review stays."""
     cloud, local_id, cloud_id = _notes_adoption_review()
@@ -1532,32 +1243,6 @@ def test_an_adoption_plan_never_decides_a_difference_it_omits(two_desktops):
     assert cloud.rows_for()[0]["citation"] == "web citation"
 
 
-def test_child_repairs_wait_for_an_adoption_review(two_desktops):
-    """Round 4, finding 5."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    # S4b: the writer's lock over every child row of the observation.
-    from database.schema import get_connection
-
-    conn = get_connection()
-    try:
-        assert cloud_sync.children_review_lock(conn.cursor(), local_id, cloud_sync.AUTOMATIC)
-    finally:
-        conn.close()
-
-
-def test_a_converged_adoption_review_is_acknowledged_by_the_gate(two_desktops):
-    """Round 4, finding 13."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    ObservationDB.update_observation(local_id, notes="B")
-
-    manual, errors = cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": local_id, "cloud_id": cloud_id}])
-
-    assert manual == [] and errors == [], (manual, errors)
-    assert not cloud_sync._adoption_review_open(local_id) and _marker(local_id) is None
-
-
 def test_an_adoption_review_shows_a_differing_location_pair(two_desktops):
     """Round 4, finding 14."""
     cloud = MarkerCloud()
@@ -1605,20 +1290,6 @@ def test_a_late_refusal_never_ends_a_newer_marker(two_desktops):
     assert _marker(local_id) is not None
     create.delete_own_create_marker(local_id, marker["frozen_at"])
     assert _marker(local_id) is None
-
-
-def test_an_undone_link_keeps_the_rows_edits_and_reviews(two_desktops):
-    """Round 5, finding 2."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    link = cloud_sync._link_sync_key_adoption_conflict(cloud.client(), local_id, cloud_id)
-    ObservationDB.update_observation(local_id, notes="C")
-    cloud_sync._revert_sync_key_adoption_link(local_id, link)
-    local = _local(local_id)
-    assert local["cloud_id"] is None and under_review(local)
-    cloud.edit_elsewhere(int(cloud_id), notes="A")
-    _push(cloud.client())
-    _push(cloud.client())
-    assert cloud.rows_for()[0]["notes"] == "A" and _local(local_id)["notes"] == "C"
 
 
 def test_an_edit_during_a_converged_adoption_keeps_the_review(two_desktops, monkeypatch):
@@ -1678,38 +1349,6 @@ def test_a_keyed_copy_gone_can_be_uploaded_again(two_desktops):
     _push(cloud.client())
     assert local_id in cloud_sync.create_uncertain_observation_ids()
     assert cloud_sync.recreate_uncertain_creates([local_id]) == [local_id]
-
-
-def test_image_tombstones_wait_for_an_adoption_review(two_desktops, monkeypatch):
-    """Round 5, finding 16."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    from utils.cloud_sync_impl import tombstones
-    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
-        {"deleted_cloud_id": "img-1", "local_image_id": 0, "local_observation_id": local_id}])
-    calls = []
-    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
-    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
-    tombstones._push_pending_image_tombstones(client)
-    assert calls == []
-
-
-def test_a_converged_adoption_with_other_statistics_goes_to_the_dialog(two_desktops, monkeypatch):
-    """Round 5, finding 18."""
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    ObservationDB.update_observation(local_id, notes="B")
-    real = cloud_sync.get_conflict_detail
-
-    def with_statistics(*args, **kwargs):
-        detail = real(*args, **kwargs)
-        detail["derived_statistics"] = {"status": "diagnostic_without_measurements"}
-        return detail
-
-    monkeypatch.setattr(cloud_sync, "get_conflict_detail", with_statistics)
-    manual, errors = cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": local_id, "cloud_id": cloud_id}])
-    assert [m["local_id"] for m in manual] == [local_id]
-    assert cloud_sync._adoption_review_open(local_id)
 
 
 def test_an_adoption_resolution_without_a_guess_choice_keeps_the_guess_review(two_desktops):

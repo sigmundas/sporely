@@ -203,7 +203,7 @@ def test_a_bulk_baseline_never_takes_a_cloud_measurement_value_the_local_row_doe
     assert cloud_sync.baseline_measurements(obs_cloud_id)[str(row["id"])] == before
 
 
-def test_a_resolution_choosing_the_device_measurement_sends_it_under_its_authority(two_desktops, tmp_path):
+def test_a_resolution_choosing_the_device_measurement_sends_it(two_desktops, tmp_path):
     cloud = MeasurementCloud()
     obs_id, _image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
     cloud.edit_elsewhere("spore_measurements", row["id"], width_um=7.5)
@@ -213,12 +213,19 @@ def test_a_resolution_choosing_the_device_measurement_sends_it_under_its_authori
     assert unit in _reviews(obs_id)
     cloud.requests.clear()
 
-    with cloud_sync.resolution_scope(obs_id):
-        cloud_sync._push_measurements_for_observation(cloud.client(), obs_id, measurement_ids={measurement_id},
-                                                      chosen_local=True)
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, cloud_sync.ObservationDB.get_observation(obs_id)["cloud_id"])
+
+    # R4: Apply rebases the measurement onto the cloud row shown; the
+    # ordinary sync then sends this device's values as a one-sided change.
+    from tests.test_sync_key_child_identity import _prepare_all
+
+    cloud_sync.resolve_conflict_plan(client, obs_id, plan=cloud_sync.preset_plan(detail, "keep_local"),
+                                     prepare_images_cb=_prepare_all)
 
     [patch] = _measurement_patches(cloud)
     assert patch["payload"]["length_um"] == 12.5
+    assert unit not in _reviews(obs_id)
 
 
 def test_measurement_update_is_no_longer_a_legacy_write_path():

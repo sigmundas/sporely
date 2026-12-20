@@ -133,6 +133,9 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.disclosure": 3,
     "utils.cloud_sync_impl.child_writer": 4,
     "utils.cloud_sync_impl.reconcile_child": 8,
+    # R4: a resolution as a local rebase decides on the comparison
+    # (conflict detail) and builds per-row baselines (reconcile_child).
+    "utils.cloud_sync_impl.resolution": 9,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

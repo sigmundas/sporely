@@ -17,7 +17,6 @@ from PIL import Image
 
 from utils import cloud_sync
 from tests.sync_state_helpers import under_review
-from utils.cloud_sync_impl.conflict_plan import _build_plan_from_automatic_decisions
 from tests.test_cloud_conflict_plan_execution import _GateEnv, _StubClient
 from tests.test_sync_key_child_identity import (
     ChildCloud,
@@ -204,7 +203,6 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     )
 
     assert errors == []
-    assert _row("observations", obs_id)["notes"] == "web note", "the automatic part ran"
     assert [c["local_id"] for c in manual] == [obs_id]
     [pair] = [p for p in manual[0]["detail"]["image_pairs"] if p.get("metadata_diff_details")]
     assert [d["field"] for d in pair["metadata_diff_details"]] == ["measure_color"]
@@ -287,13 +285,6 @@ def test_no_baseline_difference_in_a_dialog_field_is_never_automatic_cloud_wins(
     detail = cloud_sync.get_conflict_detail(_StubClient(env), 1, "obs-c")
     assert detail["has_manual_conflicts"]
     assert not [d for d in detail["automatic_decisions"]["media"] if d["kind"] == "image_metadata"]
-    assert _build_plan_from_automatic_decisions(detail)["items"] == []
-    # A no-baseline entry reaching the plan builder is still never cloud-wins.
-    forged = {"automatic_decisions": {"fields": [], "media": [{
-        "kind": "image_metadata", "action": "auto_apply_baseline_unavailable",
-        "local_id": 5, "cloud_id": "c5",
-    }]}}
-    assert _build_plan_from_automatic_decisions(forged)["items"] == []
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
@@ -312,16 +303,16 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
     # The row is under review (B2: its own state, not a marker column).
     monkeypatch.setattr(cloud_sync, "_observation_under_review", lambda _local_id: True)
     acknowledged = []
-    monkeypatch.setattr(cloud_sync, "_acknowledge_identical_copies",
-                        lambda client, local_id, cloud_id, detail: acknowledged.append(local_id))
+    monkeypatch.setattr(cloud_sync, "apply_resolution",
+                        lambda local_id, plan: acknowledged.append((local_id, plan.get("converge"))))
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
 
-    # Nothing differs: the review is acknowledged as it stands by a
-    # resolution (owner decision 2026-12-17), never dropped silently.
+    # Nothing differs: the review is acknowledged as it stands by an empty
+    # rebase (owner decision 2026-12-17; R4), never dropped silently.
     assert manual == [] and errors == []
-    assert acknowledged == [1]
+    assert acknowledged == [(1, True)]
 
 
 # ── T6: a differing keyed child copy reaches conflict review ─────────────────

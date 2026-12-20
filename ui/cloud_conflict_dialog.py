@@ -35,151 +35,45 @@ from PySide6.QtWidgets import (
 
 from utils.cloud_sync import (
     CloudSyncError,
-    PartialConflictPlanError,
     SporelyCloudClient,
     SporelyReadOnlyCloudClient,
     _resolve_existing_local_image_asset_path,
+    apply_resolution,
     get_conflict_detail,
-    resolve_conflict,
-    resolve_conflict_plan,
 )
 from database.models import ObservationDB
 from database.schema import get_app_settings
 
 
-class ConflictResolutionWorker(QThread):
-    progress = Signal(str, int, int)
-    resolution_finished = Signal(bool)
-    error = Signal(str)
-
-    def __init__(self, decisions, prepare_images_cb=None):
-        super().__init__()
-        self.setObjectName("Cloud conflict resolution")
-        self.decisions = decisions
-        self.prepare_images_cb = prepare_images_cb
-
-    def run(self):
-        try:
-            client = SporelyCloudClient.from_stored_credentials()
-            if not client:
-                raise CloudSyncError('Not logged in to Sporely Cloud')
-            total = len(self.decisions)
-            resolved_any = False
-            for i, dec in enumerate(self.decisions):
-                if self.isInterruptionRequested():
-                    return
-                local_id = dec['local_id']
-                cloud_id = dec['cloud_id']
-                action = dec['action']
-                self.progress.emit(f"Resolving conflict {i+1} of {total}...", i, total)
-                
-                result = None
-                # Every action is a preset of the one resolution executor
-                # (resolve_conflict): media first, then one version-checked
-                # save of the observation's fields.
-                if action == 'keep_cloud':
-                    allow_delete = dec.get('allow_delete', False)
-                    def _retryable_cloud_error(exc: Exception) -> bool:
-                        message = str(exc or '').lower()
-                        return any(
-                            token in message
-                            for token in (
-                                'connection aborted',
-                                'connection reset',
-                                'remote disconnected',
-                                'connection broken',
-                                'timed out',
-                                'read timed out',
-                                'broken pipe',
-                            )
-                        )
-                    try:
-                        result = resolve_conflict(client, local_id, 'keep_cloud', cloud_id=cloud_id or None, allow_delete=allow_delete)
-                    except Exception as exc:
-                        if not _retryable_cloud_error(exc):
-                            raise
-                        client_retry = SporelyCloudClient.from_stored_credentials()
-                        if client_retry is None:
-                            raise CloudSyncError('Not logged in to Sporely Cloud')
-                        result = resolve_conflict(client_retry, local_id, 'keep_cloud', cloud_id=cloud_id or None, allow_delete=allow_delete)
-                elif action in {'keep_local', 'merge'}:
-                    result = resolve_conflict(client, local_id, action, cloud_id=cloud_id or None, prepare_images_cb=self.prepare_images_cb)
-                elif action == 'plan':
-                    result = resolve_conflict_plan(
-                        client,
-                        local_id,
-                        cloud_id=cloud_id or None,
-                        plan=dict(dec.get('plan') or {}),
-                        prepare_images_cb=self.prepare_images_cb,
-                    )
-                if isinstance(result, dict) and result.get('blocked'):
-                    blocked_reason = str(result.get('blocked_reason') or '').strip()
-                    if blocked_reason:
-                        self.progress.emit(f"Conflict {i+1} blocked: {blocked_reason}", i + 1, total)
-                resolved_any = True
-            
-            self.progress.emit("Conflict resolution finished.", total, total)
-            self.resolution_finished.emit(resolved_any)
-        except Exception as e:
-            self.error.emit(str(e))
-
-
 class ConflictPlanApplyWorker(QThread):
-    """Run one per-item plan for one conflict; report per-op statuses.
+    """Apply one conflict's plan as a local rebase (R4): no network.
 
-    The dialog owns exactly one instance while an Apply is in flight.  On
-    success the caller removes the conflict from the list; on failure the
-    caller re-enables controls and displays the error inline.  The worker
-    itself never touches dialog UI directly.
+    The dialog owns exactly one instance while an Apply is in flight. On
+    success the caller removes the conflict from the list (the ordinary
+    sync after the dialog sends the choices); on failure (the observation
+    changed since the comparison) the caller keeps the choices and shows
+    the error inline. The worker never touches dialog UI directly.
     """
 
-    succeeded = Signal(dict)                         # result dict from resolve_conflict_plan
-    failed = Signal(str, object)                     # message, partial_result (may be None)
+    succeeded = Signal(dict)                         # result dict from apply_resolution
+    failed = Signal(str, object)                     # message, unused
 
     def __init__(self, *, local_id: int, cloud_id: str, plan: dict,
-                 prepare_images_cb=None, prior_result=None, parent=None):
+                 prepare_images_cb=None, parent=None):
         super().__init__(parent)
         self.setObjectName("Cloud conflict resolution (per-item)")
         self._local_id = int(local_id or 0)
         self._cloud_id = str(cloud_id or '').strip()
         self._plan = dict(plan or {})
-        self._prepare_images_cb = prepare_images_cb
-        self._prior_result = prior_result
 
     def run(self) -> None:
         try:
-            client = SporelyCloudClient.from_stored_credentials()
-            if client is None:
-                raise CloudSyncError('Not logged in to Sporely Cloud')
             if self.isInterruptionRequested():
                 return
-            result = resolve_conflict_plan(
-                client,
-                self._local_id,
-                cloud_id=self._cloud_id or None,
-                plan=self._plan,
-                prepare_images_cb=self._prepare_images_cb,
-                prior_result=self._prior_result,
-            )
+            result = apply_resolution(self._local_id, self._plan)
             if self.isInterruptionRequested():
                 return
-            result = dict(result or {})
-            if result.get('blocked'):
-                # Not applied: the cloud refused it (a privacy quota). The
-                # conflict stays in the list with its choices.
-                self.failed.emit(str(result.get('blocked_reason') or result.get('raw_error') or 'blocked'), None)
-                return
-            if result.get('settled') is False:
-                # The media step ran, but the observation's save is still
-                # pending (a wait, an answer to settle): the review is not
-                # ended yet, so the conflict is not removed.
-                self.failed.emit(
-                    'the cloud save is still pending; sync again, then reopen the conflict', None,
-                )
-                return
-            self.succeeded.emit(result)
-        except PartialConflictPlanError as exc:
-            self.failed.emit(str(exc), dict(exc.partial_result or {}))
+            self.succeeded.emit(dict(result or {}))
         except Exception as exc:
             self.failed.emit(str(exc), None)
 
@@ -593,7 +487,6 @@ class CloudConflictDialog(QDialog):
         # partial_result so retry can skip already-completed operations.
         self._apply_worker: ConflictPlanApplyWorker | None = None
         self._pending_selection: dict[str, str] = {}
-        self._pending_prior_result: dict | None = None
         self._pending_conflict_row: int | None = None
 
         root = QVBoxLayout(self)
@@ -825,11 +718,9 @@ class CloudConflictDialog(QDialog):
             self._show_loading()
 
     def _on_selection_changed(self, row: int) -> None:
-        # Changing the selected conflict discards any partial-result from a
-        # previous failure — that result only makes sense for its original
-        # conflict.
+        # Changing the selected conflict discards the choices kept from a
+        # failed Apply of another conflict.
         if row != self._pending_conflict_row:
-            self._pending_prior_result = None
             self._pending_selection = {}
             self._pending_conflict_row = None
         self._selection_generation += 1
@@ -1687,9 +1578,8 @@ class CloudConflictDialog(QDialog):
                 'image_order': 'local_desktop',
             },
             'allow_media_deletion': False,
-            # Drift protection: echo the fingerprint the user reviewed back
-            # into the plan.  ``resolve_conflict_plan`` re-reads local+cloud
-            # state before writing and aborts if anything relevant changed.
+            # The comparison the user decided on: Apply rebases onto what it
+            # showed and refuses if the local row or its reviews changed since.
             'baseline': dict((self._current_detail or {}).get('plan_baseline') or {}),
         }
 
@@ -1709,7 +1599,7 @@ class CloudConflictDialog(QDialog):
                 resolved['visibility'] = value
 
         # One-sided changes the plan applies automatically (see
-        # _build_plan_from_automatic_decisions in utils/cloud_sync.py).
+        # the ordinary sync after Apply).
         auto = (detail.get('automatic_decisions') or {}).get('fields') or []
         for entry in auto:
             field = str(entry.get('field') or '')
@@ -1797,7 +1687,6 @@ class CloudConflictDialog(QDialog):
             cloud_id=str(conflict.get('cloud_id') or '').strip(),
             plan=plan,
             prepare_images_cb=self._prepare_images_cb,
-            prior_result=self._pending_prior_result,
         )
         worker.succeeded.connect(self._on_apply_succeeded)
         worker.failed.connect(self._on_apply_failed)
@@ -1809,7 +1698,6 @@ class CloudConflictDialog(QDialog):
 
     def _on_apply_succeeded(self, result: dict) -> None:
         self._apply_worker = None
-        self._pending_prior_result = None
         self._pending_selection = {}
         self.decisions.append({
             'local_id': int((self._current_conflict() or {}).get('local_id') or 0),
@@ -1819,23 +1707,11 @@ class CloudConflictDialog(QDialog):
             'result': dict(result or {}),
         })
         self.resolved_any = True
-        # Optional presentation warnings surface as inline status.
-        warnings = list((result or {}).get('presentation_warnings') or [])
-        if warnings:
-            self._show_status(
-                self.tr('Applied. Presentation policy was not fully applied for '
-                        '{count} image(s); other data is correct.').format(count=len(warnings)),
-                'info',
-            )
-        else:
-            self._show_status(self.tr('Applied.'), 'success')
+        self._show_status(self.tr('Applied.'), 'success')
         self._remove_current_conflict()
 
-    def _on_apply_failed(self, message: str, partial_result) -> None:
+    def _on_apply_failed(self, message: str, _unused=None) -> None:
         self._apply_worker = None
-        # Preserve partial_result for a safe retry (skip completed ops).
-        if isinstance(partial_result, dict) and partial_result:
-            self._pending_prior_result = partial_result
         self._show_status(
             self.tr('Apply failed: {message}. Review the plan and try again.').format(
                 message=str(message or '')
@@ -1898,7 +1774,6 @@ class CloudConflictDialog(QDialog):
         # Review-later semantics: decisions accumulated by SUCCESSFUL applies
         # remain — they've already been committed to cloud.  Only the pending
         # conflicts (not yet applied) are discarded here.
-        self._pending_prior_result = None
         self._pending_selection = {}
         self._begin_close()
         super().reject()
@@ -1907,7 +1782,6 @@ class CloudConflictDialog(QDialog):
         if self._apply_worker is not None:
             event.ignore()
             return
-        self._pending_prior_result = None
         self._pending_selection = {}
         self._begin_close()
         super().closeEvent(event)

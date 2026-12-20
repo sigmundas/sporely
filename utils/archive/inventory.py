@@ -83,7 +83,6 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     # file installs: the same kind of state.
     "observation_sync_child_ops": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_pending_jobs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
-    "observation_sync_tokens": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "sync_pending_file_installs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "portable_import_provenance": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "session_logs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.DEPENDENCY),

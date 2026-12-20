@@ -1373,19 +1373,16 @@ def test_restart_after_a_legacy_link_commit_keeps_link_baseline_and_marker_state
 def test_keep_local_adoption_keeps_the_judged_baseline_against_a_competing_selection(two_desktops, monkeypatch):
     cloud, local_id = _crashed_proven_create(two_desktops, monkeypatch)
     cloud_id = cloud.rows_for()[0]["id"]
-
-    def select_elsewhere_after_adoption_read(filters):
-        if any(column == "sync_key" for column, _ in filters):
-            cloud.after_get = None
-            cloud.edit_elsewhere(cloud_id, selected_sporely_taxon_id=77)
-
-    cloud.after_get = select_elsewhere_after_adoption_read
+    client = cloud.client()
+    detail = cloud_sync.get_conflict_detail(client, local_id, str(cloud_id))
+    # A selection made elsewhere after the comparison was read.
+    cloud.edit_elsewhere(cloud_id, selected_sporely_taxon_id=77)
     cloud.requests.clear()
-    # D3: keep-local decides on the judged row it linked; the selection made
-    # since moved the row's version, so the save conflicts: nothing is written
-    # and the review stays open.
-    with pytest.raises(cloud_sync.ResolutionConflictError):
-        cloud_sync.resolve_conflict(cloud.client(), local_id, "keep_local")
+    # R4: keep-local rebases onto the comparison it read; the selection made
+    # since is a cloud change the ordinary sync finds on both sides: nothing
+    # is written over it and the identity is reviewed again.
+    result = cloud_sync.resolve_conflict_plan(client, local_id, plan=cloud_sync.preset_plan(detail, "keep_local"))
+    assert not result["settled"]
     assert [path for path in _rpcs(cloud) if not path.endswith("save_observation")] == [], (
         "keep-local adoption never writes the selection"
     )

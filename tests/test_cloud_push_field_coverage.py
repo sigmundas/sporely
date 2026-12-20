@@ -125,7 +125,6 @@ def _push(path, client, img, remote, monkeypatch):
     elif path == "replace":
         client.push_image_metadata(img, OBS, f"{USER_ID}/{OBS}/0_v2.webp", remote_row=remote)
     elif path == "resolution":
-        client._explicit_conflict_resolution = True
         client.push_image_metadata(img, OBS, "", remote_row=remote)
     elif path == "drift":
         monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _o: [dict(img)])

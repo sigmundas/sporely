@@ -167,42 +167,6 @@ def test_r6_8_reviewed_children_and_statistics_stay_dialog_choices(two_desktops,
     assert detail["has_manual_conflicts"]
 
 
-def test_r6_9_the_identical_acknowledgement_counts_the_region(two_desktops):
-    from tests.test_cloud_sync_create_marker import _interrupted_adoption, _notes_adoption_review
-    from database.models import ObservationDB
-
-    cloud, local_id, cloud_id = _notes_adoption_review()
-    _interrupted_adoption(cloud, local_id, cloud_id)
-    ObservationDB.update_observation(local_id, notes="B")
-    cloud.edit_elsewhere(int(cloud_id), region_id="NO-03")
-
-    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": local_id, "cloud_id": cloud_id}])
-
-    # The region follows the country (never sent): with the copies otherwise
-    # identical the acknowledgement takes the cloud's region locally, so no
-    # baseline records a region the desktop does not hold.
-    from tests.test_sync_key_observation_identity import _local
-    assert not cloud_sync._adoption_review_open(local_id)
-    assert _local(local_id)["region_id"] == "NO-03"
-
-
-def test_r6_9b_the_identical_acknowledgement_refuses_a_photo_that_arrived_meanwhile(two_desktops, tmp_path):
-    from tests.test_sync_key_child_identity import ChildCloud, _create_full
-
-    cloud = ChildCloud()
-    obs_id, _image_id, _measurement_id = _create_full(tmp_path)
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    _record(obs_id, ["notes"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    detail["plan_baseline"]["remote_images"] = []          # the photo arrived after the detail
-
-    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
-
-    assert error is not None and under_review(_row("observations", obs_id))
-
-
 def test_r6_10_a_refused_identity_retry_never_retires_an_edit_made_meanwhile(two_desktops, monkeypatch):
     cloud, obs_id, obs_cloud_id = _linked(notes="first", habitat="first")
     _set("observations", obs_id, notes="desktop", sporely_taxon_id=777, taxon_identity_state="sporely_v2",
@@ -222,8 +186,8 @@ def test_r6_10_a_refused_identity_retry_never_retires_an_edit_made_meanwhile(two
         return answer
 
     monkeypatch.setattr(client, "save_observation_rpc", edit_on_refusal)
-    with pytest.raises(cloud_sync.CloudSyncError, match="edited on this device"):
-        cloud_sync.resolve_conflict(client, obs_id, "keep_local", cloud_id=obs_cloud_id)
+    result = cloud_sync.resolve_conflict(client, obs_id, "keep_local", cloud_id=obs_cloud_id)
+    assert not result["settled"]
     assert _row("observations", obs_id)["sync_status"] != "synced"
 
 
@@ -345,28 +309,6 @@ def test_r7_6_a_pull_never_applies_a_reviewed_caption(two_desktops, tmp_path):
     assert _row("images", image_id)["notes"] == "desktop caption"
 
 
-def test_r7_7_the_gates_media_only_plan_ends_no_review(two_desktops, monkeypatch):
-    cloud, obs_id, obs_cloud_id = _linked(notes="first")
-    _set("observations", obs_id, notes="desktop", sync_status="dirty")
-    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web")
-    _record(obs_id, ["notes"])
-    real = cloud_sync.get_conflict_detail
-
-    def with_media(*args, **kwargs):
-        detail = real(*args, **kwargs)
-        detail["automatic_decisions"]["media"] = [{"kind": "measurement", "side": "cloud_only", "cloud_id": "m1"}]
-        return detail
-
-    monkeypatch.setattr(cloud_sync, "get_conflict_detail", with_media)
-    plan = cloud_sync._build_plan_from_automatic_decisions(with_media(cloud.client(), obs_id, obs_cloud_id))
-    assert plan["automatic_plan"] is True
-    try:
-        cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
-    except Exception:
-        pass
-    assert "notes" in _reviews(obs_id)
-
-
 def test_r7_8_the_gate_never_recomputes_reviewed_statistics(two_desktops, monkeypatch):
     cloud, obs_id, obs_cloud_id = _linked(notes="first")
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web")
@@ -447,18 +389,6 @@ def test_r7_p2_1_a_whole_row_review_shows_a_one_sided_secondary_field(two_deskto
     assert "citation" in {r["field"] for r in detail["field_rows"]}
 
 
-def test_r7_p2_2_the_identical_acknowledgement_refuses_observation_drift(two_desktops):
-    cloud, obs_id, obs_cloud_id = _linked(notes="base")
-    _record(obs_id, ["notes"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="remote")
-
-    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
-
-    assert error is not None and "notes" in _reviews(obs_id)
-
-
 # ── Codex re-challenge round 8 ──────────────────────────────────────────────
 
 
@@ -518,16 +448,6 @@ def test_r8_3_reviewed_measurements_are_no_automatic_write(two_desktops, monkeyp
     measurements._push_measurements_for_observation(NoWrites(), obs_id)
 
 
-def test_r8_4_a_resolution_save_that_does_not_replace_keeps_other_reviews(two_desktops):
-    from utils.cloud_sync_impl.sync_commit import commit_sync_result, read_guard, resolution_scope
-
-    _cloud_, obs_id, _cid = _linked(notes="first")
-    _record(obs_id, ["notes"])
-    with resolution_scope(obs_id):
-        assert commit_sync_result(read_guard(obs_id), review={"visibility"})
-    assert {"notes", "visibility"} <= set(_reviews(obs_id))
-
-
 def test_r8_5_a_review_opened_after_the_detail_stays_open(two_desktops):
     cloud, obs_id, obs_cloud_id = _linked(notes="first")
     _set("observations", obs_id, notes="desktop", sync_status="dirty")
@@ -579,32 +499,6 @@ def test_r8_10_a_review_stored_by_field_name_before_the_upgrade_protects_its_uni
     assert _row("observations", obs_id)["red_list_category"] == "LC"
 
 
-def test_r8_12_the_identical_acknowledgement_refuses_a_photo_added_during_it(two_desktops, tmp_path, monkeypatch):
-    from tests.test_sync_key_child_identity import ChildCloud, _create_full
-
-    cloud = ChildCloud()
-    obs_id, _image_id, _measurement_id = _create_full(tmp_path)
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    _record(obs_id, ["notes"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    real = cloud_sync._pull_remote_images_for_sync
-    calls = []
-
-    def a_photo_on_the_second_read(*args, **kwargs):
-        rows = list(real(*args, **kwargs) or [])
-        calls.append(1)
-        if len(calls) > 1 and rows:
-            rows.append({**rows[0], "id": "photo-added", "sync_key": "photo-added-key", "notes": "new"})
-        return rows
-
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", a_photo_on_the_second_read)
-    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
-
-    assert error is not None and "notes" in _reviews(obs_id)
-
-
 def test_r8_13_a_protected_guess_keeps_its_meaning():
     new = json.dumps({"observation": {"genus": "Foo", "species": "bar", "species_guess": "Foo bar"}})
     old = json.dumps({"observation": {"genus": "Foo", "species": "bar", "species_guess": "Foo bar",
@@ -620,19 +514,6 @@ def test_r8_14_a_difference_no_row_shows_is_not_identical(two_desktops):
     _record(obs_id, ["*"])
     detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
     assert not cloud_sync._copies_identical(detail, False, False)
-
-
-def test_r8_15_a_precision_changed_after_the_detail_is_drift(two_desktops):
-    cloud, obs_id, obs_cloud_id = _linked(notes="base", gps_latitude=60.1, gps_longitude=10.2)
-    _record(obs_id, ["notes"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    _set("observations", obs_id, location_precision="exact" if (
-        _row("observations", obs_id).get("location_precision") or "exact") != "exact" else "hidden")
-
-    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
-
-    assert error is not None and "notes" in _reviews(obs_id)
 
 
 def test_r8_17_a_push_refused_by_a_review_reports_it(two_desktops):
@@ -657,14 +538,15 @@ def test_r9_6_a_review_opened_after_the_detail_stays_even_when_its_unit_was_chos
     _push(client, images=False)
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
     # The dialog read the comparison before the notes review opened.
-    detail["plan_baseline"]["review_units"] = [u for u in detail["plan_baseline"]["review_units"] if u != "notes"]
+    detail["plan_baseline"]["shown"]["review_ids"].pop("notes")
 
-    result = cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [{"kind": "field", "field": f, "choice": "local"} for f in ("notes", "habitat")],
-    })
+    with pytest.raises(cloud_sync.CloudSyncError, match="changed since the comparison"):
+        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan={
+            "baseline": detail["plan_baseline"],
+            "items": [{"kind": "field", "field": f, "choice": "local"} for f in ("notes", "habitat")],
+        })
 
-    assert "notes" in _reviews(obs_id) and not result["settled"]
+    assert "notes" in _reviews(obs_id)
 
 
 def test_r9_15_a_reviewed_edit_never_holds_back_a_privacy_narrowing(two_desktops):
@@ -781,32 +663,6 @@ def test_r10_4b_the_frozen_insert_never_sends_after_a_review_opened(two_desktops
     assert cloud.rows("observations") == []
 
 
-def test_r10_5_an_automatic_image_plan_built_before_a_review_pushes_no_caption(two_desktops, tmp_path):
-    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
-
-    cloud = ChildCloud()
-    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    image_cloud_id = int(_row("images", image_id)["cloud_id"])
-    _set("images", image_id, notes="desktop caption")
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    plan = cloud_sync._build_plan_from_automatic_decisions(detail)
-    assert any(item["kind"] == "image_metadata" for item in plan["items"]), plan
-    _record(obs_id, ["images"], unread=True)
-
-    try:
-        cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, plan=plan,
-                                         prepare_images_cb=_prepare_all)
-    except Exception:
-        pass
-
-    [cloud_image] = [row for row in cloud.rows("observation_images") if int(row["id"]) == image_cloud_id]
-    assert cloud_image.get("notes") != "desktop caption"
-    assert "images" in _reviews(obs_id)
-
-
 def test_r10_7_a_resolution_never_applies_a_unit_reviewed_during_its_save(two_desktops, monkeypatch):
     cloud, obs_id, obs_cloud_id = _linked(notes="first", habitat="first")
     _set("observations", obs_id, habitat="desktop", sync_status="dirty")
@@ -849,22 +705,6 @@ def test_r10_8_the_commit_keeps_a_review_opened_just_before_it(two_desktops, mon
     assert opened and "images" in _reviews(obs_id) and not result["settled"]
 
 
-def test_r10_9_an_automatic_step_inside_a_resolution_ends_no_review(two_desktops):
-    from utils.cloud_sync_impl.sync_commit import (
-        commit_sync_result, outside_resolution_scope, read_guard, resolution_scope,
-    )
-
-    _cloud_, obs_id, _cid = _linked(notes="first")
-    with resolution_scope(obs_id):
-        _record(obs_id, ["habitat"], unread=True)     # opened while it runs
-        assert commit_sync_result(read_guard(obs_id), review=frozenset())
-        assert "habitat" in _reviews(obs_id)
-        _record(obs_id, ["notes"])
-        with outside_resolution_scope():
-            commit_sync_result(read_guard(obs_id), review=frozenset())
-    assert {"habitat", "notes"} <= set(_reviews(obs_id))
-
-
 def test_r10_10_a_missing_provider_tuple_is_not_identical(two_desktops, monkeypatch):
     cloud, obs_id, obs_cloud_id = _linked(notes="same")
     _record(obs_id, ["identity"])
@@ -872,32 +712,6 @@ def test_r10_10_a_missing_provider_tuple_is_not_identical(two_desktops, monkeypa
     assert cloud_sync._copies_identical(detail, False, False)
     monkeypatch.setattr(cloud_sync, "tuple_enrichment_due", lambda local, remote: True)
     assert not cloud_sync._copies_identical(detail, False, False)
-
-
-def test_r10_11_the_identical_acknowledgement_refuses_an_edit_during_its_second_read(
-        two_desktops, tmp_path, monkeypatch):
-    from tests.test_sync_key_child_identity import ChildCloud, _create_full
-
-    cloud = ChildCloud()
-    obs_id, _image_id, _measurement_id = _create_full(tmp_path)
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    _record(obs_id, ["notes"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    real = cloud_sync._pull_remote_images_for_sync
-    calls = []
-
-    def edit_on_the_second_read(*args, **kwargs):
-        calls.append(1)
-        if len(calls) == 2:
-            cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="edited meanwhile")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", edit_on_the_second_read)
-    error = cloud_sync._acknowledge_identical_copies(client, obs_id, obs_cloud_id, detail)
-
-    assert error is not None and "notes" in _reviews(obs_id)
 
 
 def test_r10_12_a_reviewed_precision_can_be_taken_from_the_cloud(two_desktops):
@@ -937,25 +751,6 @@ def test_r10_14_a_read_review_with_a_cloud_change_is_reported(two_desktops):
 # ── Codex re-challenge round 10 ─────────────────────────────────────────────
 
 
-def test_r11_1_a_resolution_of_one_row_never_drains_anothers_reviewed_tombstone(two_desktops, monkeypatch):
-    from utils.cloud_sync_impl import tombstones
-    from utils.cloud_sync_impl.sync_commit import resolution_scope
-
-    _cloud_a, obs_a, _cid_a = _linked(notes="a")
-    from tests.test_cloud_sync_interleavings import _linked as _linked_again
-    _cloud_b, obs_b, cid_b = _linked_again(notes="b")
-    _record(obs_b, ["images"], unread=True)
-    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
-        {"deleted_cloud_id": "img-b", "local_image_id": 0, "local_observation_id": obs_b,
-         "deleted_observation_cloud_id": cid_b}])
-    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
-    calls = []
-    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
-    with resolution_scope(obs_a):
-        tombstones._push_pending_image_tombstones(client)
-    assert calls == []
-
-
 def test_r11_2_keeping_this_devices_photo_metadata_keeps_it(two_desktops, tmp_path):
     from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
 
@@ -972,11 +767,10 @@ def test_r11_2_keeping_this_devices_photo_metadata_keeps_it(two_desktops, tmp_pa
     client = cloud.client()
     detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
 
-    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [{"kind": "image_metadata", "local_id": image_id, "cloud_id": image_cloud_id,
-                   "choice": "local"}],
-    })
+    # (Every row the comparison showed is decided: the collective images
+    # review ends only then, R4.)
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all,
+                                     plan=cloud_sync.preset_plan(detail, "keep_local"))
 
     [cloud_image] = [row for row in cloud.rows("observation_images") if str(row["id"]) == image_cloud_id]
     assert (_row("images", image_id)["notes"], cloud_image.get("notes")) == ("original", "original")
@@ -992,16 +786,6 @@ def test_r11_3_the_identity_adoption_keeps_a_cleared_common_name(two_desktops):
     _push(cloud.client(), images=False)
 
     assert not _row("observations", obs_id)["common_name"]
-
-
-def test_r11_7_a_statistics_review_opened_during_a_resolution_stops_the_recompute(two_desktops):
-    from utils.cloud_sync_impl.sync_commit import resolution_scope
-
-    _cloud_, obs_id, _cid = _linked(notes="first")
-    with resolution_scope(obs_id):
-        assert not cloud_sync._statistics_reviewed_now(obs_id)
-        _record(obs_id, ["spore_statistics"], unread=True)
-        assert cloud_sync._statistics_reviewed_now(obs_id)
 
 
 def test_r11_10_a_gateway_word_is_no_proof_the_insert_was_refused():
@@ -1054,35 +838,6 @@ def test_r11_14_a_reviewed_guess_with_a_cloud_change_is_reported(two_desktops):
 # ── Codex re-challenge round 11 ─────────────────────────────────────────────
 
 
-def test_r12_1_the_tombstone_queue_drains_as_automatic_work_inside_a_resolution(two_desktops, tmp_path, monkeypatch):
-    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _prepare_all
-    from utils.cloud_sync_impl import image_push
-
-    cloud = ChildCloud()
-    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    image_cloud_id = str(_row("images", image_id)["cloud_id"])
-    _set("images", image_id, notes="desktop caption")
-    cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web caption")
-    _record(obs_id, ["images"])
-    client = cloud.client()
-    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
-    scopes = []
-    real = image_push._push_pending_image_tombstones
-
-    def watch(*args, **kwargs):
-        scopes.append(cloud_sync.in_resolution_scope())
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(image_push, "_push_pending_image_tombstones", watch)
-    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [{"kind": "image_metadata", "local_id": image_id, "cloud_id": image_cloud_id, "choice": "local"}],
-    })
-    assert scopes and not any(scopes)
-
-
 def test_r12_3_a_photo_difference_the_dialog_omits_is_not_identical(two_desktops, tmp_path):
     from tests.test_sync_key_child_identity import ChildCloud, _create_full
 
@@ -1095,20 +850,6 @@ def test_r12_3_a_photo_difference_the_dialog_omits_is_not_identical(two_desktops
     _record(obs_id, ["images"])
     detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
     assert not cloud_sync._copies_identical(detail, False, False)
-
-
-def test_r12_6_an_automatic_plan_chooses_no_photo_metadata(two_desktops, monkeypatch):
-    from utils.cloud_sync_impl import image_push
-
-    cloud, obs_id, obs_cloud_id = _linked(notes="first")
-    seen = []
-    monkeypatch.setattr(cloud_sync, "_resolve_conflict_plan_linked",
-                        lambda *a, **k: seen.append(set(image_push._LOCAL_METADATA_CHOSEN.get())) or {})
-    cloud_sync.resolve_conflict_plan(cloud.client(), obs_id, cloud_id=obs_cloud_id, plan={
-        "automatic_plan": True, "baseline": {},
-        "items": [{"kind": "image_metadata", "local_id": 5, "cloud_id": "c5", "choice": "local"}],
-    })
-    assert seen == [set()]
 
 
 def test_r12_9_a_gateway_code_outside_the_sqlstate_classes_proves_nothing():
@@ -1182,10 +923,8 @@ def test_r13_1_the_dialog_shows_a_photo_whole_and_the_choice_takes_the_photo(two
     shown = {row["field"]: row["change_origin"] for row in pair["metadata_diff_details"]}
     assert shown == {"notes": "both", "measure_color": "cloud"}
 
-    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all, plan={
-        "baseline": detail["plan_baseline"],
-        "items": [{"kind": "image_metadata", "local_id": image_id, "cloud_id": image_cloud_id, "choice": "local"}],
-    })
+    cloud_sync.resolve_conflict_plan(client, obs_id, cloud_id=obs_cloud_id, prepare_images_cb=_prepare_all,
+                                     plan=cloud_sync.preset_plan(detail, "keep_local"))
 
     [cloud_image] = [row for row in cloud.rows("observation_images") if str(row["id"]) == image_cloud_id]
     assert (cloud_image.get("notes"), cloud_image.get("measure_color")) == ("desktop", "#000000")
@@ -1236,23 +975,6 @@ def test_r13_8_no_definite_refusal_without_a_database_refusal(status, code):
 
     with pytest.raises(observation_create.CreateTransportError):
         observation_create.post_observation_once(Client(), {"sync_key": "k"})
-
-
-def test_r13_11_a_plan_without_a_visibility_choice_shows_no_narrowing_review(two_desktops):
-    from utils.cloud_sync_impl.sync_commit import resolution_scope, shown_reviews
-
-    _cloud_, obs_id, _cid = _linked(notes="first")
-    _record(obs_id, ["visibility"], reasons=("privacy_narrowing_saved",))
-    with resolution_scope(obs_id, known_units=["images"]):
-        assert "visibility" not in shown_reviews(obs_id)
-    with resolution_scope(obs_id, known_units=["images"], admit_narrowing=True):
-        assert "visibility" in shown_reviews(obs_id)
-
-
-def test_r13_14_an_images_review_stops_the_statistics_recompute(two_desktops):
-    _cloud_, obs_id, _cid = _linked(notes="first")
-    _record(obs_id, ["images"])
-    assert cloud_sync._statistics_reviewed_now(obs_id)
 
 
 def test_r13_16_a_blank_guess_beside_the_clouds_derived_one_is_identical(two_desktops):

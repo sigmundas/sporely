@@ -1,7 +1,7 @@
 """S4 of the desktop sync executor redesign: the local schema of §10.2 that
-S4 creates (``observation_sync_tokens`` before ``observation_sync_child_ops``,
-``observation_sync_pending_jobs`` with its owed-by-default backfill,
-``sync_pending_file_installs``).
+S4 creates (``observation_sync_child_ops``, ``observation_sync_pending_jobs``
+with its owed-by-default backfill, ``sync_pending_file_installs``). R4 removed
+the resolution token table (a resolution is a local rebase).
 
 The S3-state database is the synthetic profile of ``test_sync_s3_migration``
 (fake data, round coordinates) migrated to S3, with a microscope photo that
@@ -18,8 +18,7 @@ import pytest
 from database import observation_sync_state as state
 from tests.test_sync_s3_migration import _connect, _dump, _migrate, _pre_s3_profile
 
-_S4_TABLES = ("observation_sync_tokens", "observation_sync_child_ops", "observation_sync_pending_jobs",
-              "sync_pending_file_installs")
+_S4_TABLES = ("observation_sync_child_ops", "observation_sync_pending_jobs", "sync_pending_file_installs")
 
 
 def _s3_state_profile(tmp_path):
@@ -35,8 +34,7 @@ def _s3_state_profile(tmp_path):
     conn.close()
     _migrate(path)
     conn = _connect(path)
-    for table in ("observation_sync_child_ops", "observation_sync_tokens", "observation_sync_pending_jobs",
-                  "sync_pending_file_installs"):
+    for table in ("observation_sync_child_ops", "observation_sync_pending_jobs", "sync_pending_file_installs"):
         conn.execute(f"DROP TABLE IF EXISTS {table}")
     conn.execute("DELETE FROM observation_sync_meta WHERE key = ?", (state.S4_MIGRATION_MARKER,))
     conn.commit()
@@ -114,14 +112,15 @@ def test_a_fresh_database_has_the_s4_tables_and_no_owed_job(tmp_path):
 
     conn = _fresh(tmp_path)
     names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert {"observation_sync_tokens", "observation_sync_child_ops", "observation_sync_pending_jobs"} <= names
+    assert {"observation_sync_child_ops", "observation_sync_pending_jobs"} <= names
+    assert "observation_sync_tokens" not in names
     assert conn.execute("SELECT COUNT(*) FROM observation_sync_pending_jobs").fetchone()[0] == 0
     conn.close()
 
 
 def _insert_op(conn, **overrides):
     values = dict(observation_id=1, kind="photo", unit_key="photo:7001", op="patch", authority="automatic",
-                  token_id=None, link_generation=0, account="user-1", expected_row_version=3, sent="{}", before="{}",
+                  link_generation=0, account="user-1", expected_row_version=3, sent="{}", before="{}",
                   delivery=1, state="sending", created_at="2026-12-18T00:00:00+00:00")
     values.update(overrides)
     columns = ", ".join(values)
@@ -134,23 +133,19 @@ def test_s4_state_with_foreign_keys_on(tmp_path):
     _migrate(path)
     conn = _connect(path)
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    # Must pass: an operation without a token, a token, an operation under it,
-    # a pending job, a file install.
+    # Must pass: operations, a pending job, a file install.
     _insert_op(conn)
-    conn.execute("INSERT INTO observation_sync_tokens (observation_id, link_generation, account, decisions, "
-                 "side_effects, created_at) VALUES (2, 0, 'user-test', '[]', '{}', 'now')")
-    token = conn.execute("SELECT token_id FROM observation_sync_tokens").fetchone()[0]
-    _insert_op(conn, observation_id=2, unit_key="photo:7003", token_id=token, authority="resolution")
+    _insert_op(conn, observation_id=2, unit_key="photo:7003", authority="converge")
     conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, recorded_at) "
                  "VALUES (2, 'mosaic', 0, 'now')")
     conn.execute("INSERT INTO sync_pending_file_installs (image_id, reason, old_path, new_path, created_at) "
                  "VALUES (11, 'materialize', '/a', '/b', 'now')")
     conn.commit()
-    # Must fail: a token that does not exist, an observation that does not
-    # exist, a second operation of the same row, an unknown kind, state,
-    # authority or job, a second token of one observation.
+    # Must fail: an observation that does not exist, a second operation of
+    # the same row, an unknown kind, state, authority (a resolution writes
+    # nothing to the cloud, R4) or job.
     failures = [
-        lambda: _insert_op(conn, unit_key="photo:x1", token_id=999),
+        lambda: _insert_op(conn, unit_key="photo:x1", authority="resolution"),
         lambda: _insert_op(conn, observation_id=999, unit_key="photo:x2"),
         lambda: _insert_op(conn),
         lambda: _insert_op(conn, unit_key="photo:x3", kind="calibration"),
@@ -161,31 +156,25 @@ def test_s4_state_with_foreign_keys_on(tmp_path):
                              "recorded_at) VALUES (1, 'unknown', 0, 'now')"),
         lambda: conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, "
                              "recorded_at) VALUES (999, 'mosaic', 0, 'now')"),
-        lambda: conn.execute("INSERT INTO observation_sync_tokens (observation_id, link_generation, account, "
-                             "decisions, side_effects, created_at) VALUES (2, 0, 'u', '[]', '{}', 'now')"),
         lambda: conn.execute("INSERT INTO sync_pending_file_installs (image_id, reason, old_path, new_path, "
                              "created_at) VALUES (999, 'materialize', '/a', '/b', 'now')"),
     ]
     for failure in failures:
         with pytest.raises(sqlite3.IntegrityError):
             failure()
-    # A token still referenced by an operation cannot be deleted alone.
-    with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("DELETE FROM observation_sync_tokens WHERE token_id = ?", (token,))
     conn.rollback()
-    # Cascades: deleting an observation removes its operations, token and
-    # jobs; deleting a photo removes its staged installs.
+    # Cascades: deleting an observation removes its operations and jobs;
+    # deleting a photo removes its staged installs.
     conn.execute("DELETE FROM images WHERE id = 11")
     assert conn.execute("SELECT COUNT(*) FROM sync_pending_file_installs").fetchone()[0] == 0
     conn.execute("DELETE FROM observations WHERE id = 2")
     assert conn.execute("SELECT COUNT(*) FROM observation_sync_child_ops WHERE observation_id = 2").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM observation_sync_tokens").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM observation_sync_pending_jobs WHERE observation_id = 2").fetchone()[0] == 0
     conn.commit()
     conn.close()
 
 
-def test_unlinking_drops_operations_and_tokens_and_keeps_owed_jobs(tmp_path):
+def test_unlinking_drops_operations_and_keeps_owed_jobs(tmp_path):
     path = _s3_state_profile(tmp_path)
     _migrate(path)
     conn = _connect(path)

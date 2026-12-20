@@ -85,19 +85,6 @@ class PullOnlyModeError(CloudSyncError):
     """
 
 
-class PartialConflictPlanError(CloudSyncError):
-    """Raised when a conflict plan fails mid-execution.
-
-    Carries the partial operation log so the caller (typically the in-dialog
-    apply worker) can present per-item statuses, keep the conflict visible,
-    and offer a safe retry using ``prior_result`` on the next call.
-    """
-
-    def __init__(self, message: str, *, partial_result: dict):
-        super().__init__(message)
-        self.partial_result = dict(partial_result or {})
-
-
 class ObservationIdentityConflictError(CloudSyncError):
     """Raised when observation push identity cannot be resolved safely.
 

@@ -4029,8 +4029,8 @@ class ObservationsTab(QWidget):
         entries = [dict(row or {}) for row in (conflicts or []) if row]
         if not entries:
             return False
-        # Shared final gate: automatic decisions are applied and only
-        # candidates with genuine manual conflicts reach the dialog.
+        # Shared final gate: only candidates with a choice to make reach the
+        # dialog (one-sided work is the ordinary sync's).
         from utils.cloud_sync import finalize_sync_candidates, SporelyCloudClient
         gate_client = SporelyCloudClient.from_stored_credentials()
         if gate_client is not None:
@@ -4066,9 +4066,17 @@ class ObservationsTab(QWidget):
         dialog.exec()
 
         if dialog.decisions:
-            # At least one plan was applied — refresh so the UI drops stale
-            # rows.  No second worker needed; the writes already happened.
+            # At least one resolution was applied locally (R4: Apply writes
+            # nothing to the cloud). The ordinary sync sends the choices; a row
+            # the cloud changed since the comparison comes back as a review.
             self.refresh_observations(show_status=False)
+            self._start_cloud_sync(
+                show_status=True,
+                run_refresh_flow=False,
+                sync_images=True,
+                materialize_remote_images=True,
+                full_pull=False,
+            )
             return True
 
         return False

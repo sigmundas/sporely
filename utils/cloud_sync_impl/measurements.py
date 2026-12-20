@@ -114,8 +114,6 @@ def _push_measurements_for_observation(
     client: SporelyCloudClient,
     obs_local_id: int,
     measurement_ids: set[int] | None = None,
-    *,
-    chosen_local: bool = False,
 ) -> None:
     """Push all spore measurements for an observation's microscope images to the cloud.
 
@@ -227,7 +225,6 @@ def _push_measurements_for_observation(
                 meas,
                 cloud_image_id,
                 remote_measurement_cache=remote_measurement_cache,
-                **({'chosen_local': True} if chosen_local else {}),
             )
         except ChildOpHeld as e:
             # Reviewed or held on its own row (its review is recorded): the

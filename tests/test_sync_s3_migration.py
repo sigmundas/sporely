@@ -596,17 +596,16 @@ def test_the_publish_exclusion_repair_leaves_a_reviewed_photo_alone():
     assert not state.covers_children({"notes", "visibility"})
 
 
-def test_a_resolution_decides_only_the_review_ids_its_comparison_showed(tmp_path):
-    from utils.cloud_sync_impl.sync_commit import fresh_review_units
-
+def test_a_re_recorded_review_gets_a_new_id_and_a_re_keyed_one_keeps_it(tmp_path):
     conn = _fresh(tmp_path)
     cursor = conn.cursor()
     state.record_review(cursor, 1, {"notes", "photo:local:11"})
     shown = state.review_ids(cursor, 1)                     # what the comparison read
     state.record_review(cursor, 1, {"notes"}, reasons=["changed again"])
     cursor.execute("UPDATE images SET cloud_id = '7011' WHERE id = 11")
-    assert fresh_review_units(cursor, 1, shown) == {"notes"}, \
-        "a re-recorded review is fresh; a re-keyed one (same id) is the one shown"
+    now = state.review_ids(cursor, 1)
+    assert now["notes"] != shown["notes"], "a re-recorded review is a new review"
+    assert now["photo:7011"] == shown["photo:local:11"], "a re-keyed review (same id) is the one shown"
     conn.close()
 
 
@@ -671,14 +670,12 @@ def test_a_moved_photos_measurement_review_never_replaces_one_at_the_destination
     conn.close()
 
 
-def test_a_replacement_review_with_a_narrowing_receipt_is_still_fresh(tmp_path):
-    from utils.cloud_sync_impl import sync_commit
-
+def test_a_replacement_review_with_a_narrowing_receipt_is_still_new(tmp_path):
     conn = _fresh(tmp_path)
     cursor = conn.cursor()
     state.record_review(cursor, 1, {"visibility"}, reasons=["both_changed"])
     state.record_review(cursor, 1, {"visibility"}, reasons=["privacy_narrowing_saved"])
     shown = state.review_ids(cursor, 1)
     state.record_review(cursor, 1, {"visibility"}, reasons=["changed_again"], unread=True)
-    assert sync_commit.fresh_review_units(cursor, 1, shown) == {"visibility"}
+    assert state.review_ids(cursor, 1)["visibility"] != shown["visibility"]
     conn.close()

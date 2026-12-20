@@ -4987,8 +4987,33 @@ class MeasurementDB:
     @staticmethod
     def get_statistics_for_observation(observation_id: int, measurement_category: str = 'spores') -> dict:
         """Calculate statistics for measurements of an observation."""
-        measurements = MeasurementDB.get_measurements_for_observation(observation_id)
+        return MeasurementDB.statistics_from_measurements(
+            MeasurementDB.get_measurements_for_observation(observation_id), measurement_category)
 
+    @staticmethod
+    def format_spore_statistics(measurements) -> str | None:
+        """The observation's spore statistics text from these measurement
+        rows (``None`` without spore measurements)."""
+        stats = MeasurementDB.statistics_from_measurements(list(measurements or []), 'spores')
+        if not stats:
+            return None
+        text = (
+            f"Spores: ({stats['length_min']:.1f}-){stats['length_p5']:.1f}-"
+            f"{stats['length_p95']:.1f}(-{stats['length_max']:.1f}) um"
+        )
+        if stats.get('width_mean', 0) > 0:
+            text += (
+                f" x ({stats['width_min']:.1f}-){stats['width_p5']:.1f}-"
+                f"{stats['width_p95']:.1f}(-{stats['width_max']:.1f}) um"
+                f", Q = ({stats['ratio_min']:.1f}-){stats['ratio_p5']:.1f}-"
+                f"{stats['ratio_p95']:.1f}(-{stats['ratio_max']:.1f})"
+                f", Qm = {stats['ratio_mean']:.1f}"
+            )
+        return text + f", n = {stats['count']}"
+
+    @staticmethod
+    def statistics_from_measurements(measurements, measurement_category: str = 'spores') -> dict:
+        """Statistics of these measurement rows (one category)."""
         if measurement_category:
             category = measurement_category.lower()
             if category in ('spore', 'spores'):

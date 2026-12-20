@@ -910,14 +910,6 @@ def test_no_baseline_differing_image_is_refused_and_reviewed(monkeypatch):
     )
     assert report.image_conflict_keys == ["cloud:c-9613"]
 
-    # A user's resolution that chose this device's photo writes it (the
-    # review it showed does not lock it).
-    client._explicit_conflict_resolution = True
-    with cloud_sync.resolution_scope(9513), cloud_sync.local_metadata_chosen([9613]):
-        client.push_image_metadata(_db_image(9613), "cloud-obs-9513", "")
-    assert _image_bodies(patches, "c-9613")[0]["notes"] == "old note"
-    client._explicit_conflict_resolution = False
-
     # Once the review is ended and a baseline exists, the ordinary rule
     # applies: the web note is a cloud-only change, never overwritten.
     conn = get_connection()

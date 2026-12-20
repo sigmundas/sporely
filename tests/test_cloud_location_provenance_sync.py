@@ -702,20 +702,6 @@ def test_a_pull_keeps_a_cloud_pair_change_beside_a_desktop_move_in_conflict(penv
     assert cloud_sync.get_conflict_detail(cloud, local_id)["has_manual_conflicts"]
 
 
-def test_plan_resolves_both_coordinates_from_one_side():
-    from utils.cloud_sync_impl.conflict_plan import _build_plan_operations
-
-    ops = _build_plan_operations([{"kind": "field", "field": "gps_latitude", "choice": "local"}])
-    assert {(op["op"], op["field"]) for op in ops} == {
-        ("push_field", "gps_latitude"), ("push_field", "gps_longitude"),
-    }
-    with pytest.raises(cloud_sync.CloudSyncError):
-        _build_plan_operations([
-            {"kind": "field", "field": "gps_latitude", "choice": "local"},
-            {"kind": "field", "field": "gps_longitude", "choice": "cloud"},
-        ])
-
-
 def _conflicting_location(cloud, local_id, cloud_id, **cloud_fields):
     cloud.edit_from_other_device(cloud_id, **cloud_fields)
     models.ObservationDB.update_observation(
@@ -812,8 +798,10 @@ def test_bundle_member_drift_after_review_is_refused_before_any_write(penv, drif
                                    location_source="device_gps", location_status="acquired")
     cloud.edit_from_other_device(cloud_id, **drift)
     cloud.patches.clear()
-    with pytest.raises(cloud_sync.CloudSyncError):
-        cloud_sync.resolve_conflict_plan(cloud, local_id, plan=_keep_local_plan(detail))
+    # R4: Apply rebases onto the comparison; the ordinary sync then finds the
+    # point bundle changed on both sides and writes no location (a review).
+    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan=_keep_local_plan(detail))
+    assert not result["settled"]
     assert cloud.location_writes() == []
     assert cloud.patches == []
 

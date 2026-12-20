@@ -55,7 +55,11 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (
     _filter_accepted_one_sided_images,
     _filter_accepted_one_sided_measurements,
 )
-from utils.cloud_sync_impl.reconciliation.location_provenance import LOCATION_COORDINATE_FIELDS
+from utils.cloud_sync_impl.reconciliation.location_provenance import (
+    LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
+    LOCATION_COORDINATE_FIELDS,
+    LOCATION_PROVENANCE_FIELDS,
+)
 from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
 from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
@@ -531,41 +535,36 @@ def _surface_automatically_held_units(
     field_rows: list[dict],
     automatic_field_decisions: list[dict],
 ) -> None:
-    """Move to the dialog the automatic rows the gate's plan would hold.
+    """Move to the dialog the one-sided rows the ordinary push would hold.
 
-    The executor never lets an automatic choice drop a dependent that either
-    side changed (``_apply_dependent_rules``): a taxon or point beside an
+    The push never lets a one-sided change drop a dependent that either side
+    changed (``_apply_dependent_rules``): a taxon or point beside an
     assessment or country it would replace or leave stale stays in review.
     The dialog has no assessment or country row, so the dependency itself
     becomes a manual row, and its choice carries the dependent of the same
-    side. Computed with the executor's own classification, so the plan and
-    the dialog never disagree about what is held.
+    side. Computed with the push's own classification, so the push and the
+    dialog never disagree about what is held.
     """
     from utils.cloud_sync_impl.observation_save_push import (
-        CHOICE_CLOUD,
-        CHOICE_LOCAL,
         DECISION_CONFLICT,
+        _apply_dependent_rules,
+        classify_units,
         field_unit,
-        resolution_classification,
     )
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
 
     if not remote_obs or not baseline_obs:
         return
-    choices: dict[str, str] = {}
-    for entry in automatic_field_decisions:
-        unit = field_unit(str(entry.get('field') or ''))
-        action = entry.get('action')
-        side = {'push_local': CHOICE_LOCAL, 'pull_cloud': CHOICE_CLOUD}.get(action)
-        if action == 'auto_draft_wins':
-            side = CHOICE_LOCAL if entry.get('chosen_side') == 'local' else CHOICE_CLOUD
-        if unit is not None and side is not None:
-            choices[unit] = side
+    choices = {field_unit(str(entry.get('field') or '')) for entry in automatic_field_decisions} - {None}
     if not choices:
         return
-    classification, _review = resolution_classification(
-        local_obs, remote_obs, baseline_obs, choices, automatic=set(choices),
-    )
-    held = {unit for unit in choices if classification.decisions.get(unit) == DECISION_CONFLICT}
+    # The ordinary push's own rule (``save_linked_observation``): the pair a
+    # one-sided change would hold is a review.
+    classified = classify_units(_analyze_observation_field_changes(local_obs, remote_obs, baseline_obs))
+    decisions = dict(classified.decisions)
+    _apply_dependent_rules(local_obs, remote_obs, classified.decisions, decisions, {}, set(decisions),
+                           classified.field_changes)
+    held = {unit for unit in choices if decisions.get(unit) == DECISION_CONFLICT}
     if not held:
         return
     for entry in [e for e in automatic_field_decisions if field_unit(str(e.get('field') or '')) in held]:
@@ -585,7 +584,15 @@ def _surface_automatically_held_units(
 
 
 def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: str | None = None) -> dict:
-    """Enhanced conflict details with filename-level media differences."""
+    """Enhanced conflict details with filename-level media differences.
+
+    ``plan_baseline['shown']`` records what this comparison showed (the
+    cloud rows with their versions, the local row's revision, link and
+    baseline revision read before them, the reviews read): Apply rebases
+    onto exactly that, or refuses (``resolution.apply_resolution``)."""
+    from utils.cloud_sync_impl.sync_commit import read_guard
+
+    guard = read_guard(int(local_id))
     local_obs = ObservationDB.get_observation(int(local_id))
     if not local_obs:
         raise CloudSyncError(f'Local observation {local_id} not found')
@@ -1527,7 +1534,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             str(d.get('cloud_id') or '').strip()) in kept_conflict_ids
     ]
 
-    return {
+    detail = {
         'local_id': int(local_id),
         'cloud_id': resolved_cloud_id,
         'title': _observation_display_name(local_obs),
@@ -1590,3 +1597,96 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         ) | {'review_units': sorted(reviews), 'review_ids': shown_review_ids,
              'local_observation_raw': _conflict_plan_local_observation_fingerprint(raw_local_obs)},
     }
+    detail['plan_baseline']['shown'] = shown_state(
+        local_id=int(local_id), guard=guard, cloud_id=resolved_cloud_id, remote_obs=remote_obs,
+        remote_images=remote_images, remote_measurements=list(remote_measurements or []),
+        review_ids=shown_review_ids, detail=detail,
+    )
+    return detail
+
+
+STATISTICS_UNIT = 'spore_statistics'
+#: The plan key of the guess (no unit, D0 §1.4); ``observation_save_push.GUESS_CHOICE``.
+_GUESS_CHOICE = 'species_guess'
+
+
+def item_unit(name: str) -> str | None:
+    """The unit a plan item's field decides (a bundle member decides its
+    bundle; the guess is its own key)."""
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+    from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_POINT
+
+    name = str(name or '').strip()
+    if name == 'species_guess':
+        return _GUESS_CHOICE
+    if name == 'region_id':
+        return BUNDLE_GEOGRAPHY
+    if name in LOCATION_PROVENANCE_FIELDS or name in LOCATION_CLOUD_ONLY_BUNDLE_FIELDS:
+        return BUNDLE_POINT
+    if name == STATISTICS_UNIT:
+        return STATISTICS_UNIT
+    return field_unit(name)
+
+
+
+# ── What the comparison showed ───────────────────────────────────────────────
+
+def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote_images: list[dict],
+                remote_measurements: list[dict], review_ids: dict[str, int], detail: dict) -> dict:
+    """The ``shown`` record of a comparison (``get_conflict_detail``): the
+    cloud rows it read (with their versions), the local revision, link and
+    baseline revision read before them, the reviews read, and the decision
+    keys it offered (so Apply knows whether every shown row was decided)."""
+    specs = choice_specs(detail)
+    return {
+        'observation_id': int(local_id),
+        'cloud_id': str(cloud_id or '').strip(),
+        'edit_seq': int(guard.edit_seq) if guard is not None else None,
+        'link_generation': int(guard.link_generation) if guard is not None else None,
+        'baseline_revision': int(guard.baseline_revision or 0) if guard is not None else None,
+        'review_ids': {str(unit): int(review_id) for unit, review_id in (review_ids or {}).items()},
+        'cloud_observation': dict(remote_obs or {}),
+        'cloud_photos': {str(row.get('id')): dict(row) for row in remote_images or [] if row.get('id') is not None},
+        'cloud_measurements': {str(row.get('id')): dict(row) for row in remote_measurements or []
+                               if row.get('id') is not None},
+        'field_units': sorted({unit for spec in specs if spec['kind'] == 'field'
+                               for unit in [item_unit(spec['field'])] if unit}),
+        'child_keys': sorted(spec['key'] for spec in specs if spec['kind'] != 'field'),
+        'statistics': bool(detail.get('derived_statistics')),
+    }
+
+
+def choice_specs(detail: dict) -> list[dict]:
+    """The choices a comparison offers, as the dialog builds them: one per
+    field row (a bundle by its members, any of which decides it), photo
+    metadata difference, one-sided photo and measurement."""
+    specs: list[dict] = []
+    for row in detail.get('field_rows') or []:
+        name = str(row.get('field') or '')
+        if name:
+            specs.append({'kind': 'field', 'field': name, 'key': f'field:{name}'})
+    for pair in detail.get('image_pairs') or []:
+        local = pair.get('local') or {}
+        remote = pair.get('remote') or {}
+        identity = str(local.get('local_id') or remote.get('cloud_id') or '')
+        if pair.get('metadata_diff_details'):
+            specs.append({'kind': 'image_metadata', 'identity': identity, 'key': f'image_metadata:{identity}',
+                          'local_id': local.get('local_id'), 'cloud_id': remote.get('cloud_id')})
+        if local and not remote:
+            specs.append({'kind': 'image', 'side': 'local_only', 'identity': identity, 'key': f'image:{identity}',
+                          'local_id': local.get('local_id'), 'cloud_id': local.get('cloud_id')})
+        elif remote and not local:
+            specs.append({'kind': 'image', 'side': 'cloud_only', 'identity': identity, 'key': f'image:{identity}',
+                          'local_id': remote.get('local_id'), 'cloud_id': remote.get('cloud_id')})
+        for comparison in pair.get('measurement_conflicts') or []:
+            status = str(comparison.get('status') or 'values_differ')
+            side = {'values_differ': 'matched', 'local_only': 'local_only', 'cloud_only': 'cloud_only'}.get(status)
+            if side is None:
+                continue
+            m_identity = str(comparison.get('local_id') or comparison.get('cloud_id') or '')
+            specs.append({'kind': 'measurement', 'side': side, 'identity': m_identity,
+                          'key': f'measurement:{m_identity}',
+                          'local_id': comparison.get('local_id'), 'cloud_id': comparison.get('cloud_id')})
+    return specs
+
+

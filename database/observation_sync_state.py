@@ -279,8 +279,8 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
             _b2_backfill(cursor, counts)
         if has_observations and (backfill or rebuilt):
             _s3_backfill(cursor, counts)
-    # S4 (its tables reference observations, images and each other; the
-    # tokens table first, before the child operations that reference it).
+    # S4: the child operations, pending jobs and file installs (they
+    # reference observations and images).
     if has_observations:
         with _savepoint(cursor, "s4_migration"):
             _ensure_s4_structure(cursor, counts)
@@ -859,10 +859,11 @@ def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
     return result
 
 
-# ── S4: child operations, pending jobs, tokens, file installs ───────────────
+# ── S4: child operations, pending jobs, file installs ───────────────────────
 #
-# Desktop sync executor redesign §10.2 (approved 2026-12-18; the tokens table
-# is created before the child operations that reference it, owner refinement).
+# Desktop sync executor redesign §10.2 (approved 2026-12-18). R4 (approved
+# 2026-12-20) removed the resolution token table: a resolution is a local
+# rebase and writes nothing to the cloud.
 #
 # - ``observation_sync_child_ops``: at most one outstanding cloud write per
 #   child row (§2 "operation record"), persisted in the authorization
@@ -875,30 +876,18 @@ def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
 #   current input digest. Owed by default: the migration records the
 #   disclosure-relevant jobs of every linked observation with a measured
 #   microscope photo.
-# - ``observation_sync_tokens``: the resolution token (S5 writes it).
 # - ``sync_pending_file_installs``: a staged local file replacement (V2).
 
 S4_MIGRATION_MARKER = "s4_child_ops_pending_jobs"
 CHILD_OP_KINDS = ("photo", "measurement")
 CHILD_OPS = ("create", "patch", "tombstone", "delete", "attach_bytes")
-CHILD_OP_AUTHORITIES = ("automatic", "resolution", "converge", "delete_intent")
+CHILD_OP_AUTHORITIES = ("automatic", "converge", "delete_intent")
 CHILD_OP_STATES = ("authorized", "sending", "uncertain")
 JOB_KINDS = ("mosaic", "spore_summary", "statistics", "anchors", "exif", "cover_keys", "repair")
 #: Jobs whose pending state holds a widening of the observation (V8).
 DISCLOSURE_JOBS = frozenset({"mosaic", "spore_summary", "repair"})
 
 _S4_TABLES_SQL = (
-    """
-    CREATE TABLE IF NOT EXISTS observation_sync_tokens (
-        token_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        observation_id  INTEGER NOT NULL UNIQUE REFERENCES observations(id) ON DELETE CASCADE,
-        link_generation INTEGER NOT NULL,
-        account         TEXT    NOT NULL,
-        decisions       TEXT    NOT NULL,
-        side_effects    TEXT    NOT NULL,
-        created_at      TEXT    NOT NULL
-    )
-    """,
     """
     CREATE TABLE IF NOT EXISTS observation_sync_child_ops (
         op_id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -907,9 +896,7 @@ _S4_TABLES_SQL = (
         unit_key             TEXT    NOT NULL,
         op                   TEXT    NOT NULL CHECK (op IN ('create', 'patch', 'tombstone', 'delete',
                                                             'attach_bytes')),
-        authority            TEXT    NOT NULL CHECK (authority IN ('automatic', 'resolution', 'converge',
-                                                                   'delete_intent')),
-        token_id             INTEGER REFERENCES observation_sync_tokens(token_id),
+        authority            TEXT    NOT NULL CHECK (authority IN ('automatic', 'converge', 'delete_intent')),
         link_generation      INTEGER NOT NULL,
         account              TEXT    NOT NULL,
         expected_row_version INTEGER,
@@ -956,7 +943,7 @@ _FILE_INSTALLS_SQL = """
 
 
 def _ensure_s4_structure(cursor, counts: dict) -> None:
-    """The S4 tables (tokens before child operations), and once, the owed
+    """The S4 tables, and once, the owed
     disclosure jobs of every linked observation with a measured microscope
     photo (§10.2 backfill: owed by default, inputs unknown)."""
     for statement in _S4_TABLES_SQL:
@@ -1002,7 +989,7 @@ def _ensure_s4_structure(cursor, counts: dict) -> None:
 def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     """The outstanding operation of one child row, or ``None``."""
     cursor.execute(
-        "SELECT op_id, observation_id, kind, unit_key, op, authority, token_id, link_generation, account, "
+        "SELECT op_id, observation_id, kind, unit_key, op, authority, link_generation, account, "
         "expected_row_version, sync_key, sent, before, delivery, state, created_at "
         "FROM observation_sync_child_ops WHERE kind = ? AND unit_key = ?",
         (str(kind), str(unit_key)),
@@ -1010,7 +997,7 @@ def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     row = cursor.fetchone()
     if row is None:
         return None
-    names = ("op_id", "observation_id", "kind", "unit_key", "op", "authority", "token_id", "link_generation",
+    names = ("op_id", "observation_id", "kind", "unit_key", "op", "authority", "link_generation",
              "account", "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at")
     record = dict(zip(names, row))
     for name in ("sent", "before"):
@@ -1033,7 +1020,7 @@ def observation_child_ops(cursor, observation_id: int) -> list[dict]:
 
 def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op: str, authority: str,
                     link_generation: int, account: str, expected_row_version: int | None, sent: dict, before: dict,
-                    sync_key: str | None = None, token_id: int | None = None, state: str = "sending") -> int:
+                    sync_key: str | None = None, state: str = "sending") -> int:
     """Persist a child operation (only ``child_writer.authorize_child``, in
     its authorization transaction). Raises ``sqlite3.IntegrityError`` when
     the row already has one outstanding. A create starts ``authorized``
@@ -1047,10 +1034,10 @@ def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op
         raise ValueError("a child operation names its account")
     cursor.execute(
         "INSERT INTO observation_sync_child_ops "
-        "(observation_id, kind, unit_key, op, authority, token_id, link_generation, account, "
+        "(observation_id, kind, unit_key, op, authority, link_generation, account, "
         "expected_row_version, sync_key, sent, before, delivery, state, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-        (int(observation_id), str(kind), str(unit_key), str(op), str(authority), token_id,
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        (int(observation_id), str(kind), str(unit_key), str(op), str(authority),
          int(link_generation), str(account).strip(), None if expected_row_version is None else int(expected_row_version),
          sync_key, _value_text(sent or {}), _value_text(before or {}), str(state), _now()),
     )
@@ -2194,11 +2181,11 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     if observation_id is None:
         _bump_binding_generation(cursor)
     # Pending jobs stay (owed to the next link, which rebinds them); an
-    # outstanding child operation or token of the old binding can never be
+    # outstanding child operation of the old binding can never be
     # settled under another one.
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
                   "observation_sync_create_markers", "child_sync_baselines",
-                  "observation_sync_child_ops", "observation_sync_tokens"):
+                  "observation_sync_child_ops"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:

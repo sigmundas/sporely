@@ -28,7 +28,6 @@ D6 option B is required (redesign §11, R1): every row read carries its
 
 from __future__ import annotations
 
-import contextvars
 from urllib.parse import quote
 
 from database import observation_sync_state as state
@@ -57,12 +56,10 @@ from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (the decision 
 from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at_to_local
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
-    RESOLUTION,
     abandon_child_op,
     acknowledge_child_op,
     commit_child_apply,
     hold_child_op_uncertain,
-    in_resolution_scope,
     record_child_review,
 )
 from utils.cloud_sync_impl.sync_writer import ChildOp, ChildOpHeld, WriteNoAnswerError
@@ -96,28 +93,6 @@ def baseline_of_kind(kind: str):
 
 def baselines_of_kind(kind: str, obs_cloud_id: str) -> dict[str, dict]:
     return baseline_photos(obs_cloud_id) if kind == 'photo' else baseline_measurements(obs_cloud_id)
-
-
-# The local photos a running user's resolution decides (S4 bridge until S5's
-# token): only their post-push apply runs with the resolution's authority.
-_RESOLUTION_PHOTOS: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
-    'resolution_photos', default=frozenset(),
-)
-
-
-class resolution_photos:
-    """Run a resolution that decides these local photos."""
-
-    def __init__(self, image_ids):
-        self._ids = frozenset(int(i) for i in image_ids or () if int(i or 0) > 0)
-
-    def __enter__(self):
-        self._token = _RESOLUTION_PHOTOS.set(self._ids)
-        return self
-
-    def __exit__(self, *exc):
-        _RESOLUTION_PHOTOS.reset(self._token)
-        return False
 
 
 # ── The cloud write of one row ───────────────────────────────────────────────
@@ -524,14 +499,12 @@ PHOTO_STRUCTURAL_FIELDS = ('observation_id', 'user_id', 'deleted_at')
 
 
 def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remote_row: dict, *,
-                      authority: str, chosen_local: bool = False, attached: bool = False) -> tuple[str, dict]:
+                      authority: str, attached: bool = False) -> tuple[str, dict]:
     """The existing-row write of one linked photo (``push_image_metadata``):
     per-row reconciliation, then at most one version-conditional PATCH.
     Returns ``(cloud id, the body sent)`` (``{}`` when nothing was sent).
 
     ``payload`` is the full push payload in the cloud's representation.
-    ``chosen_local``: a user's resolution chose this photo's device values
-    (S4 bridge until S5's token): every differing content field is sent.
     ``attached``: the caller uploaded the object the row's key names in
     this push (its EXIF-safe flag may be sent).
     Raises :class:`ChildOpHeld` when the row is reviewed or held, or the
@@ -552,16 +525,14 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
         raise ChildOpHeld(f'{unit}: moved or deleted in the cloud; not written', reason='stale', units=[unit])
     baseline = baseline_photos(obs_cloud_id).get(cloud_id)
     decision = classify_photo(img, remote_row, baseline)
-    if decision.action == REVIEW and not chosen_local:
+    if decision.action == REVIEW:
         record_child_review(observation_id, [unit], reasons=[f'photo_{decision.reason}', *decision.fields])
         raise ChildOpHeld(f'photo {img.get("id")} (cloud {cloud_id}) changed on both sides or has no '
                           f'baseline ({", ".join(decision.fields)}); review', reason='review', units=[unit])
     content: list[str] = []
-    if chosen_local and decision.action in (SEND, REVIEW, APPLY):
+    if decision.action == SEND:
         content = list(decision.fields)
-    elif decision.action == SEND:
-        content = list(decision.fields)
-    if decision.order == SEND or (chosen_local and decision.order == APPLY):
+    if decision.order == SEND:
         content.append(_ORDER)
     body = {key: payload[key] for key in content if key in payload}
     for key, value in payload.items():
@@ -585,20 +556,13 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
         client, observation_id=observation_id, obs_cloud_id=obs_cloud_id,
         link_generation=_link_generation(observation_id), kind='photo', cloud_id=cloud_id,
         local_id=local_id, body=body, remote_row=remote_row,
-        authority=RESOLUTION if chosen_local else authority,
+        authority=authority,
         baseline_of=photo_baseline_of, previous_baseline=baseline,
         op_name='attach_bytes' if set(body) & {'storage_path'} else 'patch',
         # A microscope photo is an input of the mosaic and the summaries.
         pending_jobs=MEASUREMENT_JOBS if str(img.get('image_type') or '').strip().lower() == 'microscope' else (),
     )
     return cloud_id, body
-
-
-def _hook_authority(local_id: int) -> str:
-    """S4 bridge: inside the legacy resolution scope the post-push apply of
-    a photo the resolution decides is the resolution's (its shown reviews do
-    not lock it); every other photo is automatic. S5 passes the token."""
-    return RESOLUTION if in_resolution_scope() and int(local_id) in _RESOLUTION_PHOTOS.get() else AUTOMATIC
 
 
 def _same_raw(left, right) -> bool:
@@ -655,9 +619,7 @@ def reconcile_cloud_photos(client, obs_cloud_id: str, obs_local_id: int, remote_
     is reviewed (the snapshot then keeps its baseline, or none). A cloud
     change that cannot be applied now (a write of the row is outstanding) is
     reviewed too, so the snapshot never baselines a cloud value the local
-    row does not hold. Inside a user's resolution, only the photos it
-    decides apply with its authority. Returns True when a local row was
-    changed."""
+    row does not hold. Returns True when a local row was changed."""
     from database.models import ImageDB
 
     remote_by_id = {str(r.get('id') or '').strip(): dict(r) for r in remote_rows or [] if r}
@@ -703,7 +665,7 @@ def reconcile_cloud_photos(client, obs_cloud_id: str, obs_local_id: int, remote_
             observation_id=int(obs_local_id), cloud_observation_id=obs_cloud_id, link_generation=generation,
             kind='photo', unit_key=unit, cloud_id=cloud_id, local_id=local_id,
             row_version=version if isinstance(version, int) else None,
-            baseline=photo_baseline_of(remote), apply=_apply, authority=_hook_authority(local_id),
+            baseline=photo_baseline_of(remote), apply=_apply, authority=AUTOMATIC,
             edit_seq=edit_seq, expected_baseline=baseline,
         )
         if result.committed:
@@ -749,17 +711,14 @@ def _measurement_observation(meas: dict) -> tuple[int, str]:
 
 
 def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: dict, remote_row: dict, *,
-                            authority: str, chosen_local: bool = False) -> tuple[str, dict]:
+                            authority: str) -> tuple[str, dict]:
     """The existing-row write of one linked measurement: its one decision
     (``measurement_decision.classify_measurement``), then at most one
     version-conditional PATCH under an operation record. Returns ``(cloud
     id, the body sent)`` (``{}`` when nothing was sent).
 
     ``payload`` is the full push payload in the cloud's representation.
-    ``chosen_local``: a user's resolution chose this measurement's device
-    values (S4b bridge until S5's token): every differing content field is
-    sent, under the resolution's authority. Raises :class:`ChildOpHeld` when
-    the row is reviewed or held."""
+    Raises :class:`ChildOpHeld` when the row is reviewed or held."""
     from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE as M_NONE
     from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_REVIEW as M_REVIEW
     from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_SEND as M_SEND
@@ -778,13 +737,13 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
         remote_row = settled
     baseline = baseline_measurements(obs_cloud_id).get(cloud_id)
     decision = classify_measurement(meas, remote_row, baseline, cloud_image_id=cloud_image_id)
-    if decision.action == M_REVIEW and not chosen_local:
+    if decision.action == M_REVIEW:
         record_child_review(observation_id, [unit], reasons=[f'measurement_{decision.reason}', *decision.fields])
         raise ChildOpHeld(f'measurement {meas.get("id")} (cloud {cloud_id}) changed on both sides or has no '
                           f'baseline ({", ".join(decision.fields)}); review', reason='review', units=[unit])
-    if decision.action not in (M_SEND, M_NONE) and not chosen_local:
+    if decision.action not in (M_SEND, M_NONE):
         return cloud_id, {}         # a cloud change: the pull applies it
-    content = decision.fields if (decision.action == M_SEND or chosen_local) else ()
+    content = decision.fields if decision.action == M_SEND else ()
     body = {key: payload[key] for key in content if key in payload}
     for key in ('gallery_rotation', 'image_key', 'thumb_key'):
         # Presentation and the media keys follow a content write, or fill a
@@ -801,7 +760,7 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
     send_child_patch(
         client, observation_id=observation_id, obs_cloud_id=obs_cloud_id,
         link_generation=_link_generation(observation_id), kind='measurement', cloud_id=cloud_id,
-        local_id=local_id, body=body, remote_row=remote_row, authority=RESOLUTION if chosen_local else authority,
+        local_id=local_id, body=body, remote_row=remote_row, authority=authority,
         baseline_of=measurement_baseline_of, previous_baseline=baseline, pending_jobs=MEASUREMENT_JOBS,
     )
     return cloud_id, body

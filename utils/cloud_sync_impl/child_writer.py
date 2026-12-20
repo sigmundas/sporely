@@ -109,7 +109,7 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             raise ChildOpHeld(f'obs {observation_id}: {unit_key} is under review ({", ".join(sorted(locking))})',
                               reason='review', units=sorted(locking))
         if authority != DELETE_INTENT:
-            held = privacy_hold(cursor, int(observation_id), authority=authority)
+            held = privacy_hold(cursor, int(observation_id))
             if held:
                 conn.rollback()
                 raise ChildOpHeld(f'obs {observation_id}: {unit_key} waits for {held}', reason='privacy')

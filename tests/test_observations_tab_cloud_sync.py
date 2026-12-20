@@ -31,7 +31,7 @@ def test_cloud_workers_have_non_empty_object_names(qapp):
     'QThread: Destroyed while thread "" is still running' warning can be traced
     to a specific worker instead of an anonymous thread.
     """
-    from ui.cloud_conflict_dialog import ConflictResolutionWorker
+    from ui.cloud_conflict_dialog import ConflictPlanApplyWorker
 
     workers = [
         observations_tab._CloudAutoSyncWorker(prepare_images_cb=None),
@@ -40,7 +40,7 @@ def test_cloud_workers_have_non_empty_object_names(qapp):
         observations_tab.LocationLookupWorker(0.0, 0.0),
         observations_tab.ArtsobsMobileLinkCheckWorker([]),
         main_window._CloudOAuthLoginWorker(),
-        ConflictResolutionWorker([]),
+        ConflictPlanApplyWorker(local_id=0, cloud_id='', plan={}),
     ]
     try:
         for worker in workers:

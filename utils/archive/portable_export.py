@@ -203,8 +203,7 @@ def _prune_main_database(
             "observation_sync_baselines", "observation_sync_intents",
             "observation_sync_reviews", "observation_sync_meta",
             "observation_sync_create_markers", "child_sync_baselines",
-            # (child operations before the tokens they reference)
-            "observation_sync_child_ops", "observation_sync_tokens",
+            "observation_sync_child_ops",
             "observation_sync_pending_jobs", "sync_pending_file_installs",
         ):
             if connection.execute(
