@@ -18,6 +18,7 @@ from database.schema import get_connection
 from utils.r2_storage import media_variant_key
 
 import utils.cloud_sync_impl.reconciliation.compare as compare
+from utils.cloud_sync_impl.baseline import kept_only_on_this_device
 from utils.cloud_sync_impl.capabilities import (
     METADATA_PURPOSE_OWNER_SYNC,
     METADATA_PURPOSE_PUBLIC_MICROSCOPY,
@@ -601,6 +602,11 @@ def _ensure_metadata_only_microscope_images_for_observation(
     finally:
         conn.close()
 
+    # "Keep only on this device": an unlinked photo the user kept here gets
+    # no cloud row, not even a metadata anchor.
+    kept_here = kept_only_on_this_device(obs_cloud_id)[0]
+    rows = [row for row in rows if _safe_int(row.get('id')) not in kept_here
+            or str(row.get('cloud_id') or '').strip()]
     if not rows:
         return counters
 

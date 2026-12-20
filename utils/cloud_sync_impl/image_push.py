@@ -39,6 +39,7 @@ from utils.cloud_sync_impl.anchors import (
     _reserve_anchor_promotion_key,
     _rollback_anchor_promotion,
 )
+from utils.cloud_sync_impl.baseline import kept_only_on_this_device
 from utils.cloud_sync_impl.common import (
     _format_size,
     _normalize_cloud_media_key,
@@ -594,7 +595,9 @@ def _push_images_for_observation(
     prepass_existing_rows: list[dict] | None = None
     # Photos the per-row reconciliation held (reviewed, uncertain): not synced.
     held_photos: list[str] = []
-    skip_prepare_image_ids: set[int] = set()
+    # "Keep only on this device": never prepared, created or uploaded.
+    kept_here = kept_only_on_this_device(obs_cloud_id)[0]
+    skip_prepare_image_ids: set[int] = set(kept_here)
     if include_image_ids is not None:
         allowed_ids = {_safe_int(value) for value in include_image_ids if _safe_int(value) > 0}
         skip_prepare_image_ids.update(
@@ -722,6 +725,11 @@ def _push_images_for_observation(
             filtered_items.append(item)
         prepared_items = filtered_items
 
+    prepared_items = [
+        item for item in prepared_items
+        if _safe_int(dict(item.get('image_row') or {}).get('id')) not in kept_here
+        or str(dict(item.get('image_row') or {}).get('cloud_id') or '').strip()
+    ]
     if prepared_items:
         _extend_progress_total(progress_state, len(prepared_items))
         if observation_index and observation_total:

@@ -192,3 +192,35 @@ def test_a_removal_whose_observation_is_not_linked_here_waits(two_desktops, tmp_
     assert len(list_pending_image_tombstones()) == 1
     assert warnings and all("held" in w for w in warnings)
 
+
+# ── "Keep only on this device" (R4 rounds 1 and 2, mapped to R2a) ───────────
+
+
+def test_rows_kept_only_on_this_device_are_never_uploaded_by_the_ordinary_push(two_desktops, tmp_path):
+    from tests.test_sync_key_child_identity import _create_full, _image, _measurement
+
+    cloud = VersionedCloud()
+    obs_id, microscope_id, _m = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    photos, measurements = len(cloud.rows("observation_images")), len(cloud.rows("spore_measurements"))
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    new_photo = _image(obs_id, tmp_path, image_type="field", name="kept.jpg")
+    new_measurement = _measurement(microscope_id, length=11.0)
+    _review(obs_id, ["images", "measurements"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    specs = cloud_sync.choice_specs(detail)
+    kept = [spec for spec in specs if spec["kind"] in {"image", "measurement"} and spec.get("side") == "local_only"]
+    assert {(spec["kind"], spec["local_id"]) for spec in kept} == {("image", new_photo),
+                                                                 ("measurement", new_measurement)}
+    plan = {"baseline": detail["plan_baseline"],
+            "items": [{**spec, "choice": "keep_local"} for spec in kept]}
+    cloud_sync.apply_resolution(obs_id, plan)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+    _push(cloud.client())
+
+    assert len(cloud.rows("observation_images")) == photos, "the kept photo gets no cloud row"
+    assert len(cloud.rows("spore_measurements")) == measurements, "the kept measurement is not created"
+    assert not cloud.media_requests or all(new_photo != m for m in cloud.media_requests)
+

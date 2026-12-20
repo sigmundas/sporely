@@ -626,6 +626,7 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     measurement_snapshot_element,
     _local_measurements_by_cloud_id,
     held_child_rows,
+    kept_only_on_this_device,
     with_held_children,
     _linked_observation_id_strict,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,

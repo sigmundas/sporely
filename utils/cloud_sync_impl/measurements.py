@@ -17,6 +17,7 @@ from database.schema import get_app_settings, get_connection
 from utils.cloud_sync_impl.anchors import (
     _ensure_metadata_anchors_for_public_spore_observation,
 )
+from utils.cloud_sync_impl.baseline import kept_only_on_this_device
 from utils.cloud_sync_impl.common import (
     _join_select_columns,
     _safe_int,
@@ -175,6 +176,12 @@ def _push_measurements_for_observation(
     finally:
         conn.close()
 
+    # "Keep only on this device": an unlinked measurement the user kept here
+    # is never created in the cloud.
+    kept_here = kept_only_on_this_device(
+        str(dict(observation_row).get('cloud_id') or '') if observation_row is not None else '')[1]
+    measurements = [row for row in measurements
+                    if _safe_int(row.get('id')) not in kept_here or str(row.get('cloud_id') or '').strip()]
     if measurement_ids is not None:
         selected_ids = {_safe_int(value) for value in measurement_ids if _safe_int(value) > 0}
         measurements = [
