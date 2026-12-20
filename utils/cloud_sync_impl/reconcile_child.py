@@ -166,6 +166,10 @@ def _sent_landed(kind: str, sent: dict, before: dict, current: dict) -> bool:
                 return False
         elif key in current and not _same_text(value, current.get(key)):
             return False            # (a column the read did not return proves nothing)
+    if kind == 'photo' and set(sent or {}) & _PHOTO_ATTACH_FIELDS and 'storage_path' not in (sent or {}) \
+            and 'storage_path' in before and 'storage_path' in current \
+            and not _same_text(before.get('storage_path'), current.get('storage_path')):
+        return False                # upload facts of another object than the one the write was pinned to
     rest = {key: value for key, value in before.items() if key not in (sent or {})}
     return _content_unchanged(kind, rest, current)
 
@@ -184,6 +188,11 @@ _UNVERSIONED_CHILD_COLUMNS = {
     }),
     'measurement': frozenset({'id', 'user_id', 'desktop_id', 'sync_key', 'row_version', 'image_key', 'thumb_key'}),
 }
+
+
+def _sends_versioned(op: ChildOp) -> bool:
+    """Whether the write sends a column D6 versions."""
+    return any(key not in _UNVERSIONED_CHILD_COLUMNS[op.kind] for key in (op.sent or {}))
 
 
 def _pin_unmoved(op: ChildOp, current: dict) -> bool:
@@ -404,9 +413,11 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
             raise
         return _deliver(client, resent, cloud_id=cloud_id, local_id=local_id, remote_row=current,
                         baseline_of=baseline_of, previous_baseline=previous_baseline)
-    if current.get('row_version') == op.expected_row_version and _content_unchanged(kind, op.before, current):
-        # A write of unversioned columns only: the old values may mean never
-        # landed, or landed and reverted. Uncertain.
+    if _content_unchanged(kind, op.before, current) and (
+            not _sends_versioned(op) or current.get('row_version') == op.expected_row_version):
+        # A write of unversioned columns only (its outcome moves no version,
+        # so another writer's version bump proves nothing about it): the old
+        # values may mean never landed, or landed and reverted. Uncertain.
         hold_child_op_uncertain(op)
         raise ChildOpHeld(f'{unit_key}: the outcome of an earlier write is uncertain; held',
                           reason='uncertain', units=[unit_key])
@@ -818,9 +829,6 @@ def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: 
         authority=AUTOMATIC, account=client.user_id, expected_row_version=expected, sent={'deleted_at': None},
         before={key: current.get(key) for key in current}, precondition=precondition,
     )
-    returned = _returned_row(_send(client, op, cloud_id), current, op.sent)
-    if returned is None:
-        _review_and_hold(op, 'changed_during_write', 'changed in the cloud since it was read; not restored')
-    _acknowledge(op, returned, cloud_id=cloud_id, local_id=None, baseline_of=photo_baseline_of,
-                 previous_baseline=baseline_photos(obs_cloud_id).get(cloud_id))
-    return returned
+    # A zero-row answer is read again (another desktop may have restored it).
+    return _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=current,
+                    baseline_of=photo_baseline_of, previous_baseline=baseline_photos(obs_cloud_id).get(cloud_id))

@@ -296,3 +296,58 @@ def test_an_operation_record_keeps_its_account_and_only_that_account_settles_it(
     assert cloud.requests == [], "another account neither reads nor sends it"
     assert _op(row)["state"] == "sending", "kept for its own account"
     assert _settle(cloud, row)["notes"] == "desktop note", "its own account delivers it again"
+
+
+# ── Codex R1 review ───────────────────────────────────────────────────────
+
+
+def test_upload_facts_whose_object_was_replaced_are_never_acknowledged_by_a_matching_flag(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    flag = not row.get("storage_exif_safe")
+    # The Worker replaced the object, with the same flag this write sends.
+    cloud.edit_elsewhere("observation_images", row["id"], storage_path="u/replacement.webp", storage_exif_safe=flag)
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _send(cloud, obs_id, image_id, row, {"storage_exif_safe": flag})
+
+    assert held.value.reason == "review", "the flag describes another object than the one it was written for"
+    assert _op(row) is None
+
+
+def test_another_writers_version_bump_keeps_an_unversioned_write_uncertain(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"storage_exif_safe": not row.get("storage_exif_safe")})
+    cloud.edit_elsewhere("observation_images", row["id"], metadata_purpose="owner_sync")   # versioned
+    assert cloud.rows("observation_images")[0]["row_version"] != row["row_version"]
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _settle(cloud, row)
+
+    assert held.value.reason == "uncertain" and _op(row)["state"] == "uncertain"
+
+
+def test_a_restore_another_desktop_made_first_is_acknowledged_not_reviewed(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, _image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.edit_elsewhere("observation_images", row["id"], deleted_at="2026-12-20T10:00:00+00:00")
+    obs_cloud_id = _row("observations", obs_id)["cloud_id"]
+
+    def restored_elsewhere(table, _filters):
+        cloud.after_get = None
+        cloud.edit_elsewhere("observation_images", row["id"], deleted_at=None)
+
+    cloud.after_get = restored_elsewhere
+
+    restored = cloud_sync.restore_photo_row(cloud.client(), obs_id, obs_cloud_id, str(row["id"]))
+
+    assert restored["deleted_at"] is None and _op(row) is None

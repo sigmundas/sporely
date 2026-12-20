@@ -1256,6 +1256,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _STRUCTURE,
     _hook_authority,
     _pin_unmoved,
+    _sends_versioned,
     _UNVERSIONED_CHILD_COLUMNS,
     _acknowledge,
     _acknowledged_baseline,
