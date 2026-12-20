@@ -351,3 +351,73 @@ def test_a_restore_another_desktop_made_first_is_acknowledged_not_reviewed(two_d
     restored = cloud_sync.restore_photo_row(cloud.client(), obs_id, obs_cloud_id, str(row["id"]))
 
     assert restored["deleted_at"] is None and _op(row) is None
+
+
+# ── An unanswered write may still land (R0 challenge, in-flight PATCH) ──────
+
+
+def _lost_note_under_review(tmp_path, cloud):
+    from database import observation_sync_state as state
+    from database.schema import get_connection
+
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"notes": "desktop note"})
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, [f"photo:{row['id']}"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    cloud.requests.clear()
+    return obs_id, image_id, row
+
+
+def _age_the_delivery(row, minutes):
+    from datetime import datetime, timedelta, timezone
+
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE observation_sync_child_ops SET sent_at = ? WHERE unit_key = ?",
+                     ((datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat(), f"photo:{row['id']}"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_an_unmoved_version_does_not_end_a_write_that_may_still_land(two_desktops, tmp_path):
+    """The reread shows the old values at the pinned version, and the row is
+    under review (no resend): the record stays and the row is held, so a
+    delivery landing after the read is acknowledged, never left unseen."""
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _lost_note_under_review(tmp_path, cloud)
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _settle(cloud, row)
+    assert held.value.reason == "in_flight"
+    assert _op(row) is not None, "the record stays while a delivery may still commit"
+    assert cloud.writes("observation_images") == []
+
+    # The lost request commits late.
+    cloud.edit_elsewhere("observation_images", row["id"], notes="desktop note")
+    settled = _settle(cloud, row)
+    assert settled["notes"] == "desktop note" and _op(row) is None
+
+
+def test_past_the_in_flight_bound_an_unmoved_version_proves_it_never_landed(two_desktops, tmp_path):
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _lost_note_under_review(tmp_path, cloud)
+    _age_the_delivery(row, minutes=16)
+
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _settle(cloud, row)
+    assert held.value.reason == "review"
+    assert _op(row) is None, "no delivery can commit any more: abandoned, decided afresh"
+    assert cloud.writes("observation_images") == []

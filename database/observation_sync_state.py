@@ -906,6 +906,7 @@ _S4_TABLES_SQL = (
         delivery             INTEGER NOT NULL DEFAULT 0,
         state                TEXT    NOT NULL CHECK (state IN ('authorized', 'sending', 'uncertain')),
         created_at           TEXT    NOT NULL,
+        sent_at              TEXT,
         UNIQUE (kind, unit_key)
     )
     """,
@@ -990,7 +991,7 @@ def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     """The outstanding operation of one child row, or ``None``."""
     cursor.execute(
         "SELECT op_id, observation_id, kind, unit_key, op, authority, link_generation, account, "
-        "expected_row_version, sync_key, sent, before, delivery, state, created_at "
+        "expected_row_version, sync_key, sent, before, delivery, state, created_at, sent_at "
         "FROM observation_sync_child_ops WHERE kind = ? AND unit_key = ?",
         (str(kind), str(unit_key)),
     )
@@ -998,7 +999,8 @@ def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     if row is None:
         return None
     names = ("op_id", "observation_id", "kind", "unit_key", "op", "authority", "link_generation",
-             "account", "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at")
+             "account", "expected_row_version", "sync_key", "sent", "before", "delivery", "state", "created_at",
+             "sent_at")
     record = dict(zip(names, row))
     for name in ("sent", "before"):
         try:
@@ -1035,11 +1037,12 @@ def insert_child_op(cursor, *, observation_id: int, kind: str, unit_key: str, op
     cursor.execute(
         "INSERT INTO observation_sync_child_ops "
         "(observation_id, kind, unit_key, op, authority, link_generation, account, "
-        "expected_row_version, sync_key, sent, before, delivery, state, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        "expected_row_version, sync_key, sent, before, delivery, state, created_at, sent_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
         (int(observation_id), str(kind), str(unit_key), str(op), str(authority),
          int(link_generation), str(account).strip(), None if expected_row_version is None else int(expected_row_version),
-         sync_key, _value_text(sent or {}), _value_text(before or {}), str(state), _now()),
+         sync_key, _value_text(sent or {}), _value_text(before or {}), str(state), _now(),
+         _now() if state == "sending" else None),
     )
     return int(cursor.lastrowid)
 
@@ -1050,9 +1053,13 @@ def delete_child_op(cursor, op_id: int) -> bool:
 
 
 def set_child_op_state(cursor, op_id: int, state: str, *, delivery_increment: bool = False) -> bool:
+    """Move an operation's state; turning ``sending`` stamps ``sent_at``,
+    the time its latest delivery may have left (a request of it can still
+    commit until the in-flight bound has passed since then)."""
     cursor.execute(
-        "UPDATE observation_sync_child_ops SET state = ?, delivery = delivery + ? WHERE op_id = ?",
-        (str(state), 1 if delivery_increment else 0, int(op_id)),
+        "UPDATE observation_sync_child_ops SET state = ?, delivery = delivery + ?, "
+        "sent_at = CASE WHEN ? = 'sending' THEN ? ELSE sent_at END WHERE op_id = ?",
+        (str(state), 1 if delivery_increment else 0, str(state), _now(), int(op_id)),
     )
     return (cursor.rowcount or 0) > 0
 

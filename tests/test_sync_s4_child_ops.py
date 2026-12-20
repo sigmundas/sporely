@@ -484,6 +484,10 @@ def test_a_photo_moved_or_deleted_in_the_cloud_is_never_restored_by_a_metadata_w
 
 
 def test_a_proven_undelivered_write_that_cannot_be_delivered_now_is_abandoned(two_desktops, tmp_path):
+    # Proven: the version is unmoved and the in-flight bound has passed since
+    # its delivery left (before it, the record stays: test_sync_r1_child_versions).
+    from tests.test_sync_r1_child_versions import _age_the_delivery
+
     cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     unit = f"photo:{row['id']}"
@@ -491,6 +495,7 @@ def test_a_proven_undelivered_write_that_cannot_be_delivered_now_is_abandoned(tw
     _authorize(obs_id, unit, expected_row_version=version, precondition=f"row_version=eq.{version}",
                before=dict(cloud.rows("observation_images")[0]), local_id=image_id)
     cloud_sync.record_child_review(obs_id, [unit], reasons=["a resolution's shown review"])
+    _age_the_delivery(row, minutes=16)
 
     with pytest.raises(sync_writer.ChildOpHeld):
         cloud_sync.settle_outstanding(cloud.client(), "photo", unit, local_id=image_id,

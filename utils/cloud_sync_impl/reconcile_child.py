@@ -17,8 +17,9 @@ A lost answer is settled from the operation record and a new read, never
 from the local diff (§6 "Lost answer with B"): the sent values with
 nothing else changed mean it landed; a version that a landed write would
 have moved, unchanged over the old values, means it did not land, and it is
-delivered again with the same fields and precondition; a write of
-unversioned columns only (a storage key, upload facts, measurement media
+delivered again with the same fields and precondition (never abandoned
+while a delivery can still land: an unmoved version alone does not prove
+that it will not); a write of unversioned columns only (a storage key, upload facts, measurement media
 keys) over the old values is uncertain, held and reported, never resent;
 anything else (a revert included) is a review.
 
@@ -28,6 +29,7 @@ D6 option B is required (redesign §11, R1): every row read carries its
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from database import observation_sync_state as state
@@ -341,10 +343,13 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
 
     The sent values with nothing else changed: acknowledged (an uncertain
     operation too, once a read shows it landed). The old values under a
-    version a landed write would have moved: not landed, delivered again
-    with the same fields and precondition; if that delivery cannot be
-    authorized now (a review, the privacy hold, a moved photo), the proven
-    undelivered operation is abandoned and the row is decided afresh. The
+    version a landed write would have moved: not landed yet, delivered
+    again with the same fields and precondition (at most one delivery
+    lands). If that delivery cannot be authorized now (a review, the privacy
+    hold, a moved photo), the record stays and the row is held while an
+    earlier delivery may still commit (``IN_FLIGHT_BOUND`` after the latest
+    one left); after that it is proven undelivered, abandoned, and the row
+    is decided afresh. The
     old values after a write of unversioned columns only (a storage key,
     upload facts, measurement media keys), whatever the version did: may be
     a revert, uncertain, held and reported, never resent
@@ -374,7 +379,10 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
         raise ChildOpHeld(f'{unit_key}: the outcome of an earlier write is uncertain; held',
                           reason='uncertain', units=[unit_key])
     if _pin_unmoved(op, current) and _content_unchanged(kind, op.before, current):
-        # The version a landed write would have moved did not move: not landed.
+        # Not landed yet, which is no proof that it never will: an unanswered
+        # request can still commit after this read (R0 challenge, in-flight
+        # PATCH). Sent again with the same precondition, at most one of its
+        # deliveries lands (the first moves the version the others pin).
         try:
             resent = child_writer.authorize_child(
                 observation_id=op.observation_id, cloud_observation_id=_obs_cloud_id(op.observation_id),
@@ -382,8 +390,15 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
                 authority=op.authority, account=client.user_id, expected_row_version=op.expected_row_version,
                 sent=op.sent, before=op.before, precondition=op.precondition, resend=op, local_id=local_id,
             )
-        except ChildOpHeld:
-            # Proven undelivered and not deliverable now: nothing to settle.
+        except ChildOpHeld as exc:
+            if not _in_flight_bound_passed(record):
+                # It cannot be sent now and may still land: the record stays,
+                # and the row with it, until a read shows it or it can no
+                # longer commit.
+                raise ChildOpHeld(f'{unit_key}: an unanswered write may still land; held ({exc})',
+                                  reason='in_flight', units=[unit_key]) from exc
+            # No delivery of it can commit any more, and the version shows
+            # none did: never landed, and not deliverable now.
             abandon_child_op(op)
             raise
         return _deliver(client, resent, cloud_id=cloud_id, local_id=local_id, remote_row=current,
@@ -398,6 +413,23 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
                           reason='uncertain', units=[unit_key])
     # Changed by someone else (a revert included): the user decides.
     _review_and_hold(op, 'changed_after_lost_answer', 'changed in the cloud after an unanswered write; review')
+
+
+#: How long after its latest delivery left an unanswered child request can
+#: still commit: far beyond the server's statement timeout and the gateway's
+#: request timeout (seconds to a few minutes). Past it, an unmoved version
+#: proves that no delivery landed or will.
+IN_FLIGHT_BOUND = timedelta(minutes=15)
+
+
+def _in_flight_bound_passed(record: dict) -> bool:
+    try:
+        sent_at = datetime.fromisoformat(str(record.get('sent_at') or ''))
+    except ValueError:
+        return False
+    if sent_at.tzinfo is None:
+        sent_at = sent_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - sent_at > IN_FLIGHT_BOUND
 
 
 def _same_account(client, op: ChildOp) -> None:

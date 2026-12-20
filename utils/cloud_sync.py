@@ -1229,6 +1229,8 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _PHOTO_ATTACH_FIELDS,
     _STRUCTURE,
     _pin_unmoved,
+    IN_FLIGHT_BOUND,
+    _in_flight_bound_passed,
     _sends_versioned,
     _same_account,
     _UNVERSIONED_CHILD_COLUMNS,
