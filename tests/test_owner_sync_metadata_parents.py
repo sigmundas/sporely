@@ -105,14 +105,17 @@ def _harness(monkeypatch, db_path, tmp_path, *, capability=True, real_tombstones
     )
     conn.commit()
     conn.close()
-    real_tombstone_push = cloud_sync._push_pending_image_tombstones
+    real_tombstone_push = cloud_sync.push_photo_tombstones
     harness = _ChainHarness(monkeypatch, db_path, tmp_path)
     client = _OwnerSyncChainClient(
         harness.remote_obs, list(harness.client.remote_images), capability=capability,
     )
     harness.client = client
     if real_tombstones:
-        monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", real_tombstone_push)
+        from tests.sync_state_helpers import route_tombstones_to_fake
+
+        monkeypatch.setattr(cloud_sync, "push_photo_tombstones", real_tombstone_push)
+        route_tombstones_to_fake(monkeypatch)
     return harness
 
 
@@ -352,7 +355,7 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
     harness = _harness(monkeypatch, db_path, tmp_path, real_tombstones=True)
     harness.run()
     cloud_image_id = _image_cloud_id(db_path, 12)
-    monkeypatch.setattr(cloud_sync, "list_pending_image_tombstones", lambda: [{
+    monkeypatch.setattr(models, "list_pending_image_tombstones", lambda: [{
         "deleted_cloud_id": cloud_image_id, "local_image_id": 12, "local_observation_id": 1,
     }])
     cancelled = []
@@ -360,9 +363,9 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
         cloud_sync.ImageDB, "clear_image_tombstone_by_deleted_cloud_id",
         lambda cid: cancelled.append(cid) or True,
     )
-    monkeypatch.setattr(cloud_sync, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
+    monkeypatch.setattr(models, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
 
-    cloud_sync._push_pending_image_tombstones(harness.client)
+    cloud_sync.push_photo_tombstones(harness.client)
 
     assert cancelled == [cloud_image_id]
     assert harness.client.soft_deleted == []

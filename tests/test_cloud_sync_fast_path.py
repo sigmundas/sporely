@@ -236,7 +236,7 @@ def test_push_all_fast_path_flushes_image_tombstones_without_dirty_observations(
     tombstone_calls: list[object] = []
     monkeypatch.setattr(
         cloud_sync,
-        "_push_pending_image_tombstones",
+        "push_photo_tombstones",
         lambda client: tombstone_calls.append(client) or [],
     )
 
@@ -258,7 +258,7 @@ def test_push_all_surfaces_image_tombstone_failures(tmp_path, monkeypatch):
     _default_monkeypatches(monkeypatch, db_path)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_pending_image_tombstones",
+        "push_photo_tombstones",
         lambda client: ["obs 604: could not sync cloud image tombstone 3694"],
     )
 

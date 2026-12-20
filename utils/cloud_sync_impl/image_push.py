@@ -102,7 +102,6 @@ from utils.cloud_sync_impl.sync_state import (
 from utils.cloud_sync_impl.tombstones import (
     _local_tombstoned_cloud_image_ids,
     _local_tombstoned_local_image_ids,
-    _push_pending_image_tombstones,
     _tombstoned_cloud_image_warning,
 )
 
@@ -571,8 +570,6 @@ def _push_images_for_observation(
         for value in (anchor_result.get('metadata_only_cloud_ids') or [])
         if str(value or '').strip()
     }
-    # The tombstone queue is automatic work (a reviewed photo waits).
-    warnings.extend(_push_pending_image_tombstones(client))
     # Storage-intent initialization is a sync prerequisite — not a UI
     # concern. Before any prepare_images_cb runs, before any candidate
     # filtering, before any byte-upload boundary, ensure every local image
@@ -581,9 +578,9 @@ def _push_images_for_observation(
     # and images imported after a previous initialization get their default
     # here instead of falling through the byte gate as "desired" (empty
     # excluded set → everything desired; the 2026-08-19 mass microscope
-    # upload). Runs AFTER ``_push_pending_image_tombstones`` so that
-    # protected microscope anchors whose tombstones get cancelled in that
-    # step are not incorrectly written into the excluded set by the
+    # upload). Runs AFTER ``push_photo_tombstones`` (the push's first step)
+    # so that protected microscope anchors whose tombstones get cancelled in
+    # that step are not incorrectly written into the excluded set by the
     # initializer's tombstone rule.
     _ensure_cloud_image_storage_intent_initialized(_safe_int(obs.get('id')))
     prepared_items: list[dict] = []

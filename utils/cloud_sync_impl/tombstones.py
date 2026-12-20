@@ -1,4 +1,4 @@
-"""Local image tombstones and the pending tombstone flush.
+"""Local image tombstones (their queue is sent by ``reconcile_child.push_photo_tombstones``).
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S3 of the cloud-sync extraction.
@@ -9,28 +9,15 @@ from __future__ import annotations
 import sqlite3
 
 from database.models import (
-    ImageDB,
     _upsert_image_tombstone,
     get_image_tombstones_by_deleted_cloud_id,
     get_image_tombstones_by_local_image_id,
-    list_pending_image_tombstones,
-    mark_image_tombstone_synced,
-    reconcile_legacy_publish_exclusion_tombstones,
 )
 from database.schema import get_connection
-from datetime import (
-    datetime,
-    timezone,
-)
 
-from utils.cloud_sync_impl.capabilities import _owner_sync_parents_supported
 from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
-)
-from utils.cloud_sync_impl.image_policy import (
-    microscope_image_requires_owner_sync_anchor,
-    microscope_image_requires_public_spore_anchor,
 )
 from utils.cloud_sync_impl.progress import (
     _cloud_sync_current_summary,
@@ -186,119 +173,3 @@ def _record_remote_image_tombstones(
 
 def _tombstoned_cloud_image_warning(local_id: int | None, cloud_image_id: str) -> str:
     return f"obs {int(local_id or 0)}: skipped cloud image {cloud_image_id} because it has a local tombstone"
-
-
-def _push_pending_image_tombstones(client: "SporelyCloudClient") -> list[str]:
-    warnings: list[str] = []
-    # Compatibility repair: older versions may have queued a cloud deletion
-    # merely because an external-publish checkbox was unchecked.
-    repaired = reconcile_legacy_publish_exclusion_tombstones()
-    repaired_pending = int(repaired.get("pending") or 0)
-    repaired_synced = int(repaired.get("synced") or 0)
-    if repaired_pending or repaired_synced:
-        print(
-            "[cloud_sync] Reconciled legacy external-publish tombstones: "
-            f"{repaired_pending} pending, {repaired_synced} previously synced"
-        )
-    pending = list_pending_image_tombstones()
-    if pending:
-        print(f"[cloud_sync] Image tombstones pending push: {len(pending)}", flush=True)
-    protected_count = 0
-    soft_deleted: list[str] = []
-    from database.schema import get_connection
-
-    def _local_parent_of(observation_cloud_id) -> int:
-        value = str(observation_cloud_id or '').strip()
-        if not value:
-            return 0
-        conn = get_connection()
-        try:
-            row = conn.execute("SELECT id FROM observations WHERE cloud_id = ?", (value,)).fetchone()
-            return int(row[0]) if row else 0
-        finally:
-            conn.close()
-
-    def _photo_review_is_open(observation_id: int, cloud_image_id: str) -> bool:
-        conn = get_connection()
-        try:
-            return bool(review_lock(conn.cursor(), int(observation_id), [f'photo:{cloud_image_id}'], AUTOMATIC))
-        finally:
-            conn.close()
-
-    for tombstone in pending:
-        cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
-        if not cloud_image_id:
-            continue
-        # Every row that may be the photo's parent now: the one it was
-        # queued under (which may be gone or stale) and the row linked to its
-        # cloud observation. A review of any of them holds it (the review
-        # rule); the tombstone waits.
-        parents = {_safe_int(tombstone.get('local_observation_id')),
-                   _local_parent_of(tombstone.get('deleted_observation_cloud_id'))} - {0}
-        if any(_photo_review_is_open(parent_id, cloud_image_id) for parent_id in parents):
-            continue
-        local_image_id = _safe_int(tombstone.get('local_image_id'))
-        if local_image_id > 0 and (
-            microscope_image_requires_public_spore_anchor(local_image_id)
-            or (
-                microscope_image_requires_owner_sync_anchor(local_image_id)
-                and _owner_sync_parents_supported(client)
-            )
-        ):
-            try:
-                ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
-            except Exception as exc:
-                warning = (
-                    f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                    f"could not cancel protected microscope anchor tombstone "
-                    f"{cloud_image_id}: {exc}"
-                )
-                warnings.append(warning)
-                print(f'[cloud_sync] Warning: {warning}')
-            else:
-                protected_count += 1
-                print(
-                    f'[cloud_sync] Cancelled tombstone for microscope image '
-                    f'{local_image_id}: public spore metadata anchor required',
-                    flush=True,
-                )
-            continue
-        deleted_at = str(tombstone.get('deleted_at') or '').strip() or datetime.now(timezone.utc).isoformat()
-        try:
-            client.soft_delete_image(cloud_image_id, deleted_at)
-        except Exception as exc:
-            warning = (
-                f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                f"could not sync cloud image tombstone {cloud_image_id}: {exc}"
-            )
-            warnings.append(warning)
-            print(f'[cloud_sync] Warning: {warning}')
-            continue
-        try:
-            mark_image_tombstone_synced(cloud_image_id)
-        except Exception as exc:
-            warning = (
-                f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                f"synced cloud image tombstone {cloud_image_id} but could not mark it locally: {exc}"
-            )
-            warnings.append(warning)
-            print(f'[cloud_sync] Warning: {warning}')
-            continue
-        soft_deleted.append(cloud_image_id)
-    if pending:
-        # One summary line makes the delete flow diagnosable from logs
-        # without dumping cloud IDs into normal-path noise.
-        print(
-            "[cloud_sync] Image tombstone push complete: "
-            f"soft_deleted={len(soft_deleted)}, "
-            f"protected_microscope={protected_count}, "
-            f"failed={len(warnings)}",
-            flush=True,
-        )
-        if soft_deleted:
-            print(
-                "[cloud_sync] Soft-deleted cloud image ids: "
-                + ", ".join(soft_deleted),
-                flush=True,
-            )
-    return warnings

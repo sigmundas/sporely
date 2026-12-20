@@ -386,7 +386,6 @@ from utils.cloud_sync_impl.remote_reads import (  # noqa: F401  (facade re-expor
 from utils.cloud_sync_impl.tombstones import (  # noqa: F401  (facade re-export)
     _local_tombstoned_cloud_image_ids,
     _local_tombstoned_local_image_ids,
-    _push_pending_image_tombstones,
     _record_remote_image_tombstones,
     _tombstoned_cloud_image_warning,
 )
@@ -1231,6 +1230,8 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _pin_unmoved,
     IN_FLIGHT_BOUND,
     _in_flight_bound_passed,
+    send_photo_tombstone,
+    push_photo_tombstones,
     _sends_versioned,
     _same_account,
     _UNVERSIONED_CHILD_COLUMNS,
@@ -8296,33 +8297,6 @@ class SporelyCloudClient(
         rows = self._rpc('search_public_reference_values', payload)
         return rows if isinstance(rows, list) else []
 
-    def soft_delete_image(self, cloud_image_id: str, deleted_at: str | None) -> None:
-        """Mark one cloud image row as deleted without removing storage objects."""
-        normalized_id = str(cloud_image_id or '').strip()
-        if not normalized_id:
-            raise CloudSyncError('Missing cloud image id')
-        deleted_at_text = str(deleted_at or '').strip() or datetime.now(timezone.utc).isoformat()
-        rows = self._get(
-            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}'
-            f'&select=id,deleted_at,observation_id&limit=1'
-        )
-        if not rows:
-            raise CloudSyncError(f'Cloud image {normalized_id} not found')
-        # The photo is deleted only under the observation it was queued for
-        # (a photo the web moved since is not this removal's to delete).
-        queued = get_image_tombstones_by_deleted_cloud_id([normalized_id]).get(normalized_id) or {}
-        parent = str(queued.get('deleted_observation_cloud_id') or '').strip()
-        current_parent = str((rows[0] or {}).get('observation_id') or '').strip()
-        if parent and current_parent and current_parent != parent:
-            raise CloudSyncError(
-                f'Cloud image {normalized_id} moved to another observation; its removal is not sent'
-            )
-        self._patch(
-            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}'
-            + (f'&observation_id=eq.{parent}' if parent else ''),
-            {'deleted_at': deleted_at_text}, write='photo.tombstone',
-        )
-
     def push_measurement(
         self,
         meas: dict,
@@ -9449,7 +9423,7 @@ def _push_all_once(
     # global queue before pruning to dirty observations so an unchecked image
     # is removed from cloud views even when its observation otherwise takes
     # the no-op fast path.
-    tombstone_warnings = _push_pending_image_tombstones(client)
+    tombstone_warnings = push_photo_tombstones(client)
 
     calibration_result = {'pushed': 0, 'total': 0, 'errors': []}
     if sync_calibrations:

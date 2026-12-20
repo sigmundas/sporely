@@ -418,7 +418,7 @@ def _push_all_harness(monkeypatch, db_path, remote_rows: list[dict]):
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_media_changes", lambda: None)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
     monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *a, **k: None)

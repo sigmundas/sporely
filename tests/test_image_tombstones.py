@@ -428,8 +428,8 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
     the local image's filepath in ``deleted_storage_path``. That row was
     then indistinguishable from the historical external-publish tombstone
     shape and ``reconcile_legacy_publish_exclusion_tombstones()`` — which
-    runs at the top of ``_push_pending_image_tombstones`` — silently
-    removed it, so no ``soft_delete_image`` call ever reached the server
+    runs at the top of ``push_photo_tombstones`` — silently
+    removed it, so no removal ever reached the server
     and the image kept showing up in the web/mobile app.
 
     This test wires the whole path together with a fake cloud client and
@@ -500,8 +500,11 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
         def soft_delete_image(self, cloud_image_id, deleted_at):
             self.soft_delete_calls.append((cloud_image_id, deleted_at))
 
+    from tests.sync_state_helpers import route_tombstones_to_fake
+
+    route_tombstones_to_fake(monkeypatch)
     client = _FakeCloudClient()
-    warnings = cloud_sync._push_pending_image_tombstones(client)
+    warnings = cloud_sync.push_photo_tombstones(client)
     assert warnings == []
     assert len(client.soft_delete_calls) == 1
     assert client.soft_delete_calls[0][0] == fixture["image_cloud_id"]

@@ -141,6 +141,9 @@ def _sent_landed(kind: str, sent: dict, before: dict, current: dict) -> bool:
         if key in fields:
             if not compare.same(kind, key, value, current.get(key)):
                 return False
+        elif key == 'deleted_at' and key in current:
+            if (value is None) != (current.get(key) is None):
+                return False        # a removal or restore is its live state, not its exact time
         elif key in current and not _same_text(value, current.get(key)):
             return False            # (a column the read did not return proves nothing)
     if kind == 'photo' and set(sent or {}) & _PHOTO_ATTACH_FIELDS and 'storage_path' not in (sent or {}) \
@@ -796,6 +799,127 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
         baseline_of=measurement_baseline_of, previous_baseline=baseline, pending_jobs=MEASUREMENT_JOBS,
     )
     return cloud_id, body
+
+
+def send_photo_tombstone(client, tombstone: dict) -> bool:
+    """Remove one photo the user deleted here from the cloud (its queued
+    record, ``image_tombstones``): one PATCH of ``deleted_at`` pinned to the
+    row's version and the parent it was queued under, as a child operation
+    of the live observation linked to that parent (its reviews and privacy
+    hold apply). Returns True when the removal was written; False when there
+    is nothing to write (the row is gone, already removed, or was moved to
+    another observation, whose photo it is no longer this removal's to
+    delete). Raises :class:`ChildOpHeld` when it waits."""
+    from utils.cloud_sync_impl.observation_delete import pending_observation_delete_ids
+
+    cloud_id = str(tombstone.get('deleted_cloud_id') or '').strip()
+    unit = state.photo_unit(cloud_id)
+    parent = str(tombstone.get('deleted_observation_cloud_id') or '').strip()
+    observation_id = _linked_observation_id(parent) if parent else 0
+    local_parent = _safe_int(tombstone.get('local_observation_id'))
+    if not parent and local_parent:
+        parent = _obs_cloud_id(local_parent)
+        observation_id = _linked_observation_id(parent) if parent else 0
+    if observation_id:
+        settled = settle_outstanding(client, 'photo', unit, local_id=None, baseline_of=photo_baseline_of,
+                                     previous_baseline=baseline_photos(parent).get(cloud_id))
+        if settled is not None and settled.get('deleted_at') is not None:
+            return True
+    current = _read_row(client, 'photo', cloud_id)
+    if current is None or current.get('deleted_at') is not None:
+        return False                # nothing to remove (never a no-op write)
+    current_parent = str(current.get('observation_id') or '').strip()
+    if parent and current_parent != parent:
+        print(f'[cloud_sync] {unit}: moved to another observation since it was removed here; '
+              f'its removal is not sent', flush=True)
+        return False
+    if not observation_id:
+        if current_parent and current_parent in pending_observation_delete_ids(client):
+            raise ChildOpHeld(f'{unit}: removed with its observation, whose cloud delete is pending',
+                              reason='binding', units=[unit])
+        raise ChildOpHeld(f'{unit}: its observation is not linked here; not removed', reason='binding',
+                          units=[unit])
+    precondition, expected = _precondition(current, unit)
+    deleted_at = str(tombstone.get('deleted_at') or '').strip() or datetime.now(timezone.utc).isoformat()
+    op = child_writer.authorize_child(
+        observation_id=observation_id, cloud_observation_id=parent,
+        link_generation=_link_generation(observation_id), kind='photo', unit_key=unit, op='tombstone',
+        authority=AUTOMATIC, account=client.user_id, expected_row_version=expected,
+        sent={'deleted_at': deleted_at}, before={key: current.get(key) for key in current},
+        precondition=precondition,
+    )
+    _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=current, baseline_of=photo_baseline_of,
+             previous_baseline=baseline_photos(parent).get(cloud_id))
+    return True
+
+
+def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
+    """Send every queued photo removal (the record the local deletion
+    writes, ``image_tombstones``), one row at a time, as a child operation
+    of its live parent observation: a PATCH of ``deleted_at`` pinned to the
+    row's ``row_version`` and its parent, under the parent's review lock and
+    privacy hold, recorded before it is sent and settled from that record
+    (redesign §11.4 R2a; R1 review item 2, S4b 2.3). A row already removed
+    in the cloud is acknowledged with no write; one moved to another
+    observation, or whose observation is gone here, is not this removal's.
+    Returns warnings; held rows stay queued."""
+    from database.models import (
+        ImageDB,
+        list_pending_image_tombstones,
+        mark_image_tombstone_synced,
+        reconcile_legacy_publish_exclusion_tombstones,
+    )
+    from utils.cloud_sync_impl.capabilities import _owner_sync_parents_supported
+    from utils.cloud_sync_impl.errors import is_cloud_auth_error, is_cloud_temporary_unavailable_error
+    from utils.cloud_sync_impl.image_policy import (
+        microscope_image_requires_owner_sync_anchor,
+        microscope_image_requires_public_spore_anchor,
+    )
+
+    warnings: list[str] = []
+    # Compatibility repair: older versions may have queued a cloud deletion
+    # merely because an external-publish checkbox was unchecked.
+    repaired = reconcile_legacy_publish_exclusion_tombstones()
+    if int(repaired.get("pending") or 0) or int(repaired.get("synced") or 0):
+        print("[cloud_sync] Reconciled legacy external-publish tombstones: "
+              f"{int(repaired.get('pending') or 0)} pending, {int(repaired.get('synced') or 0)} previously synced")
+    sent = 0
+    for tombstone in list_pending_image_tombstones():
+        cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
+        if not cloud_image_id:
+            continue
+        local_image_id = _safe_int(tombstone.get('local_image_id'))
+        if local_image_id > 0 and (
+            microscope_image_requires_public_spore_anchor(local_image_id)
+            or (microscope_image_requires_owner_sync_anchor(local_image_id)
+                and _owner_sync_parents_supported(client))
+        ):
+            # A protected microscope anchor: its removal is cancelled.
+            try:
+                ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+            except Exception as exc:
+                warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: could not cancel "
+                                f"protected microscope anchor tombstone {cloud_image_id}: {exc}")
+                continue
+            print(f'[cloud_sync] Cancelled tombstone for microscope image {local_image_id}: '
+                  f'public spore metadata anchor required', flush=True)
+            continue
+        try:
+            if send_photo_tombstone(client, tombstone):
+                sent += 1
+            mark_image_tombstone_synced(cloud_image_id)
+        except ChildOpHeld as exc:
+            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
+                            f"photo removal {cloud_image_id} held: {exc}")
+        except Exception as exc:
+            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
+                raise
+            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
+                            f"could not sync cloud image tombstone {cloud_image_id}: {exc}")
+    if sent or warnings:
+        print(f'[cloud_sync] Image tombstone push complete: soft_deleted={sent}, failed={len(warnings)}',
+              flush=True)
+    return warnings
 
 
 def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: str) -> dict | None:

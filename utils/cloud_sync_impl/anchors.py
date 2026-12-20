@@ -719,7 +719,7 @@ def _retire_unneeded_owner_sync_parent(
       retire the parent that carries them.
 
     It only queues a cloud-copy tombstone; the canonical tombstone push
-    (`_push_pending_image_tombstones`) performs the soft delete on the next
+    (`push_photo_tombstones`) performs the soft delete on the next
     sync that runs it (in the normal chain the tombstone push precedes the
     parent pass, so retirement converges over two syncs). A later
     measurement revives the parent through `_cancel_microscope_anchor_tombstones`.

@@ -941,31 +941,6 @@ def test_client_has_no_desktop_id_writers():
         assert not hasattr(client, name), name
 
 
-def test_soft_delete_image_scopes_patch_to_user(monkeypatch):
-    client = cloud_sync.SporelyCloudClient("token", "user-123")
-    fetched_paths = []
-    patched_payloads = []
-
-    monkeypatch.setattr(
-        client,
-        "_get",
-        lambda path: fetched_paths.append(path) or [{"id": "cloud-img-1", "deleted_at": None}],
-    )
-    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patched_payloads.append((path, dict(payload))))
-
-    client.soft_delete_image("cloud-img-1", "2026-05-01 10:00:00")
-
-    assert fetched_paths == [
-        "observation_images?id=eq.cloud-img-1&user_id=eq.user-123&select=id,deleted_at,observation_id&limit=1"
-    ]
-    assert patched_payloads == [
-        (
-            "observation_images?id=eq.cloud-img-1&user_id=eq.user-123",
-            {"deleted_at": "2026-05-01 10:00:00"},
-        )
-    ]
-
-
 def test_pull_image_metadata_filters_deleted_rows_by_default(monkeypatch):
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     fetched_paths = []
@@ -1059,7 +1034,32 @@ def test_pull_image_metadata_does_not_change_local_db_rows(monkeypatch, tmp_path
     assert local_rows == [(1, "kept")]
 
 
-def test_push_pending_image_tombstones_marks_delete_synced_at(monkeypatch, tmp_path):
+
+@pytest.fixture(autouse=True)
+def _tombstones_to_harness_fakes(monkeypatch):
+    from tests.sync_state_helpers import route_tombstones_to_fake
+
+    route_tombstones_to_fake(monkeypatch)
+
+
+def _record_tombstone_sends(monkeypatch, *, fail: Exception | None = None) -> list:
+    """The queue drain's per-row sender, recorded (its versioned write is
+    tested against the versioned double in ``test_sync_r2a_children``)."""
+    import utils.cloud_sync_impl.reconcile_child as reconcile_child
+
+    calls = []
+
+    def _send(_client, tombstone):
+        if fail is not None:
+            raise fail
+        calls.append((tombstone["deleted_cloud_id"], tombstone["deleted_at"]))
+        return True
+
+    monkeypatch.setattr(reconcile_child, "send_photo_tombstone", _send)
+    return calls
+
+
+def test_push_photo_tombstones_marks_delete_synced_at(monkeypatch, tmp_path):
     db_path = _init_tombstone_sync_db(tmp_path)
     conn = sqlite3.connect(db_path)
     try:
@@ -1078,13 +1078,9 @@ def test_push_pending_image_tombstones_marks_delete_synced_at(monkeypatch, tmp_p
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
 
-    calls = []
+    calls = _record_tombstone_sends(monkeypatch)
 
-    class DummyClient:
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            calls.append((cloud_image_id, deleted_at))
-
-    warnings = cloud_sync._push_pending_image_tombstones(DummyClient())
+    warnings = cloud_sync.push_photo_tombstones(object())
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1134,11 +1130,9 @@ def test_pending_legacy_publish_exclusion_tombstone_is_not_pushed(monkeypatch, t
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     calls = []
 
-    class DummyClient:
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            calls.append((cloud_image_id, deleted_at))
+    calls = _record_tombstone_sends(monkeypatch)
 
-    assert cloud_sync._push_pending_image_tombstones(DummyClient()) == []
+    assert cloud_sync.push_photo_tombstones(object()) == []
     assert calls == []
 
     conn = sqlite3.connect(db_path)
@@ -1191,11 +1185,9 @@ def test_synced_legacy_publish_exclusion_tombstone_requeues_active_image(monkeyp
 
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
 
-    class DummyClient:
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            raise AssertionError("a reconciled legacy tombstone must not be pushed")
+    _record_tombstone_sends(monkeypatch, fail=AssertionError("a reconciled legacy tombstone must not be pushed"))
 
-    assert cloud_sync._push_pending_image_tombstones(DummyClient()) == []
+    assert cloud_sync.push_photo_tombstones(object()) == []
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1240,17 +1232,13 @@ def test_remote_tombstone_with_local_image_id_is_not_reinterpreted(monkeypatch, 
 
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    calls = []
+    calls = _record_tombstone_sends(monkeypatch)
 
-    class DummyClient:
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            calls.append((cloud_image_id, deleted_at))
-
-    assert cloud_sync._push_pending_image_tombstones(DummyClient()) == []
+    assert cloud_sync.push_photo_tombstones(object()) == []
     assert calls == [("cloud-image-1", "2026-05-02")]
 
 
-def test_push_pending_image_tombstones_leaves_delete_synced_at_null_on_failure(monkeypatch, tmp_path):
+def test_push_photo_tombstones_leaves_delete_synced_at_null_on_failure(monkeypatch, tmp_path):
     db_path = _init_tombstone_sync_db(tmp_path)
     conn = sqlite3.connect(db_path)
     try:
@@ -1269,11 +1257,9 @@ def test_push_pending_image_tombstones_leaves_delete_synced_at_null_on_failure(m
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
 
-    class DummyClient:
-        def soft_delete_image(self, cloud_image_id, deleted_at):
-            raise cloud_sync.CloudSyncError("boom")
+    _record_tombstone_sends(monkeypatch, fail=cloud_sync.CloudSyncError("boom"))
 
-    warnings = cloud_sync._push_pending_image_tombstones(DummyClient())
+    warnings = cloud_sync.push_photo_tombstones(object())
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1286,61 +1272,6 @@ def test_push_pending_image_tombstones_leaves_delete_synced_at_null_on_failure(m
 
     assert warnings and "could not sync cloud image tombstone" in warnings[0]
     assert delete_synced_at is None
-
-
-def test_push_pending_image_tombstones_runs_before_active_image_push(monkeypatch, tmp_path):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    images_root = tmp_path / "images"
-    images_root.mkdir()
-    image_path = images_root / "image.jpg"
-    image_path.write_bytes(b"image-bytes")
-
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT INTO observations (id, cloud_id, sync_status, synced_at) VALUES (?, ?, ?, ?)",
-            (1, "cloud-obs-1", "synced", "2026-05-01T00:00:00Z"),
-        )
-        conn.execute(
-            """
-            INSERT INTO images (
-                id, observation_id, cloud_id, filepath, image_type, sort_order, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (11, 1, None, str(image_path), "field", 0, "2026-05-01T10:00:00Z"),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    order = []
-    client = cloud_sync.SporelyCloudClient("token", "user-123")
-
-    monkeypatch.setattr(
-        cloud_sync,
-        "_push_pending_image_tombstones",
-        lambda _client: order.append("tombstones") or [],
-    )
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(client, "pull_image_metadata", lambda obs_cloud_id: order.append("existing_rows") or [])
-    monkeypatch.setattr(client, "push_image_metadata", lambda *args, **kwargs: order.append("push_metadata") or "cloud-image-1")
-    # Widened signature: post-2a1ebe3/56fee93 upload_image_file receives
-    # observation_id=/image_id= kwargs; the old fixed 5-arg lambda TypeErrors.
-    monkeypatch.setattr(client, "upload_image_file", lambda *args, **kwargs: order.append("upload_file") or kwargs.get("storage_path") or (args[3] if len(args) > 3 else None))
-    monkeypatch.setattr(client, "_patch", lambda *args, **kwargs: order.append("patch_storage"))
-    monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
-    monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
-
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
-
-    assert result is True
-    # Pinned invariant: tombstones flushed before any active push. Post
-    # commit 2a1ebe3 the reserve-metadata-row-before-upload contract means
-    # push_metadata now runs before upload_file (was reversed pre-2a1ebe3).
-    assert order.index("tombstones") < order.index("existing_rows") < order.index("push_metadata") < order.index("upload_file")
 
 
 def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fails(monkeypatch, tmp_path):
@@ -1373,7 +1304,7 @@ def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fai
 
     monkeypatch.setattr(
         cloud_sync,
-        "_push_pending_image_tombstones",
+        "push_photo_tombstones",
         lambda _client: order.append("tombstones") or [],
     )
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
@@ -1466,7 +1397,7 @@ def test_push_images_for_observation_skips_already_synced_image_without_uploadin
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda _client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda _client: [])
     monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig-1")
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "sig-1")
     monkeypatch.setattr(
@@ -1590,7 +1521,7 @@ def test_push_images_for_observation_metadata_patch_does_not_emit_uploading_prog
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda _client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda _client: [])
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
     monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig")
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "sig")
@@ -1686,7 +1617,7 @@ def test_push_images_for_observation_emits_uploading_when_file_bytes_are_sent(
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda _client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda _client: [])
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
     monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig-2")
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
@@ -4794,7 +4725,7 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
 
     monkeypatch.setattr(client, "push_image_metadata", fake_push_image_metadata)
     monkeypatch.setattr(client, "upload_image_file", fake_upload_image_file)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
@@ -5450,7 +5381,7 @@ def test_push_images_for_observation_skips_tombstoned_cloud_image_and_keeps_unre
 
     monkeypatch.setattr(client, "push_image_metadata", fake_push_image_metadata)
     monkeypatch.setattr(client, "upload_image_file", fake_upload_image_file)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
@@ -5560,7 +5491,7 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
         "push_image_metadata",
         lambda img, obs_cloud_id, storage_path, **kwargs: "cloud-image-1",
     )
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
@@ -5631,19 +5562,3 @@ def test_sync_existing_remote_field_image_preserves_local_file(monkeypatch, tmp_
     )
 
     assert local_file.read_bytes() == local_bytes
-
-
-def test_a_queued_photo_removal_is_sent_only_under_its_own_observation(monkeypatch):
-    """S4b (Codex round 1, item 22): the web moved the photo since the
-    removal was queued: it is not deleted under its new observation."""
-    client = cloud_sync.SporelyCloudClient("token", "user-123")
-    patched = []
-    monkeypatch.setattr(client, "_get", lambda path: [{"id": "cloud-img-1", "deleted_at": None,
-                                                     "observation_id": "obs-new"}])
-    monkeypatch.setattr(client, "_patch", lambda path, payload, **_kw: patched.append(path))
-    monkeypatch.setattr(cloud_sync, "get_image_tombstones_by_deleted_cloud_id",
-                        lambda ids: {"cloud-img-1": {"deleted_observation_cloud_id": "obs-old"}})
-
-    with pytest.raises(cloud_sync.CloudSyncError):
-        client.soft_delete_image("cloud-img-1", "2026-05-01 10:00:00")
-    assert patched == []

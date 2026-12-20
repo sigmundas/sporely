@@ -151,3 +151,22 @@ def stub_child_create_records(monkeypatch) -> list:
     for name in ("mark_child_op_sending", "acknowledge_child_op", "abandon_child_op", "hold_child_op_uncertain"):
         monkeypatch.setattr(child_identity, name, lambda *a, **k: True)
     return made
+
+
+def route_tombstones_to_fake(monkeypatch) -> None:
+    """For older harness fakes that record a photo removal as their own
+    ``soft_delete_image``: the per-row tombstone sender is routed to it. A
+    client without one keeps the real sender (tested against the versioned
+    double in ``test_sync_r2a_children``)."""
+    import utils.cloud_sync_impl.reconcile_child as reconcile_child
+
+    real = reconcile_child.send_photo_tombstone
+
+    def _send(client, tombstone):
+        record = getattr(client, "soft_delete_image", None)
+        if record is None:
+            return real(client, tombstone)
+        record(tombstone["deleted_cloud_id"], tombstone["deleted_at"])
+        return True
+
+    monkeypatch.setattr(reconcile_child, "send_photo_tombstone", _send)

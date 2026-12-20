@@ -141,20 +141,6 @@ def test_r6_6_an_unlinked_review_links_only_identical_copies(two_desktops, monke
     assert _local(local_id)["cloud_id"] is None
 
 
-def test_r6_7_tombstones_wait_for_an_unlinked_review(two_desktops, monkeypatch):
-    from tests.test_cloud_sync_create_marker import _notes_adoption_review
-    from utils.cloud_sync_impl import tombstones
-
-    cloud, local_id, _cloud_id = _notes_adoption_review()
-    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
-        {"deleted_cloud_id": "img-1", "local_image_id": 0, "local_observation_id": local_id}])
-    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
-    calls = []
-    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
-    tombstones._push_pending_image_tombstones(client)
-    assert calls == []
-
-
 def test_r6_8_reviewed_children_and_statistics_stay_dialog_choices(two_desktops, tmp_path):
     from tests.test_cloud_sync_interleavings import _linked_image_conflict
 
@@ -325,21 +311,6 @@ def test_r7_8_the_gate_never_recomputes_reviewed_statistics(two_desktops, monkey
     monkeypatch.setattr(cloud_sync, "resolve_conflict_plan", lambda *a, **k: plans.append(k.get("plan")) or {})
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     assert all(plan.get("derived_statistics") == "unchanged" for plan in plans if plan.get("automatic_plan"))
-
-
-def test_r7_10_tombstones_find_the_parent_by_its_cloud_id(two_desktops, monkeypatch):
-    from utils.cloud_sync_impl import tombstones
-
-    cloud, obs_id, obs_cloud_id = _linked(notes="first")
-    _record(obs_id, ["images"])
-    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
-        {"deleted_cloud_id": "img-1", "local_image_id": 0, "local_observation_id": None,
-         "deleted_observation_cloud_id": obs_cloud_id}])
-    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
-    calls = []
-    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
-    tombstones._push_pending_image_tombstones(client)
-    assert calls == []
 
 
 def test_r7_11_a_partial_baseline_never_gains_reviewed_children():
@@ -609,21 +580,6 @@ def test_r10_2_the_gate_never_recomputes_statistics_under_a_whole_row_review(two
     monkeypatch.setattr(cloud_sync, "resolve_conflict_plan", lambda *a, **k: plans.append(k.get("plan")) or {})
     cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
     assert all(plan.get("derived_statistics") == "unchanged" for plan in plans if plan.get("automatic_plan"))
-
-
-def test_r10_3_a_tombstone_queued_under_a_stale_parent_waits_for_the_review(two_desktops, monkeypatch):
-    from utils.cloud_sync_impl import tombstones
-
-    _cloud_, obs_id, obs_cloud_id = _linked(notes="first")
-    _record(obs_id, ["images"])
-    monkeypatch.setattr(tombstones, "list_pending_image_tombstones", lambda: [
-        {"deleted_cloud_id": "img-1", "local_image_id": 0, "local_observation_id": 999,
-         "deleted_observation_cloud_id": obs_cloud_id}])
-    monkeypatch.setattr(tombstones, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
-    calls = []
-    client = type("C", (), {"soft_delete_image": lambda self, *a: calls.append(a)})()
-    tombstones._push_pending_image_tombstones(client)
-    assert calls == []
 
 
 def test_r10_4a_the_first_delivery_never_sends_a_unit_reviewed_after_recording(two_desktops, monkeypatch):
