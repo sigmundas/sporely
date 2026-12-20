@@ -299,10 +299,9 @@ def test_conflict_precision_increase_on_public_asks(conflict_dialog, monkeypatch
     assert dialog._recorded_precision == []  # Cancel records nothing
     monkeypatch.setattr(pn, "show_publish_notice", lambda _p, text, *_s: shown.append(text) or True)
     assert dialog._confirm_publish_for_plan({"local_id": 593})
-    # R4: the choice is recorded only once the Apply carrying it succeeded.
+    # R4: the plan carries the choice; the Apply commits it with the plan
+    # (``test_the_precision_confirmation_is_committed_with_the_apply``).
     assert dialog._recorded_precision == []
-    dialog._record_precision_choice(593, {"precision_confirmed": "exact"})
-    assert dialog._recorded_precision == [(593, "exact")]
     monkeypatch.setattr(dialog, "_selected_choice", lambda key: "cloud")
     assert dialog._confirm_publish_for_plan({"local_id": 593})
     assert len(shown) == 2

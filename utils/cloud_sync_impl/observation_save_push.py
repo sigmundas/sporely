@@ -1329,6 +1329,23 @@ def _chosen_identity_unsent(local: dict, remote: dict, baseline_obs: dict | None
             and _baseline_identity_key(baseline_obs) == remote_key and names_unmoved)
 
 
+def chosen_identity_decision(decision, local: dict, remote: dict, baseline_obs: dict | None):
+    """The identity decision for an identity the user chose from this device
+    in a resolution (R4: a ``chosen`` intent). While the cloud has not moved
+    since the rebase it is sent, even where value classification alone would
+    not send it (an identity that is no proven concept). Once the cloud
+    moved (its key or only its names), the classification may read the
+    chosen identity as unchanged and take the cloud's: that would retire the
+    user's choice unseen, so it is a conflict (the review rule)."""
+    if decision in {DECISION_SEND, DECISION_CONFLICT}:
+        return decision
+    if _chosen_identity_unsent(local, remote, baseline_obs):
+        return DECISION_SEND
+    if decision == DECISION_APPLY_REMOTE:
+        return DECISION_CONFLICT
+    return decision
+
+
 def _restated_units(observation_id: int, local: dict | None = None) -> set[str]:
     """The units a resolution recorded as restatements (their intent's
     context says so, ``sync_commit.commit_resolution``), while the local
@@ -1527,16 +1544,14 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             classification = Classification(
                 {**classification.decisions, BUNDLE_IDENTITY: DECISION_SEND}, classification.field_changes,
             )
-        if classification.decisions.get(BUNDLE_IDENTITY) not in {DECISION_SEND, DECISION_CONFLICT} \
-                and BUNDLE_IDENTITY in chosen \
-                and _chosen_identity_unsent(guarded, remote, baseline_obs):
-            # The user chose this device's identity in a resolution (R4:
-            # recorded as a chosen intent) and the cloud has not moved since
-            # the rebase: it is sent even where value classification alone
-            # would not send it (an identity that is no proven concept).
-            classification = Classification(
-                {**classification.decisions, BUNDLE_IDENTITY: DECISION_SEND}, classification.field_changes,
-            )
+        if BUNDLE_IDENTITY in chosen:
+            identity_decision = chosen_identity_decision(
+                classification.decisions.get(BUNDLE_IDENTITY), guarded, remote, baseline_obs)
+            if identity_decision != classification.decisions.get(BUNDLE_IDENTITY):
+                classification = Classification(
+                    {**classification.decisions, BUNDLE_IDENTITY: identity_decision},
+                    classification.field_changes,
+                )
         # No user decides an ordinary push: its dependents follow the
         # automatic plan's rules (a dependent this device changed travels
         # with its dependency; one the cloud changed is never replaced

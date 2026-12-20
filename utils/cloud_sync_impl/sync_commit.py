@@ -1120,6 +1120,9 @@ def commit_resolution(rebase) -> CommitResult:
         for key in rebase.clear_settings:
             if state._table_exists(cursor, 'settings'):
                 cursor.execute("UPDATE settings SET value = '' WHERE key = ?", (str(key),))
+        for key, value in (rebase.write_settings or {}).items():
+            cursor.execute('INSERT INTO settings (key, value) VALUES (?, ?) '
+                           'ON CONFLICT(key) DO UPDATE SET value = excluded.value', (str(key), str(value)))
         if any(child.download for child in rebase.children) and 'synced_at' in state._columns(cursor, 'observations'):
             # The pull reads the row again and imports the cloud rows chosen.
             cursor.execute('UPDATE observations SET synced_at = NULL WHERE id = ?', (obs_id,))

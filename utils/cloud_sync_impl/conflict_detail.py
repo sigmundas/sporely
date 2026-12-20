@@ -593,6 +593,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     from utils.cloud_sync_impl.sync_commit import read_guard
 
     guard = read_guard(int(local_id))
+    # The local child rows' fingerprints are read before any value shown:
+    # a sync-owned child write landing after it refuses the Apply instead of
+    # being recorded as what the comparison showed.
+    local_state = local_child_state(int(local_id))
     local_obs = ObservationDB.get_observation(int(local_id))
     if not local_obs:
         raise CloudSyncError(f'Local observation {local_id} not found')
@@ -1600,7 +1604,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     detail['plan_baseline']['shown'] = shown_state(
         local_id=int(local_id), guard=guard, cloud_id=resolved_cloud_id, remote_obs=remote_obs,
         remote_images=remote_images, remote_measurements=list(remote_measurements or []),
-        review_ids=shown_review_ids, detail=detail,
+        review_ids=shown_review_ids, detail=detail, local_state=local_state,
     )
     return detail
 
@@ -1631,16 +1635,12 @@ def item_unit(name: str) -> str | None:
 
 # ── What the comparison showed ───────────────────────────────────────────────
 
-def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote_images: list[dict],
-                remote_measurements: list[dict], review_ids: dict[str, int], detail: dict) -> dict:
-    """The ``shown`` record of a comparison (``get_conflict_detail``): the
-    cloud rows it read (with their versions), the local revision, link and
-    baseline revision read before them, the reviews read, and the decision
-    keys it offered (so Apply knows whether every shown row was decided)."""
+def local_child_state(local_id: int) -> dict:
+    """The fingerprints of the observation's local child rows (each with its
+    child baseline) and of its create marker, read in one snapshot."""
     from database.schema import get_connection
     from utils.cloud_sync_impl.sync_commit import _marker_state, child_state
 
-    specs = choice_specs(detail)
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -1654,10 +1654,22 @@ def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote
         conn.commit()
     finally:
         conn.close()
+    return {'child_state': children, 'create_marker': marker}
+
+
+def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote_images: list[dict],
+                remote_measurements: list[dict], review_ids: dict[str, int], detail: dict,
+                local_state: dict) -> dict:
+    """The ``shown`` record of a comparison (``get_conflict_detail``): the
+    cloud rows it read (with their versions), the local revision, link,
+    baseline revision and child fingerprints read before them, the reviews
+    read, and the decision keys it offered (so Apply knows whether every
+    shown row was decided)."""
+    specs = choice_specs(detail)
     return {
         'observation_id': int(local_id),
-        'child_state': children,
-        'create_marker': marker,
+        'child_state': dict(local_state.get('child_state') or {}),
+        'create_marker': local_state.get('create_marker'),
         'cloud_id': str(cloud_id or '').strip(),
         'edit_seq': int(guard.edit_seq) if guard is not None else None,
         'link_generation': int(guard.link_generation) if guard is not None else None,

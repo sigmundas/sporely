@@ -245,10 +245,15 @@ def _mixed(context: ReviewContext):
     dialog = _dialog(context, _default_detail(fields=True, measurement=True))
     dialog._set_choice("field:common_name", "cloud")
     dialog._set_choice("measurement:31", "local")
-    dialog._set_choice("image:9", "upload")
-    dialog._set_choice("image:cloud-only", "keep_cloud")
+    dialog._set_choice("image:local:9", "upload")
+    dialog._set_choice("image:cloud:cloud-only", "keep_cloud")
     dialog._update_apply_enabled()
     context.app.processEvents()
+    # The scenario shows a fully chosen plan: every choice key it sets exists.
+    missing = [key for key in ("field:common_name", "measurement:31", "image:local:9", "image:cloud:cloud-only")
+               if key not in dialog._choice_groups]
+    if missing:
+        raise AssertionError(f"mixed-plan scenario: no choice named {missing}")
     return dialog
 
 

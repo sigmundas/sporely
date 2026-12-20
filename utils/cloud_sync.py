@@ -812,6 +812,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _restated_units,
     _resolution_intents,
     _chosen_identity_unsent,
+    chosen_identity_decision,
     field_unit,
     handle_answer,
     identity_clear_allowed,
@@ -1326,6 +1327,7 @@ from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
     _PRESET_CHOICES,
     _RECOMPUTE,
     _decided_child,
+    _precision_confirmation,
     _decided_measurement,
     _field_choices,
     _local_image_for_cloud_photo,
@@ -1367,6 +1369,7 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     choice_specs,
     item_unit,
     shown_state,
+    local_child_state,
     coverage_key,
 )
 

@@ -1652,15 +1652,6 @@ class CloudConflictDialog(QDialog):
             return False
         return True
 
-    def _record_precision_choice(self, local_id: int, plan: dict) -> None:
-        """Choosing this device's precision is an explicit choice that sync
-        may push (confirmed when it publishes or widens): recorded only once
-        the Apply that carries it succeeded."""
-        if local_id and plan.get('precision_confirmed') is not None:
-            from utils.cloud_sync import record_confirmed_location_precision
-
-            record_confirmed_location_precision(local_id, plan['precision_confirmed'])
-
     def _apply_selected_changes(self) -> None:
         conflict = self._current_conflict()
         if conflict is None or not self._apply_btn.isEnabled():
@@ -1711,7 +1702,6 @@ class CloudConflictDialog(QDialog):
             self._key(self._current_conflict() or {}), dict(self._current_conflict() or {}),
             self._build_selected_plan())
         self._applying = None
-        self._record_precision_choice(int(conflict.get('local_id') or 0), plan)
         self.decisions.append({
             'local_id': int(conflict.get('local_id') or 0),
             'cloud_id': str(conflict.get('cloud_id') or '').strip(),

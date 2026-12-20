@@ -359,6 +359,29 @@ def test_a_chosen_identity_is_not_forced_over_a_newer_cloud_name(two_desktops):
     assert not _chosen_identity_unsent(local, remote, base)
 
 
+def test_a_chosen_identity_is_not_retired_by_a_newer_cloud_name():
+    """Review of b3141ef, P1: the cloud changed only a name after the
+    rebase, and the classification reads the chosen identity (no proven
+    concept) as unchanged and takes the cloud's: a conflict instead, so
+    neither side overwrites the other."""
+    from utils.cloud_sync_impl.observation_save_push import (
+        DECISION_APPLY_REMOTE,
+        DECISION_CONFLICT,
+        DECISION_SEND,
+        chosen_identity_decision,
+    )
+
+    base = {"genus": "Amanita", "species": "muscaria", "common_name": "fluesopp",
+            "taxon_identity": "sporely:4242"}
+    moved = {"genus": "Amanita", "species": "muscaria", "common_name": "rød fluesopp",
+             "selected_sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2"}
+    unmoved = {**moved, "common_name": "fluesopp"}
+    local = {"genus": "Amanita", "species": "regalis", "common_name": "brun fluesopp"}
+    assert chosen_identity_decision(DECISION_APPLY_REMOTE, local, moved, base) == DECISION_CONFLICT
+    assert chosen_identity_decision(None, local, unmoved, base) == DECISION_SEND
+    assert chosen_identity_decision(DECISION_CONFLICT, local, unmoved, base) == DECISION_CONFLICT
+
+
 def test_a_local_child_changed_since_the_comparison_refuses_the_apply(two_desktops, tmp_path):
     """Round 2 item 6: a sync-owned write of a child row (no revision moves)
     since the comparison refuses the Apply."""
@@ -387,3 +410,60 @@ def test_a_local_child_changed_since_the_comparison_refuses_the_apply(two_deskto
 
     with pytest.raises(cloud_sync.CloudSyncError, match="child_changed"):
         cloud_sync.apply_resolution(obs_id, cloud_sync.preset_plan(detail, "keep_local"))
+
+
+def test_a_local_child_write_during_the_comparison_refuses_the_apply(two_desktops, tmp_path):
+    """Review of b3141ef, P2: a sync-owned child write landing while the
+    comparison reads the cloud (after its local fingerprints, before what it
+    shows is recorded) refuses the Apply: the fingerprints are read first."""
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    image_cloud_id = str(_row("images", image_id)["cloud_id"])
+    _set("images", image_id, notes="desktop")
+    cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["images"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    client = cloud.client()
+    read = client.get_observation
+
+    def _read_while_a_sync_writes(cloud_id):
+        conn = get_connection()
+        try:
+            conn.execute("UPDATE images SET notes = 'sync-owned meanwhile' WHERE id = ?", (image_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        return read(cloud_id)
+
+    client.get_observation = _read_while_a_sync_writes
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="child_changed"):
+        cloud_sync.apply_resolution(obs_id, cloud_sync.preset_plan(detail, "keep_local"))
+
+
+def test_the_precision_confirmation_is_committed_with_the_apply(two_desktops):
+    """Review of b3141ef, P2: the dialog's precision confirmation is written
+    in the Apply's own commit (a stop right after the Apply cannot lose it),
+    and a refused Apply writes none."""
+    from utils.cloud_sync_impl.location_precision import _confirmed_location_precision
+
+    cloud, client, obs_id, obs_cloud_id = _notes_conflict()
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    stale = {**_plan(detail, notes="local"), "precision_confirmed": "exact"}
+    _desktop_edit(obs_id, notes="edited after the comparison")
+    with pytest.raises(cloud_sync.CloudSyncError):
+        cloud_sync.apply_resolution(obs_id, stale)
+    assert _confirmed_location_precision(obs_id) is None
+
+    detail = cloud_sync.get_conflict_detail(client, obs_id, obs_cloud_id)
+    cloud_sync.apply_resolution(obs_id, {**_plan(detail, notes="local"), "precision_confirmed": "exact"})
+    assert _confirmed_location_precision(obs_id) == "exact"

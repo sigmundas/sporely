@@ -161,6 +161,9 @@ class Rebase:
     #: so the ordinary push looks at a photo chosen from this device even
     #: when its local row did not change since the last sync.
     clear_settings: tuple[str, ...] = ()
+    #: Settings written in the commit: the user's explicit precision
+    #: confirmation, recorded with the choice that carries it.
+    write_settings: dict = field(default_factory=dict)
 
 
 def _snapshot_key_unit(key: str) -> str | None:
@@ -479,7 +482,20 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         guess_decided=GUESS_CHOICE in choices,
         clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
         if any(child.pending and child.kind == 'photo' for child in children) else (),
+        write_settings=_precision_confirmation(int(local_id), plan),
     )
+
+
+def _precision_confirmation(local_id: int, plan: dict) -> dict:
+    """The dialog's explicit confirmation of this device's location
+    precision (after the publish notice), as the setting the precision guard
+    reads: committed with the Apply, so a stop after it cannot lose it."""
+    from utils.cloud_sync_impl.location_precision import _confirmed_location_precision_key
+
+    value = str(plan.get('precision_confirmed') or '').strip()
+    if not value:
+        return {}
+    return {_confirmed_location_precision_key(local_id): ObservationDB._normalize_location_precision(value)}
 
 
 def _version(row: dict) -> int | None:
