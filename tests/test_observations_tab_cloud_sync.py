@@ -587,6 +587,21 @@ def test_cloud_sync_error_for_jwt_expired_reports_sign_in_failure():
     assert summary == "Cloud sync sign-in failed. Please sign in again."
 
 
+def test_a_server_without_child_versions_is_reported_as_cloud_not_ready():
+    # R1: the sync's refusal (sync_all raises CloudChildVersionsMissingError
+    # and the worker emits its message) gets its own status line.
+    tab = SimpleNamespace(tr=lambda text: text)
+
+    summary = observations_tab.ObservationsTab._summarize_sync_error(
+        tab, str(cloud_sync.CloudChildVersionsMissingError()),
+    )
+
+    assert summary == (
+        "Sporely Cloud is not ready for this version yet. Sync is paused until the cloud "
+        "is updated; your local data is unchanged."
+    )
+
+
 def test_cloud_sync_helpers_include_microscope_media_and_allow_recovery_cache():
     assert cloud_sync.should_pull_cloud_image_to_desktop({"image_type": "microscope"}) is True
     assert cloud_sync.should_pull_cloud_image_to_desktop({"image_type": "field"}) is True

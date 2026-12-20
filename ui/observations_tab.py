@@ -205,6 +205,7 @@ from utils.sync_client_identity import (
 )
 from utils.cloud_sync import (
     ACCOUNT_MISMATCH_MESSAGE,
+    CHILD_VERSIONS_MISSING_MESSAGE,
     AccountMismatchError,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
     CloudSyncError,
@@ -3954,6 +3955,11 @@ class ObservationsTab(QWidget):
             return self.tr("Cloud sync sign-in failed. Please sign in again.")
         if text == ACCOUNT_MISMATCH_MESSAGE:
             return self.tr("Cloud sync blocked: this database is linked to another account.")
+        if text == CHILD_VERSIONS_MISSING_MESSAGE:
+            return self.tr(
+                "Sporely Cloud is not ready for this version yet. Sync is paused until the cloud "
+                "is updated; your local data is unchanged."
+            )
         if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in text.lower():
             return self.tr("Cloud sync failed because WebP support is required for cloud media uploads.")
         if is_image_too_large_for_plan_error(text):
