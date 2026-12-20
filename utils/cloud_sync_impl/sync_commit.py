@@ -707,6 +707,12 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
             conn.rollback()
             return CommitResult(False, 'operation_settled')
         state.delete_child_op(cursor, op.op_id)
+        if op.op == 'tombstone' and state._table_exists(cursor, 'image_tombstones'):
+            # The queued removal is complete in the same commit that consumes
+            # its record (a crash in between cannot leave it to be sent again
+            # over a later restore).
+            cursor.execute('UPDATE image_tombstones SET delete_synced_at = COALESCE(delete_synced_at, ?) '
+                           'WHERE deleted_cloud_id = ?', (datetime.now(timezone.utc).isoformat(), str(cloud_id)))
         row = cursor.execute(
             'SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?', (int(op.observation_id),),
         ).fetchone()
@@ -732,17 +738,21 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
         conn.close()
 
 
-def abandon_child_op(op, *, review_reasons=None) -> CommitResult:
+def abandon_child_op(op, *, review_reasons=None, expect_delivery=None, expect_sent_at=None) -> CommitResult:
     """End child operation ``op`` without an acknowledgement (a definite
     refusal, or a lost answer the evidence settles against it). With
     ``review_reasons`` the row is put under review in the same transaction
-    (its own unit: the next sync never sends around it)."""
+    (its own unit: the next sync never sends around it). ``expect_delivery``
+    / ``expect_sent_at``: the evidence was read at that delivery; a delivery
+    made since refuses the abandonment."""
     conn = get_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')
         cursor = conn.cursor()
         record = state.load_child_op(cursor, op.kind, op.unit_key)
-        if record is None or int(record['op_id']) != int(op.op_id):
+        if record is None or int(record['op_id']) != int(op.op_id) or (
+                expect_delivery is not None and int(record['delivery'] or 0) != int(expect_delivery)) or (
+                expect_delivery is not None and record.get('sent_at') != expect_sent_at):
             conn.rollback()
             return CommitResult(False, 'operation_settled')
         state.delete_child_op(cursor, op.op_id)
@@ -1120,6 +1130,9 @@ def commit_resolution(rebase) -> CommitResult:
         for key in rebase.clear_settings:
             if state._table_exists(cursor, 'settings'):
                 cursor.execute("UPDATE settings SET value = '' WHERE key = ?", (str(key),))
+        if rebase.cancel_removals and state._table_exists(cursor, 'image_tombstones'):
+            cursor.execute('DELETE FROM image_tombstones WHERE delete_synced_at IS NULL AND deleted_cloud_id IN ('
+                           + ','.join('?' for _ in rebase.cancel_removals) + ')', tuple(rebase.cancel_removals))
         for key, value in (rebase.write_settings or {}).items():
             cursor.execute('INSERT INTO settings (key, value) VALUES (?, ?) '
                            'ON CONFLICT(key) DO UPDATE SET value = excluded.value', (str(key), str(value)))

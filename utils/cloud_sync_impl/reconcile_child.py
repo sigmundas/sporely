@@ -304,9 +304,14 @@ def _send(client, op: ChildOp, cloud_id: str):
         return client._patch(_row_path(client, op, cloud_id), dict(op.sent), op=op, returning=True)
     except WriteNoAnswerError:
         raise                       # outstanding: the next sync settles it from the record
-    except (CloudWriteRejectedError, CloudUploadRefusedError):
-        # A definite refusal: nothing landed; the next sync classifies the
-        # values as they are then.
+    except (CloudWriteRejectedError, CloudUploadRefusedError) as exc:
+        if int(op.delivery or 1) > 1:
+            # A refused resend says nothing about the earlier, unanswered
+            # delivery, which can still commit: the record stays.
+            raise ChildOpHeld(f'{op.unit_key}: an unanswered write may still land; held ({exc})',
+                              reason='in_flight', units=[op.unit_key]) from exc
+        # A definite refusal of the only delivery: nothing landed; the next
+        # sync classifies the values as they are then.
         abandon_child_op(op)
         raise
 
@@ -370,13 +375,21 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
     _same_account(client, op)
     local_id = op.local_id if op.local_id is not None else local_id
     cloud_id = unit_key.split(':', 1)[1]
+    # (Taken before the read: only a read started after every delivery's
+    # in-flight bound proves that none of them landed later.)
+    read_started = datetime.now(timezone.utc)
     current = _read_row(client, kind, cloud_id)
     if current is None:
         abandon_child_op(op)
         return None
     if _sent_landed(kind, op.sent, op.before, current):
+        cancelled = op.op == 'tombstone' and not _removal_queued(cloud_id)
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline)
+        if cancelled:
+            # The removal landed after the user cancelled it here: reported
+            # as a review of the photo, never left unseen.
+            record_child_review(op.observation_id, [unit_key], reasons=['removal_landed_after_cancel'])
         return current
     if record.get('state') == 'uncertain':
         raise ChildOpHeld(f'{unit_key}: the outcome of an earlier write is uncertain; held',
@@ -386,6 +399,15 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
         # request can still commit after this read (R0 challenge, in-flight
         # PATCH). Sent again with the same precondition, at most one of its
         # deliveries lands (the first moves the version the others pin).
+        if _in_flight_bound_passed(record, at=read_started):
+            # Read after no delivery of it could commit any more: it never
+            # landed. The record ends (only if no delivery was made since it
+            # was loaded) and the caller decides the row afresh.
+            if abandon_child_op(op, expect_delivery=record.get('delivery'),
+                                expect_sent_at=record.get('sent_at')).committed:
+                return current
+            raise ChildOpHeld(f'{unit_key}: its earlier write was delivered again meanwhile; held',
+                              reason='in_flight', units=[unit_key])
         try:
             resent = child_writer.authorize_child(
                 observation_id=op.observation_id, cloud_observation_id=_obs_cloud_id(op.observation_id),
@@ -394,16 +416,11 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
                 sent=op.sent, before=op.before, precondition=op.precondition, resend=op, local_id=local_id,
             )
         except ChildOpHeld as exc:
-            if not _in_flight_bound_passed(record):
-                # It cannot be sent now and may still land: the record stays,
-                # and the row with it, until a read shows it or it can no
-                # longer commit.
-                raise ChildOpHeld(f'{unit_key}: an unanswered write may still land; held ({exc})',
-                                  reason='in_flight', units=[unit_key]) from exc
-            # No delivery of it can commit any more, and the version shows
-            # none did: never landed, and not deliverable now.
-            abandon_child_op(op)
-            raise
+            # It cannot be sent now and may still land: the record stays,
+            # and the row with it, until a read shows it or it can no longer
+            # commit.
+            raise ChildOpHeld(f'{unit_key}: an unanswered write may still land; held ({exc})',
+                              reason='in_flight', units=[unit_key]) from exc
         return _deliver(client, resent, cloud_id=cloud_id, local_id=local_id, remote_row=current,
                         baseline_of=baseline_of, previous_baseline=previous_baseline)
     if _content_unchanged(kind, op.before, current) and (
@@ -425,14 +442,17 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
 IN_FLIGHT_BOUND = timedelta(minutes=15)
 
 
-def _in_flight_bound_passed(record: dict) -> bool:
+def _in_flight_bound_passed(record: dict, *, at: datetime) -> bool:
+    """Whether ``at`` (when a read started) is past the in-flight bound of
+    the operation's latest delivery (``sent_at``, stamped as each request is
+    handed to the transport)."""
     try:
         sent_at = datetime.fromisoformat(str(record.get('sent_at') or ''))
     except ValueError:
         return False
     if sent_at.tzinfo is None:
         sent_at = sent_at.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - sent_at > IN_FLIGHT_BOUND
+    return at - sent_at > IN_FLIGHT_BOUND
 
 
 def _same_account(client, op: ChildOp) -> None:
@@ -801,15 +821,22 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
     return cloud_id, body
 
 
-def send_photo_tombstone(client, tombstone: dict) -> bool:
+#: What became of one queued photo removal (``send_photo_tombstone``).
+TOMBSTONE_SENT, TOMBSTONE_NOTHING, TOMBSTONE_MOVED = 'sent', 'nothing', 'moved'
+
+
+def send_photo_tombstone(client, tombstone: dict) -> str:
     """Remove one photo the user deleted here from the cloud (its queued
     record, ``image_tombstones``): one PATCH of ``deleted_at`` pinned to the
     row's version and the parent it was queued under, as a child operation
     of the live observation linked to that parent (its reviews and privacy
-    hold apply). Returns True when the removal was written; False when there
-    is nothing to write (the row is gone, already removed, or was moved to
-    another observation, whose photo it is no longer this removal's to
-    delete). Raises :class:`ChildOpHeld` when it waits."""
+    hold apply). Returns ``TOMBSTONE_SENT`` when the removal was written
+    (its queue entry is completed in the acknowledging commit),
+    ``TOMBSTONE_NOTHING`` when there is nothing to write (the row is gone or
+    already removed) and ``TOMBSTONE_MOVED`` when the photo now belongs to
+    another observation (no longer this removal's). A row the cloud changed
+    since this desktop last acknowledged it is reviewed, never removed
+    unseen. Raises :class:`ChildOpHeld` when it waits."""
     from utils.cloud_sync_impl.observation_delete import pending_observation_delete_ids
 
     cloud_id = str(tombstone.get('deleted_cloud_id') or '').strip()
@@ -824,15 +851,15 @@ def send_photo_tombstone(client, tombstone: dict) -> bool:
         settled = settle_outstanding(client, 'photo', unit, local_id=None, baseline_of=photo_baseline_of,
                                      previous_baseline=baseline_photos(parent).get(cloud_id))
         if settled is not None and settled.get('deleted_at') is not None:
-            return True
+            return TOMBSTONE_SENT
     current = _read_row(client, 'photo', cloud_id)
     if current is None or current.get('deleted_at') is not None:
-        return False                # nothing to remove (never a no-op write)
+        return TOMBSTONE_NOTHING    # nothing to remove (never a no-op write)
     current_parent = str(current.get('observation_id') or '').strip()
     if parent and current_parent != parent:
         print(f'[cloud_sync] {unit}: moved to another observation since it was removed here; '
               f'its removal is not sent', flush=True)
-        return False
+        return TOMBSTONE_MOVED
     if not observation_id:
         if current_parent and current_parent in pending_observation_delete_ids(client):
             raise ChildOpHeld(f'{unit}: removed with its observation, whose cloud delete is pending',
@@ -840,6 +867,13 @@ def send_photo_tombstone(client, tombstone: dict) -> bool:
         raise ChildOpHeld(f'{unit}: its observation is not linked here; not removed', reason='binding',
                           units=[unit])
     precondition, expected = _precondition(current, unit)
+    if _changed_since_acknowledged(observation_id, cloud_id, current):
+        # The cloud changed the photo since this desktop last acknowledged
+        # it (the version the local deletion was decided against): both
+        # sides changed it, so the user decides.
+        record_child_review(observation_id, [unit], reasons=['photo_removed_here_changed_in_cloud'])
+        raise ChildOpHeld(f'{unit}: removed here and changed in the cloud since the last sync; review',
+                          reason='review', units=[unit])
     deleted_at = str(tombstone.get('deleted_at') or '').strip() or datetime.now(timezone.utc).isoformat()
     op = child_writer.authorize_child(
         observation_id=observation_id, cloud_observation_id=parent,
@@ -850,7 +884,25 @@ def send_photo_tombstone(client, tombstone: dict) -> bool:
     )
     _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=current, baseline_of=photo_baseline_of,
              previous_baseline=baseline_photos(parent).get(cloud_id))
-    return True
+    return TOMBSTONE_SENT
+
+
+def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dict) -> bool:
+    """Whether the cloud photo moved since this desktop last acknowledged it:
+    its acknowledged ``row_version`` when the baseline has one, else its
+    content against the baseline. No baseline: no evidence of a change."""
+    conn = get_connection()
+    try:
+        row = state.child_baseline_row(conn.cursor(), int(observation_id), 'photo', str(cloud_id))
+        conn.commit()
+    finally:
+        conn.close()
+    if not row:
+        return False
+    snapshot, version = row[0], row[1]
+    if isinstance(version, int) and not isinstance(version, bool):
+        return version != current.get('row_version')
+    return not _content_unchanged('photo', dict(snapshot or {}), current)
 
 
 def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
@@ -883,6 +935,11 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
     if int(repaired.get("pending") or 0) or int(repaired.get("synced") or 0):
         print("[cloud_sync] Reconciled legacy external-publish tombstones: "
               f"{int(repaired.get('pending') or 0)} pending, {int(repaired.get('synced') or 0)} previously synced")
+    bound = _bound_account()
+    if bound and bound != str(getattr(client, 'user_id', '') or '').strip():
+        # Another account's client: its reads would not see this database's
+        # photos, which is no evidence that they are gone.
+        return ['photo removals not sent: the signed-in account is not the one this database syncs with']
     sent = 0
     for tombstone in list_pending_image_tombstones():
         cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
@@ -905,9 +962,15 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
                   f'public spore metadata anchor required', flush=True)
             continue
         try:
-            if send_photo_tombstone(client, tombstone):
-                sent += 1
-            mark_image_tombstone_synced(cloud_image_id)
+            outcome = send_photo_tombstone(client, tombstone)
+            if outcome == TOMBSTONE_SENT:
+                sent += 1               # (its queue entry was completed with the acknowledgement)
+            elif outcome == TOMBSTONE_MOVED:
+                # No longer this removal's: the queue entry goes, so the photo
+                # is imported under its new observation.
+                ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+            else:
+                mark_image_tombstone_synced(cloud_image_id)
         except ChildOpHeld as exc:
             warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
                             f"photo removal {cloud_image_id} held: {exc}")
@@ -920,6 +983,30 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
         print(f'[cloud_sync] Image tombstone push complete: soft_deleted={sent}, failed={len(warnings)}',
               flush=True)
     return warnings
+
+
+def _removal_queued(cloud_id: str) -> bool:
+    conn = get_connection()
+    try:
+        row = conn.execute('SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL',
+                           (str(cloud_id),)).fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    return row is not None
+
+
+def _bound_account() -> str:
+    """The account this database syncs with (``linked_cloud_user_id``)."""
+    conn = get_connection()
+    try:
+        if not state._table_exists(conn.cursor(), 'settings'):
+            return ''
+        row = conn.execute("SELECT value FROM settings WHERE key = 'linked_cloud_user_id'").fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    return str((row or [''])[0] or '').strip()
 
 
 def restore_photo_row(client, observation_id: int, obs_cloud_id: str, cloud_id: str) -> dict | None:

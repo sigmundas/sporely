@@ -31,6 +31,7 @@ import json
 import re
 import weakref
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -392,6 +393,7 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
         raise WriteTicketError(f'child operation {op.op_id}: a child write needs its precondition')
     ticket = WriteTicket(path=f'child.{op.kind}.{op.op}', account=account, method=verb, target=_target(url),
                          digest=_body_digest(json_body, None, None), delivery=int(op.delivery))
+    _stamp_dispatch(op)
     _ISSUED.add(ticket)
     return ticket
 
@@ -425,5 +427,18 @@ def _create_ticket(op: ChildOp, *, account: str, verb: str, url: str, query: str
         raise WriteTicketError(f'child operation {op.op_id}: the body differs from the persisted authorization')
     ticket = WriteTicket(path=f'child.{op.kind}.create', account=account, method=verb, target=_target(url),
                          digest=_body_digest(json_body, None, None), delivery=int(op.delivery))
+    _stamp_dispatch(op)
     _ISSUED.add(ticket)
     return ticket
+
+
+def _stamp_dispatch(op: ChildOp) -> None:
+    """The request is handed to the transport now: its ``sent_at`` (the
+    start of its in-flight bound) is this moment, not the authorization's."""
+    conn = get_connection()
+    try:
+        conn.execute('UPDATE observation_sync_child_ops SET sent_at = ? WHERE op_id = ? AND delivery = ?',
+                     (datetime.now(timezone.utc).isoformat(), int(op.op_id), int(op.delivery)))
+        conn.commit()
+    finally:
+        conn.close()

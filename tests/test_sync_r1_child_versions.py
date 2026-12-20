@@ -416,8 +416,73 @@ def test_past_the_in_flight_bound_an_unmoved_version_proves_it_never_landed(two_
     obs_id, image_id, row = _lost_note_under_review(tmp_path, cloud)
     _age_the_delivery(row, minutes=16)
 
-    with pytest.raises(cloud_sync.ChildOpHeld) as held:
-        _settle(cloud, row)
-    assert held.value.reason == "review"
+    current = _settle(cloud, row)
+    assert current is not None and current["notes"] != "desktop note"
     assert _op(row) is None, "no delivery can commit any more: abandoned, decided afresh"
     assert cloud.writes("observation_images") == []
+
+
+def test_a_refused_resend_keeps_the_earlier_unanswered_delivery_outstanding(two_desktops, tmp_path, monkeypatch):
+    """R2a challenge item 1: delivery 1 lost its answer; delivery 2 gets a
+    definite refusal. Delivery 1 can still commit: the record stays."""
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"notes": "desktop note"})
+    client = cloud.client()
+
+    def refuse(*_a, **_k):
+        raise cloud_sync.CloudWriteRejectedError("permission denied")
+
+    monkeypatch.setattr(client, "_patch", refuse)
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        cloud_sync.settle_outstanding(client, "photo", f"photo:{row['id']}", local_id=None,
+                                      baseline_of=cloud_sync.photo_baseline_of)
+    assert held.value.reason == "in_flight"
+    assert _op(row) is not None and _op(row)["delivery"] == 2
+
+
+def test_only_a_read_started_after_the_bound_ends_an_unanswered_write(two_desktops, tmp_path, monkeypatch):
+    """R2a challenge item 2: the read that shows the old values was started
+    before the bound passed (its answer arrived after it): no proof."""
+    from datetime import datetime, timedelta, timezone
+
+    from tests.test_sync_s4_child_ops import VersionedCloud
+    from utils.cloud_sync_impl import reconcile_child
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _lost_note_under_review(tmp_path, cloud)
+    _age_the_delivery(row, minutes=14)
+    real_read = reconcile_child._read_row
+
+    def slow_read(client, kind, cloud_id):
+        answer = real_read(client, kind, cloud_id)
+        _age_the_delivery(row, minutes=16)      # the answer arrives after the bound
+        return answer
+
+    monkeypatch.setattr(reconcile_child, "_read_row", slow_read)
+    with pytest.raises(cloud_sync.ChildOpHeld) as held:
+        _settle(cloud, row)
+    assert held.value.reason == "in_flight" and _op(row) is not None
+
+
+def test_the_in_flight_bound_starts_when_the_request_is_handed_over(two_desktops, tmp_path, monkeypatch):
+    """R2a challenge item 3: ``sent_at`` is stamped as the request is handed
+    to the transport, not at the authorization (a desktop suspended in
+    between must not start the bound early)."""
+    from datetime import datetime, timezone
+
+    from database import observation_sync_state as state
+    from tests.test_sync_s4_child_ops import VersionedCloud
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.drop_next_patch = True
+    monkeypatch.setattr(state, "_now", lambda: "2000-01-01T00:00:00+00:00")   # the authorization's clock
+    before = datetime.now(timezone.utc)
+    with pytest.raises(cloud_sync.WriteNoAnswerError):
+        _send(cloud, obs_id, image_id, row, {"notes": "desktop note"})
+    assert datetime.fromisoformat(_op(row)["sent_at"]) >= before

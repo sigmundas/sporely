@@ -113,6 +113,21 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             if held:
                 conn.rollback()
                 raise ChildOpHeld(f'obs {observation_id}: {unit_key} waits for {held}', reason='privacy')
+        if op == 'create' and state.kept_only_here(cursor, str(cloud_observation_id or ''), kind,
+                                                    int(unit_key.rsplit(':', 1)[1])):
+            # "Keep only on this device", read in this transaction (a
+            # resolution applied while this push ran included).
+            conn.rollback()
+            raise ChildOpHeld(f'{unit_key}: kept only on this device; not created in the cloud',
+                              reason='kept_local', units=[unit_key])
+        if op == 'tombstone' and not cursor.execute(
+                'SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL',
+                (unit_key.split(':', 1)[1],)).fetchone():
+            # The user cancelled the removal (rechecked the photo): no
+            # delivery of it, first or again, is authorized any more.
+            conn.rollback()
+            raise ChildOpHeld(f'{unit_key}: its removal was cancelled here; not sent', reason='cancelled',
+                              units=[unit_key])
         existing = state.load_child_op(cursor, kind, unit_key)
         if resend is not None:
             if existing is None or int(existing['op_id']) != int(resend.op_id):

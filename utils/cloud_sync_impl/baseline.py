@@ -629,16 +629,13 @@ def _store_remote_snapshot(
         current_local_images: list[dict] = []
         current_local_measurements: list[dict] = []
         if local_observation_id:
-            try:
-                current_local_images = ImageDB.get_images_for_observation(int(local_observation_id))
-            except Exception:
-                current_local_images = []
-            try:
-                current_local_measurements = MeasurementDB.get_measurements_for_observation(
-                    int(local_observation_id)
-                )
-            except Exception:
-                current_local_measurements = []
+            # A failed read is no evidence that a kept row is gone: it
+            # propagates, and the baseline (with its keep-only choices) is
+            # not replaced by this write.
+            current_local_images = ImageDB.get_images_for_observation(int(local_observation_id))
+            current_local_measurements = MeasurementDB.get_measurements_for_observation(
+                int(local_observation_id)
+            )
         # Determine matched IDs (counterpart appearance): a local cloud_id
         # link or a shared sync_key, never a cloud desktop_id.
         matched_local_image_ids, matched_cloud_image_ids = _counterpart_ids(

@@ -497,11 +497,10 @@ def test_a_proven_undelivered_write_that_cannot_be_delivered_now_is_abandoned(tw
     cloud_sync.record_child_review(obs_id, [unit], reasons=["a resolution's shown review"])
     _age_the_delivery(row, minutes=16)
 
-    with pytest.raises(sync_writer.ChildOpHeld):
-        cloud_sync.settle_outstanding(cloud.client(), "photo", unit, local_id=image_id,
-                                      baseline_of=cloud_sync.photo_baseline_of)
+    current = cloud_sync.settle_outstanding(cloud.client(), "photo", unit, local_id=image_id,
+                                            baseline_of=cloud_sync.photo_baseline_of)
 
-    assert _child_op("photo", unit) is None, "never left blocking the row"
+    assert current is not None and _child_op("photo", unit) is None, "never left blocking the row"
     assert _photo_patches(cloud) == []
     assert unit in _reviews(obs_id)
 

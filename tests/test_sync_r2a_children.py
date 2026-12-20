@@ -99,6 +99,12 @@ def test_a_photo_moved_to_another_observation_is_not_this_removals(two_desktops,
 
     assert _photo_patches(cloud) == []
     assert not cloud.rows("observation_images")[0]["deleted_at"]
+    conn = get_connection()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM image_tombstones").fetchone()[0] == 0, \
+            "the entry goes, so its new observation imports it (challenge item 10)"
+    finally:
+        conn.close()
 
 
 def test_a_photo_already_removed_in_the_cloud_gets_no_write(two_desktops, tmp_path):
@@ -216,13 +222,110 @@ def test_rows_kept_only_on_this_device_are_never_uploaded_by_the_ordinary_push(t
             "items": [{**spec, "choice": "keep_local"} for spec in kept]}
     cloud_sync.apply_resolution(obs_id, plan)
     cloud.requests.clear()
+    cloud.media_requests.clear()
+    prepared = []
+    from tests import test_sync_key_child_identity as child_identity
 
-    _push(cloud.client())
-    _push(cloud.client())
+    real_prepare = child_identity._prepare_all
+
+    def recording_prepare(observation, progress_cb=None):
+        items, cleanup, warnings = real_prepare(observation, progress_cb)
+        prepared.extend(int(item["image_row"]["id"]) for item in items)
+        return items, cleanup, warnings
+
+    child_identity._prepare_all = recording_prepare
+    try:
+        _push(cloud.client())
+        _push(cloud.client())
+    finally:
+        child_identity._prepare_all = real_prepare
 
     assert len(cloud.rows("observation_images")) == photos, "the kept photo gets no cloud row"
     assert len(cloud.rows("spore_measurements")) == measurements, "the kept measurement is not created"
-    assert not cloud.media_requests or all(new_photo != m for m in cloud.media_requests)
+    assert [m for m in cloud.media_requests if m[0] == "PUT"] == [], "no bytes uploaded"
+    assert new_photo not in prepared, "never prepared"
+    from utils.cloud_sync_impl.pending_images import _pending_cloud_pushable_image_ids
+    assert new_photo not in _pending_cloud_pushable_image_ids(obs_id), "not pending: no re-dirty loop"
+
+
+def test_a_kept_row_is_refused_at_its_create_authorization(two_desktops, tmp_path, monkeypatch):
+    """Challenge item 12: the keep-only choice is read again in the create's
+    authorization transaction (a resolution applied while a push ran)."""
+    from tests.test_sync_key_child_identity import _create_full, _measurement
+    from utils.cloud_sync_impl import measurements as measurement_push
+
+    cloud = VersionedCloud()
+    obs_id, microscope_id, _m = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    count = len(cloud.rows("spore_measurements"))
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    kept = _measurement(microscope_id, length=11.0)
+    _review(obs_id, ["measurements"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    [spec] = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "measurement"]
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "keep_local"}]})
+    # The push's early filter read before the Apply (stale): nothing kept.
+    monkeypatch.setattr(measurement_push, "kept_only_on_this_device", lambda _cid: (set(), set()))
+
+    _push(cloud.client())
+
+    assert len(cloud.rows("spore_measurements")) == count, f"measurement {kept} not created"
+
+
+def test_an_upload_chosen_later_withdraws_the_keep_choice(two_desktops, tmp_path):
+    """Challenge item 15."""
+    from tests.test_sync_key_child_identity import _create_full, _measurement
+
+    cloud = VersionedCloud()
+    obs_id, microscope_id, _m = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    kept = _measurement(microscope_id, length=11.0)
+    for choice in ("keep_local", "upload"):
+        _review(obs_id, ["measurements"])
+        detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+        [spec] = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "measurement"]
+        cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                             "items": [{**spec, "choice": choice}]})
+        assert (kept in cloud_sync.kept_only_on_this_device(obs_cloud_id)[1]) is (choice == "keep_local")
+
+
+def test_a_failed_local_read_keeps_the_keep_choice(two_desktops, tmp_path, monkeypatch):
+    """Challenge item 14: a transient read failure is no evidence that a
+    kept row is gone; the baseline is not rewritten without it."""
+    from database.models import MeasurementDB
+    from tests.test_sync_key_child_identity import _create_full, _measurement
+
+    cloud = VersionedCloud()
+    obs_id, microscope_id, _m = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    kept = _measurement(microscope_id, length=11.0)
+    _review(obs_id, ["measurements"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    [spec] = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "measurement"]
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "keep_local"}]})
+    assert kept in _kept_measurements(obs_cloud_id)
+
+    def locked(_obs_id):
+        raise RuntimeError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(MeasurementDB, "get_measurements_for_observation", staticmethod(locked))
+        with pytest.raises(RuntimeError):
+            cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id, cloud.rows("observations")[0],
+                                              cloud.rows("observation_images"), cloud.rows("spore_measurements"))
+    assert kept in _kept_measurements(obs_cloud_id)
+
+
+def _kept_measurements(obs_cloud_id):
+    import json
+
+    document = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) or "{}")
+    return {entry.get("local_id") for entry in
+            (document.get("accepted_asymmetry") or {}).get("local_only_measurements") or []}
 
 
 # ── The comparison is one coherent read (R4 round 1 item 13, mapped to R2a) ──
@@ -256,3 +359,140 @@ def test_a_refused_inventory_refuses_the_comparison_with_its_status(two_desktops
     assert refused.value.reason == reason and "not synced" in str(refused.value)
     assert [r["path"] for r in cloud.requests] == ["rpc/get_observation_child_inventory"], \
         "no fallback to separate reads"
+
+
+# ── Codex challenge of R2a part 1: photo removals ───────────────────────────
+
+
+def _lose_removal_answer(cloud, image_id):
+    _remove_locally(image_id)
+    cloud.drop_next_patch = True
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        _push(cloud.client())
+
+
+def test_a_cancelled_removal_is_never_sent_again(two_desktops, tmp_path):
+    """Item 5: the user rechecks the photo after a lost removal request: no
+    delivery of it is authorized any more."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _lose_removal_answer(cloud, image_id)
+    ImageDB.clear_image_tombstone_by_deleted_cloud_id(str(row["id"]))
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == []
+    assert not cloud.rows("observation_images")[0]["deleted_at"]
+
+
+def test_a_removal_landing_after_its_cancellation_is_reviewed(two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+    cloud.lose_next_patch_answer = True
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        _push(cloud.client())
+    ImageDB.clear_image_tombstone_by_deleted_cloud_id(str(row["id"]))
+
+    _push(cloud.client())
+
+    assert f"photo:{row['id']}" in state.review_ids(get_connection().cursor(), obs_id)
+
+
+def test_the_acknowledgement_completes_the_queued_removal(two_desktops, tmp_path, monkeypatch):
+    """Item 6: the queue entry is completed in the acknowledging commit, so a
+    failure after it cannot leave it to be sent again over a later restore."""
+    from database import models
+
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+
+    def fail(*_a, **_k):
+        raise RuntimeError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(models, "mark_image_tombstone_synced", fail)
+        _push(cloud.client())
+    assert list_pending_image_tombstones() == []
+    cloud.edit_elsewhere("observation_images", row["id"], deleted_at=None)   # restored elsewhere
+    cloud.requests.clear()
+
+    _push(cloud.client())
+    assert _photo_patches(cloud) == [] and not cloud.rows("observation_images")[0]["deleted_at"]
+
+
+def test_observing_another_devices_removal_never_sends_one(two_desktops, tmp_path):
+    """Item 7: a removal recorded from the cloud is no local intent: a later
+    restore elsewhere is not removed again."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.edit_elsewhere("observation_images", row["id"], deleted_at="2026-12-20T10:00:00+00:00")
+    cloud_sync._record_remote_image_tombstones([cloud.rows("observation_images")[0]], local_observation_id=obs_id,
+                                               cloud_observation_id=str(_row("observations", obs_id)["cloud_id"]))
+    cloud.edit_elsewhere("observation_images", row["id"], deleted_at=None)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == []
+
+
+def test_another_accounts_client_sends_and_ends_no_removal(two_desktops, tmp_path):
+    """Item 8: a client of another account reads nothing of this database's
+    photos, which is no evidence: the queue stays."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+    conn = get_connection()
+    try:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('linked_cloud_user_id', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (cloud.client().user_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    warnings = cloud_sync.push_photo_tombstones(cloud.client("someone-else"))
+
+    assert warnings and len(list_pending_image_tombstones()) == 1
+
+
+def test_a_removal_over_a_newer_cloud_edit_is_reviewed(two_desktops, tmp_path):
+    """Item 9: the cloud changed the photo after this desktop last
+    acknowledged it, then the user removed it here: both sides changed it."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    cloud.edit_elsewhere("observation_images", row["id"], notes="web caption")
+    _remove_locally(image_id)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == []
+    assert f"photo:{row['id']}" in state.review_ids(get_connection().cursor(), obs_id)
+    assert len(list_pending_image_tombstones()) == 1
+
+
+def test_keeping_a_cloud_photo_cancels_this_devices_queued_removal(two_desktops, tmp_path):
+    """Challenge item 4: the user removed the photo here, the removal was
+    reviewed (a web edit), and the user then keeps the cloud photo: the
+    queued removal is cancelled in the Apply, never sent afterwards."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    cloud.edit_elsewhere("observation_images", row["id"], notes="web caption")
+    _remove_locally(image_id)
+    _push(cloud.client())
+    assert len(list_pending_image_tombstones()) == 1
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    specs = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "image" and s.get("side") == "cloud_only"]
+    assert specs, "the surviving cloud photo is offered"
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "keep_cloud"} for spec in specs]})
+    assert list_pending_image_tombstones() == []
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == [] and not cloud.rows("observation_images")[0]["deleted_at"]

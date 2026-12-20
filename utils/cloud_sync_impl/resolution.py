@@ -164,6 +164,9 @@ class Rebase:
     #: Settings written in the commit: the user's explicit precision
     #: confirmation, recorded with the choice that carries it.
     write_settings: dict = field(default_factory=dict)
+    #: Queued photo removals cancelled in the commit (a cloud photo the user
+    #: keeps or downloads).
+    cancel_removals: tuple[str, ...] = ()
 
 
 def _snapshot_key_unit(key: str) -> str | None:
@@ -190,7 +193,8 @@ def _field_choices(items: list[dict]) -> dict[str, str]:
 
 
 def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set[str],
-                               asymmetry_additions: dict | None, *, full: bool) -> str:
+                               asymmetry_additions: dict | None, *, full: bool,
+                               withdrawn: dict | None = None) -> str:
     """The observation baseline after the rebase: the shown cloud row for the
     decided units, the previous baseline for every other unit (unrecorded
     where it had none), the previous child arrays and accepted asymmetry
@@ -215,6 +219,13 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
         if isinstance(previous.get(part), list):
             document[part] = previous[part]
     asymmetry = previous.get('accepted_asymmetry') if isinstance(previous.get('accepted_asymmetry'), dict) else {}
+    if withdrawn:
+        # A row chosen now for the other side (upload, download) is no
+        # longer kept on one side: its earlier keep-only entry goes.
+        asymmetry = {key: [entry for entry in (asymmetry.get(key) or []) if not (
+            isinstance(entry, dict) and (_safe_int(entry.get('local_id')) in (withdrawn.get(key) or ())
+                                         or str(entry.get('cloud_id') or '') in (withdrawn.get(key) or ())))]
+            for key in asymmetry}
     if asymmetry_additions:
         merged = {key: list(asymmetry.get(key) or []) for key in (
             'local_only_images', 'cloud_only_images', 'local_only_measurements', 'cloud_only_measurements')}
@@ -373,6 +384,10 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
 
     children: list[ChildRebase] = []
     keep_items = [item for item in items if item.get('choice') in {'keep_local', 'keep_cloud'}]
+    # Photo removals this device still has queued for a cloud photo the user
+    # now keeps or downloads: cancelled in the commit.
+    cancel_removals: list[str] = []
+    withdrawn: dict[str, set] = {}
     # Photos first: a measurement's parent may be a photo this Apply links.
     for item in sorted(items, key=lambda entry: entry.get('kind') == 'measurement'):
         kind, choice, side = item.get('kind'), item.get('choice'), item.get('side')
@@ -390,9 +405,15 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
             if choice in {'upload', 'keep_local'} and item_local:
                 children.append(ChildRebase(child_kind, (f'{child_kind}:local:{item_local}',),
                                             local_id=item_local, pending=choice == 'upload'))
+                if choice == 'upload':
+                    withdrawn.setdefault(f'local_only_{kind}s', set()).add(item_local)
             elif choice in {'download', 'keep_cloud'} and item_cloud:
                 children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
                                             download=choice == 'download'))
+                if child_kind == 'photo':
+                    cancel_removals.append(item_cloud)
+                if choice == 'download':
+                    withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
             else:
                 raise CloudSyncError(f'Conflict plan item {item.get("key") or kind} has no row to decide')
     if converge:
@@ -437,7 +458,7 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
     if install_link and not every_row:
         raise CloudSyncError(f'Observation {local_id}: linking to its cloud copy needs every difference decided.')
     baseline_text = _observation_baseline_text(previous_text, cloud_obs, decided, asymmetry,
-                                               full=every_row)
+                                               full=every_row, withdrawn=withdrawn)
 
     end: set[str] = set()
     covered: set[str] = set()
@@ -483,6 +504,7 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
         if any(child.pending and child.kind == 'photo' for child in children) else (),
         write_settings=_precision_confirmation(int(local_id), plan),
+        cancel_removals=tuple(cancel_removals),
     )
 
 

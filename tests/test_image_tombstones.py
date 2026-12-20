@@ -994,7 +994,7 @@ def test_record_remote_image_tombstones_ignores_active_rows_and_writes_deleted_r
     deleted_cloud_id, deleted_at, delete_synced_at, deleted_storage_path, deleted_observation_cloud_id, local_observation_id, local_image_id, image_type, filepath, original_filepath = tombstones[0]
     assert deleted_cloud_id == "cloud-image-1"
     assert deleted_at == "2026-05-01 10:00:00"
-    assert delete_synced_at is None
+    assert delete_synced_at == "2026-05-01 10:00:00"  # observed in the cloud: nothing to send (R2a)
     assert deleted_storage_path == "user/cloud-obs-1/cloud-image-1.jpg"
     assert deleted_observation_cloud_id == "cloud-obs-1"
     assert local_observation_id is None
@@ -1092,7 +1092,7 @@ def test_record_remote_image_tombstones_records_local_metadata_and_keeps_files(
     assert tombstone is not None
     assert tombstone[0] == "cloud-image-1"
     assert tombstone[1] == "2026-05-01 10:00:00"
-    assert tombstone[2] is None
+    assert tombstone[2] == "2026-05-01 10:00:00"  # observed in the cloud: nothing to send (R2a)
     assert tombstone[3] == "user/cloud-obs-1/cloud-image-1.jpg"
     assert tombstone[4] == "cloud-obs-1"
     assert tombstone[5] == 1
@@ -1430,7 +1430,7 @@ def test_delete_synced_image_writes_tombstone_before_hard_delete_and_marks_obser
     assert len(tombstone_calls) == 1
     assert tombstone is not None
     assert tombstone[0] == fixture["image_cloud_id"]
-    assert tombstone[2] is None
+    assert tombstone[2] is not None  # the cloud echo shows it removed: nothing left to send (R2a)
     assert tombstone[3] == str(fixture["image_path"])
     assert tombstone[4] == fixture["observation_cloud_id"]
     assert tombstone[5] == fixture["observation_id"]

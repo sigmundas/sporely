@@ -311,6 +311,21 @@ def _pending_cloud_pushable_image_ids(
             f"ORDER BY {', '.join(order_bits)}",
             (int(observation_id),),
         ).fetchall()
+        # "Keep only on this device": never pending (it is never uploaded).
+        from database import observation_sync_state as sync_state
+
+        try:
+            obs_row = conn.execute("SELECT cloud_id FROM observations WHERE id = ?",
+                                   (int(observation_id),)).fetchone()
+        except sqlite3.OperationalError:
+            obs_row = None          # (a database without linked observations)
+        obs_cloud_id = str((obs_row or [""])[0] or "").strip()
+        if obs_cloud_id:
+            excluded_ids = {
+                _safe_int(dict(image).get("id")) for image in rows or []
+                if not str(dict(image).get("cloud_id") or "").strip()
+                and sync_state.kept_only_here(conn.cursor(), obs_cloud_id, "photo", _safe_int(dict(image).get("id")))
+            }
     finally:
         conn.close()
 
