@@ -155,7 +155,7 @@ sync_all()
        -> _mark_cloud_observations_dirty_for_media_changes()            (L8465)
        -> _mark_cloud_observations_dirty_for_image_capture_time_changes() (L8477)
        -> _mark_cloud_observations_dirty_for_pending_local_images()     (pending_images.py, gated scan)
-       -> _push_pending_image_tombstones()    (L5814, flushed BEFORE pruning)
+       -> push_photo_tombstones()    (reconcile_child; sent BEFORE pruning, one versioned child operation per row)
        -> per dirty observation:
             _analyze_observation_push_conflicts()  (preflight.py)
             client.push_observation()              (L15120)
@@ -313,7 +313,7 @@ ordinary sync after the dialog. The narrowing under review is
 | Per-image storage-intent ledger | `_ensure_cloud_image_storage_intent_initialized` | Canonical owner of the per-image storage-intent ledger (`sporely_cloud_image_storage_intent_ids_<obs>`). Seeds defaults incrementally (tombstoned→excluded; field→desired; local-only microscope→excluded, no per-magnification keeper since 2026-11-15; byte-backed members never excluded by default). Writes of the excluded set and the ledger share `_STORAGE_INTENT_LOCK` (GUI checkbox, moves, publishing and sync's seeding), and seeding applies its defaults only to images still undecided when it writes (2026-11-15), so a check made meanwhile is kept. The strips (Vis/Rediger and Mål) and the image viewer record only the photos whose checkbox the user changed (`ImageGalleryWidget.last_publish_change` → `ObservationsTab._apply_strip_checkbox_change` → `set_image_cloud_selected`) and never infer or rewrite stored state from their own view. In-process only: two app instances can still race. Zero cloud I/O. Runs before the pending-media dirty scan so uninitialized rows are never treated as "pending" | Callers reading/writing intent bitmaps directly | Only ledger membership proves a decision exists. Explicit checkbox choices write the ledger and are never reseeded. Fail closed |
 | Anchor promotion (metadata-only → byte-backed) | `SporelyCloudClient.reserve_image_storage_path_for_promotion` / `release_image_storage_path_reservation` (+ local pending marker `sporely_cloud_image_promotion_pending_<obs>_<img>`) | Canonical owner of promoting a linked metadata-only anchor to a byte-backed row on its existing `cloud_id`. Reserve via owner-scoped conditional PATCH `storage_path=is.null`; release via `storage_path=eq.<exact key>`. Rollback on upload failure removes partial R2 objects and releases the key | Callers PATCHing `storage_path` unconditionally or creating a new row for the same anchor | Local pending marker is written BEFORE the reservation PATCH. A non-NULL `storage_path` combined with a live marker is UNCONFIRMED and never trusted as proof of bytes. Both writers are `PullOnlyCloudClient`-blocked |
 | Checkbox lifecycle | `set_image_cloud_selected` (`utils/cloud_sync_impl/image_policy.py`) | Uncheck queues tombstone + excludes; recheck cancels tombstone / triggers explicit restore | UI writing settings keys directly | Shares lifecycle with context-menu removal |
-| Tombstone processing | `_push_pending_image_tombstones` (`utils/cloud_sync_impl/tombstones.py`), `_record_remote_image_tombstones` (`utils/cloud_sync_impl/tombstones.py`), `_cancel_microscope_anchor_tombstones` (`utils/cloud_sync_impl/anchors.py`), `_local_tombstoned_cloud_image_ids` (`utils/cloud_sync_impl/tombstones.py`) | Push explicit deletions; record remote deletions locally; cancel anchor tombstones | Ad-hoc `soft_delete_image` calls | Flushed **before** pruning in `push_all` so an uncheck this session deletes this session |
+| Tombstone processing | `push_photo_tombstones` / `send_photo_tombstone` (`utils/cloud_sync_impl/reconcile_child.py`, R2a: per-row child operations pinned to `row_version` and the parent), `_record_remote_image_tombstones` (`utils/cloud_sync_impl/tombstones.py`), `_cancel_microscope_anchor_tombstones` (`utils/cloud_sync_impl/anchors.py`), `_local_tombstoned_cloud_image_ids` (`utils/cloud_sync_impl/tombstones.py`) | Push explicit deletions; record remote deletions locally; cancel anchor tombstones | Ad-hoc `deleted_at` PATCHes outside a child operation | Flushed **before** pruning in `push_all` so an uncheck this session deletes this session |
 | Image identity repair | `_reconcile_local_image_cloud_id` (`utils/cloud_sync_impl/image_identity.py`) (contract name: `_associate_persisted_cloud_images` path) | Persist a verified `cloud_id` onto the local row (a lost link is recovered by `sync_key` adoption or the one-time legacy recovery, never by a `desktop_id` match) | Upload paths inventing new rows | Checkbox-independent (contract rule 12). Ambiguous match → warn and skip, never auto-pick |
 | Image metadata push | `SporelyCloudClient.push_image_metadata` (L15176) | PATCH-or-POST one `observation_images` row | Raw `_patch`/`_post` | Understands metadata-only semantics (`storage_path IS NULL AND image_type='microscope'`, see L15209) |
 | Original upload | `upload_original_image_file` (L15566) + `utils/original_sync_policy.py` | Companion original bytes, policy-gated | — | Parent image must be desired |
@@ -337,7 +337,7 @@ ordinary sync after the dialog. The narrowing under review is
 | Bulk readers (must stay on `_get_paginated`) | `list_remote_observations`, `list_remote_calibrations`, `pull_web_observations` (L15749; every client's rows — the cloud inbox drops those held locally via `remote_observations_not_on_this_desktop`), `pull_measurements_for_images` (L15812), `pull_bulk_image_metadata` (L15865) | Complete remote collections | Single-shot `_get` for unbounded sets | See section F |
 | Metadata-only microscope anchors | `_is_metadata_only_microscope_cloud_image` (`utils/cloud_sync_impl/image_policy.py`), `_is_local_metadata_only_microscope_anchor` (`utils/cloud_sync_impl/image_policy.py`), `_ensure_metadata_only_microscope_image_for_public_spores` (`utils/cloud_sync_impl/anchors.py`), `_metadata_only_microscope_image_payload` (`utils/cloud_sync_impl/anchors.py`), `_set_cloud_image_metadata_only_state` (`utils/cloud_sync_impl/sync_state.py`) | Anchor lifecycle, separate from byte storage | Byte predicate; publication logic | `storage_path IS NULL` + `image_type='microscope'` = deliberate anchor, not breakage |
 | sync_status (derived) | `commit_sync_result` and `install_link` (`utils/cloud_sync_impl/sync_commit.py`); `database/observation_sync_state.py` (`record_local_*`, `hold_for_sync`, `mark_child_pending`, `record_review`, `forget_cloud_binding`, `refresh_sync_status`, `select_observation_ids`) | Sync-integrity B2: `sync_status` is derived from intents, hold, review and child-pending in the same transaction as every change to them; sync results commit once, guarded by the revision, `cloud_id` and link generation they read | Direct SQL updates on `sync_status`; unconditional stamps | Push and pull settle a row only in the final guarded commit, after media and baseline; a user edit made meanwhile stays pending. The quota block (`blocked`) stays separately selectable |
-| Cloud deletion (soft) | `SporelyCloudClient.soft_delete_image` (L15952) | PATCH `deleted_at` on one image row; **no storage removal** | Hard delete during routine sync | Contract rule 5 |
+| Cloud deletion (soft) | `reconcile_child.send_photo_tombstone` (child operation `photo.tombstone`) | PATCH `deleted_at` on one image row pinned to its `row_version` and parent; **no storage removal** | Hard delete during routine sync | Contract rule 5 |
 | Cloud deletion (hard) | `delete_cloud_observation` (L16067), `delete_cloud_measurements_for_image` (L16063) | Full observation teardown: Worker storage remove first (abort-on-partial keeps it retryable), then DELETE image rows, then observation row | Routine sync loops | Only explicit user deletion flows |
 | Media deletion | `_storage_remove` (L14796) | Worker-owned dual-bucket delete + quota accounting | Direct S3 deletion (legacy-only, never lifecycle cleanup) | |
 | Pull-only enforcement | `PullOnlyCloudClient` (`utils/cloud_sync_impl/pull_only.py`), `_PULL_ONLY_BLOCKED_CLIENT_METHODS` (`utils/cloud_sync_impl/pull_only.py`), `_PULL_ONLY_ALLOWED_READ_METHODS` (`utils/cloud_sync_impl/pull_only.py`) | Fail-closed allowlist proxy; records `write_attempts` | Any Download-from-Cloud path using a raw client | Unrecognized callables are blocked too — an allowlist, not a denylist |
@@ -392,7 +392,7 @@ Every path that can change cloud state funnels through methods on
 | `push_image_metadata` (PATCH L15261/L15267) | `observation_images` metadata | image push |
 | `set_image_storage_path` (L15292) | `storage_path` | upload finalize |
 | `set_image_original_storage_path` (L15280) | `original_storage_path` | original upload |
-| `soft_delete_image` (L15952) | `deleted_at` | tombstone processing |
+| `send_photo_tombstone` (child operation) | `deleted_at` | tombstone processing |
 | `push_measurement` (PATCH L16021/L16056) | `spore_measurements` | measurement push |
 | `push_calibration_reference_image` (PATCH L15071) | calibration row | calibration push |
 | profile/avatar PATCH (~L14435/L14634) | profile | profile settings |
@@ -588,7 +588,7 @@ Canonical desktop states (contract) and how they combine:
 | **Cloud recovery cache** (local file dimension) | n/a | n/a | n/a | Local file with `source_role=cloud_recovery_cache`; remote-owned, bytes never re-uploaded |
 
 State transitions are owned by: `set_image_cloud_selected` (uncheck/recheck
-lifecycle), `_push_pending_image_tombstones` (delete-pending → deleted),
+lifecycle), `push_photo_tombstones` (delete-pending → deleted),
 upload finalize (`set_image_storage_path` → uploaded),
 `_ensure_metadata_only_microscope_image_for_public_spores` (anchor
 creation).
@@ -688,7 +688,7 @@ work failed.**
   truncated collection (section F).
 - **Tombstone retries**: tombstones are durable local rows; a failed remote
   deletion leaves the tombstone unsynced and it is retried on the next
-  `_push_pending_image_tombstones` pass. Hard observation deletion removes
+  `push_photo_tombstones` pass. Hard observation deletion removes
   storage objects before DB rows precisely so a partial Worker failure
   aborts while everything is still discoverable and retryable (L16099).
 - **Media worker failures**: surface as errors; quota accounting and
@@ -863,7 +863,7 @@ Owners never import the facade. Layers (enforced by
 | `pull_only.py` [2] | Pull-only boundary | `_PULL_ONLY_BLOCKED_CLIENT_METHODS`, `_PULL_ONLY_ALLOWED_READ_METHODS`, `PullOnlyCloudClient` |
 | `transport.py` [2] | REST helpers mixed into the client | `CloudSyncTransportMixin._get_paginated` |
 | `image_policy.py` [2] | Image byte policy (canonical) | `cloud_image_bytes_desired`, `should_pull_cloud_image_to_desktop`, storage-intent ledger (incl. `_cloud_image_storage_initialized`, `_initialize_cloud_image_storage_desired_state_for_observation`), `set_image_cloud_selected`, `_cloud_explicit_media_upload_selection`, anchor predicates |
-| `tombstones.py` [3] | Image tombstones and the pending flush | `_push_pending_image_tombstones`, `_record_remote_image_tombstones`, `_local_tombstoned_*` |
+| `tombstones.py` [3] | Image tombstones (the queue is sent by `reconcile_child.push_photo_tombstones`) | `_record_remote_image_tombstones`, `_local_tombstoned_*` |
 
 ### Stage S4 owners: reconciliation substrate, baseline and calibrations
 

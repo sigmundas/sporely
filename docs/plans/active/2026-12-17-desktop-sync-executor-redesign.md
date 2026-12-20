@@ -1429,7 +1429,7 @@ values are narrower than the baseline becomes one row per narrower field
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: approved 2026-12-20 (§11.7); R1 and R4 done (§11.8). The
+Status: approved 2026-12-20 (§11.7); R1 and R4 done, R2a part 1 done, R2a part 2 open (§11.8). The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -2083,3 +2083,107 @@ local rebase.
   write in Apply. The open structural items are the ones §11.4 already
   assigns elsewhere: a privacy hold that reads the cloud row (R3), one
   coherent inventory read and keep-only rows in the reconciler (R2a).
+
+**R2a part 1 (2026-12-20, done; commits `0983584` (R4 review of
+`b3141ef`), `d685a0e`, `b9000cd`, `98685bc`, `4d75fe4`, `4bda00d`, the
+round-2 fixes and the docs commit after them).** R2a was split (AGENTS.md
+"propose stages"): part 1 is the write side and the comparison read; part 2
+(open) is the one per-row reconciler for pull, push and Download from Cloud.
+- *R4 review of `b3141ef`* (Codex review, gpt-6.2-sol): fixed in `0983584`
+  with regression tests: (1) P1 a chosen identity under a cloud name change
+  was taken as the cloud's: now a conflict (`chosen_identity_decision`);
+  (3) P2 the comparison's child fingerprints are read before any value it
+  shows; (5) P2 the precision confirmation is committed in the Apply's
+  transaction; (6) P3 the mixed-plan renderer scenario keys. Mapped: (2) P2
+  inline child arrays erased by a field-only Apply: disappears with the
+  per-row child baselines (part 2); (4) P2 a deferred recompute waiting for a
+  downloaded measurement: part 2 (Apply inserts the chosen rows).
+- *In-flight PATCH* (R0 challenge open item): an unchanged version no longer
+  ends an unanswered child write that may still land. The resend keeps the
+  same precondition (at most one delivery lands); when it cannot be
+  authorized, or a resend is refused, the record stays and the row is held
+  (`in_flight`) until a read started after `IN_FLIGHT_BOUND` (15 minutes)
+  past the latest dispatch (`sent_at`, stamped when the request is handed to
+  the transport; new column of the unreleased S4 table) shows it unmoved;
+  the abandonment refuses if a delivery was made since.
+- *Photo removals* are versioned per-row child operations
+  (`reconcile_child.push_photo_tombstones` / `send_photo_tombstone`):
+  PATCH `deleted_at` pinned to `row_version` and the queued parent, under the
+  photo's review lock and the privacy hold, the queue completed in the
+  acknowledging commit, every delivery requiring the queued record (a
+  cancelled removal is never sent again; one landing after its cancellation
+  is reviewed), a removal over a cloud change since the last acknowledgement
+  reviewed, a moved photo's entry dropped, an observed remote removal
+  recorded as synced, nothing sent with another account's client (profile
+  binding), a retained anchor protected by its cloud id. Apply cancels the
+  queued removal of a cloud photo the user keeps or downloads (only a photo
+  the comparison showed, scoped to the observation).
+- *"Keep only on this device"*: never prepared, created, uploaded, anchored
+  or pending; read again in the create authorization; withdrawn by a later
+  upload or download choice; never pruned by a failed local read.
+- *The comparison is one inventory read* (`capabilities.read_child_inventory`);
+  a NULL or incomplete answer (`foreign_child`, `too_large`) refuses that
+  observation's comparison with `ChildInventoryRefusedError` and a status;
+  no fallback to separate reads.
+- *Deleted* (`git grep -w` over `utils database tools ui tests`):
+  `_push_pending_image_tombstones` (zero), `SporelyCloudClient.soft_delete_image`
+  (zero in production; the name survives only as the recording method of six
+  older test doubles, routed by `tests/sync_state_helpers.route_tombstones_to_fake`),
+  the legacy write path `photo.tombstone` (zero), the per-observation second
+  call of the removal drain inside `_push_images_for_observation`.
+- *Measured* (`git diff --numstat 0983584..` over `utils/` + `database/`,
+  before the round-2 fixes): +481 −215, net +266 (§11.4 estimated −1,000 for
+  all of R2a: part 1 adds the checks; the deletions are part 2's). Tests
+  +805 −205; `tests/test_sync_r2a_children.py` 27 tests.
+- *Verification.* Full suite (`pytest -n auto tests database`, screenshot
+  tests excluded) green before each push (latest: see the push). Fakes and
+  in-memory doubles only; the inventory RPC is coded against the D6
+  migration and the test double (not in production).
+- *Codex challenge (gpt-6.2-astra), round 1 on `4d75fe4`:* 16 findings
+  (10 P1), verified; fixed in `4bda00d` with regression tests: 1, 2, 3
+  (lost answers), 4, 5, 6, 7, 8, 9, 10 (removals), 12, 14, 15, 16
+  (keep-only). Mapped: 11 (the removal drain is one pass before the
+  observations: one photo's timeout stops the push) to part 2 (removals in
+  the per-observation reconciler, quiet-sync selection); 13 (structured
+  summaries and the mosaic aggregate kept measurements) to R3, owner
+  decision below.
+- *Round 2 on `4bda00d`:* 15 findings (10 P1), verified; fixed after it
+  without a third round: 3 (strict parent lookup before pruning keep
+  entries), 4 (a pull keeps the baseline of a photo with a queued removal),
+  5 (the account check read the wrong store), 6 (cancellation decided in the
+  acknowledging transaction on every response path), 8 (anchor protection
+  for a retained image), 9 (Apply's removal cancellation scoped), 12
+  (first-refusal abandonment only at the persisted first delivery), 15
+  (keep ids read once per scan). Mapped: 1 (a keep choice applied between a
+  photo create and its byte upload) to R2b (bytes are the photo's
+  operation); 2 (moving a kept photo to another observation drops its
+  protection) to part 2, owner decision below; 7 (remote removals the old
+  build recorded unsynced, and a fresh local deletion over a synced record)
+  to part 2 (a one-time reclassification); 10 (a review stranded on the old
+  parent of a moved photo), 14 (drain availability) to part 2; 11 (a
+  zero-row resend of upload facts over a storage key that moved back) to
+  R2b; 13 (a 401 re-dispatch after the bound) stated limit (seconds against
+  15 minutes).
+- *What the rounds say about the design.* Most findings are the cost of a
+  global removal queue and the observation snapshot's accepted asymmetry
+  living beside the per-row records: each side channel (the queue, the keep
+  entries, the bulk snapshot) needs its own transaction checks against the
+  row operations. Part 2 removes the bulk child baselines and folds removals
+  and keep-only rows into the per-row reconciler, which is where these
+  belong; the lost-answer rule itself held after round 1.
+- *Owner decisions.* (a) Derived outputs of kept measurements: should the
+  structured spore summaries and the public mosaic exclude measurements kept
+  only on this device (R3)? (b) A kept photo moved to another observation:
+  keep the choice with the photo (carry it in the move), or ask again?
+- *R2a part 2 (open):* one inventory read per observation for push, pull and
+  Download from Cloud; the per-row reconciler (apply, insert-local, review,
+  create, tombstone, restore) replacing `_import_remote_measurements_for_observation`,
+  `_apply_remote_images_to_local`, `_sync_existing_remote_image_to_local`,
+  `_apply_remote_image_metadata_only_to_local`, `reconcile_cloud_photos`,
+  `_push_measurements_for_observation`, `_push_linked_photos_without_new_bytes`;
+  child baselines per row only (`held_child_rows`, `_store_child_parts`, the
+  child half of `_store_remote_snapshot`); Apply inserting chosen cloud rows;
+  a landed create installing its link and baseline in the consuming commit;
+  removals per observation. The pull's legacy fakes (`pull_bulk_image_metadata`,
+  `_pull_remote_measurements_for_images` stubs in about twenty test files)
+  move to the inventory double with it.
