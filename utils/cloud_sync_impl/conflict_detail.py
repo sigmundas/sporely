@@ -1637,9 +1637,27 @@ def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote
     cloud rows it read (with their versions), the local revision, link and
     baseline revision read before them, the reviews read, and the decision
     keys it offered (so Apply knows whether every shown row was decided)."""
+    from database.schema import get_connection
+    from utils.cloud_sync_impl.sync_commit import _marker_state, child_state
+
     specs = choice_specs(detail)
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        children = {}
+        for kind, sql in (('photo', 'SELECT id FROM images WHERE observation_id = ?'),
+                          ('measurement', 'SELECT m.id FROM spore_measurements m JOIN images i '
+                                          'ON i.id = m.image_id WHERE i.observation_id = ?')):
+            for (row_id,) in cursor.execute(sql, (int(local_id),)).fetchall():
+                children[f'{kind}:{int(row_id)}'] = child_state(cursor, kind, int(row_id), int(local_id))
+        marker = _marker_state(cursor, int(local_id))
+        conn.commit()
+    finally:
+        conn.close()
     return {
         'observation_id': int(local_id),
+        'child_state': children,
+        'create_marker': marker,
         'cloud_id': str(cloud_id or '').strip(),
         'edit_seq': int(guard.edit_seq) if guard is not None else None,
         'link_generation': int(guard.link_generation) if guard is not None else None,

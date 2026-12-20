@@ -126,6 +126,9 @@ class ChildRebase:
     local_columns: dict = field(default_factory=dict)   # cloud-side values written locally
     pending: bool = False           # local-side: the row stays pending for the sync
     download: bool = False          # a cloud-only row: the pull imports it
+    #: Keys checked for reviews and operations but not decided (a parent
+    #: photo linked only for its measurement).
+    guard_keys: tuple[str, ...] = ()
 
 
 @dataclass
@@ -151,6 +154,9 @@ class Rebase:
     children: list[ChildRebase]
     statistics: bool                # recompute the spore statistics locally
     converge: bool = False
+    shown_marker: object = None     # the create marker's state as the comparison read it
+    shown_child_state: dict = field(default_factory=dict)  # local child rows as read
+    guess_decided: bool = False
     #: Settings keys cleared in the commit: the stored local media signature,
     #: so the ordinary push looks at a photo chosen from this device even
     #: when its local row did not change since the last sync.
@@ -306,11 +312,23 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
     if converge:
         # Identical copies (``_copies_identical``): every unit is the cloud's.
         choices = {unit: CHOICE_CLOUD for unit in {_snapshot_key_unit(key) for key in cloud_obs} if unit}
-    stats_decided = (plan.get('derived_statistics') == _RECOMPUTE
-                     and shown.get('statistics') == _RECOMPUTE
-                     and not any(item.get('kind') == 'measurement' and item.get('choice') == 'download'
-                                 for item in items))
+    measurement_keys = {key for key in (shown.get('child_keys') or ()) if key.startswith('measurement:')}
+    stats_requested = (plan.get('derived_statistics') == _RECOMPUTE and shown.get('statistics') == _RECOMPUTE
+                       and measurement_keys <= {_spec_key(item) for item in items})
+    # Recomputed now only when no measurement waits for its download; a
+    # deferred recompute leaves the statistics to the ordinary sync.
+    stats_decided = stats_requested and not any(
+        item.get('kind') == 'measurement' and item.get('choice') == 'download' for item in items)
     offered_units = set(shown.get('field_units') or ())
+    groups: dict[str, set[str]] = {}
+    for unit in offered_units:
+        for name in _b2_review_units({unit}):
+            groups.setdefault(name, set()).add(unit)
+    for name, members in groups.items():
+        if len(members) > 1 and 0 < len(members & set(choices)) < len(members):
+            raise CloudSyncError(
+                f'Observation {local_id}: {", ".join(sorted(members))} are decided together; '
+                f'choose all of them, then apply.')
     for dependent, dependency in _DEPENDENT_PAIRS:
         if {dependent, dependency} <= offered_units and (dependent in choices) != (dependency in choices):
             raise CloudSyncError(
@@ -405,8 +423,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
     offered_children = set(shown.get('child_keys') or ())
     decided_spec_keys = {_spec_key(item) for item in items}
     all_children = offered_children <= decided_spec_keys
-    every_row = converge or (offered_units <= decided and all_children
-                             and (not shown.get('statistics') or stats_decided))
+    every_row = converge or (offered_units <= decided | ({STATISTICS_UNIT} if stats_requested else set())
+                             and all_children and (not shown.get('statistics') or stats_requested))
     if not every_row and state.WHOLE_ROW_REVIEW in {state._review_unit_name(u) for u in shown_ids}:
         # A whole-row review (an adoption, a row without a baseline) is
         # decided whole: a partial plan would rebase units the review keeps
@@ -453,9 +471,12 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         local_units=_b2_units(local_side - {GUESS_CHOICE}),
         restate_units=_b2_units(restate),
         restate_context={unit: {'restate': True, 'dependency': _restated_dependency_value(unit, local)}
-                         for unit in _b2_units(restate)},
+                         for unit in _b2_units(restate)},  # (the dependency's intent revision: the commit)
         cloud_units=_b2_units(cloud_side - {GUESS_CHOICE}),
         children=children, statistics=stats_decided, converge=converge,
+        shown_marker=shown.get('create_marker'),
+        shown_child_state=dict(shown.get('child_state') or {}),
+        guess_decided=GUESS_CHOICE in choices,
         clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
         if any(child.pending and child.kind == 'photo' for child in children) else (),
     )
@@ -504,7 +525,9 @@ def _link_parent_photo(cloud_row: dict | None, photos: dict, local_images: list[
     match = [row for row in local_images if key and not str(row.get('cloud_id') or '').strip()
              and str(row.get('sync_key') or '').strip() == key]
     if len(match) == 1:
-        children.append(ChildRebase('photo', (), parent_id, _safe_int(match[0].get('id')), link=True, sync_key=key))
+        local_id = _safe_int(match[0].get('id'))
+        children.append(ChildRebase('photo', (), parent_id, local_id, link=True, sync_key=key,
+                                    guard_keys=(f'photo:local:{local_id}', state.photo_unit(parent_id))))
 
 
 def _decided_measurement(local_id: int | None, cloud_id: str | None, choice: str, measurements: dict,

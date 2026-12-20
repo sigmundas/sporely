@@ -298,6 +298,8 @@ from utils.cloud_sync_impl.sync_commit import (
     _read_state_row,
     commit_sync_result,
     commit_resolution,
+    _marker_state,
+    child_state,
     _local_statistics,
     discard_save_attempt,
     record_save_attempt,

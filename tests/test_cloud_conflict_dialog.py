@@ -254,8 +254,8 @@ def test_refresh_and_detail_loading_do_not_call_write_apis(dialog, monkeypatch):
 def test_safe_additions_preset_leaves_scientific_conflict_unresolved(dialog):
     dialog._populate_detail(_detail())
     dialog._merge_btn.click()
-    assert dialog._selected_choice("image:9") == "upload"
-    assert dialog._selected_choice("image:cloud-only") == "download"
+    assert dialog._selected_choice("image:local:9") == "upload"
+    assert dialog._selected_choice("image:cloud:cloud-only") == "download"
     assert dialog._selected_choice("measurement:31") is None
     assert not dialog._apply_btn.isEnabled()
 
@@ -455,8 +455,8 @@ def test_mixed_cloud_field_and_local_measurement_plan_recomputes_statistics(dial
     dialog._populate_detail(detail)
     dialog._set_choice("field:common_name", "cloud")
     dialog._set_choice("measurement:31", "local")
-    dialog._set_choice("image:9", "upload")
-    dialog._set_choice("image:cloud-only", "keep_cloud")
+    dialog._set_choice("image:local:9", "upload")
+    dialog._set_choice("image:cloud:cloud-only", "keep_cloud")
     dialog._update_apply_enabled()
     plan = dialog._build_selected_plan()
     assert dialog._apply_btn.isEnabled()

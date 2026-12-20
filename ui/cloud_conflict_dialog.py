@@ -1172,7 +1172,7 @@ class CloudConflictDialog(QDialog):
             if local_image and not remote_image:
                 identity = str(local_image.get('local_id') or '')
                 layout.addWidget(self._choice_widget(
-                    f'image:{identity}',
+                    f'image:local:{identity}',
                     {'kind': 'image', 'side': 'local_only', 'identity': identity,
                      'local_id': local_image.get('local_id'), 'cloud_id': local_image.get('cloud_id'),
                      'required': True},
@@ -1183,7 +1183,7 @@ class CloudConflictDialog(QDialog):
             elif remote_image and not local_image:
                 identity = str(remote_image.get('cloud_id') or '')
                 layout.addWidget(self._choice_widget(
-                    f'image:{identity}',
+                    f'image:cloud:{identity}',
                     {'kind': 'image', 'side': 'cloud_only', 'identity': identity,
                      'local_id': remote_image.get('local_id'), 'cloud_id': remote_image.get('cloud_id'),
                      'required': True},
@@ -1327,7 +1327,7 @@ class CloudConflictDialog(QDialog):
                 ))
             elif status == 'local_only':
                 layout.addWidget(self._choice_widget(
-                    f'measurement:{measurement_identity}',
+                    f'measurement:local:{measurement_identity}',
                     {'kind': 'measurement', 'side': 'local_only', 'identity': measurement_identity,
                      'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
                     [('upload', self.tr('Upload to Sporely Cloud')),
@@ -1336,7 +1336,7 @@ class CloudConflictDialog(QDialog):
                 ))
             elif status == 'cloud_only':
                 layout.addWidget(self._choice_widget(
-                    f'measurement:{measurement_identity}',
+                    f'measurement:cloud:{measurement_identity}',
                     {'kind': 'measurement', 'side': 'cloud_only', 'identity': measurement_identity,
                      'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
                     [('download', self.tr('Download to this device')),
@@ -1650,13 +1650,16 @@ class CloudConflictDialog(QDialog):
             resolved.get('spore_data_visibility'),
         ):
             return False
-        # Choosing this device's precision here is an explicit choice that
-        # sync may push (confirmed above when it publishes or widens).
-        if local_id and self._selected_choice('field:location_precision') == 'local':
+        return True
+
+    def _record_precision_choice(self, local_id: int, plan: dict) -> None:
+        """Choosing this device's precision is an explicit choice that sync
+        may push (confirmed when it publishes or widens): recorded only once
+        the Apply that carries it succeeded."""
+        if local_id and plan.get('precision_confirmed') is not None:
             from utils.cloud_sync import record_confirmed_location_precision
 
-            record_confirmed_location_precision(local_id, resolved.get('location_precision'))
-        return True
+            record_confirmed_location_precision(local_id, plan['precision_confirmed'])
 
     def _apply_selected_changes(self) -> None:
         conflict = self._current_conflict()
@@ -1681,6 +1684,11 @@ class CloudConflictDialog(QDialog):
             for button in group.buttons():
                 button.setEnabled(False)
         plan = self._build_selected_plan()
+        if self._selected_choice('field:location_precision') == 'local':
+            plan['precision_confirmed'] = self.resolved_observation_state()[1].get('location_precision')
+        # The conflict and plan this Apply is for (the selection may move
+        # while it runs).
+        self._applying = (self._key(conflict), dict(conflict), plan)
         self._show_status(self.tr('Applying selected changes…'), 'info')
         worker = ConflictPlanApplyWorker(
             local_id=int(conflict.get('local_id') or 0),
@@ -1699,16 +1707,21 @@ class CloudConflictDialog(QDialog):
     def _on_apply_succeeded(self, result: dict) -> None:
         self._apply_worker = None
         self._pending_selection = {}
+        key, conflict, plan = getattr(self, '_applying', None) or (
+            self._key(self._current_conflict() or {}), dict(self._current_conflict() or {}),
+            self._build_selected_plan())
+        self._applying = None
+        self._record_precision_choice(int(conflict.get('local_id') or 0), plan)
         self.decisions.append({
-            'local_id': int((self._current_conflict() or {}).get('local_id') or 0),
-            'cloud_id': str((self._current_conflict() or {}).get('cloud_id') or '').strip(),
+            'local_id': int(conflict.get('local_id') or 0),
+            'cloud_id': str(conflict.get('cloud_id') or '').strip(),
             'action': 'plan',
-            'plan': self._build_selected_plan(),
+            'plan': plan,
             'result': dict(result or {}),
         })
         self.resolved_any = True
         self._show_status(self.tr('Applied.'), 'success')
-        self._remove_current_conflict()
+        self._remove_conflict(key)
 
     def _on_apply_failed(self, message: str, _unused=None) -> None:
         self._apply_worker = None
@@ -1733,14 +1746,19 @@ class CloudConflictDialog(QDialog):
         self._set_resolution_enabled(True)
         self._update_apply_enabled()
 
-    def _remove_current_conflict(self) -> None:
-        row = self._list.currentRow()
-        if row < 0:
+    def _remove_conflict(self, key) -> None:
+        """Remove the conflict an Apply was for (by its key, not the current
+        selection)."""
+        rows = [index for index, entry in enumerate(self._conflicts) if self._key(entry) == key]
+        if not rows:
             return
+        current = self._list.currentRow()
+        row = rows[0]
         del self._conflicts[row]
         self._reload_list()
         if self._conflicts:
-            self._list.setCurrentRow(min(row, len(self._conflicts) - 1))
+            keep = current - 1 if current > row else current if current != row else row
+            self._list.setCurrentRow(max(0, min(keep, len(self._conflicts) - 1)))
         else:
             self.accept()
 

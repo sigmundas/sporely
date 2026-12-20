@@ -910,6 +910,31 @@ def _local_statistics(cursor, observation_id: int) -> str | None:
     return MeasurementDB.format_spore_statistics(measurements)
 
 
+def _marker_state(cursor, observation_id: int):
+    """What a resolution compares of the row's create marker: its state and
+    when it was frozen (``None`` without one)."""
+    marker = state.load_create_marker(cursor, int(observation_id))
+    if marker is None:
+        return None
+    return [str(marker.get('state') or ''), str((marker.get('marker') or {}).get('frozen_at') or '')]
+
+
+def child_state(cursor, kind: str, local_id: int, observation_id: int) -> str:
+    """A fingerprint of one local child row and its child baseline, as a
+    comparison read them and as a resolution's commit reads them again (a
+    sync-owned write of the row since, which moves no revision, changes
+    it)."""
+    table = 'images' if kind == 'photo' else 'spore_measurements'
+    cursor.execute(f'SELECT * FROM {table} WHERE id = ?', (int(local_id),))
+    row = cursor.fetchone()
+    columns = [d[0] for d in cursor.description] if cursor.description else []
+    local = dict(zip(columns, row)) if row is not None else None
+    cloud_id = str((local or {}).get('cloud_id') or '').strip()
+    baseline = state.child_baseline_row(cursor, int(observation_id), kind, cloud_id) if cloud_id else None
+    return json.dumps([local, baseline[0] if baseline else None, baseline[1] if baseline else None],
+                      sort_keys=True, default=str)
+
+
 def commit_resolution(rebase) -> CommitResult:
     """Commit a resolution's rebase (``resolution.Rebase``) in one
     ``IMMEDIATE`` transaction, or nothing.
@@ -952,20 +977,29 @@ def commit_resolution(rebase) -> CommitResult:
             reason = 'baseline_revision'
         elif state.load_save_attempt(cursor, obs_id) is not None:
             reason = 'save_outstanding'
+        elif _marker_state(cursor, obs_id) != rebase.shown_marker:
+            reason = 'create_marker_changed'
         if not reason:
             for child in rebase.children:
-                if any(state.load_child_op(cursor, child.kind, key) is not None for key in child.unit_keys):
+                keys = tuple(child.unit_keys) + tuple(child.guard_keys)
+                if any(state.load_child_op(cursor, child.kind, key) is not None for key in keys):
                     reason = 'child_write_outstanding'
+                    break
+                if child.local_id and child_state(cursor, child.kind, int(child.local_id), obs_id) \
+                        != rebase.shown_child_state.get(f'{child.kind}:{int(child.local_id)}'):
+                    reason = 'child_changed'
                     break
         if not reason:
             current = state.review_ids(cursor, obs_id)
             shown = dict(rebase.shown_review_ids)
             for stored in set(rebase.covered_reviews) | set(rebase.end_reviews):
-                if stored in current and shown.get(stored) != current[stored]:
+                if shown.get(stored) != current.get(stored):
                     reason = 'review_changed'
             # A review opened since the comparison over a decided unit (a new
             # collective or whole-row review included) refuses the Apply.
             child_keys = {key for child in rebase.children for key in child.unit_keys}
+            if any(key in current for child in rebase.children for key in child.guard_keys):
+                reason = 'review_opened'        # a photo linked only for its measurement
             for stored, review_id in current.items():
                 if stored in shown:
                     continue
@@ -973,6 +1007,7 @@ def commit_resolution(rebase) -> CommitResult:
                 if name == state.WHOLE_ROW_REVIEW or stored in child_keys \
                         or (child_keys and name in {'images', 'measurements'}) \
                         or (rebase.statistics and name == 'spore_statistics') \
+                        or (rebase.guess_decided and name in {'species_guess', 'identity'}) \
                         or name in set(rebase.local_units) | set(rebase.cloud_units) | set(rebase.restate_units):
                     reason = 'review_opened'
         if reason:
@@ -1009,8 +1044,6 @@ def commit_resolution(rebase) -> CommitResult:
                     f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
                     [*(child.local_columns[c] for c in columns), int(child.local_id)],
                 )
-        if rebase.cloud_fields:
-            rebase.apply_cloud_fields(cursor)
         edit_seq = int(rebase.edit_seq)
         local_units = set(rebase.local_units)
         if rebase.statistics:
@@ -1023,17 +1056,20 @@ def commit_resolution(rebase) -> CommitResult:
             cursor.execute('UPDATE observations SET spore_statistics = ? WHERE id = ?', (text, obs_id))
             if (text or None) != (rebase.cloud_observation.get('spore_statistics') or None):
                 local_units.add('spore_statistics')
+        if rebase.cloud_fields:
+            # Last of the checks that can refuse: the observation writer may
+            # rename the observation's image folder on disk (a taxon change),
+            # which a rollback would not undo.
+            rebase.apply_cloud_fields(cursor)
         # The child arrays as they are in this transaction (a per-row
         # acknowledgement committed since the rebase was built is kept), with
         # both parts present so a first child baseline is readable.
         document = json.loads(rebase.baseline_text)
-        current_text = state.load_baseline(cursor, rebase.cloud_id) if not rebase.install_link else ''
-        try:
-            current = json.loads(current_text) if str(current_text or '').strip() else {}
-        except (TypeError, ValueError):
-            current = {}
-        for part in ('images', 'measurements'):
-            document[part] = current.get(part) if isinstance(current.get(part), list) else []
+        for part, kind in state.CHILD_PARTS.items():
+            document[part] = [] if rebase.install_link else [
+                json.loads(text) for (text,) in cursor.execute(
+                    'SELECT snapshot FROM child_sync_baselines WHERE observation_id = ? AND link_generation = ? '
+                    'AND kind = ?', (obs_id, generation, kind)).fetchall()]
         state.write_baseline(cursor, obs_id, rebase.cloud_id,
                              json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(',', ':')),
                              generation)
@@ -1064,6 +1100,10 @@ def commit_resolution(rebase) -> CommitResult:
             context = dict(rebase.restate_context.get(unit) or {'restate': True}) \
                 if unit in rebase.restate_units else {
                     dep: state._unit_value(local_row, dep) for dep in state.UNIT_DEPENDENCIES.get(unit, ())}
+            if unit in rebase.restate_units:
+                # The dependency's own intent of this revision: any later edit
+                # of it supersedes the intent id and ends the restatement.
+                context['dependency_intent'] = edit_seq
             if unit in local_units:
                 context['chosen'] = True        # the user's choice (``save_linked_observation``)
             cursor.execute(

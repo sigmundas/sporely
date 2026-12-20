@@ -1322,8 +1322,11 @@ def _chosen_identity_unsent(local: dict, remote: dict, baseline_obs: dict | None
 
     claim = _remote_identity_claim(remote)
     remote_key = claim.key if claim is not None else None
+    names_unmoved = all(
+        str((remote or {}).get(column) or '').strip() == str((baseline_obs or {}).get(column) or '').strip()
+        for column in _NAME_FIELDS)
     return (remote_key is not None and _local_identity_sync_key(local) != remote_key
-            and _baseline_identity_key(baseline_obs) == remote_key)
+            and _baseline_identity_key(baseline_obs) == remote_key and names_unmoved)
 
 
 def _restated_units(observation_id: int, local: dict | None = None) -> set[str]:
@@ -1333,9 +1336,18 @@ def _restated_units(observation_id: int, local: dict | None = None) -> set[str]:
     later edit of the point or taxon ends it)."""
     units = _resolution_intents(observation_id, 'restate', contexts=True)
     dependency_of = {dependent: dependency for dependent, dependency in _DEPENDENT_PAIRS}
+    conn = get_connection()
+    try:
+        intent_ids = {str(unit): int(intent_id) for unit, intent_id in conn.execute(
+            "SELECT unit, intent_id FROM observation_sync_intents WHERE observation_id = ?",
+            (int(observation_id),))}
+    finally:
+        conn.close()
     return {unit for unit, context in units.items()
-            if local is None or 'dependency' not in context
-            or context['dependency'] == state._unit_value(local, dependency_of.get(unit, unit))}
+            if (local is None or 'dependency' not in context
+                or context['dependency'] == state._unit_value(local, dependency_of.get(unit, unit)))
+            and ('dependency_intent' not in context
+                 or intent_ids.get(dependency_of.get(unit, unit)) == context['dependency_intent'])}
 
 
 def _resolution_intents(observation_id: int, flag: str, *, contexts: bool = False):

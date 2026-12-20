@@ -228,8 +228,8 @@ def test_a_plan_without_its_comparison_or_with_media_deletion_is_refused(two_des
 # ── Codex challenge round 1 (R4) regressions ────────────────────────────────
 
 def test_a_shared_review_stays_while_a_member_it_covers_is_undecided(two_desktops):
-    """Finding 2: deciding the audience never releases an undecided Public
-    GPS change the same review covers."""
+    """Round 1 item 2: deciding the audience never releases an undecided
+    Public GPS change the same review covers."""
     cloud, obs_id, obs_cloud_id = _linked(notes="first", sharing_scope="public", location_public=False)
     _set("observations", obs_id, notes="desktop", location_public=True, sharing_scope="friends",
          sync_status="dirty")
@@ -245,7 +245,10 @@ def test_a_shared_review_stays_while_a_member_it_covers_is_undecided(two_desktop
     fields = {row["field"] for row in detail["field_rows"]}
     assert {"visibility", "location_public"} <= fields, fields
 
-    cloud_sync.apply_resolution(obs_id, _plan(detail, visibility="cloud", notes="local"))
+    # The audience and Public GPS share one review: decided together, or
+    # Apply is refused (Codex round 2, item 5).
+    with pytest.raises(cloud_sync.CloudSyncError, match="decided together"):
+        cloud_sync.apply_resolution(obs_id, _plan(detail, visibility="cloud", notes="local"))
     _push(cloud.client(), images=False)
 
     assert _cloud(cloud, obs_cloud_id)["location_public"] is False, "the undecided GPS change was not sent"
@@ -339,3 +342,48 @@ def test_coverage_keys_never_mix_a_local_and_a_cloud_id():
     local = {"kind": "image", "side": "local_only", "local_id": 5002, "cloud_id": None}
     remote = {"kind": "image", "side": "cloud_only", "local_id": None, "cloud_id": "5002"}
     assert cloud_sync.coverage_key(local) != cloud_sync.coverage_key(remote)
+
+
+# ── Codex challenge round 2 (R4) regressions ────────────────────────────────
+
+def test_a_chosen_identity_is_not_forced_over_a_newer_cloud_name(two_desktops):
+    """Round 2 item 2: the cloud's names moved after the rebase: the chosen
+    identity is not forced over them."""
+    from utils.cloud_sync_impl.observation_save_push import _chosen_identity_unsent
+
+    base = {"genus": "Amanita", "species": "muscaria", "common_name": "fluesopp",
+            "taxon_identity": "sporely:4242"}
+    remote = {"genus": "Amanita", "species": "muscaria", "common_name": "rød fluesopp",
+              "selected_sporely_taxon_id": 4242, "taxon_identity_state": "sporely_v2"}
+    local = {"genus": "Amanita", "species": "muscaria", "common_name": "fluesopp"}
+    assert not _chosen_identity_unsent(local, remote, base)
+
+
+def test_a_local_child_changed_since_the_comparison_refuses_the_apply(two_desktops, tmp_path):
+    """Round 2 item 6: a sync-owned write of a child row (no revision moves)
+    since the comparison refuses the Apply."""
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full
+
+    cloud = ChildCloud()
+    obs_id, image_id, _m = _create_full(tmp_path, image_type="field")
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    image_cloud_id = str(_row("images", image_id)["cloud_id"])
+    _set("images", image_id, notes="desktop")
+    cloud.edit_elsewhere("observation_images", int(image_cloud_id), notes="web")
+    conn = get_connection()
+    try:
+        state.record_review(conn.cursor(), obs_id, ["images"], reasons=["test"])
+        conn.commit()
+    finally:
+        conn.close()
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE images SET notes = 'sync-owned meanwhile' WHERE id = ?", (image_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    with pytest.raises(cloud_sync.CloudSyncError, match="child_changed"):
+        cloud_sync.apply_resolution(obs_id, cloud_sync.preset_plan(detail, "keep_local"))
