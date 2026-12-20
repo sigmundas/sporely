@@ -1819,713 +1819,708 @@ Denne handlingen kan ikke angres.</translation>
 <context>
     <name>CloudConflictDialog</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="713"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="606"/>
         <source>Apply this choice to all remaining conflicts</source>
         <translation>Bruk dette valget på alle gjenværende konflikter</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="777"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="670"/>
         <source>Observation local #{local_id} · cloud {cloud_id}</source>
         <translation>Observasjon lokal #{local_id} · sky {cloud_id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1115"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1006"/>
         <source>Location (coordinates)</source>
         <translation>Sted (koordinater)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1120"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1011"/>
         <source>Follows the taxon you choose; you can choose it separately</source>
         <translation>Følger taksonet du velger; du kan velge den separat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1122"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1013"/>
         <source>Follows the location you choose; you can choose it separately</source>
         <translation>Følger stedet du velger; du kan velge det separat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1124"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1015"/>
         <source>Needs your choice</source>
         <translation>Trenger ditt valg</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1132"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1023"/>
         <source>This device — {value}</source>
         <translation>Denne enheten — {value}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1133"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1024"/>
         <source>Sporely Cloud — {value}</source>
         <translation>Sporely Cloud — {value}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1160"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1051"/>
         <source>Red List category</source>
         <translation>Rødlistekategori</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1161"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1052"/>
         <source>Red List categories by country</source>
         <translation>Rødlistekategorier per land</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1162"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1053"/>
         <source>Country</source>
         <translation>Land</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1163"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1054"/>
         <source>Citation</source>
         <translation>Sitering</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1164"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1055"/>
         <source>Author</source>
         <translation>Forfatter</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1165"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1056"/>
         <source>Data provider</source>
         <translation>Dataleverandør</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1166"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1057"/>
         <source>Source type</source>
         <translation>Kildetype</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1167"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1058"/>
         <source>Uncertain identification</source>
         <translation>Usikker bestemmelse</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1168"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1059"/>
         <source>Not spontaneous</source>
         <translation>Ikke spontan</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1169"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1060"/>
         <source>Determination method</source>
         <translation>Bestemmelsesmetode</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1170"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1061"/>
         <source>Interesting comment</source>
         <translation>Interessant kommentar</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1171"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1062"/>
         <source>Spore data visibility</source>
         <translation>Synlighet for sporedata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1172"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1063"/>
         <source>Automatic threshold</source>
         <translation>Automatisk terskel</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1173"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1064"/>
         <source>AI suggestion: service</source>
         <translation>KI-forslag: tjeneste</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1174"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1065"/>
         <source>AI suggestion: taxon</source>
         <translation>KI-forslag: takson</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1175"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1066"/>
         <source>AI suggestion: name</source>
         <translation>KI-forslag: navn</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1176"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1067"/>
         <source>AI suggestion: probability</source>
         <translation>KI-forslag: sannsynlighet</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1177"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1068"/>
         <source>AI suggestion: time</source>
         <translation>KI-forslag: tidspunkt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1178"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1069"/>
         <source>Habitat type (NiN)</source>
         <translation>Naturtype (NiN)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1179"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1070"/>
         <source>Habitat type note</source>
         <translation>Merknad om naturtype</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1180"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1071"/>
         <source>Substrate</source>
         <translation>Substrat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1181"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1072"/>
         <source>Substrate note</source>
         <translation>Merknad om substrat</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1182"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1073"/>
         <source>Grows on</source>
         <translation>Vokser på</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1183"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1074"/>
         <source>Host genus</source>
         <translation>Vertsslekt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1184"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1075"/>
         <source>Host species</source>
         <translation>Vertsart</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1185"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1076"/>
         <source>Host common name</source>
         <translation>Vertens norske navn</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1186"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1077"/>
         <source>Artsobservasjoner ID</source>
         <translation>Artsobservasjoner-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1187"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1078"/>
         <source>Artportalen ID</source>
         <translation>Artportalen-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1188"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1079"/>
         <source>iNaturalist ID</source>
         <translation>iNaturalist-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1189"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1080"/>
         <source>Mushroom Observer ID</source>
         <translation>Mushroom Observer-ID</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1251"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1142"/>
         <source>Identity conflict — automatic resolution unavailable</source>
         <translation>Identitetskonflikt — automatisk løsning er utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1275"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1166"/>
         <source>Informational only — image order differs. Desktop order {local} will be used automatically; cloud order is {remote}.</source>
         <translation>Kun informasjon – bilderekkefølgen er forskjellig. Rekkefølgen på denne enheten, {local}, brukes automatisk; rekkefølgen i skyen er {remote}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1288"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1442"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1179"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1333"/>
         <source>Upload to Sporely Cloud</source>
         <translation>Last opp til Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1289"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1443"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1180"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1334"/>
         <source>Keep only on this device</source>
         <translation>Oppbevar kun på denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1299"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1451"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1190"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1342"/>
         <source>Download to this device</source>
         <translation>Last ned til denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1300"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1452"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1191"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1343"/>
         <source>Keep only in Sporely Cloud</source>
         <translation>Oppbevar kun i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1328"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1219"/>
         <source>Keep this device metadata: Sporely Cloud gets this device&apos;s values for {fields}.</source>
         <translation>Behold denne enhetens metadata: Sporely Cloud får denne enhetens verdier for {fields}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1331"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1222"/>
         <source>This overwrites what was changed in Sporely Cloud: {fields}.</source>
         <translation>Dette overskriver det som ble endret i Sporely Cloud: {fields}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1333"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1224"/>
         <source>Keep Sporely Cloud metadata: this device gets the cloud&apos;s values for {fields}.</source>
         <translation>Behold Sporely Cloud-metadata: denne enheten får skyens verdier for {fields}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1336"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1227"/>
         <source>This replaces what was changed on this device: {fields}.</source>
         <translation>Dette erstatter det som ble endret på denne enheten: {fields}.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1344"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1235"/>
         <source>No earlier synchronized state: which side changed these fields is unknown.</source>
         <translation>Ingen tidligere synkronisert tilstand: det er ukjent hvilken side som endret disse feltene.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1369"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1260"/>
         <source>Photo metadata differences</source>
         <translation>Fotometadataforskjeller</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1352"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1243"/>
         <source>Image order</source>
         <translation>Bilderekkefølge</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1353"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1244"/>
         <source>Image type</source>
         <translation>Bildetype</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1354"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1245"/>
         <source>Microscope category</source>
         <translation>Mikroskopkategori</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1355"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1246"/>
         <source>Microscope objective</source>
         <translation>Mikroskopobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1356"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1247"/>
         <source>Scale</source>
         <translation>Skala</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1357"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1248"/>
         <source>Mount medium</source>
         <translation>Monteringsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1358"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1249"/>
         <source>Stain</source>
         <translation>Farging</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1359"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1250"/>
         <source>Sample type</source>
         <translation>Prøvetype</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1360"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1251"/>
         <source>Sample source</source>
         <translation>Prøvekilde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1361"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1252"/>
         <source>Contrast method</source>
         <translation>Kontrastmetode</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1362"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1253"/>
         <source>Notes</source>
         <translation>Notater</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1363"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1254"/>
         <source>GPS source</source>
         <translation>GPS-kilde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1364"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1255"/>
         <source>Crop mode</source>
         <translation>Beskjæringsmodus</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1375"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1266"/>
         <source>Previous baseline unavailable</source>
         <translation>Forrige grunnlinje utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1380"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1271"/>
         <source>• {field}: this device {local} · cloud {remote}
   {origin}</source>
         <translation>• {field}: denne enheten {local} · sky {remote}
   {origin}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1401"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1292"/>
         <source>Measurement · local {local_id} · cloud {cloud_id}</source>
         <translation>Måling · lokal {local_id} · sky {cloud_id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1403"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1404"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1294"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1295"/>
         <source>missing</source>
         <translation>mangler</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1422"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1313"/>
         <source>Added only on this device</source>
         <translation>Bare lagt til på denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1423"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1314"/>
         <source>Added only on Sporely Cloud</source>
         <translation>Bare lagt til på Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1492"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1383"/>
         <source>Baseline:</source>
         <translation>Grunnlinje:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1494"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1385"/>
         <source>On this device:</source>
         <translation>På denne enheten:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1496"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1387"/>
         <source>On Sporely Cloud:</source>
         <translation>På Sporely Cloud:</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1584"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1475"/>
         <source>Cannot resolve automatically because image or measurement identities contradict each other. Review later and repair the links first.</source>
         <translation>Kan ikke løses automatisk fordi bilde- eller målingsidentiteter motsier hverandre. Se gjennom senere og reparer koblingene først.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1588"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1479"/>
         <source>Statistics differ without reconstructable measurements. Review the source data before applying.</source>
         <translation>Statistikken er forskjellig uten rekonstruerbare målinger. Se gjennom kildedataene før du søker.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1595"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1486"/>
         <source>Per-item conflict plans cannot be applied blindly to other observations.</source>
         <translation>Konfliktplaner per punkt kan ikke brukes blindt på andre observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1794"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1684"/>
         <source>Applying selected changes…</source>
         <translation>Bruker valgte endringer …</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1826"/>
-        <source>Applied. Presentation policy was not fully applied for {count} image(s); other data is correct.</source>
-        <translation>Utført. Presentasjonsinnstillingene ble ikke brukt fullt ut for {count} bilde(r); øvrige data er korrekte.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1831"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1710"/>
         <source>Applied.</source>
         <translation>Utført.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1840"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1716"/>
         <source>Apply failed: {message}. Review the plan and try again.</source>
         <translation>Påføring mislyktes: {message}. Se gjennom planen og prøv igjen.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="732"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="625"/>
         <source>Review later</source>
         <translation>Gjennomgå senere</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="278"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="172"/>
         <source>Observation</source>
         <extracomment>The dependent unit of a taxon or point row (D0 §4.4, §5.3).</extracomment>
         <translation>Observasjon</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="569"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="463"/>
         <source>Review cloud sync conflicts</source>
         <translation>Gjennomgå skysynkroniseringskonflikter</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="601"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="494"/>
         <source>Safe automatic changes have already synced. This screen shows only unresolved differences. Nothing in this review is changed until you confirm a resolution action.</source>
         <translation>Trygge automatiske endringer er allerede synkronisert. Denne skjermen viser kun uløste forskjeller. Ingenting i denne anmeldelsen endres før du bekrefter en løsningshandling.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="607"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="500"/>
         <source>Review later closes without applying any conflict decision. The observations remain pending and will appear again on a later sync.</source>
         <translation>«Gjennomgå senere» lukker uten å bruke noen konfliktavgjørelse. Observasjonene forblir ventende og vises igjen ved en senere synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="626"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="519"/>
         <source>Conflicted observations</source>
         <translation>Motstridende observasjoner</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="638"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="531"/>
         <source>Select a conflicted observation</source>
         <translation>Velg en motstridende observasjon</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="667"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="912"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="914"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="916"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="560"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="803"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="805"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="807"/>
         <source>Loading comparison…</source>
         <translation>Laster inn sammenligning …</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="672"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="565"/>
         <source>Field</source>
         <translation>Felt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="672"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1471"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="565"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1362"/>
         <source>Last synced</source>
         <translation>Sist synkronisert</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="672"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="701"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1471"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="565"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="594"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1362"/>
         <source>On this device</source>
         <translation>På denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="673"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="702"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1472"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="566"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="595"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1363"/>
         <source>On Sporely Cloud</source>
         <translation>På Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="690"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="583"/>
         <source>Show matching photos and measurements</source>
         <translation>Vis matchende bilder og mål</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="695"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="588"/>
         <source>Photo and measurement comparison</source>
         <translation>Sammenligning av bilder og målinger</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="716"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="609"/>
         <source>Refresh comparison</source>
         <translation>Oppdater sammenligning</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="720"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="613"/>
         <source>Prefer this device</source>
         <translation>Foretrekk denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="723"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="616"/>
         <source>Prefer Sporely Cloud</source>
         <translation>Foretrekk Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="726"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="619"/>
         <source>Keep safe additions</source>
         <translation>Behold trygge tillegg</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="729"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="622"/>
         <source>Apply selected changes</source>
         <translation>Bruk valgte endringer</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="734"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="627"/>
         <source>Close without applying any conflict decision. The observation remains pending and will be shown again on a later sync.</source>
         <translation>Lukk uten å anvende noen konfliktbeslutning. Observasjonen forblir ventende og vil vises igjen ved en senere synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="747"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="640"/>
         <source>No unresolved Sporely Cloud conflicts.</source>
         <translation>Ingen uløste Sporely Cloud-konflikter.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="797"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="690"/>
         <source>{fields} fields · {local} local-only · {cloud} cloud-only · {measurements} measurements</source>
         <translation>{fields}-felt · {local} kun lokalt · {cloud} kun i skyen · {measurements}-målinger</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="899"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="790"/>
         <source>Authentication expired</source>
         <translation>Autentisering er utløpt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="899"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="790"/>
         <source>Could not load cloud details</source>
         <translation>Kunne ikke laste inn nettskydetaljer</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="934"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="825"/>
         <source>Change labels use the stored last-sync snapshot. “Changed on both sides” means both current versions differ from that snapshot.</source>
         <translation>Endringsetikettene bruker det lagrede øyeblikksbildet fra siste synkronisering. «Endret på begge sider» betyr at begge gjeldende versjoner avviker fra dette øyeblikksbildet.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="939"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1424"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="830"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1315"/>
         <source>Previous synchronized state is unavailable; current versions differ.</source>
         <translation>Tidligere synkronisert tilstand er utilgjengelig; nåværende versjoner er forskjellige.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="946"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="837"/>
         <source>Spore statistics will be recomputed automatically from the selected scientific measurements.</source>
         <translation>Sporestatistikk vil bli beregnet på nytt automatisk fra de valgte vitenskapelige målingene.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="951"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="842"/>
         <source>Spore statistics differ, but reconstructable measurements are unavailable. Review later is required.</source>
         <translation>Sporestatistikk er forskjellig, men rekonstruerbare målinger er utilgjengelige. Gjennomgang senere er nødvendig.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="963"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="854"/>
         <source>No ordinary observation fields differ.</source>
         <translation>Ingen ordinære observasjonsfelt skiller seg.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="965"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="856"/>
         <source>{count} observation field(s) differ.</source>
         <translation>{count} observasjonsfelt(er) er forskjellige.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="970"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="861"/>
         <source>{count} photo(s) exist only on this device.</source>
         <translation>{count}-bilder finnes bare på denne enheten.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="972"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="863"/>
         <source>{count} photo(s) exist only on Sporely Cloud.</source>
         <translation>{count}-bilder finnes kun på Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="977"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="868"/>
         <source>unknown</source>
         <translation>ukjent</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="979"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="870"/>
         <source>{count} measurement(s) on microscope image {position} differ from the cloud copy.</source>
         <translation>{count}-måling(er) på mikroskopbilde {position} skiller seg fra skykopien.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="984"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="875"/>
         <source>Possible counterparts are shown separately because their identity is not confirmed.</source>
         <translation>Mulige motparter vises separat fordi deres identitet ikke er bekreftet.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1076"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="967"/>
         <source>No observation fields differ</source>
         <translation>Ingen observasjonsfelt avviker</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1078"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="969"/>
         <source>Observation field differences</source>
         <translation>Observasjonsfeltforskjeller</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1199"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1090"/>
         <source>(cleared if this device&apos;s location is chosen)</source>
         <translation>(fjernes hvis denne enhetens sted velges)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1201"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1092"/>
         <source>(cleared if this device&apos;s taxon is chosen)</source>
         <translation>(fjernes hvis denne enhetens takson velges)</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1246"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1137"/>
         <source>Possible counterpart — identity is not confirmed</source>
         <translation>Mulig motpart — identitet er ikke bekreftet</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1268"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1159"/>
         <source>Keep this device metadata</source>
         <translation>Behold denne enhetens metadata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1269"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1160"/>
         <source>Keep Sporely Cloud metadata</source>
         <translation>Behold Sporely Cloud-metadata</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1393"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1284"/>
         <source>Measurement comparison</source>
         <translation>Målesammenligning</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1372"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1419"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1263"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1310"/>
         <source>Changed only on this device</source>
         <translation>Endret kun på denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1373"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1420"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1264"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1311"/>
         <source>Changed only on Sporely Cloud</source>
         <translation>Endret kun på Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1374"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1421"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1265"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1312"/>
         <source>Changed on both sides</source>
         <translation>Endret på begge sider</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1384"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1425"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1275"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1316"/>
         <source>Current versions differ</source>
         <translation>Gjeldende versjoner er forskjellige</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1433"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1324"/>
         <source>Keep this device value</source>
         <translation>Behold denne enhetsverdien</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1434"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1325"/>
         <source>Keep Sporely Cloud value</source>
         <translation>Behold Sporely Cloud-verdien</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1457"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1348"/>
         <source>Informational only — gallery rotation differs. This device value {local}° will be used automatically; cloud value is {remote}°.</source>
         <translation>Kun informasjon – gallerirotasjonen er forskjellig. Verdien på denne enheten, {local}°, brukes automatisk; verdien i skyen er {remote}°.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1471"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1362"/>
         <source>Property</source>
         <translation>Egenskap</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1485"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1376"/>
         <source>Measurement geometry</source>
         <translation>Målegeometri</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1501"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1392"/>
         <source>Length</source>
         <translation>Lengde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1501"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1392"/>
         <source>Width</source>
         <translation>Bredde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1502"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1393"/>
         <source>Gallery rotation</source>
         <translation>Galleri rotasjon</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1503"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1394"/>
         <source>Measurement type</source>
         <translation>Måletype</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1504"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1395"/>
         <source>Measured at</source>
         <translation>Målt kl</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1505"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1396"/>
         <source>Owning image</source>
         <translation>Eie bilde</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1506"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1397"/>
         <source>Measurement identity</source>
         <translation>Målingsidentitet</translation>
     </message>
@@ -9906,16 +9901,16 @@ De lokale filene forblir på denne datamaskinen. Skykopiene vil bli fjernet fra 
         <translation>Slett</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8254"/>
-        <location filename="../ui/observations_tab.py" line="8294"/>
-        <location filename="../ui/observations_tab.py" line="8300"/>
-        <location filename="../ui/observations_tab.py" line="12877"/>
+        <location filename="../ui/observations_tab.py" line="8262"/>
+        <location filename="../ui/observations_tab.py" line="8302"/>
+        <location filename="../ui/observations_tab.py" line="8308"/>
+        <location filename="../ui/observations_tab.py" line="12885"/>
         <source>Confirm Delete</source>
         <translation>Bekreft sletting</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8255"/>
-        <location filename="../ui/observations_tab.py" line="8295"/>
+        <location filename="../ui/observations_tab.py" line="8263"/>
+        <location filename="../ui/observations_tab.py" line="8303"/>
         <source>Delete image?</source>
         <translation>Slette bilde?</translation>
     </message>
@@ -9926,21 +9921,21 @@ De lokale filene forblir på denne datamaskinen. Skykopiene vil bli fjernet fra 
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="2534"/>
-        <location filename="../ui/observations_tab.py" line="5055"/>
+        <location filename="../ui/observations_tab.py" line="5063"/>
         <source>Publish</source>
         <translation>Publiser</translation>
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="2857"/>
         <location filename="../ui/observations_tab.py" line="3638"/>
-        <location filename="../ui/observations_tab.py" line="8134"/>
-        <location filename="../ui/observations_tab.py" line="8339"/>
-        <location filename="../ui/observations_tab.py" line="8443"/>
+        <location filename="../ui/observations_tab.py" line="8142"/>
+        <location filename="../ui/observations_tab.py" line="8347"/>
+        <location filename="../ui/observations_tab.py" line="8451"/>
         <source>Ready.</source>
         <translation>Klar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7562"/>
+        <location filename="../ui/observations_tab.py" line="7570"/>
         <source>ID</source>
         <translation>ID</translation>
     </message>
@@ -9950,27 +9945,27 @@ De lokale filene forblir på denne datamaskinen. Skykopiene vil bli fjernet fra 
         <translation>Plate</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7601"/>
+        <location filename="../ui/observations_tab.py" line="7609"/>
         <source>Genus</source>
         <translation>Slekt</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7602"/>
+        <location filename="../ui/observations_tab.py" line="7610"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7604"/>
+        <location filename="../ui/observations_tab.py" line="7612"/>
         <source>Date</source>
         <translation>Dato</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7605"/>
+        <location filename="../ui/observations_tab.py" line="7613"/>
         <source>Location</source>
         <translation>Sted</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7607"/>
+        <location filename="../ui/observations_tab.py" line="7615"/>
         <source>Map</source>
         <translation>Kart</translation>
     </message>
@@ -9986,128 +9981,128 @@ De lokale filene forblir på denne datamaskinen. Skykopiene vil bli fjernet fra 
         <translation>Kontrollerer lenker.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4276"/>
+        <location filename="../ui/observations_tab.py" line="4284"/>
         <source>{count} to review</source>
         <translation>{count} til gjennomgang</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4582"/>
+        <location filename="../ui/observations_tab.py" line="4590"/>
         <source>Could not check pending image uploads: {error}</source>
         <translation>Kunne ikke kontrollere ventende bildeopplastinger: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4615"/>
+        <location filename="../ui/observations_tab.py" line="4623"/>
         <source>1 image added to a published observation. Uploading...</source>
         <translation>1 bilde lagt til i en publisert observasjon. Laster opp...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4621"/>
+        <location filename="../ui/observations_tab.py" line="4629"/>
         <source>{count} images added to published observations. Uploading...</source>
         <translation>{count} bilder lagt til i publiserte observasjoner. Laster opp...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4632"/>
-        <location filename="../ui/observations_tab.py" line="11354"/>
+        <location filename="../ui/observations_tab.py" line="4640"/>
+        <location filename="../ui/observations_tab.py" line="11362"/>
         <source>Upload unavailable: {error}</source>
         <translation>Opplasting utilgjengelig: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4699"/>
+        <location filename="../ui/observations_tab.py" line="4707"/>
         <source>Uploaded {count} pending image(s) to Artsobservasjoner (web).</source>
         <translation>Lastet opp {count} ventende bilde(r) til Artsobservasjoner (web).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4709"/>
+        <location filename="../ui/observations_tab.py" line="4717"/>
         <source>Uploaded {ok}/{total} pending image(s). Some uploads failed: {error}</source>
         <translation>Lastet opp {ok}/{total} ventende bilde(r). Noen opplastinger mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4721"/>
+        <location filename="../ui/observations_tab.py" line="4729"/>
         <source>Pending image upload failed: {error}</source>
         <translation>Opplasting av ventende bilder mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4822"/>
+        <location filename="../ui/observations_tab.py" line="4830"/>
         <source>AP: Artportalen web</source>
         <translation>AP: Artportalen web</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4814"/>
+        <location filename="../ui/observations_tab.py" line="4822"/>
         <source>Ao link shown only after the observation is publicly published.</source>
         <translation>Ao-lenke vises bare etter at observasjonen er offentlig publisert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4874"/>
+        <location filename="../ui/observations_tab.py" line="4882"/>
         <source>Checking links failed: {error}</source>
         <translation>Lenkekontroll mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4881"/>
+        <location filename="../ui/observations_tab.py" line="4889"/>
         <source>No Artsobs links to check.</source>
         <translation>Ingen Artsobs-lenker a kontrollere.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4934"/>
+        <location filename="../ui/observations_tab.py" line="4942"/>
         <source>Checking links finished.</source>
         <translation>Lenkekontroll fullfort.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4941"/>
+        <location filename="../ui/observations_tab.py" line="4949"/>
         <source>Checking links finished. Cleared Artsobs ID for {count} dead link(s).</source>
         <translation>Lenkekontroll fullfort. Fjernet Artsobs-ID for {count} dode lenke(r).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4948"/>
+        <location filename="../ui/observations_tab.py" line="4956"/>
         <source>Checking links finished. Missing: {dead} of {total}.</source>
         <translation>Lenkekontroll fullfort. Mangler: {dead} av {total}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4957"/>
+        <location filename="../ui/observations_tab.py" line="4965"/>
         <source>Checking links finished. All {total} links found.</source>
         <translation>Lenkekontroll fullfort. Fant alle {total} lenker.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4968"/>
+        <location filename="../ui/observations_tab.py" line="4976"/>
         <source>Dead Artsobs links</source>
         <translation>Dode Artsobs-lenker</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5024"/>
+        <location filename="../ui/observations_tab.py" line="5032"/>
         <source>Upload unavailable</source>
         <translation>Opplasting utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5026"/>
+        <location filename="../ui/observations_tab.py" line="5034"/>
         <source>Upload helpers unavailable: {error}</source>
         <translation>Opplastingshjelpere utilgjengelige: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5030"/>
+        <location filename="../ui/observations_tab.py" line="5038"/>
         <source>No publish targets configured</source>
         <translation>Ingen publiseringsmal konfigurert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5039"/>
+        <location filename="../ui/observations_tab.py" line="5047"/>
         <source>No publish targets enabled</source>
         <translation>Ingen publiseringsmål er aktivert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5058"/>
+        <location filename="../ui/observations_tab.py" line="5066"/>
         <source>Publish directly to {target}.</source>
         <translation>Publiser direkte til {target}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5104"/>
+        <location filename="../ui/observations_tab.py" line="5112"/>
         <source>selected service</source>
         <translation>den valgte tjenesten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5261"/>
+        <location filename="../ui/observations_tab.py" line="5269"/>
         <source>Switch Reporting System</source>
         <translation>Bytt rapporteringssystem</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5263"/>
+        <location filename="../ui/observations_tab.py" line="5271"/>
         <source>Publishing to {target} will switch {count} selected observation(s) to that reporting system.
 
 This will affect biotope/substrate choices when you edit them.
@@ -10120,133 +10115,133 @@ Dette påvirker valg av biotop og substrat når du redigerer dem.
 Fortsette?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5601"/>
-        <location filename="../ui/observations_tab.py" line="5669"/>
-        <location filename="../ui/observations_tab.py" line="5760"/>
-        <location filename="../ui/observations_tab.py" line="5915"/>
+        <location filename="../ui/observations_tab.py" line="5609"/>
+        <location filename="../ui/observations_tab.py" line="5677"/>
+        <location filename="../ui/observations_tab.py" line="5768"/>
+        <location filename="../ui/observations_tab.py" line="5923"/>
         <source>Select one or more observations to publish.</source>
         <translation>Velg en eller flere observasjoner som skal publiseres.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5656"/>
-        <location filename="../ui/observations_tab.py" line="5675"/>
+        <location filename="../ui/observations_tab.py" line="5664"/>
         <location filename="../ui/observations_tab.py" line="5683"/>
+        <location filename="../ui/observations_tab.py" line="5691"/>
         <source>the selected service</source>
         <translation>den valgte tjenesten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5682"/>
+        <location filename="../ui/observations_tab.py" line="5690"/>
         <source>Publishing to {targets} will switch the selected observations to that reporting system.</source>
         <translation>Publisering til {targets} vil bytte de valgte observasjonene til det rapporteringssystemet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5674"/>
+        <location filename="../ui/observations_tab.py" line="5682"/>
         <source>Publishing to {targets} is disabled for observations that already have an ID in that service.</source>
         <translation>Publisering til {targets} er deaktivert for observasjoner som allerede har en ID i den tjenesten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5716"/>
+        <location filename="../ui/observations_tab.py" line="5724"/>
         <source>available services</source>
         <translation>tilgjengelige tjenester</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5723"/>
+        <location filename="../ui/observations_tab.py" line="5731"/>
         <source>Select a single observation to generate a plate.</source>
         <translation>Velg én observasjon for å generere en plate.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5728"/>
+        <location filename="../ui/observations_tab.py" line="5736"/>
         <source>Could not load observation.</source>
         <translation>Kunne ikke laste observasjonen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5782"/>
+        <location filename="../ui/observations_tab.py" line="5790"/>
         <source>Publishing disabled: the selection does not match this reporting system.</source>
         <translation>Publisering er deaktivert: utvalget samsvarer ikke med dette rapporteringssystemet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5790"/>
-        <location filename="../ui/observations_tab.py" line="5927"/>
+        <location filename="../ui/observations_tab.py" line="5798"/>
+        <location filename="../ui/observations_tab.py" line="5935"/>
         <source>Publishing disabled: selection contains an observation already uploaded to this service.</source>
         <translation>Publisering er deaktivert: utvalget inneholder en observasjon som allerede er lastet opp til denne tjenesten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7556"/>
+        <location filename="../ui/observations_tab.py" line="7564"/>
         <source>Navn</source>
         <translation>Navn</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7557"/>
+        <location filename="../ui/observations_tab.py" line="7565"/>
         <source>Name</source>
         <translation>Navn</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7566"/>
+        <location filename="../ui/observations_tab.py" line="7574"/>
         <source>Sporer</source>
         <translation>Sporer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7566"/>
+        <location filename="../ui/observations_tab.py" line="7574"/>
         <source>Spores</source>
         <translation>Sporer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9458"/>
+        <location filename="../ui/observations_tab.py" line="9466"/>
         <source>Adding watermark {current}/{total}...</source>
         <translation>Legger til vannmerke {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10635"/>
+        <location filename="../ui/observations_tab.py" line="10643"/>
         <source>Watermark was skipped because profile name is missing.</source>
         <translation>Vannmerke ble hoppet over fordi profilnavn mangler.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10680"/>
+        <location filename="../ui/observations_tab.py" line="10688"/>
         <source>Adding watermark...</source>
         <translation>Legger til vannmerke...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10696"/>
+        <location filename="../ui/observations_tab.py" line="10704"/>
         <source>Could not add watermark to images.</source>
         <translation>Kunne ikke legge til vannmerke på bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11448"/>
+        <location filename="../ui/observations_tab.py" line="11456"/>
         <source>Upload failed: this observation is set to {target}, not {service}.</source>
         <translation>Opplasting mislyktes: denne observasjonen er satt til {target}, ikke {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11458"/>
+        <location filename="../ui/observations_tab.py" line="11466"/>
         <source>Upload failed: this observation already has an ID in {service}.</source>
         <translation>Opplasting mislyktes: denne observasjonen har allerede en ID i {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11481"/>
+        <location filename="../ui/observations_tab.py" line="11489"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images.</source>
         <translation>Artsobservasjoner tillater opptil 10 bilder per observasjon. Du har {count} bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11510"/>
+        <location filename="../ui/observations_tab.py" line="11518"/>
         <source>Not logged in to Artsobservasjoner (session expired and no saved credentials). Log in via Settings -&gt; Online publishing.</source>
         <translation>Ikke logget inn i Artsobservasjoner (sesjonen er utløpt og ingen lagret legitimasjon finnes). Logg inn via Innstillinger -&gt; Nettpublisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11535"/>
+        <location filename="../ui/observations_tab.py" line="11543"/>
         <source>Upload failed: could not resolve an Artportalen taxon id from genus/species.</source>
         <translation>Opplasting mislyktes: kunne ikke finne Artportalen-takson-ID fra slekt/art.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11544"/>
+        <location filename="../ui/observations_tab.py" line="11552"/>
         <source>Upload failed: could not load Artportalen login helper ({error}).</source>
         <translation>Opplasting mislyktes: kunne ikke laste inn Artportalen-innloggingshjelperen ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11551"/>
+        <location filename="../ui/observations_tab.py" line="11559"/>
         <source>Not logged in to Artportalen. Log in via Settings -&gt; Online publishing.</source>
         <translation>Ikke innlogget på Artportalen. Logg inn via Innstillinger -&gt; Nettpublisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12129"/>
+        <location filename="../ui/observations_tab.py" line="12137"/>
         <source>Uploaded to {target} (ID {id}).</source>
         <translation>Lastet opp til {target} (ID {id}).</translation>
     </message>
@@ -10291,12 +10286,12 @@ Fortsette?</translation>
         <translation>Forbereder Sporely Cloud-synkronisering...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4078"/>
+        <location filename="../ui/observations_tab.py" line="4086"/>
         <source>Unknown species</source>
         <translation>Ukjent art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4081"/>
+        <location filename="../ui/observations_tab.py" line="4089"/>
         <source>{species}
 Date: {date}
 Location: {location}</source>
@@ -10305,7 +10300,7 @@ Dato: {date}
 Sted: {location}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4117"/>
+        <location filename="../ui/observations_tab.py" line="4125"/>
         <source>Cloud observation {cloud_id} was deleted.
 
 {details}
@@ -10322,51 +10317,51 @@ Vil du også slette skrivebordsobservasjonen?
 Velg Nei for å beholde den bare lokalt og fjerne skylenken.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4131"/>
-        <location filename="../ui/observations_tab.py" line="4140"/>
+        <location filename="../ui/observations_tab.py" line="4139"/>
+        <location filename="../ui/observations_tab.py" line="4148"/>
         <source>Cloud Observation Deleted</source>
         <translation>Skyobservasjon slettet</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4126"/>
+        <location filename="../ui/observations_tab.py" line="4134"/>
         <source>{count} observations remain in this review.</source>
         <translation>{count} observasjoner gjenstår i denne gjennomgangen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4280"/>
+        <location filename="../ui/observations_tab.py" line="4288"/>
         <source>{count} other issue(s)</source>
         <translation>{count} andre problem(er)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4284"/>
+        <location filename="../ui/observations_tab.py" line="4292"/>
         <source>{count} blocked</source>
         <translation>{count} blokkert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4295"/>
+        <location filename="../ui/observations_tab.py" line="4303"/>
         <source>{count} cloud deletion(s) to review.</source>
         <translation>{count} skysletting(er) å gå gjennom.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4307"/>
+        <location filename="../ui/observations_tab.py" line="4315"/>
         <source>Cloud sync finished with {count} issue(s).</source>
         <translation>Skysynkronisering fullført med {count} problem(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4312"/>
+        <location filename="../ui/observations_tab.py" line="4320"/>
         <source>Cloud sync finished: {count} deleted cloud observation(s) need review.</source>
         <translation>Skysynkronisering fullført: {count} slettede skyobservasjon(er) må gjennomgås.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4324"/>
-        <location filename="../ui/observations_tab.py" line="12562"/>
-        <location filename="../ui/observations_tab.py" line="12583"/>
+        <location filename="../ui/observations_tab.py" line="4332"/>
+        <location filename="../ui/observations_tab.py" line="12570"/>
+        <location filename="../ui/observations_tab.py" line="12591"/>
         <source>Sporely Cloud already up to date.</source>
         <translation>Sporely Cloud er allerede oppdatert.</translation>
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="3975"/>
-        <location filename="../ui/observations_tab.py" line="4513"/>
+        <location filename="../ui/observations_tab.py" line="4521"/>
         <source>Sporely Cloud Sync</source>
         <translation>Sporely Cloud-synkronisering</translation>
     </message>
@@ -10376,12 +10371,12 @@ Velg Nei for å beholde den bare lokalt og fjerne skylenken.</translation>
         <translation>Tabell</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7606"/>
+        <location filename="../ui/observations_tab.py" line="7614"/>
         <source>Status</source>
         <translation>Status</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7608"/>
+        <location filename="../ui/observations_tab.py" line="7616"/>
         <source>External</source>
         <translation>Ekstern</translation>
     </message>
@@ -10437,13 +10432,13 @@ Velg Nei for å beholde den bare lokalt og fjerne skylenken.</translation>
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="2718"/>
-        <location filename="../ui/observations_tab.py" line="8495"/>
+        <location filename="../ui/observations_tab.py" line="8503"/>
         <source>Keep image in Sporely Cloud</source>
         <translation>Behold bildet i Sporely Cloud</translation>
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="3016"/>
-        <location filename="../ui/observations_tab.py" line="8392"/>
+        <location filename="../ui/observations_tab.py" line="8400"/>
         <source>Select a different observation to move the photos to.</source>
         <translation>Velg en annen observasjon å flytte bildene til.</translation>
     </message>
@@ -10496,7 +10491,7 @@ Velg Nei for å beholde den bare lokalt og fjerne skylenken.</translation>
     </message>
     <message>
         <location filename="../ui/observations_tab.py" line="3957"/>
-        <location filename="../ui/observations_tab.py" line="4517"/>
+        <location filename="../ui/observations_tab.py" line="4525"/>
         <source>Cloud sync blocked: this database is linked to another account.</source>
         <translation>Skysynkronisering blokkert: denne databasen er koblet til en annen konto.</translation>
     </message>
@@ -10511,331 +10506,331 @@ Velg Nei for å beholde den bare lokalt og fjerne skylenken.</translation>
         <translation>Skysynkronisering brukte automatiske endringer med {n} feil(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4192"/>
+        <location filename="../ui/observations_tab.py" line="4200"/>
         <source>Cloud sync cancelled.</source>
         <translation>Skysynkronisering avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4270"/>
+        <location filename="../ui/observations_tab.py" line="4278"/>
         <source>Cloud sync complete.</source>
         <translation>Skysynkronisering fullført.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4379"/>
+        <location filename="../ui/observations_tab.py" line="4387"/>
         <source>{count} reference change(s) need a newer Sporely version to upload; they stay saved here.</source>
         <translation>{count} referanseendring(er) krever en nyere Sporely-versjon for å lastes opp; de er fortsatt lagret her.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4403"/>
+        <location filename="../ui/observations_tab.py" line="4411"/>
         <source>Downloaded {images} image(s); updated {observations} observation(s).</source>
         <translation>Lastet ned {images} bilde(r); oppdaterte {observations} observasjon(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4408"/>
+        <location filename="../ui/observations_tab.py" line="4416"/>
         <source>No cloud changes made.</source>
         <translation>Ingen skyendringer ble utført.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4409"/>
+        <location filename="../ui/observations_tab.py" line="4417"/>
         <source>{count} cloud change(s) made.</source>
         <translation>{count} skyendring(er) ble utført.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4413"/>
+        <location filename="../ui/observations_tab.py" line="4421"/>
         <source>{count} observation(s) need review.</source>
         <translation>{count} observasjon(er) må gjennomgås.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4416"/>
+        <location filename="../ui/observations_tab.py" line="4424"/>
         <source>{count} error(s).</source>
         <translation>{count} feil.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4458"/>
+        <location filename="../ui/observations_tab.py" line="4466"/>
         <source>Blocked cloud write attempts (defence in depth — nothing reached the network):</source>
         <translation>Blokkerte forsøk på å skrive til skyen (ekstra beskyttelse – ingenting nådde nettverket):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4467"/>
+        <location filename="../ui/observations_tab.py" line="4475"/>
         <source>Observations that need review (cloud/local differences kept as-is):</source>
         <translation>Observasjoner som må gjennomgås (forskjeller mellom sky og lokal kopi er beholdt):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4475"/>
+        <location filename="../ui/observations_tab.py" line="4483"/>
         <source>Errors:</source>
         <translation>Feil:</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4485"/>
+        <location filename="../ui/observations_tab.py" line="4493"/>
         <source>Download from Cloud</source>
         <translation>Last ned fra Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4753"/>
+        <location filename="../ui/observations_tab.py" line="4761"/>
         <source>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4760"/>
+        <location filename="../ui/observations_tab.py" line="4768"/>
         <source>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4796"/>
+        <location filename="../ui/observations_tab.py" line="4804"/>
         <source>▲: Artsobservasjoner link is no longer available</source>
         <translation>▲: Artsobservasjoner-lenken er ikke lenger tilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4808"/>
+        <location filename="../ui/observations_tab.py" line="4816"/>
         <source>MAo: Artsobservasjoner mobile app</source>
         <translation>MAo: Artsobservasjoner mobilapp</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4812"/>
+        <location filename="../ui/observations_tab.py" line="4820"/>
         <source>Ao: Artsobservasjoner web</source>
         <translation>Ao: Artsobservasjoner web</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4816"/>
+        <location filename="../ui/observations_tab.py" line="4824"/>
         <source>Ao link appears after link check.</source>
         <translation>Ao-lenken vises etter lenkesjekk.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4828"/>
+        <location filename="../ui/observations_tab.py" line="4836"/>
         <source>iNat: iNaturalist observation</source>
         <translation>iNat: iNaturalist-observasjon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4834"/>
+        <location filename="../ui/observations_tab.py" line="4842"/>
         <source>MO: Mushroom Observer observation</source>
         <translation>MO: Mushroom Observer-observasjon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4974"/>
+        <location filename="../ui/observations_tab.py" line="4982"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5067"/>
-        <location filename="../ui/observations_tab.py" line="5106"/>
-        <location filename="../ui/observations_tab.py" line="5710"/>
+        <location filename="../ui/observations_tab.py" line="5075"/>
+        <location filename="../ui/observations_tab.py" line="5114"/>
+        <location filename="../ui/observations_tab.py" line="5718"/>
         <source>Both</source>
         <translation>Begge</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5356"/>
+        <location filename="../ui/observations_tab.py" line="5364"/>
         <source>Update iNaturalist…</source>
         <translation>Oppdater iNaturalist …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5359"/>
+        <location filename="../ui/observations_tab.py" line="5367"/>
         <source>Publish to iNaturalist</source>
         <translation>Publiser til iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5364"/>
+        <location filename="../ui/observations_tab.py" line="5372"/>
         <source>Check the linked iNaturalist observation, then add the selected images or offer to republish if the link is stale.</source>
         <translation>Sjekk den koblede iNaturalist-observasjonen, og legg så til de valgte bildene eller tilby ny publisering hvis koblingen er utdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5635"/>
+        <location filename="../ui/observations_tab.py" line="5643"/>
         <source>Publish to Artsobservasjoner and iNaturalist in one pass.</source>
         <translation>Publiser til Artsobservasjoner og iNaturalist i én omgang.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5704"/>
+        <location filename="../ui/observations_tab.py" line="5712"/>
         <source>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</source>
         <translation>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5714"/>
+        <location filename="../ui/observations_tab.py" line="5722"/>
         <source>Choose where to publish: {targets}. Saved logins will be used automatically when available.</source>
         <translation>Choose where to publish: {targets}. Saved logins will be used automatically when available.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5770"/>
-        <location filename="../ui/observations_tab.py" line="5941"/>
+        <location filename="../ui/observations_tab.py" line="5778"/>
+        <location filename="../ui/observations_tab.py" line="5949"/>
         <source>Open Online publishing and log in before publishing.</source>
         <translation>Open Online publishing and log in before publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5809"/>
+        <location filename="../ui/observations_tab.py" line="5817"/>
         <source>Publishing {current}/{total}...</source>
         <translation>Publiserer {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5847"/>
+        <location filename="../ui/observations_tab.py" line="5855"/>
         <source>Publishing to {target} was cancelled.</source>
         <translation>Publisering til {target} ble avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5854"/>
+        <location filename="../ui/observations_tab.py" line="5862"/>
         <source>Published {count} observations to {target}, with warnings.</source>
         <translation>Publiserte {count} observasjoner til {target}, med advarsler.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5863"/>
+        <location filename="../ui/observations_tab.py" line="5871"/>
         <source>Published {count} observations to {target}.</source>
         <translation>Publiserte {count} observasjoner til {target}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5874"/>
+        <location filename="../ui/observations_tab.py" line="5882"/>
         <source>Published {ok}/{total} observations to {target}. Failed: {failed_count}.</source>
         <translation>Publiserte {ok}/{total} observasjoner til {target}. Mislyktes: {failed_count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5883"/>
+        <location filename="../ui/observations_tab.py" line="5891"/>
         <source>Publishing to {target} failed for all selected observations.</source>
         <translation>Publisering til {target} mislyktes for alle valgte observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6470"/>
+        <location filename="../ui/observations_tab.py" line="6478"/>
         <source>Recent cloud import {id}</source>
         <translation>Nylig skyimport {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6473"/>
+        <location filename="../ui/observations_tab.py" line="6481"/>
         <source>Cloud observation {id}</source>
         <translation>Skyobservasjon {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6475"/>
+        <location filename="../ui/observations_tab.py" line="6483"/>
         <source>Observation {id}</source>
         <translation>Observasjon {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6577"/>
+        <location filename="../ui/observations_tab.py" line="6585"/>
         <source>Refreshed db.</source>
         <translation>Databasen ble oppdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7377"/>
+        <location filename="../ui/observations_tab.py" line="7385"/>
         <source>Same date/time</source>
         <translation>Same date/time</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7380"/>
+        <location filename="../ui/observations_tab.py" line="7388"/>
         <source>Same taxon</source>
         <translation>Same taxon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7383"/>
+        <location filename="../ui/observations_tab.py" line="7391"/>
         <source>Same location</source>
         <translation>Same location</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7386"/>
+        <location filename="../ui/observations_tab.py" line="7394"/>
         <source>Shared image filename</source>
         <translation>Shared image filename</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7386"/>
+        <location filename="../ui/observations_tab.py" line="7394"/>
         <source>Shared image filenames</source>
         <translation>Shared image filenames</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7429"/>
+        <location filename="../ui/observations_tab.py" line="7437"/>
         <source>Possible Duplicate Observation</source>
         <translation>Possible Duplicate Observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7437"/>
+        <location filename="../ui/observations_tab.py" line="7445"/>
         <source>A similar observation already exists. Do you still want to create a new observation?</source>
         <translation>A similar observation already exists. Do you still want to create a new observation?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7445"/>
+        <location filename="../ui/observations_tab.py" line="7453"/>
         <source>Date: {value}</source>
         <translation>Date: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7447"/>
-        <location filename="../ui/observations_tab.py" line="7489"/>
+        <location filename="../ui/observations_tab.py" line="7455"/>
+        <location filename="../ui/observations_tab.py" line="7497"/>
         <source>Location: {value}</source>
         <translation>Location: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7451"/>
+        <location filename="../ui/observations_tab.py" line="7459"/>
         <source>Taxon: {value}</source>
         <translation>Taxon: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7477"/>
+        <location filename="../ui/observations_tab.py" line="7485"/>
         <source>#{id}  {date}  {label}</source>
         <translation>#{id}  {date}  {label}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7479"/>
+        <location filename="../ui/observations_tab.py" line="7487"/>
         <source>Unknown date</source>
         <translation>Unknown date</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7480"/>
+        <location filename="../ui/observations_tab.py" line="7488"/>
         <source>Unnamed observation</source>
         <translation>Unnamed observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7491"/>
+        <location filename="../ui/observations_tab.py" line="7499"/>
         <source>Images: {count}</source>
         <translation>Images: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7493"/>
+        <location filename="../ui/observations_tab.py" line="7501"/>
         <source>Match: {value}</source>
         <translation>Match: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7526"/>
+        <location filename="../ui/observations_tab.py" line="7534"/>
         <source>Create Anyway</source>
         <translation>Create Anyway</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7528"/>
+        <location filename="../ui/observations_tab.py" line="7536"/>
         <source>Go Back</source>
         <translation>Go Back</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7561"/>
+        <location filename="../ui/observations_tab.py" line="7569"/>
         <source>Photo</source>
         <translation>Photo</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7609"/>
+        <location filename="../ui/observations_tab.py" line="7617"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7610"/>
+        <location filename="../ui/observations_tab.py" line="7618"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7611"/>
+        <location filename="../ui/observations_tab.py" line="7619"/>
         <source>Mount</source>
         <translation>Monteringsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7612"/>
+        <location filename="../ui/observations_tab.py" line="7620"/>
         <source>Stain</source>
         <translation>Farging</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7613"/>
+        <location filename="../ui/observations_tab.py" line="7621"/>
         <source>Condition</source>
         <translation>Tilstand</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7614"/>
+        <location filename="../ui/observations_tab.py" line="7622"/>
         <source>Source</source>
         <translation>Kilde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8131"/>
+        <location filename="../ui/observations_tab.py" line="8139"/>
         <source>Selected images will be edited</source>
         <translation>Valgte bilder vil bli redigert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8163"/>
+        <location filename="../ui/observations_tab.py" line="8171"/>
         <source>Delete the cloud copy of this image?
 
 The local file stays on this computer. The cloud copy will be removed from Cloud on your next sync.</source>
@@ -10844,7 +10839,7 @@ The local file stays on this computer. The cloud copy will be removed from Cloud
 Den lokale filen forblir på denne datamaskinen. Skykopien vil bli fjernet fra Cloud ved neste synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8169"/>
+        <location filename="../ui/observations_tab.py" line="8177"/>
         <source>Delete the cloud copies of {count} images?
 
 The local files stay on this computer. The cloud copies will be removed from Cloud on your next sync.</source>
@@ -10853,187 +10848,187 @@ The local files stay on this computer. The cloud copies will be removed from Clo
 De lokale filene forblir på denne datamaskinen. Skykopiene vil bli fjernet fra Cloud ved neste synkronisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8174"/>
+        <location filename="../ui/observations_tab.py" line="8182"/>
         <source>Delete cloud copies</source>
         <translation>Slett skykopier</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8189"/>
+        <location filename="../ui/observations_tab.py" line="8197"/>
         <source>Failed to queue cloud image deletion.</source>
         <translation>Kunne ikke sette i kø for sletting av skybilde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8202"/>
+        <location filename="../ui/observations_tab.py" line="8210"/>
         <source>No cloud copies to delete.</source>
         <translation>Ingen skykopier å slette.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8221"/>
+        <location filename="../ui/observations_tab.py" line="8229"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Skykopi merket for sletting. Synkroniser for å bruke endringen til Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8225"/>
+        <location filename="../ui/observations_tab.py" line="8233"/>
         <source>{count} cloud copies marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>{count} skykopier merket for sletting. Synkroniser for å bruke endringen til Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8244"/>
+        <location filename="../ui/observations_tab.py" line="8252"/>
         <source>Cloud images cannot be deleted from the local gallery.</source>
         <translation>Skybilder kan ikke slettes fra det lokale galleriet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8261"/>
-        <location filename="../ui/observations_tab.py" line="8320"/>
+        <location filename="../ui/observations_tab.py" line="8269"/>
+        <location filename="../ui/observations_tab.py" line="8328"/>
         <source>Image deleted.</source>
         <translation>Bildet ble slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8301"/>
+        <location filename="../ui/observations_tab.py" line="8309"/>
         <source>Delete {count} selected images?</source>
         <translation>Slette {count} valgte bilder?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8313"/>
+        <location filename="../ui/observations_tab.py" line="8321"/>
         <source>selected image</source>
         <translation>valgt bilde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8323"/>
+        <location filename="../ui/observations_tab.py" line="8331"/>
         <source>{count} images deleted.</source>
         <translation>{count} bilder slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8365"/>
+        <location filename="../ui/observations_tab.py" line="8373"/>
         <source>Select observation to move the selected photos to.</source>
         <translation>Velg observasjonen de valgte bildene skal flyttes til.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8413"/>
+        <location filename="../ui/observations_tab.py" line="8421"/>
         <source>Could not move selected images: {error}</source>
         <translation>Kunne ikke flytte valgte bilder: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8447"/>
+        <location filename="../ui/observations_tab.py" line="8455"/>
         <source>Moved {count} images to observation {obs_id}, but could not keep which ones are checked. Check them again under the image strip.</source>
         <translation>Flyttet {count} bilder til observasjon {obs_id}, men kunne ikke beholde hvilke som er avkrysset. Kryss dem av på nytt under bildestripen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8455"/>
+        <location filename="../ui/observations_tab.py" line="8463"/>
         <source>Moved {count} images to observation {obs_id}.</source>
         <translation>Flyttet {count} bilder til observasjon {obs_id}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9068"/>
-        <location filename="../ui/observations_tab.py" line="9088"/>
-        <location filename="../ui/observations_tab.py" line="9264"/>
+        <location filename="../ui/observations_tab.py" line="9076"/>
+        <location filename="../ui/observations_tab.py" line="9096"/>
+        <location filename="../ui/observations_tab.py" line="9272"/>
         <source>Could not prepare image {index} for cloud upload.</source>
         <translation>Kunne ikke klargjøre bilde {index} for skyopplasting.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9284"/>
+        <location filename="../ui/observations_tab.py" line="9292"/>
         <source>Could not save image {index} for cloud upload.</source>
         <translation>Kunne ikke lagre bilde {index} for skyopplasting.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9767"/>
+        <location filename="../ui/observations_tab.py" line="9775"/>
         <source>Preparing annotated image {current}/{total}...</source>
         <translation>Forbereder annotert bilde {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10085"/>
+        <location filename="../ui/observations_tab.py" line="10093"/>
         <source>Preparing measure plot image...</source>
         <translation>Forbereder maleplott-bilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10097"/>
-        <location filename="../ui/observations_tab.py" line="10230"/>
+        <location filename="../ui/observations_tab.py" line="10105"/>
+        <location filename="../ui/observations_tab.py" line="10238"/>
         <source>Rendering measure plot image...</source>
         <translation>Rendrer maleplott-bilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10125"/>
+        <location filename="../ui/observations_tab.py" line="10133"/>
         <source>Collecting measurement data...</source>
         <translation>Samler maledata...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10172"/>
+        <location filename="../ui/observations_tab.py" line="10180"/>
         <source>Length (μm)</source>
         <translation>Lengde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10173"/>
+        <location filename="../ui/observations_tab.py" line="10181"/>
         <source>Width (μm)</source>
         <translation>Bredde (μm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10223"/>
+        <location filename="../ui/observations_tab.py" line="10231"/>
         <source>Length</source>
         <translation>Lengde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10224"/>
+        <location filename="../ui/observations_tab.py" line="10232"/>
         <source>Width</source>
         <translation>Bredde</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10273"/>
+        <location filename="../ui/observations_tab.py" line="10281"/>
         <source>Preparing thumbnail gallery image...</source>
         <translation>Forbereder miniatyrgalleribilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10474"/>
+        <location filename="../ui/observations_tab.py" line="10482"/>
         <source>Composing thumbnail gallery image...</source>
         <translation>Setter sammen miniatyrgalleribilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10642"/>
+        <location filename="../ui/observations_tab.py" line="10650"/>
         <source>Preparing annotated images...</source>
         <translation>Forbereder annoterte bilder...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10670"/>
-        <location filename="../ui/observations_tab.py" line="10674"/>
+        <location filename="../ui/observations_tab.py" line="10678"/>
+        <location filename="../ui/observations_tab.py" line="10682"/>
         <source>No annotated images were generated; original images were used.</source>
         <translation>Ingen annoterte bilder ble laget; originalbildene ble brukt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10701"/>
+        <location filename="../ui/observations_tab.py" line="10709"/>
         <source>Preparing measure plot...</source>
         <translation>Forbereder maleplott...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10716"/>
+        <location filename="../ui/observations_tab.py" line="10724"/>
         <source>Could not generate measure plot image.</source>
         <translation>Kunne ikke lage maleplott-bilde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10721"/>
+        <location filename="../ui/observations_tab.py" line="10729"/>
         <source>Preparing thumbnail gallery...</source>
         <translation>Forbereder miniatyrgalleri...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10756"/>
+        <location filename="../ui/observations_tab.py" line="10764"/>
         <source>Could not generate thumbnail gallery image.</source>
         <translation>Kunne ikke lage miniatyrgalleribilde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10783"/>
+        <location filename="../ui/observations_tab.py" line="10791"/>
         <source>Media files prepared.</source>
         <translation>Mediefiler klargjort.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11027"/>
+        <location filename="../ui/observations_tab.py" line="11035"/>
         <source>Upload failed: could not check the linked {service} observation. The existing link was kept.</source>
         <translation>Opplasting mislyktes: kunne ikke sjekke den koblede {service}-observasjonen. Den eksisterende koblingen er beholdt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11069"/>
+        <location filename="../ui/observations_tab.py" line="11077"/>
         <source>Add images to iNaturalist</source>
         <translation>Legg til bilder på iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11071"/>
+        <location filename="../ui/observations_tab.py" line="11079"/>
         <source>Add the {count} selected image(s) to the existing iNaturalist observation {id}?
 
 Only the images in your current publishing selection are sent. Sporely does not track which images were already uploaded, so any image you published before will be added again as a duplicate.
@@ -11046,7 +11041,7 @@ Bare bildene i gjeldende publiseringsutvalg sendes. Sporely holder ikke oversikt
 Ingenting annet på iNaturalist-observasjonen endres.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11148"/>
+        <location filename="../ui/observations_tab.py" line="11156"/>
         <source>This removes the stored iNaturalist link from Sporely only. It does not delete or modify anything on iNaturalist: the observation and its photos stay exactly as they are.
 
 Afterwards Sporely treats the find as unpublished, so publishing again would create a new iNaturalist observation.</source>
@@ -11055,47 +11050,47 @@ Afterwards Sporely treats the find as unpublished, so publishing again would cre
 Etterpå behandler Sporely funnet som upublisert, så en ny publisering vil lage en ny iNaturalist-observasjon.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11358"/>
+        <location filename="../ui/observations_tab.py" line="11366"/>
         <source>Upload failed: observation not found.</source>
         <translation>Opplasting mislyktes: fant ikke observasjonen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11377"/>
+        <location filename="../ui/observations_tab.py" line="11385"/>
         <source>Upload failed: this observation is missing GPS coordinates.</source>
         <translation>Opplasting mislyktes: observasjonen mangler GPS-koordinater.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11442"/>
+        <location filename="../ui/observations_tab.py" line="11450"/>
         <source>Upload failed: no uploader is configured for the selected target.</source>
         <translation>Opplasting mislyktes: ingen opplaster er konfigurert for valgt mal.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11382"/>
+        <location filename="../ui/observations_tab.py" line="11390"/>
         <source>Upload failed: observation date is missing.</source>
         <translation>Opplasting mislyktes: observasjonsdato mangler.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11502"/>
+        <location filename="../ui/observations_tab.py" line="11510"/>
         <source>Upload failed: could not load Artsobservasjoner login helper ({error}).</source>
         <translation>Opplasting mislyktes: kunne ikke laste inn Artsobservasjoner-innloggingshjelper ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11587"/>
+        <location filename="../ui/observations_tab.py" line="11595"/>
         <source>Upload failed: could not load iNaturalist OAuth helper ({error}).</source>
         <translation>Opplasting mislyktes: kunne ikke laste inn iNaturalist OAuth-hjelper ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11593"/>
+        <location filename="../ui/observations_tab.py" line="11601"/>
         <source>Not logged in to iNaturalist. Log in via Settings -&gt; Online publishing.</source>
         <translation>Ikke logget inn i iNaturalist. Logg inn via Innstillinger -&gt; Nettpublisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11627"/>
+        <location filename="../ui/observations_tab.py" line="11635"/>
         <source>Not logged in to Mushroom Observer. Log in via Settings -&gt; Online publishing.</source>
         <translation>Ikke logget inn i Mushroom Observer. Logg inn via Innstillinger -&gt; Nettpublisering.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4975"/>
+        <location filename="../ui/observations_tab.py" line="4983"/>
         <source>Cancel</source>
         <translation>Avbryt</translation>
     </message>
@@ -11110,144 +11105,144 @@ Etterpå behandler Sporely funnet som upublisert, så en ny publisering vil lage
         <translation>Synkroniser med skyen nå (R)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11760"/>
+        <location filename="../ui/observations_tab.py" line="11768"/>
         <source>Preparing media for upload...</source>
         <translation>Forbereder medier for opplasting...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11781"/>
+        <location filename="../ui/observations_tab.py" line="11789"/>
         <source>Upload failed: no images are available for this observation.</source>
         <translation>Opplasting mislyktes: ingen bilder er tilgjengelige for denne observasjonen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11877"/>
+        <location filename="../ui/observations_tab.py" line="11885"/>
         <source>Connecting to {target}...</source>
         <translation>Kobler til {target}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11935"/>
-        <location filename="../ui/observations_tab.py" line="11948"/>
+        <location filename="../ui/observations_tab.py" line="11943"/>
+        <location filename="../ui/observations_tab.py" line="11956"/>
         <source>Uploading: {step}</source>
         <translation>Laster opp: {step}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11966"/>
+        <location filename="../ui/observations_tab.py" line="11974"/>
         <source>Upload cancelled.</source>
         <translation>Opplasting avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11984"/>
+        <location filename="../ui/observations_tab.py" line="11992"/>
         <source>Upload failed: {error}</source>
         <translation>Opplasting mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12080"/>
+        <location filename="../ui/observations_tab.py" line="12088"/>
         <source>Added {done} of {total} images to {target} observation {id}. An image failed to upload, so any images after it were not attempted. The observation&apos;s other details and its earlier photos are unchanged.</source>
         <translation>La til {done} av {total} bilder på {target}-observasjonen {id}. Et bilde kunne ikke lastes opp, så bildene etter det ble ikke forsøkt. Observasjonens øvrige opplysninger og tidligere bilder er uendret.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12112"/>
-        <location filename="../ui/observations_tab.py" line="12138"/>
+        <location filename="../ui/observations_tab.py" line="12120"/>
+        <location filename="../ui/observations_tab.py" line="12146"/>
         <source>Upload completed with warnings: {warning}</source>
         <translation>Opplasting fullfort med advarsler: {warning}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12145"/>
+        <location filename="../ui/observations_tab.py" line="12153"/>
         <source>Upload completed.</source>
         <translation>Opplasting fullfort.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12924"/>
-        <location filename="../ui/observations_tab.py" line="12935"/>
+        <location filename="../ui/observations_tab.py" line="12932"/>
+        <location filename="../ui/observations_tab.py" line="12943"/>
         <source>Deleting observations...</source>
         <translation>Sletter observasjoner...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12943"/>
+        <location filename="../ui/observations_tab.py" line="12951"/>
         <source>cloud observation</source>
         <translation>skyobservasjon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12945"/>
+        <location filename="../ui/observations_tab.py" line="12953"/>
         <source>Deleting cloud observation {current}/{total}: {name}</source>
         <translation>Sletter skyobservasjon {current}/{total}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12974"/>
+        <location filename="../ui/observations_tab.py" line="12982"/>
         <source>observation</source>
         <translation>observasjon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12978"/>
+        <location filename="../ui/observations_tab.py" line="12986"/>
         <source>Deleting observation {current}/{total}: {name}</source>
         <translation>Sletter observasjon {current}/{total}: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13001"/>
+        <location filename="../ui/observations_tab.py" line="13009"/>
         <source>Deleting local images for {name}: {current}/{total}</source>
         <translation>Sletter lokale bilder for {name}: {current}/{total}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13066"/>
+        <location filename="../ui/observations_tab.py" line="13074"/>
         <source>Finishing delete...</source>
         <translation>Fullfører sletting...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13094"/>
+        <location filename="../ui/observations_tab.py" line="13102"/>
         <source>Observation deleted with {count} cleanup issue(s).</source>
         <translation>Observasjon slettet med {count} oppryddingsproblem(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13099"/>
+        <location filename="../ui/observations_tab.py" line="13107"/>
         <source>Cloud observation deleted.</source>
         <translation>Skyobservasjon slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13101"/>
+        <location filename="../ui/observations_tab.py" line="13109"/>
         <source>Observation deleted.</source>
         <translation>Observasjon slettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13104"/>
+        <location filename="../ui/observations_tab.py" line="13112"/>
         <source>Deleted {count} observations with {issues} cleanup issue(s).</source>
         <translation>Slettet {count} observasjoner med {issues} oppryddingsproblem(er).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13113"/>
+        <location filename="../ui/observations_tab.py" line="13121"/>
         <source>Deleted {count} observations.</source>
         <translation>Slettet {count} observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13127"/>
-        <location filename="../ui/observations_tab.py" line="13160"/>
+        <location filename="../ui/observations_tab.py" line="13135"/>
+        <location filename="../ui/observations_tab.py" line="13168"/>
         <source>cloud {id}: not logged in to Sporely Cloud</source>
         <translation>sky {id}: ikke logget inn i Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13044"/>
-        <location filename="../ui/observations_tab.py" line="13140"/>
-        <location filename="../ui/observations_tab.py" line="13167"/>
+        <location filename="../ui/observations_tab.py" line="13052"/>
+        <location filename="../ui/observations_tab.py" line="13148"/>
+        <location filename="../ui/observations_tab.py" line="13175"/>
         <source>cloud {id}: {error}</source>
         <translation>sky {id}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13150"/>
+        <location filename="../ui/observations_tab.py" line="13158"/>
         <source>cloud observation: invalid row data</source>
         <translation>skyobservasjon: ugyldige raddata</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13154"/>
+        <location filename="../ui/observations_tab.py" line="13162"/>
         <source>cloud observation: missing id</source>
         <translation>skyobservasjon: mangler id</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13289"/>
+        <location filename="../ui/observations_tab.py" line="13297"/>
         <source>Missing image files detected ({count}). Relink or remove them.</source>
         <translation>Oppdaget manglende bildefiler ({count}). Koble til pa nytt eller fjern dem.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11751"/>
-        <location filename="../ui/observations_tab.py" line="11959"/>
+        <location filename="../ui/observations_tab.py" line="11759"/>
+        <location filename="../ui/observations_tab.py" line="11967"/>
         <source>Preparing upload...</source>
         <translation>Forbereder opplasting...</translation>
     </message>
@@ -11349,135 +11344,135 @@ Open Sync now to review the error details.</source>
         <translation>Sky-synkroniseringen mislyktes. Logg inn igjen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4133"/>
+        <location filename="../ui/observations_tab.py" line="4141"/>
         <source>Apply this choice to all remaining deleted cloud observations</source>
         <translation>Bruk dette valget på alle gjenværende slettede skyobservasjoner</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4135"/>
+        <location filename="../ui/observations_tab.py" line="4143"/>
         <source>Delete local copy</source>
         <translation>Slett lokal kopi</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4136"/>
+        <location filename="../ui/observations_tab.py" line="4144"/>
         <source>Keep local only (Unlink)</source>
         <translation>Behold kun lokalt (koble fra)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4288"/>
+        <location filename="../ui/observations_tab.py" line="4296"/>
         <source>{count} will retry</source>
         <translation>{count} vil prøve på nytt</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4302"/>
+        <location filename="../ui/observations_tab.py" line="4310"/>
         <source>Cloud sync finished with {count} retryable issue(s).</source>
         <translation>Skysynkronisering fullført med {count} problemer som kan prøves på nytt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4318"/>
+        <location filename="../ui/observations_tab.py" line="4326"/>
         <source>Cloud sync blocked.</source>
         <translation>Skysynkronisering blokkert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4321"/>
+        <location filename="../ui/observations_tab.py" line="4329"/>
         <source>Cloud sync needs retry.</source>
         <translation>Skysynkronisering må prøves på nytt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4372"/>
+        <location filename="../ui/observations_tab.py" line="4380"/>
         <source>{count} reference change(s) are waiting because another of your devices with an older Sporely version synced recently. They upload automatically once that device is updated and syncs, or up to 30 days after it last synced. The changes stay saved here.</source>
         <translation>{count} referanseendring(er) venter fordi en annen av enhetene dine med en eldre Sporely-versjon har synkronisert nylig. De lastes opp automatisk når den enheten er oppdatert og synkroniserer, eller inntil 30 dager etter at den sist synkroniserte. Endringene er fortsatt lagret her.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4617"/>
+        <location filename="../ui/observations_tab.py" line="4625"/>
         <source>1 image added to a published observation. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>1 bilde lagt til i publisert observasjon. Logg inn i Artsobservasjoner (web), og klikk Oppdater db.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4624"/>
+        <location filename="../ui/observations_tab.py" line="4632"/>
         <source>{count} images added to published observations. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>{count} bilder lagt til i publiserte observasjoner. Logg inn i Artsobservasjoner (web), og klikk Oppdater db.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5358"/>
+        <location filename="../ui/observations_tab.py" line="5366"/>
         <source>Publish / update iNaturalist…</source>
         <translation>Publiser / oppdater iNaturalist …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5369"/>
+        <location filename="../ui/observations_tab.py" line="5377"/>
         <source>Publish unlinked finds as new iNaturalist observations; check the linked observations and then add the selected images or offer to republish if a link is stale.</source>
         <translation>Publiser ukoblede funn som nye iNaturalist-observasjoner; sjekk de koblede observasjonene og legg så til de valgte bildene eller tilby ny publisering hvis en kobling er utdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5373"/>
+        <location filename="../ui/observations_tab.py" line="5381"/>
         <source>Publish the selected find(s) as new iNaturalist observations.</source>
         <translation>Publiser valgte funn som nye iNaturalist-observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5642"/>
+        <location filename="../ui/observations_tab.py" line="5650"/>
         <source>Unavailable: the selection already has an iNaturalist ID. Use the individual iNaturalist action to add images to a linked observation or to repair a stale link.</source>
         <translation>Ikke tilgjengelig: utvalget har allerede en iNaturalist-ID. Bruk iNaturalist-handlingen for enkeltobservasjoner for å legge til bilder på en koblet observasjon eller reparere en utdatert kobling.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5654"/>
+        <location filename="../ui/observations_tab.py" line="5662"/>
         <source>Unavailable: the selection already has a publication ID in {targets}. Use the individual publishing actions instead.</source>
         <translation>Ikke tilgjengelig: utvalget har allerede en publiserings-ID i {targets}. Bruk publiseringshandlingene for enkeltobservasjoner i stedet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6524"/>
+        <location filename="../ui/observations_tab.py" line="6532"/>
         <source>Open map service</source>
         <translation>Apne karttjeneste</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9057"/>
-        <location filename="../ui/observations_tab.py" line="9252"/>
+        <location filename="../ui/observations_tab.py" line="9065"/>
+        <location filename="../ui/observations_tab.py" line="9260"/>
         <source>Preparing upload {current}/{total}...</source>
         <translation>Forbereder opplasting {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10289"/>
+        <location filename="../ui/observations_tab.py" line="10297"/>
         <source>measurement thumbnails</source>
         <translation>måleminiatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10291"/>
+        <location filename="../ui/observations_tab.py" line="10299"/>
         <source>spore thumbnails</source>
         <translation>sporeminiatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10293"/>
+        <location filename="../ui/observations_tab.py" line="10301"/>
         <source>thumbnails</source>
         <translation>miniatyrer</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10394"/>
-        <location filename="../ui/observations_tab.py" line="10456"/>
+        <location filename="../ui/observations_tab.py" line="10402"/>
+        <location filename="../ui/observations_tab.py" line="10464"/>
         <source>Rendering thumbnail gallery {current}/{total} {item_label} for this observation...</source>
         <translation>Rendrer miniatyrgalleri {current}/{total} {item_label} for denne observasjonen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10578"/>
-        <location filename="../ui/observations_tab.py" line="10761"/>
+        <location filename="../ui/observations_tab.py" line="10586"/>
+        <location filename="../ui/observations_tab.py" line="10769"/>
         <source>Preparing plate image...</source>
         <translation>Forbereder platebilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10588"/>
+        <location filename="../ui/observations_tab.py" line="10596"/>
         <source>Rendering plate image...</source>
         <translation>Rendrer platebilde...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10776"/>
+        <location filename="../ui/observations_tab.py" line="10784"/>
         <source>Could not generate plate image.</source>
         <translation>Kunne ikke lage platebilde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11040"/>
+        <location filename="../ui/observations_tab.py" line="11048"/>
         <source>Republish to iNaturalist</source>
         <translation>Publiser på nytt til iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11042"/>
+        <location filename="../ui/observations_tab.py" line="11050"/>
         <source>The linked iNaturalist observation {id} no longer exists.
 
 Publish this find as a new iNaturalist observation?
@@ -11490,152 +11485,152 @@ Publisere dette funnet som en ny iNaturalist-observasjon?
 Sporelys lagrede kobling erstattes bare hvis den nye observasjonen blir opprettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11101"/>
+        <location filename="../ui/observations_tab.py" line="11109"/>
         <source>Clear iNaturalist link…</source>
         <translation>Fjern iNaturalist-kobling …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11106"/>
+        <location filename="../ui/observations_tab.py" line="11114"/>
         <source>Remove Sporely&apos;s stored iNaturalist link. Nothing on iNaturalist is changed.</source>
         <translation>Fjern Sporelys lagrede iNaturalist-kobling. Ingenting på iNaturalist endres.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11110"/>
+        <location filename="../ui/observations_tab.py" line="11118"/>
         <source>Unavailable: none of the selected observations has a stored iNaturalist link.</source>
         <translation>Ikke tilgjengelig: ingen av de valgte observasjonene har en lagret iNaturalist-kobling.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11141"/>
+        <location filename="../ui/observations_tab.py" line="11149"/>
         <source>Clear Sporely&apos;s link to iNaturalist observation {ids}?</source>
         <translation>Fjerne Sporelys kobling til iNaturalist-observasjonen {ids}?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11145"/>
+        <location filename="../ui/observations_tab.py" line="11153"/>
         <source>Clear Sporely&apos;s links to {count} iNaturalist observations ({ids})?</source>
         <translation>Fjerne Sporelys koblinger til {count} iNaturalist-observasjoner ({ids})?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11156"/>
+        <location filename="../ui/observations_tab.py" line="11164"/>
         <source>Clear iNaturalist link</source>
         <translation>Fjern iNaturalist-kobling</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11165"/>
+        <location filename="../ui/observations_tab.py" line="11173"/>
         <source>None of the selected observations has a stored iNaturalist link.</source>
         <translation>Ingen av de valgte observasjonene har en lagret iNaturalist-kobling.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11199"/>
+        <location filename="../ui/observations_tab.py" line="11207"/>
         <source>Could not clear the iNaturalist link: {error}</source>
         <translation>Kunne ikke fjerne iNaturalist-koblingen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11205"/>
+        <location filename="../ui/observations_tab.py" line="11213"/>
         <source>Cleared the stored iNaturalist link for {count} observation(s). Nothing on iNaturalist was changed.</source>
         <translation>Fjernet den lagrede iNaturalist-koblingen for {count} observasjon(er). Ingenting på iNaturalist ble endret.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11475"/>
+        <location filename="../ui/observations_tab.py" line="11483"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images, including generated plot, gallery, or plate images (Settings - Online publishing).</source>
         <translation>Artsobservasjoner tillater opptil 10 bilder per observasjon. Du har {count} bilder, inkludert genererte plott-, galleri- eller platebilder (Innstillinger - Nettpublisering).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11564"/>
+        <location filename="../ui/observations_tab.py" line="11572"/>
         <source>Upload failed: missing iNaturalist Client ID.</source>
         <translation>Opplasting mislyktes: mangler iNaturalist klient-ID.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11791"/>
+        <location filename="../ui/observations_tab.py" line="11799"/>
         <source>Upload failed: no images are selected to add to the existing {service} observation.</source>
         <translation>Opplasting mislyktes: ingen bilder er valgt for å legges til den eksisterende {service}-observasjonen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12008"/>
+        <location filename="../ui/observations_tab.py" line="12016"/>
         <source>Upload failed: could not add images to the existing {service} observation {id}. The existing link and its photos are unchanged.</source>
         <translation>Opplasting mislyktes: kunne ikke legge til bilder på den eksisterende {service}-observasjonen {id}. Den eksisterende koblingen og bildene er uendret.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12091"/>
+        <location filename="../ui/observations_tab.py" line="12099"/>
         <source>Published to {target} (ID {id}), but image upload failed. The observation exists without those images.</source>
         <translation>Publisert til {target} (ID {id}), men bildeopplastingen mislyktes. Observasjonen finnes uten disse bildene.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12104"/>
+        <location filename="../ui/observations_tab.py" line="12112"/>
         <source>Observation published, but image upload failed. Images remain pending.</source>
         <translation>Observasjonen ble publisert, men bildeopplastingen mislyktes. Bildene forblir ventende.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12120"/>
+        <location filename="../ui/observations_tab.py" line="12128"/>
         <source>Added {count} image(s) to {target} observation {id}.</source>
         <translation>La til {count} bilde(r) på {target}-observasjonen {id}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12472"/>
+        <location filename="../ui/observations_tab.py" line="12480"/>
         <source>Images updated.</source>
         <translation>Bilder oppdatert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12700"/>
+        <location filename="../ui/observations_tab.py" line="12708"/>
         <source>Processing images...</source>
         <translation>Behandler bilder...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12706"/>
+        <location filename="../ui/observations_tab.py" line="12714"/>
         <source>Processing Images</source>
         <translation>Behandler bilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12719"/>
+        <location filename="../ui/observations_tab.py" line="12727"/>
         <source>Processing image {current}/{total}</source>
         <translation>Behandler bilde {current}/{total}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12750"/>
+        <location filename="../ui/observations_tab.py" line="12758"/>
         <source>Observation imported from cloud.</source>
         <translation>Observasjon importert fra skyen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12752"/>
+        <location filename="../ui/observations_tab.py" line="12760"/>
         <source>Observation created.</source>
         <translation>Observasjon opprettet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12777"/>
+        <location filename="../ui/observations_tab.py" line="12785"/>
         <source>No spore annotations to export. Measure spores first to create training data.</source>
         <translation>Ingen sporeannotasjoner a eksportere. Mal sporer forst for a lage treningsdata.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12782"/>
+        <location filename="../ui/observations_tab.py" line="12790"/>
         <source>Select an output directory for ML export.</source>
         <translation>Velg en utmappe for ML-eksport.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12790"/>
+        <location filename="../ui/observations_tab.py" line="12798"/>
         <source>ML export cancelled.</source>
         <translation>ML-eksport avbrutt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12799"/>
+        <location filename="../ui/observations_tab.py" line="12807"/>
         <source>Export complete. Images: {images}, annotations: {annotations}, skipped: {skipped}.</source>
         <translation>Eksport fullfort. Bilder: {images}, annotasjoner: {annotations}, hoppet over: {skipped}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12806"/>
+        <location filename="../ui/observations_tab.py" line="12814"/>
         <source>Warnings: {count}.</source>
         <translation>Advarsler: {count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12811"/>
+        <location filename="../ui/observations_tab.py" line="12819"/>
         <source>Export failed: {error}</source>
         <translation>Eksport mislyktes: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12822"/>
+        <location filename="../ui/observations_tab.py" line="12830"/>
         <source>Wait for Sporely Cloud sync to finish before deleting observations.</source>
         <translation>Vent til Sporely Cloud-synkronisering er ferdig før du sletter observasjoner.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12848"/>
+        <location filename="../ui/observations_tab.py" line="12856"/>
         <source>Delete cloud observation &apos;{species}&apos;?
 
 This will remove it from Sporely Cloud and delete its synced cloud images.</source>
@@ -11644,7 +11639,7 @@ This will remove it from Sporely Cloud and delete its synced cloud images.</sour
 Dette vil fjerne den fra Sporely Cloud og slette de synkroniserte skybildene.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12856"/>
+        <location filename="../ui/observations_tab.py" line="12864"/>
         <source>Delete observation &apos;{species}&apos;?
 
 This will also delete all associated images and measurements.</source>
@@ -11653,7 +11648,7 @@ This will also delete all associated images and measurements.</source>
 Dette vil også slette alle tilknyttede bilder og målinger.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12862"/>
+        <location filename="../ui/observations_tab.py" line="12870"/>
         <source>Delete {count} observations?
 
 Local observations will also delete their images and measurements.
@@ -11664,7 +11659,7 @@ Lokale observasjoner vil også slette bildene og målingene sine.
 Skyobservasjoner vil bli fjernet fra Sporely Cloud.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12868"/>
+        <location filename="../ui/observations_tab.py" line="12876"/>
         <source>Delete {count} cloud observations?
 
 This will remove them from Sporely Cloud and delete their synced cloud images.</source>
@@ -11673,7 +11668,7 @@ This will remove them from Sporely Cloud and delete their synced cloud images.</
 Dette vil fjerne dem fra Sporely Cloud og slette de synkroniserte skybildene deres.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12873"/>
+        <location filename="../ui/observations_tab.py" line="12881"/>
         <source>Delete {count} observations?
 
 This will also delete all associated images and measurements.</source>
@@ -11685,72 +11680,72 @@ Dette vil også slette alle tilknyttede bilder og målinger.</translation>
 <context>
     <name>PhotoCard</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="481"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="375"/>
         <source>Unavailable</source>
         <translation>Utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="487"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="381"/>
         <source>No counterpart</source>
         <translation>Ingen motpart</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="491"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="385"/>
         <source>Microscope</source>
         <translation>Mikroskop</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="491"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="385"/>
         <source>Field</source>
         <translation>Felt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="493"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="387"/>
         <source>{type} image {position}</source>
         <translation>{type} bilde {position}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="494"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="388"/>
         <source>unknown</source>
         <translation>ukjent</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="498"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="392"/>
         <source>local image #{id}</source>
         <translation>lokalt bilde #{id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="500"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="394"/>
         <source>cloud image {id}</source>
         <translation>skybilde {id}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="510"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="404"/>
         <source>Measurements: {count}</source>
         <translation>Mål: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="526"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="420"/>
         <source>Loading thumbnail…</source>
         <translation>Laster inn miniatyrbilde …</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="531"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="425"/>
         <source>Authentication expired</source>
         <translation>Autentisering er utløpt</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="533"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="427"/>
         <source>Local file unavailable</source>
         <translation>Lokal fil utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="535"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="429"/>
         <source>Cloud thumbnail unavailable</source>
         <translation>Cloud-miniatyrbildet er ikke tilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="542"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="436"/>
         <source>Unsupported image data</source>
         <translation>Bildedata som ikke støttes</translation>
     </message>
@@ -15561,48 +15556,48 @@ Stopping cannot recall copies other users have already made, or anything others 
 <context>
     <name>widget</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="553"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="447"/>
         <source>Same</source>
         <translation>Samme</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="554"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="448"/>
         <source>Only on this device</source>
         <translation>Bare på denne enheten</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="555"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="449"/>
         <source>Only on Sporely Cloud</source>
         <translation>Kun på Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="556"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="450"/>
         <source>Metadata differs</source>
         <translation>Metadata er forskjellige</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="557"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="451"/>
         <source>Measurements differ</source>
         <translation>Målene er forskjellige</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="558"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="452"/>
         <source>Values differ</source>
         <translation>Verdiene er forskjellige</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="559"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="453"/>
         <source>Possible match — review required</source>
         <translation>Mulig samsvar — vurdering kreves</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="560"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="454"/>
         <source>Identity conflict — automatic resolution unavailable</source>
         <translation>Identitetskonflikt — automatisk løsning er utilgjengelig</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="561"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="563"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="455"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="457"/>
         <source>Unavailable</source>
         <translation>Utilgjengelig</translation>
     </message>
