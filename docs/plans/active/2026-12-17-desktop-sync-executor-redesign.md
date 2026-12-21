@@ -1811,6 +1811,11 @@ S4c, S5 and S6 are replaced and will not be implemented.
    run (`CloudChildVersionsMissingError`) instead of syncing observation
    fields only. No observation-only mode is planned: B reaches production
    before any desktop release, and the rollout strategy is fix-forward.
+8. (2026-12-21, the R2a round-2 questions.) (a) The structured spore
+   summaries and the public mosaic leave out measurements kept only on this
+   device (implemented with R3's jobs). (b) A photo kept only on this device
+   keeps that mark when it is moved to another observation: the move never
+   uploads it, nor its measurements (implemented in R2a part 2).
 
 **Open items from the R0 Codex challenge (2026-12-20), mapped:**
 - *In-flight PATCH* (R2a). An unchanged `row_version` on a reread does not
@@ -2175,7 +2180,9 @@ round-2 fixes and the docs commit after them).** R2a was split (AGENTS.md
   structured spore summaries and the public mosaic exclude measurements kept
   only on this device (R3)? (b) A kept photo moved to another observation:
   keep the choice with the photo (carry it in the move), or ask again?
-- *R2a part 2 (open):* one inventory read per observation for push, pull and
+  Answered 2026-12-21 (§11.7 item 8): (a) exclude them (R3); (b) the photo
+  keeps the mark (part 2).
+- *R2a part 2 (scope as planned; record below):* one inventory read per observation for push, pull and
   Download from Cloud; the per-row reconciler (apply, insert-local, review,
   create, tombstone, restore) replacing `_import_remote_measurements_for_observation`,
   `_apply_remote_images_to_local`, `_sync_existing_remote_image_to_local`,
@@ -2187,3 +2194,76 @@ round-2 fixes and the docs commit after them).** R2a was split (AGENTS.md
   removals per observation. The pull's legacy fakes (`pull_bulk_image_metadata`,
   `_pull_remote_measurements_for_images` stubs in about twenty test files)
   move to the inventory double with it.
+
+**R2a part 2 (2026-12-21, done; commits `3544071`, `41c81ce`, `4cdd684`, the
+docs commit after them, and the Codex fixes after it).**
+- *One reconciler* (`utils/cloud_sync_impl/child_reconcile.py`): one
+  inventory read per observation (`begin_child_pass`) for the push (after
+  the observation's outstanding child writes are settled and its removals
+  sent), the pull and Download from Cloud (`reconcile_children`,
+  `materialize_cloud_media_for_observation`); every linked photo and
+  measurement decided one row at a time (apply, keep the baseline current,
+  review, send), cloud-only rows inserted (a pull and Download from Cloud;
+  never a row kept only in the cloud), measurements created only under a
+  live microscope parent, missing files downloaded without replacing an
+  existing working file. The pull has no bulk child read; the push's
+  preflight uses the pass's rows.
+- *Per-row child baselines only.* The observation baseline holds no child
+  rows (`write_baseline` strips them; the post-push and resolution baselines
+  are observation-only); each child baseline is written by the commit that
+  decides that row; a create's acknowledgement installs the new row's link
+  and baseline in the commit that consumes its record (measurements;
+  photo creates keep the byte pass's link until R2b). R4 item (2) (inline
+  child arrays erased by a field-only Apply) is gone with the arrays.
+- *Removals per observation* (`push_observation_photo_removals`): the
+  quiet sync selects a linked observation with a queued removal, sent
+  after its settle and before its child read; one photo's timeout stops
+  only that observation (round 1 item 11, round 2 item 14). Once per
+  database the removals an older build recorded as pending when it only
+  observed them (no local image id, a cloud storage key) are marked synced
+  (`reclassify_observed_remote_removals`); a record without a storage path
+  is ambiguous and stays queued under the per-row checks (a restore since
+  the last acknowledgement is reviewed). A new local deletion over a synced
+  or observed record is pending again (round 2 item 7). A moved photo's
+  removal ends together with a review of it left on the old observation
+  (`drop_moved_removal`; round 2 item 10: the settle reviews it, the next
+  sync sees the move and ends both).
+- *Owner decision (b)*: "keep only on this device" is read across every
+  observation's baseline (`state.kept_local_ids`), so a kept photo and its
+  measurements moved to another observation are never uploaded (round 2
+  item 2). Limit: the entry lives in the source observation's baseline; if
+  that baseline goes (the observation unlinked or deleted), the mark goes
+  with it.
+- *Apply inserts the rows chosen for download* (`_downloaded_child`,
+  `sync_commit._insert_downloaded_child`): in the Apply's transaction, with
+  their baselines at the shown version; a measurement only under a photo on
+  this device or downloaded by the same Apply (its jobs owed); a photo
+  without its file, fetched by the next sync that downloads photos. A
+  requested statistics recompute now runs in the same transaction after the
+  inserts (R4 item (4); no deferral).
+- *Deleted* (`git grep -w` over `utils database tools ui tests`, all zero):
+  `_import_remote_measurements_for_observation`,
+  `_apply_remote_images_to_local`, `_sync_existing_remote_image_to_local`,
+  `_apply_remote_image_metadata_only_to_local`, `reconcile_cloud_photos`,
+  `_push_measurements_for_observation`, `_push_linked_photos_without_new_bytes`,
+  `held_child_rows`, `_store_child_parts`, `_store_post_push_snapshot`,
+  `pull_bulk_image_metadata` (client method and the doubles' stubs, now
+  `cloud_photo_rows` behind the shared inventory double),
+  `_pull_remote_measurements_for_images`, `push_photo_tombstones` (renamed
+  per observation), the bulk-read profiler metrics.
+- *Measured* (`git diff --shortstat c1d955e`, before the Codex fixes):
+  `utils/` + `database/` +1824 −3782, net −1958 (§11.4 estimated about
+  −1,000 for all of R2a). Tests +1723 −3958; about sixty test files moved
+  to the inventory double; tests of deleted functions removed;
+  `tests/test_sync_r2a_part2.py` 16 tests.
+- *Behaviour changes.* A linked row the inventory no longer holds is
+  reviewed only when it has a baseline. A photo kept only in the cloud is
+  never inserted by a pull. Replacing an existing local file with changed
+  cloud bytes waits for R2b's staged installs (only a missing file is
+  downloaded). A photo the reconciler decides in a push is not prepared by
+  that push's byte pass (its bytes wait with its row). A removal whose
+  observation is not linked here is no longer visited (it waits, with no
+  warning).
+- *Not done (R2b, R3):* photo create links and anchors in the byte pass;
+  byte replacement installs; derived outputs leaving out kept measurements
+  (owner decision (a), R3).
