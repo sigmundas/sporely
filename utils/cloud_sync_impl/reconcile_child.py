@@ -669,7 +669,7 @@ def measurement_baseline_of(row: dict) -> dict:
 
 
 #: Jobs a measurement write makes owed (their inputs changed).
-MEASUREMENT_JOBS = ('mosaic', 'spore_summary')
+MEASUREMENT_JOBS = state.MEASUREMENT_JOBS
 
 
 def _measurement_observation(meas: dict) -> tuple[int, str]:

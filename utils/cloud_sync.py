@@ -290,6 +290,7 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (
     _install_created_link,
     commit_child_link,
+    _insert_downloaded_child,
     drop_moved_removal,
     _hand_over_create,
     sends_reviewed_unit,
@@ -1351,6 +1352,7 @@ from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
     ChildRebase,
     Rebase,
     _MEASUREMENT_VALUE_COLUMNS,
+    _downloaded_child,
     _PRESET_CHOICES,
     _RECOMPUTE,
     _decided_child,

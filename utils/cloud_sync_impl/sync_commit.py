@@ -1004,6 +1004,42 @@ def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_g
 
 # ── A resolution's rebase (redesign §11.4, stage R4) ─────────────────────────
 
+def _insert_downloaded_child(cursor, observation_id: int, child, inserted: dict) -> int | None:
+    """Insert the local row of a cloud row a resolution downloads (in the
+    Apply's transaction). ``None`` refuses the Apply: the cloud row, or its
+    key, is already held here, or a measurement's photo is not this
+    observation's."""
+    table = 'images' if child.kind == 'photo' else 'spore_measurements'
+    columns = state._columns(cursor, table)
+    values = dict(child.insert or {})
+    if cursor.execute(f'SELECT 1 FROM {table} WHERE cloud_id = ? LIMIT 1', (str(child.cloud_id),)).fetchone():
+        return None
+    key = str(values.get('sync_key') or '').strip()
+    if key and 'sync_key' in columns and cursor.execute(
+            f'SELECT 1 FROM {table} WHERE sync_key = ? LIMIT 1', (key,)).fetchone():
+        return None
+    now = datetime.now(timezone.utc).isoformat()
+    if child.kind == 'photo':
+        values.update({'observation_id': int(observation_id), 'source_role': 'cloud_recovery_cache',
+                       'file_purpose': 'cache', 'created_at': now})
+    else:
+        parent = inserted.get(('photo', str(child.parent_cloud_id))) if child.parent_cloud_id \
+            else int(values.get('image_id') or 0)
+        if not parent or not cursor.execute('SELECT 1 FROM images WHERE id = ? AND observation_id = ?',
+                                            (int(parent), int(observation_id))).fetchone():
+            return None
+        values['image_id'] = int(parent)
+    values.update({'cloud_id': str(child.cloud_id), 'synced_at': now})
+    row = {name: value for name, value in values.items() if name in columns}
+    cursor.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                   list(row.values()))
+    local_id = int(cursor.lastrowid)
+    if child.kind == 'measurement':
+        for job in state.MEASUREMENT_JOBS:
+            state.record_pending_job(cursor, int(observation_id), job, reason='resolution')
+    return local_id
+
+
 def _local_statistics(cursor, observation_id: int) -> str | None:
     """The spore statistics of the observation's measurements as this
     transaction sees them (the format of the desktop's statistics text)."""
@@ -1136,8 +1172,15 @@ def commit_resolution(rebase) -> CommitResult:
         if rebase.install_link or (adoption and not state.adoption_review_open(cursor, obs_id)):
             # The keyed copy is the create's own row: its marker ends.
             state.delete_create_marker(cursor, obs_id)
+        inserted: dict[tuple[str, str], int] = {}
         for child in rebase.children:
             table = 'images' if child.kind == 'photo' else 'spore_measurements'
+            if child.insert is not None:
+                local_child = _insert_downloaded_child(cursor, obs_id, child, inserted)
+                if local_child is None:
+                    conn.rollback()
+                    return CommitResult(False, 'child_download')
+                inserted[(child.kind, str(child.cloud_id))] = local_child
             if child.link and child.local_id:
                 cursor.execute(
                     f"UPDATE {table} SET cloud_id = ? WHERE id = ? AND TRIM(COALESCE(cloud_id, '')) = '' "
@@ -1176,8 +1219,9 @@ def commit_resolution(rebase) -> CommitResult:
             if child.cloud_id and child.baseline is not None:
                 state.write_child_baseline(
                     cursor, kind=child.kind, cloud_id=child.cloud_id, observation_id=obs_id,
-                    link_generation=generation, local_id=child.local_id, row_version=child.row_version,
-                    snapshot=child.baseline,
+                    link_generation=generation,
+                    local_id=child.local_id or inserted.get((child.kind, str(child.cloud_id))),
+                    row_version=child.row_version, snapshot=child.baseline,
                 )
         retired = sorted(set(rebase.cloud_units) - local_units - set(rebase.restate_units))
         if retired:
@@ -1227,8 +1271,10 @@ def commit_resolution(rebase) -> CommitResult:
         for key, value in (rebase.write_settings or {}).items():
             cursor.execute('INSERT INTO settings (key, value) VALUES (?, ?) '
                            'ON CONFLICT(key) DO UPDATE SET value = excluded.value', (str(key), str(value)))
-        if any(child.download for child in rebase.children) and 'synced_at' in state._columns(cursor, 'observations'):
-            # The pull reads the row again and imports the cloud rows chosen.
+        if any(child.download and child.kind == 'photo' for child in rebase.children) \
+                and 'synced_at' in state._columns(cursor, 'observations'):
+            # The next pull reads the row again and downloads the bytes of
+            # the photos inserted here.
             cursor.execute('UPDATE observations SET synced_at = NULL WHERE id = ?', (obs_id,))
         state.refresh_sync_status(cursor, obs_id)
         status_row = cursor.execute('SELECT sync_status FROM observations WHERE id = ?', (obs_id,)).fetchone()

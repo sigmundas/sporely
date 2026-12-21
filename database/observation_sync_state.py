@@ -771,6 +771,8 @@ CHILD_OP_STATES = ("authorized", "sending", "uncertain")
 JOB_KINDS = ("mosaic", "spore_summary", "statistics", "anchors", "exif", "cover_keys", "repair")
 #: Jobs whose pending state holds a widening of the observation (V8).
 DISCLOSURE_JOBS = frozenset({"mosaic", "spore_summary", "repair"})
+#: Jobs a measurement write or insert makes owed (their inputs changed).
+MEASUREMENT_JOBS = ("mosaic", "spore_summary")
 
 _S4_TABLES_SQL = (
     """

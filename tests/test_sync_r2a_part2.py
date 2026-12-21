@@ -348,3 +348,94 @@ def test_a_photo_kept_only_on_this_device_keeps_that_mark_when_moved(two_desktop
     assert len(cloud.rows("spore_measurements")) == measurements, "nor its measurement"
     assert kept in cloud_sync.kept_only_on_this_device()[0]
     assert kept_measurement in cloud_sync.kept_only_on_this_device()[1]
+
+
+# ── Apply inserts the cloud rows chosen for download ────────────────────────
+
+
+def _jobs(obs_id: int) -> set[str]:
+    conn = get_connection()
+    try:
+        return {str(row[0]) for row in conn.execute(
+            "SELECT job FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,)).fetchall()}
+    finally:
+        conn.close()
+
+
+def test_apply_inserts_the_downloaded_photo_and_measurement_and_recomputes_statistics(two_desktops, tmp_path,
+                                                                                       monkeypatch):
+    """R4 review items 2 and 4: the rows chosen for download are inserted by
+    the Apply itself, each with its own baseline at the version shown, and a
+    requested statistics recompute includes them in the same transaction;
+    the photo's bytes follow with the next sync."""
+    from tests.test_sync_r2a_children import _review
+
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    web_photo = cloud.insert_legacy_row(
+        "observation_images", observation_id=int(obs_cloud_id), image_type="microscope",
+        storage_path=photo["storage_path"], micro_category="spores", notes="from the web",
+        sync_key="6b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a12")
+    web_measurement = cloud.insert_legacy_row(
+        "spore_measurements", image_id=web_photo["id"], length_um=41.0, width_um=12.0,
+        measurement_type="manual", sync_key="7b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a13")
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), spore_statistics="Spores: web")
+    _review(obs_id, ["images", "measurements", "spore_statistics"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    chosen = [spec for spec in cloud_sync.choice_specs(detail)
+              if spec["kind"] in {"image", "measurement"} and spec.get("side") == "cloud_only"]
+    assert {spec["cloud_id"] for spec in chosen} == {str(web_photo["id"]), str(web_measurement["id"])}
+    plan = {"baseline": detail["plan_baseline"], "items": [{**spec, "choice": "download"} for spec in chosen]}
+    assert (detail.get("derived_statistics") or {}).get("status") == "recompute_from_measurements"
+    plan["derived_statistics"] = "recompute_from_measurements"
+    statistics_before = _row("observations", obs_id)["spore_statistics"]
+
+    result = cloud_sync.apply_resolution(obs_id, plan)
+
+    assert result["downloads"]
+    [local_photo] = [img for img in ImageDB.get_images_for_observation(obs_id)
+                     if str(img.get("cloud_id") or "") == str(web_photo["id"])]
+    assert local_photo["notes"] == "from the web" and not local_photo["filepath"]
+    [local_measurement] = [m for m in MeasurementDB.get_measurements_for_image(local_photo["id"])
+                           if str(m.get("cloud_id") or "") == str(web_measurement["id"])]
+    assert local_measurement["length_um"] == 41.0
+    assert _baseline(obs_id, "photo", web_photo["id"])[1] == web_photo["row_version"]
+    assert _baseline(obs_id, "measurement", web_measurement["id"])[1] == web_measurement["row_version"]
+    assert {"mosaic", "spore_summary"} <= _jobs(obs_id)
+    assert not {u for u in _reviews(obs_id) if u.split(":", 1)[0] in {"images", "measurements"}}
+    statistics = str(_row("observations", obs_id)["spore_statistics"])
+    assert statistics != str(statistics_before) and "41" in statistics, statistics
+
+    import shutil
+    source = _row("images", _image_id)["filepath"]
+    monkeypatch.setattr(cloud_sync.SporelyCloudClient, "download_image_file",
+                        lambda self, key, target: shutil.copyfile(source, target))
+    client = cloud.client()
+    cloud_sync.pull_all(client, remote_obs=client.list_remote_observations(), sync_calibrations=False,
+                        materialize_remote_images=True, full_pull=False)
+
+    path = _row("images", local_photo["id"])["filepath"]
+    assert path and Path(path).exists(), "the next sync that downloads photos fetches its bytes"
+
+
+def test_a_measurement_whose_photo_is_not_downloaded_cannot_be_downloaded_alone(two_desktops, tmp_path):
+    from tests.test_sync_r2a_children import _review
+
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    web_photo = cloud.insert_legacy_row(
+        "observation_images", observation_id=int(obs_cloud_id), image_type="microscope",
+        storage_path=photo["storage_path"], sync_key="8b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a14")
+    cloud.insert_legacy_row("spore_measurements", image_id=web_photo["id"], length_um=41.0, width_um=12.0,
+                            measurement_type="manual", sync_key="9b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a15")
+    _review(obs_id, ["images", "measurements"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    items = [{**spec, "choice": "download" if spec["kind"] == "measurement" else "keep_cloud"}
+             for spec in cloud_sync.choice_specs(detail)
+             if spec["kind"] in {"image", "measurement"} and spec.get("side") == "cloud_only"]
+
+    import pytest
+    with pytest.raises(cloud_sync.CloudSyncError, match="photo"):
+        cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"], "items": items})
+    assert not [m for m in MeasurementDB.get_measurements_for_observation(obs_id) if m.get("cloud_id")
+                and str(m["cloud_id"]) not in {str(r["id"]) for r in cloud.rows("spore_measurements")[:1]}]

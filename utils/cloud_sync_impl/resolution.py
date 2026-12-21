@@ -125,7 +125,12 @@ class ChildRebase:
     sync_key: str | None = None
     local_columns: dict = field(default_factory=dict)   # cloud-side values written locally
     pending: bool = False           # local-side: the row stays pending for the sync
-    download: bool = False          # a cloud-only row: the pull imports it
+    download: bool = False          # a cloud-only row chosen for this device
+    #: A downloaded row: the local columns the commit inserts (the bytes of a
+    #: photo follow with the next sync, which finds its file missing).
+    insert: dict | None = None
+    #: A downloaded measurement whose photo is downloaded in the same Apply.
+    parent_cloud_id: str | None = None
     #: Keys checked for reviews and operations but not decided (a parent
     #: photo linked only for its measurement).
     guard_keys: tuple[str, ...] = ()
@@ -327,10 +332,9 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
     measurement_keys = {key for key in (shown.get('child_keys') or ()) if key.startswith('measurement:')}
     stats_requested = (plan.get('derived_statistics') == _RECOMPUTE and shown.get('statistics') == _RECOMPUTE
                        and measurement_keys <= {_spec_key(item) for item in items})
-    # Recomputed now only when no measurement waits for its download; a
-    # deferred recompute leaves the statistics to the ordinary sync.
-    stats_decided = stats_requested and not any(
-        item.get('kind') == 'measurement' and item.get('choice') == 'download' for item in items)
+    # Recomputed in the Apply's own transaction, after the measurements it
+    # downloads are inserted (R2a part 2: no recompute waits for a sync).
+    stats_decided = stats_requested
     offered_units = set(shown.get('field_units') or ())
     groups: dict[str, set[str]] = {}
     for unit in offered_units:
@@ -405,13 +409,16 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                                             local_id=item_local, pending=choice == 'upload'))
                 if choice == 'upload':
                     withdrawn.setdefault(f'local_only_{kind}s', set()).add(item_local)
-            elif choice in {'download', 'keep_cloud'} and item_cloud:
-                children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
-                                            download=choice == 'download'))
+            elif choice == 'download' and item_cloud:
+                children.append(_downloaded_child(child_kind, item_cloud, photos, measurements,
+                                                  local_images, local_measurements, children))
                 if child_kind == 'photo' and item_cloud in photos:
                     cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
-                if choice == 'download':
-                    withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
+                withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
+            elif choice == 'keep_cloud' and item_cloud:
+                children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None))
+                if child_kind == 'photo' and item_cloud in photos:
+                    cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
             else:
                 raise CloudSyncError(f'Conflict plan item {item.get("key") or kind} has no row to decide')
     if converge:
@@ -595,6 +602,46 @@ def _decided_measurement(local_id: int | None, cloud_id: str | None, choice: str
         'measurement', units, str(cloud_id), local_id, measurement_snapshot_element(row), _version(row),
         link=link, sync_key=key, local_columns=columns, pending=choice == CHOICE_LOCAL,
     )
+
+
+def _downloaded_child(kind: str, cloud_id: str, photos: dict, measurements: dict, local_images: list[dict],
+                      local_measurements: list[dict], children: list[ChildRebase]) -> ChildRebase:
+    """A cloud-only row chosen for this device: inserted locally by the
+    Apply's commit, with its own baseline at the version shown (the bytes of
+    a photo are downloaded by the next sync, which finds its file missing)."""
+    from utils.cloud_sync_impl.pull_identity import remote_sync_key
+    from utils.cloud_sync_impl.reconcile_child import PHOTO_CONTENT_FIELDS, _photo_apply
+
+    unit = (state.photo_unit(cloud_id) if kind == 'photo' else state.measurement_unit(cloud_id),)
+    if kind == 'photo':
+        row = photos.get(str(cloud_id))
+        if row is None or row.get('deleted_at') is not None:
+            raise CloudSyncError(f'Cloud photo {cloud_id}: not in the comparison; reopen the conflict')
+        if _local_image_for_cloud_photo(cloud_id, local_images) is not None:
+            raise CloudSyncError(f'Cloud photo {cloud_id} is already on this device; reopen the conflict')
+        columns, values = _photo_apply(0, row, PHOTO_CONTENT_FIELDS)
+        insert = dict(zip(columns, values))
+        insert.update({'image_type': str(row.get('image_type') or 'field'), 'filepath': '',
+                       'sync_key': remote_sync_key(row)})
+        return ChildRebase('photo', unit, str(cloud_id), None, image_snapshot_element(row), _version(row),
+                           download=True, insert=insert)
+    row = measurements.get(str(cloud_id))
+    if row is None:
+        raise CloudSyncError(f'Cloud measurement {cloud_id}: not in the comparison; reopen the conflict')
+    if any(str(m.get('cloud_id') or '').strip() == str(cloud_id) for m in local_measurements):
+        raise CloudSyncError(f'Cloud measurement {cloud_id} is already on this device; reopen the conflict')
+    parent_cloud = str(row.get('image_id') or '').strip()
+    parent = _local_image_for_cloud_photo(parent_cloud, local_images)
+    in_this_apply = parent is None and any(
+        child.kind == 'photo' and child.download and child.cloud_id == parent_cloud for child in children)
+    if parent is None and not in_this_apply:
+        raise CloudSyncError(f'Cloud measurement {cloud_id}: its photo is not on this device; '
+                             f'download the photo too')
+    insert = _measurement_local_columns(row, _safe_int(parent.get('id')) if parent else 0)
+    insert['gallery_rotation'] = _safe_int(row.get('gallery_rotation'))
+    insert['sync_key'] = remote_sync_key(row)
+    return ChildRebase('measurement', unit, str(cloud_id), None, measurement_snapshot_element(row), _version(row),
+                       download=True, insert=insert, parent_cloud_id=parent_cloud if in_this_apply else None)
 
 
 def apply_resolution(local_id: int, plan: dict, *, converge: bool = False) -> dict:
