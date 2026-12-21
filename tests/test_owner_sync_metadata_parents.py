@@ -28,6 +28,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from tests.test_cloud_media_measurement_mosaic_chain import (
     _ChainClient,
     _ChainHarness,
@@ -59,6 +60,7 @@ CHEILOCYSTIDIA = [
 
 
 class _OwnerSyncChainClient(_ChainClient):
+    get_observation_child_inventory = inventory_from_reads
     """The chain stand-in on a server that has the owner-sync capability.
 
     Records PATCHes (idempotence), keeps each measurement's full payload
@@ -398,8 +400,8 @@ def test_fresh_profile_download_reconstructs_all_three(db, monkeypatch, tmp_path
     local_id = cloud_sync._create_local_from_remote(
         {**harness.remote_obs, "genus": "Conocybe", "species": "rugosa"},
         client=harness.client,
-        remote_images=remote_images,
-        remote_measurements=remote_measurements,
+        
+        
         materialize_remote_images=False,
     )
 
@@ -426,6 +428,7 @@ def test_fresh_profile_download_reconstructs_all_three(db, monkeypatch, tmp_path
 
 
 class _ProbeClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, *, supported: bool):
         self.user_id = "user-123"
         self.paths: list[str] = []

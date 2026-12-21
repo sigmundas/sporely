@@ -712,11 +712,11 @@ def test_an_account_reset_during_a_pull_lets_nothing_of_the_old_account_land(two
     with _conn() as conn:
         conn.execute("DELETE FROM observations WHERE id = ?", (gone,))   # a cloud-only row now
     cloud.edit_elsewhere("observations", int(_row("observations", kept)["cloud_id"]), notes="web")
-    cloud.at("after", "GET", "observation_images", reset_cloud_sync_state)
+    cloud.at("after", "POST", "rpc/get_observation_child_inventory", reset_cloud_sync_state)
 
     _pull(cloud.client(), full=True)
 
-    assert cloud.fired == ["after GET observation_images"]
+    assert cloud.fired == ["after POST rpc/get_observation_child_inventory"]
     with _conn() as conn:
         rows = conn.execute("SELECT id, cloud_id, notes FROM observations").fetchall()
     assert [(r["id"], r["cloud_id"], r["notes"]) for r in rows] == [(kept, None, "kept")], (

@@ -7,7 +7,7 @@ the production chain end to end for one observation:
 
     push_all
       → _push_images_for_observation   (anchors, intent, byte upload)
-      → _push_measurements_for_observation
+      → the measurement pass (child_reconcile)
       → _push_spore_mosaic_for_observation
 
 Nothing in that chain is stubbed. The only interception point is the boundary
@@ -28,6 +28,7 @@ image to upload its bytes.
 """
 
 from __future__ import annotations
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads, link_created_measurement, seed_rows_baseline  # noqa: E402,F401
 
 import re
 import sqlite3
@@ -329,6 +330,7 @@ def _synced_field_image_row() -> dict:
 
 
 class _ChainClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Stateful stand-in for `observation_images` / `spore_measurements` / R2.
 
     Remote rows are mutated exactly where production mutates them (create,
@@ -369,7 +371,7 @@ class _ChainClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def _row_for_cloud_id(self, cloud_id) -> dict | None:
@@ -507,6 +509,7 @@ class _ChainClient:
                        "p2_x", "p2_y", "p3_x", "p3_y", "p4_x", "p4_y", "measured_at"):
             row[column] = meas.get(column)
         self.pushed_measurements.append((local_id, str(cloud_image_id)))
+        link_created_measurement(local_id, row["id"])
         return str(row["id"])
 
     def set_measurement_desktop_id(self, cloud_measurement_id, desktop_id):
@@ -583,9 +586,7 @@ class _ChainHarness:
         # the pre-sync cloud state. Keeping the production store/load in the
         # loop is what lets a second sync see a consistent baseline instead of
         # reporting a spurious both-sides measurement conflict.
-        cloud_sync._store_remote_snapshot(
-            self.client, "cloud-obs-1", remote_obs, [_synced_field_image_row()], [],
-        )
+        seed_rows_baseline("cloud-obs-1", remote_obs, [_synced_field_image_row()], [])
 
         monkeypatch.setattr(cloud_sync, "get_images_dir", lambda: tmp_path)
         monkeypatch.setattr(

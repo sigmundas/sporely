@@ -1,6 +1,7 @@
 """Shared test helpers for the B2 local sync state (review is its own state)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
 
@@ -35,6 +36,24 @@ def seed_baseline(connection_or_path, cloud_id: str, snapshot: str) -> None:
         cursor = conn.cursor()
         state.ensure_observation_sync_state_schema(cursor)
         linked = state.linked_observation(cursor, cloud_id)
+        if linked:
+            # Child arrays seed one baseline per child row (R2a: an
+            # observation baseline stores none).
+            try:
+                document = json.loads(snapshot)
+            except (TypeError, ValueError):
+                document = {}
+            for part, kind in state.CHILD_PARTS.items():
+                if isinstance(document, dict) and isinstance(document.get(part), list):
+                    cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ? AND kind = ?",
+                                   (linked[0], kind))
+                for element in (document.get(part) if isinstance(document, dict) else None) or []:
+                    if isinstance(element, dict) and str(element.get("id") or "").strip():
+                        version = element.get("row_version")
+                        state.write_child_baseline(
+                            cursor, kind=kind, cloud_id=str(element["id"]).strip(), observation_id=linked[0],
+                            link_generation=linked[1], local_id=None,
+                            row_version=version if isinstance(version, int) else None, snapshot=dict(element))
         state.write_baseline(
             cursor, linked[0] if linked else None, cloud_id, snapshot, linked[1] if linked else 0,
         )
@@ -177,16 +196,116 @@ def inventory_from_reads(client, obs_cloud_id):
     their cloud rows behind ``get_observation`` / ``pull_image_metadata`` /
     ``pull_measurements_for_images``: the double's own rows, as the one
     snapshot the server would answer (production has no such fallback)."""
-    observation = client.get_observation(str(obs_cloud_id))
-    if observation is None:
-        return None
+    getter = getattr(client, "get_observation", None)
     try:
-        images = client.pull_image_metadata(str(obs_cloud_id), include_deleted_for_sync=True) or []
-    except TypeError:
-        images = client.pull_image_metadata(str(obs_cloud_id)) or []
+        observation = getter(str(obs_cloud_id)) if callable(getter) else None
+    except Exception:
+        observation = None
+    # (A double that stores only the children: the parent is taken to exist.)
+    observation = observation if isinstance(observation, dict) and observation else {"id": obs_cloud_id}
+    puller = getattr(client, "pull_image_metadata", None)
+    if not callable(puller):
+        images = []
+    else:
+        try:
+            images = puller(str(obs_cloud_id), include_deleted_for_sync=True) or []
+        except TypeError:
+            images = puller(str(obs_cloud_id)) or []
     images = [dict(row or {}) for row in images]
     ids = [str(row.get("id") or "").strip() for row in images if str(row.get("id") or "").strip()]
     fetch = getattr(client, "pull_measurements_for_images", None)
     measurements = [dict(row or {}) for row in (fetch(ids) or [])] if callable(fetch) and ids else []
     return {"observation": dict(observation or {}), "complete": True, "images": images,
             "measurements": measurements}
+
+
+def reconcile_linked_photos(client, obs, obs_cloud_id, remote_rows, *, held=None) -> set[int]:
+    """The child reconciler's photo pass of a media push over ``remote_rows``
+    (the observation's inventory photos, given by a test without a server):
+    returns the local photos it decided (the byte pass skips them)."""
+    from utils.cloud_sync_impl import child_reconcile
+
+    child_pass = child_reconcile.ChildPass(
+        observation_id=int(obs["id"]), obs_cloud_id=str(obs_cloud_id),
+        photos={str(row.get("id")): dict(row) for row in remote_rows or [] if str(row.get("id") or "")},
+        measurements={},
+    )
+    child_reconcile.reconcile_child_photos(client, child_pass, send=child_reconcile.CHILD_SEND_ALL)
+    if isinstance(held, list):
+        held.extend(child_pass.held)
+    return child_pass.decided_photo_ids
+
+
+def seed_rows_baseline(cloud_id, remote, remote_images=None, remote_measurements=None, accepted_asymmetry=None) -> None:
+    """Seed an observation baseline and, for a linked observation, one
+    baseline per child row given (the unguarded seed helper; sync paths
+    write child baselines one row at a time)."""
+    from utils import cloud_sync
+
+    cloud_sync._store_cloud_observation_snapshot(str(cloud_id), cloud_sync._cloud_observation_snapshot(
+        dict(remote or {"id": cloud_id}), remote_images, remote_measurements,
+        include_images=remote_images is not None, include_measurements=remote_measurements is not None,
+        accepted_asymmetry=accepted_asymmetry,
+    ))
+
+
+def apply_cloud_photos(client, obs_cloud_id, observation_id, rows=None):
+    """The pull's photo pass (no cloud write) over ``rows`` (else the
+    double's own photos), then the observation's own baseline: the per-row
+    successor of the old post-push bulk baseline."""
+    from utils import cloud_sync
+    from utils.cloud_sync_impl import child_reconcile
+
+    if rows is None:
+        rows = client.pull_image_metadata(str(obs_cloud_id)) or []
+    child_pass = child_reconcile.ChildPass(
+        observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id),
+        photos={str(row.get("id")): dict(row) for row in rows if str(row.get("id") or "")}, measurements={},
+    )
+    child_reconcile.reconcile_child_photos(client, child_pass)
+    cloud_sync._store_remote_snapshot(client, str(obs_cloud_id))
+    return child_pass
+
+
+def empty_child_pass(client, observation_id, obs_cloud_id, **_kwargs):
+    """A stand-in for ``reconcile_children`` in a test that is not about the
+    children: none read, none changed, settled."""
+    from utils.cloud_sync_impl.child_reconcile import ChildPass
+
+    return ChildPass(observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id), photos={},
+                     measurements={})
+
+
+def link_created_measurement(local_id, cloud_id) -> None:
+    """What a landed measurement create's acknowledgement does locally (R2a:
+    the link in the commit that consumes its record), for a test double that
+    fakes ``push_measurement`` without the real create."""
+    from utils import cloud_sync
+
+    conn = cloud_sync.get_connection()      # (the connection a harness routes)
+    try:
+        conn.execute("UPDATE spore_measurements SET cloud_id = ? WHERE id = ? AND TRIM(COALESCE(cloud_id, '')) = ''",
+                     (str(cloud_id), int(local_id)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def inventory_from_photo_rows(client, obs_cloud_id):
+    """``get_observation_child_inventory`` for a double that keeps its cloud
+    photos behind a ``cloud_photo_rows(observation ids)`` data method: the
+    observation's rows as the one snapshot the server would answer (R2a:
+    there is no bulk child reader)."""
+    cloud_value = str(obs_cloud_id)
+    images = [dict(row or {}) for row in client.cloud_photo_rows([cloud_value]) or []
+              if str((row or {}).get("observation_id") or cloud_value) == cloud_value]
+    ids = [str(row.get("id") or "").strip() for row in images if str(row.get("id") or "").strip()]
+    fetch = getattr(client, "pull_measurements_for_images", None)
+    measurements = [dict(row or {}) for row in (fetch(ids) or [])] if callable(fetch) and ids else []
+    getter = getattr(client, "get_observation", None)
+    try:
+        observation = getter(cloud_value) if callable(getter) else None
+    except Exception:
+        observation = None
+    observation = observation if isinstance(observation, dict) and observation else {"id": obs_cloud_id}
+    return {"observation": dict(observation), "complete": True, "images": images, "measurements": measurements}

@@ -21,6 +21,7 @@ import pytest
 from database import models
 from tests.cloud_sync_owner_patching import patch_facade_object
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     ImageIdentityConflictError,
     CloudSyncError,
@@ -179,8 +180,6 @@ def test_per_image_upload_failure_recorded_in_summary_warnings():
     ), patch_facade_object(
         cloud_sync, '_increment_sync_summary', return_value=None,
     ), patch_facade_object(
-        cloud_sync, '_push_linked_photos_without_new_bytes', return_value=set(),
-    ), patch_facade_object(
         cloud_sync, '_cloud_sync_current_profiler', return_value=None,
     ), patch_facade_object(
         cloud_sync, '_advance_progress', return_value=None,
@@ -198,7 +197,7 @@ def test_per_image_upload_failure_recorded_in_summary_warnings():
             obs,
             obs_cloud_id,
             prepare_images_cb=fake_prepare,
-            summary_warnings=summary_warnings,
+            summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata(obs_cloud_id)
         )
 
     # result should be False (had_failures)
@@ -412,6 +411,7 @@ def _int_common_patches(monkeypatch, db_path: Path) -> None:
 
 
 class _MinimalStubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Minimal client stub for dirty-propagation integration tests."""
 
     def __init__(self, cloud_obs_id: str = 'cloud-obs-1') -> None:
@@ -430,7 +430,7 @@ class _MinimalStubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return []
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return []
 
     def pull_measurements_for_images(self, image_cloud_ids):
@@ -526,7 +526,7 @@ def test_gap_d_image_anchor_failure_obs_stays_dirty(monkeypatch, tmp_path):
 
 
 def test_gap_e_measurement_push_failure_obs_stays_dirty(monkeypatch, tmp_path):
-    """Integration: non-auth CloudSyncError from _push_measurements_for_observation
+    """Integration: non-auth CloudSyncError from the measurement pass
     marks obs dirty and appears in push_all errors list.
 
     _push_measurements_for_current_observation (the closure in push_all) previously
@@ -548,11 +548,11 @@ def test_gap_e_measurement_push_failure_obs_stays_dirty(monkeypatch, tmp_path):
         # Images succeed — this is the measurement failure path.
         return True
 
-    def fake_push_measurements(client, obs_local_id):
+    def fake_push_measurements(client, child_pass, **_kwargs):
         raise CloudSyncError('measurement upsert failed: unique constraint')
 
     monkeypatch.setattr(cloud_sync, '_push_images_for_observation', fake_push_images)
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', fake_push_measurements)
+    monkeypatch.setattr(cloud_sync, 'reconcile_child_measurements', fake_push_measurements)
 
     client = _MinimalStubClient()
     result = cloud_sync.push_all(

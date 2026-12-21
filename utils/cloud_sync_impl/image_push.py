@@ -278,43 +278,6 @@ def _image_create_content_matches(client, img: dict, remote: dict) -> bool:
 CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY = '_cloud_sync_skip_prepare_image_ids'
 
 
-def _lookup_unlisted_remote_image_storage_path(
-    client: SporelyCloudClient,
-    obs_cloud_id: str,
-    img: dict,
-) -> str:
-    """Return the storage_path of the live row this image is linked to.
-
-    Used only when the observation's image listing failed: mirrors
-    ``_resolve_existing_image_for_push``, whose only target is the direct
-    ``cloud_id``, so a later PATCH keeps the row's existing key. Returns ''
-    when none is found.
-    """
-    obs_value = str(obs_cloud_id or '').strip()
-    cloud_id = str(img.get('cloud_id') or '').strip()
-    if not cloud_id:
-        return ''
-    query = f'id=eq.{cloud_id}'
-    try:
-        rows = client._get(
-            f'observation_images?{query}'
-            f'&user_id=eq.{client.user_id}'
-            f'&observation_id=eq.{obs_value}'
-            f'&deleted_at=is.null'
-            f'&select=id,storage_path'
-            f'&limit=2'
-        ) or []
-    except Exception as exc:
-        if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-            raise
-        raise CloudSyncError(
-            f'could not verify existing storage key for image {img.get("id")}: {exc}'
-        ) from exc
-    if len(rows) != 1:
-        return ''
-    return _normalize_cloud_media_key(rows[0].get('storage_path'))
-
-
 def _select_remote_image_identity_candidate(
     *,
     local_cloud_id: str,
@@ -409,104 +372,6 @@ def _local_image_source_bytes_unchanged(
     return _cmp_key(stored_sig) == _cmp_key(current_sig)
 
 
-def _push_linked_photos_without_new_bytes(
-    client: SporelyCloudClient,
-    obs: dict,
-    obs_cloud_id: str,
-    existing_rows: list[dict],
-    *,
-    include_image_ids: set[int] | None = None,
-    held: list[str] | None = None,
-) -> set[int]:
-    """Linked photos whose bytes have not changed since the last sync need
-    no WebP preparation: each is reconciled on its own
-    (``push_image_metadata`` -> ``reconcile_child.push_linked_photo``), and
-    their ids are returned so the prepare callback skips them.
-
-    ``include_image_ids``: only these photos are visited (a resolution's
-    selection; the others are not written). A photo that is reviewed or
-    held (``ChildOpHeld``) is skipped too, its bytes wait with it, and its
-    outcome is appended to ``held`` (it was not synced)."""
-    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
-
-    skip_ids: set[int] = set()
-    try:
-        obs_local_id = int(obs.get('id'))
-    except Exception:
-        return skip_ids
-    if not existing_rows:
-        return skip_ids
-    existing_by_id = {
-        str(row.get('id') or '').strip(): row
-        for row in existing_rows
-        if str(row.get('id') or '').strip()
-    }
-    stored_stats = _stored_local_media_signature_image_stats(obs_local_id)
-    for image_row in ImageDB.get_images_for_observation(obs_local_id):
-        img = dict(image_row or {})
-        local_image_id = _safe_int(img.get('id'))
-        if local_image_id <= 0 or not should_push_local_image_to_cloud(img):
-            continue
-        if include_image_ids is not None and local_image_id not in include_image_ids:
-            continue
-        local_cloud_id = str(img.get('cloud_id') or '').strip()
-        if not local_cloud_id or not str(img.get('synced_at') or '').strip():
-            continue
-        if _load_pending_image_promotion_key(obs_local_id, local_image_id):
-            # An anchor promotion reserved a byte key on this row but the
-            # upload was never confirmed: it goes through the upload path.
-            continue
-        remote_row = _select_remote_image_identity_candidate(
-            local_cloud_id=local_cloud_id, existing_by_id=existing_by_id,
-        )
-        if not remote_row:
-            continue
-        remote_storage_path = _normalize_cloud_media_key(remote_row.get('storage_path'))
-        source_role = str(img.get('source_role') or '').strip().lower()
-        file_purpose = str(img.get('file_purpose') or '').strip().lower()
-        is_cloud_recovery_cache = source_role == 'cloud_recovery_cache' or file_purpose == 'cache'
-        if not remote_storage_path and not is_cloud_recovery_cache:
-            continue
-        # (A recovery copy without a cloud object, a pulled metadata-only
-        # row, is reconciled here too: its bytes are never prepared, so no
-        # later step writes its metadata.)
-        if not is_cloud_recovery_cache and not _local_image_source_bytes_unchanged(stored_stats, img):
-            continue
-        try:
-            # The row keeps its own key (equal to the read: never sent).
-            client.push_image_metadata(img, obs_cloud_id, remote_storage_path, remote_row=remote_row)
-        except ChildOpHeld as exc:
-            print(f'[cloud_sync] Observation {obs_local_id}: cloud image {local_cloud_id} held ({exc.reason}): {exc}')
-            if isinstance(held, list):
-                held.append(f'Image {local_image_id}: {exc}')
-            skip_ids.add(local_image_id)
-            continue
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            if is_cloud_recovery_cache:
-                # Recovery-cache bytes came from this cloud row: never fed back
-                # through WebP preparation because a metadata write failed.
-                print(f'[cloud_sync] Observation {obs_local_id}: metadata write for recovery-cache '
-                      f'image {local_cloud_id} failed ({exc}); skipping byte upload')
-                if isinstance(held, list):
-                    # Not synced: the image push fails, so nothing after it
-                    # (a resolution's finalization) treats the write as done.
-                    held.append(f'Image {local_image_id}: {type(exc).__name__}: {exc}')
-                skip_ids.add(local_image_id)
-                continue
-            print(f'[cloud_sync] Observation {obs_local_id}: metadata write for cloud image '
-                  f'{local_cloud_id} failed ({exc}); using the prepare/upload path as fallback')
-            continue
-        print(
-            f'[cloud_sync] Observation {obs_local_id}: reconciled already synced cloud image '
-            f'actual_upload=False image_id={local_image_id} cloud_image_id={local_cloud_id} '
-            f'storage_path={remote_storage_path} (source bytes unchanged since last sync)'
-        )
-        skip_ids.add(local_image_id)
-    return skip_ids
-
-
 def _outstanding_child_units(observation_id: int) -> set[str]:
     """The child units of an observation with an outstanding operation."""
     from database.observation_sync_state import observation_child_ops
@@ -535,8 +400,10 @@ def _push_images_for_observation(
     observation_total: int | None = None,
     summary_warnings: list[str] | None = None,
     original_summary: dict | None = None,
-    include_image_ids: set[int] | None = None,
     adoption_conflicts: list | None = None,
+    *,
+    remote_rows: list[dict] | None = None,
+    decided_image_ids: set[int] | frozenset[int] = frozenset(),
 ) -> bool:
     """Push selected observation images for one observation.
 
@@ -546,13 +413,22 @@ def _push_images_for_observation(
     and stays dirty. Each :class:`ChildAdoptionConflictError` is a failed
     image and, when ``adoption_conflicts`` is given, is appended to it so the
     caller can route the observation to conflict review.
+
+    ``remote_rows``: the observation's cloud photos from its one inventory
+    read (read here when not given). ``decided_image_ids``: linked photos the child
+    reconciler decided (``child_reconcile.reconcile_photos``: their bytes
+    did not change); this byte pass never visits them.
     """
     warnings: list[str] = []
+    if remote_rows is None:
+        from utils.cloud_sync_impl.capabilities import read_child_inventory
+        remote_rows = read_child_inventory(client, obs_cloud_id).get('images') or []
     anchor_result = _ensure_metadata_anchors_for_public_spore_observation(
         client,
         obs,
         _safe_int(obs.get('id')),
         str(obs_cloud_id or '').strip(),
+        list(remote_rows),
     ) or {}
     anchor_failures = anchor_result.get('failures') or []
     if adoption_conflicts is not None:
@@ -587,48 +463,11 @@ def _push_images_for_observation(
     prepared_items: list[dict] = []
     cleanup = None
     preparation_failed = False
-    # Remote-first pass: pull existing cloud image metadata once up front so
-    # linked images whose bytes are unchanged skip WebP preparation. Reused by
-    # the main upload loop below to avoid a second metadata fetch. A local row
-    # that lost its cloud_id is never matched here: its create finds its own
-    # cloud row by sync_key.
-    prepass_existing_rows: list[dict] | None = None
     # Photos the per-row reconciliation held (reviewed, uncertain): not synced.
     held_photos: list[str] = []
     # "Keep only on this device": never prepared, created or uploaded.
     kept_here = kept_only_on_this_device(obs_cloud_id)[0]
-    skip_prepare_image_ids: set[int] = set(kept_here)
-    if include_image_ids is not None:
-        allowed_ids = {_safe_int(value) for value in include_image_ids if _safe_int(value) > 0}
-        skip_prepare_image_ids.update(
-            _safe_int(row.get('id'))
-            for row in ImageDB.get_images_for_observation(_safe_int(obs.get('id')))
-            if _safe_int(row.get('id')) > 0 and _safe_int(row.get('id')) not in allowed_ids
-        )
-    if callable(prepare_images_cb):
-        try:
-            prepass_existing_rows = client.pull_image_metadata(obs_cloud_id) or []
-        except Exception as e:
-            if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
-                raise
-            print(
-                f'[cloud_sync] Could not pre-fetch cloud images for observation {obs["id"]}: {e}'
-            )
-            prepass_existing_rows = None
-        if prepass_existing_rows is not None:
-            # Skip WebP prep for sibling images that are already linked
-            # and whose local bytes haven't changed since last sync. Their
-            # metadata delta (if any) is patched in place here so the
-            # prepare_images_cb can focus on images that actually need bytes.
-            metadata_only_ids = _push_linked_photos_without_new_bytes(
-                client, obs, obs_cloud_id, prepass_existing_rows,
-                include_image_ids=(
-                    None if include_image_ids is None
-                    else {_safe_int(value) for value in include_image_ids if _safe_int(value) > 0}
-                ),
-                held=held_photos,
-            )
-            skip_prepare_image_ids = skip_prepare_image_ids | metadata_only_ids
+    skip_prepare_image_ids: set[int] = set(kept_here) | {_safe_int(value) for value in decided_image_ids}
     if callable(prepare_images_cb):
         try:
             def prepare_progress(message: str, _current: int | None = None, _total: int | None = None) -> None:
@@ -658,6 +497,8 @@ def _push_images_for_observation(
             # boundary gate would then correctly raise.
             local_img_id = _safe_int(img.get('id'))
             local_obs_id = _safe_int(obs.get('id'))
+            if local_img_id in skip_prepare_image_ids and str(img.get('cloud_id') or '').strip():
+                continue            # decided by the child reconciler
             if (
                 local_obs_id > 0
                 and local_img_id > 0
@@ -754,18 +595,7 @@ def _push_images_for_observation(
             )
         return False
 
-    existing_rows_unavailable = False
-    if prepass_existing_rows is not None:
-        existing_rows = prepass_existing_rows
-    else:
-        try:
-            existing_rows = client.pull_image_metadata(obs_cloud_id) or []
-        except Exception as e:
-            if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
-                raise
-            print(f'[cloud_sync] Could not fetch existing cloud images for observation {obs["id"]}: {e}')
-            existing_rows = []
-            existing_rows_unavailable = True
+    existing_rows = [dict(row) for row in remote_rows or [] if not str((row or {}).get('deleted_at') or '').strip()]
     existing_by_id = {
         str(row.get('id') or '').strip(): row
         for row in existing_rows
@@ -846,14 +676,6 @@ def _push_images_for_observation(
                     storage_path = ''
                 else:
                     existing_storage_path = _normalize_cloud_media_key((remote_row or {}).get('storage_path'))
-                    if not remote_row and existing_rows_unavailable:
-                        # The listing failed, so the identity selector cannot
-                        # see a live row that push_image_metadata would still
-                        # PATCH. Reuse that row's key instead of minting a new
-                        # one (which would orphan the existing object).
-                        existing_storage_path = _lookup_unlisted_remote_image_storage_path(
-                            client, obs_cloud_id, img,
-                        )
                     storage_path = existing_storage_path or _build_worker_storage_path(
                         client.user_id,
                         obs_cloud_id,

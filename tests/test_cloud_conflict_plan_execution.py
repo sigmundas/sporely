@@ -124,20 +124,13 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
                         lambda _id: [dict(row) for row in local_images])
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
                         lambda _id: [dict(row) for row in local_measurements])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync",
-                        lambda *a: [dict(row) for row in remote_images])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
-                        lambda *a: [dict(row) for row in remote_measurements])
+    pass
+    pass
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields",
                         lambda *a, **k: apply_remote_fields_calls.append(k.get('fields')))
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local",
-                        lambda *a, **k: apply_remote_images_calls.append(
-                            {'ids': [str(row.get('id') or '') for row in a[2]],
-                             'allow_delete': k.get('allow_delete')}))
-    monkeypatch.setattr(cloud_sync, "_import_remote_measurements_for_observation",
-                        lambda *a, **k: (import_remote_measurements_calls.append(k)
-                                         or {'failed': 0, 'warnings': []}))
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation",
+    pass
+    pass
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements",
                         lambda *a, **k: push_measurements_calls.append(k.get('measurement_ids')))
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation",
                         lambda *a, **k: (push_images_calls.append(k.get('include_image_ids'))
@@ -486,145 +479,6 @@ def _snapshot_persistence_round_trip(local_id, cloud_id, *, images, measurements
     return stored
 
 
-def test_ordinary_snapshot_write_prunes_accepted_asymmetry_when_counterpart_appears(monkeypatch):
-    """Round trip through SettingsDB.
-
-    1. accept a local-only image (keep_local via plan);
-    2. simulate the ordinary sync path storing the snapshot;
-    3. the counterpart now exists (local row has cloud_id) →
-       the acceptance must be pruned.
-    """
-    local_obs_cloud_id = "obs-cloud"
-    local_id = 1
-    accepted = {
-        'local_only_images': [{
-            'side': 'local_only', 'kind': 'image',
-            'local_id': 9, 'cloud_id': None,
-            'owning_local_image_id': None, 'owning_cloud_image_id': None,
-            'fingerprint': cloud_sync._asymmetry_fingerprint_local_image(
-                {'image_type': 'microscope', 'notes': 'n'}
-            ),
-            'accepted_at': '2026-08-05T00:00:00Z', 'choice': 'keep_local',
-        }],
-        'cloud_only_images': [], 'local_only_measurements': [],
-        'cloud_only_measurements': [],
-    }
-    stored = _snapshot_persistence_round_trip(
-        local_id, local_obs_cloud_id, images=[], measurements=[], accepted=accepted,
-        monkeypatch=monkeypatch,
-    )
-    # Prime the settings with a snapshot that already carries the acceptance.
-    initial = cloud_sync._cloud_observation_snapshot(
-        {'id': local_obs_cloud_id}, [], [], accepted_asymmetry=accepted,
-    )
-    cloud_sync._store_cloud_observation_snapshot(local_obs_cloud_id, initial)
-    reloaded = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(local_obs_cloud_id)
-    )
-    assert reloaded['accepted_asymmetry']['local_only_images'], "step 3: initially hidden"
-
-    # Simulate: local row now has a cloud_id (counterpart appeared).
-    monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id",
-                        lambda _cid: local_id)
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation",
-                        lambda _oid: [{"id": 9, "cloud_id": "c9",
-                                       "image_type": "microscope", "notes": "n"}])
-    monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
-                        lambda _oid: [])
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
-            return [{"id": "c9", "desktop_id": 9, "image_type": "microscope"}]
-
-    # Ordinary sync stores a fresh snapshot with the current cloud state.
-    # It passes accepted_asymmetry=None so the pruning path takes over.
-    cloud_sync._store_remote_snapshot(
-        Client(), local_obs_cloud_id,
-        remote_images=[{"id": "c9", "desktop_id": 9, "image_type": "microscope"}],
-        remote_measurements=[],
-    )
-    reloaded_after = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(local_obs_cloud_id)
-    )
-    accepted_after = reloaded_after.get('accepted_asymmetry')
-    assert not accepted_after or not accepted_after.get('local_only_images'), (
-        "acceptance should have been pruned once the counterpart appeared"
-    )
-
-
-def test_ordinary_snapshot_never_creates_acceptance(monkeypatch):
-    """Ordinary sync storing a snapshot never invents acceptance."""
-    stored = _snapshot_persistence_round_trip(
-        1, "obs-cloud", images=[], measurements=[], monkeypatch=monkeypatch,
-    )
-    monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id", lambda _cid: 1)
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation",
-                        lambda _oid: [{"id": 9, "image_type": "microscope", "notes": "n"}])
-    monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
-                        lambda _oid: [])
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
-
-    cloud_sync._store_remote_snapshot(Client(), "obs-cloud",
-                                     remote_images=[], remote_measurements=[])
-    reloaded = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot("obs-cloud")
-    )
-    assert 'accepted_asymmetry' not in reloaded or not any(
-        reloaded.get('accepted_asymmetry', {}).get(k)
-        for k in ('local_only_images', 'cloud_only_images',
-                  'local_only_measurements', 'cloud_only_measurements')
-    ), "ordinary sync must not create acceptance entries"
-
-
-def test_ordinary_snapshot_write_prunes_measurement_asymmetry_when_owner_changes(monkeypatch):
-    accepted_meas = {
-        'side': 'local_only', 'kind': 'measurement',
-        'local_id': 31, 'cloud_id': None,
-        'owning_local_image_id': 5, 'owning_cloud_image_id': None,
-        'fingerprint': cloud_sync._asymmetry_fingerprint_local_measurement(
-            {'length_um': 5.0, 'image_id': 5}
-        ),
-        'accepted_at': '', 'choice': 'keep_local',
-    }
-    accepted = {
-        'local_only_images': [], 'cloud_only_images': [],
-        'local_only_measurements': [accepted_meas],
-        'cloud_only_measurements': [],
-    }
-    _snapshot_persistence_round_trip(
-        1, "obs-cloud", images=[], measurements=[], accepted=accepted,
-        monkeypatch=monkeypatch,
-    )
-    initial = cloud_sync._cloud_observation_snapshot(
-        {'id': "obs-cloud"}, [], [], accepted_asymmetry=accepted,
-    )
-    cloud_sync._store_cloud_observation_snapshot("obs-cloud", initial)
-    # Local measurement moved to image 7.
-    monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id", lambda _cid: 1)
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation",
-                        lambda _oid: [{"id": 7, "image_type": "microscope"}])
-    monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
-                        lambda _oid: [{"id": 31, "image_id": 7, "length_um": 5.0}])
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
-
-    cloud_sync._store_remote_snapshot(Client(), "obs-cloud",
-                                     remote_images=[], remote_measurements=[])
-    reloaded = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot("obs-cloud")
-    )
-    assert not reloaded.get('accepted_asymmetry', {}).get('local_only_measurements')
-
-
 # ── Fix 3: Real SQLite persistence round-trip ────────────────────────────────
 
 @pytest.fixture
@@ -635,95 +489,6 @@ def isolated_sqlite_profile(tmp_path, monkeypatch):
     # Initialize schema (creates settings table + everything else).
     db_schema.init_database()
     yield db_path
-
-
-def test_sqlite_snapshot_round_trip_prunes_acceptance_across_connections(isolated_sqlite_profile, monkeypatch):
-    """End-to-end: write, close, reopen, read; then simulate ordinary sync;
-    reload again to confirm pruning persisted through SQLite.
-
-    Uses the real SettingsDB/get_setting/set_setting — no monkey-patching of
-    the persistence layer.  Exercises the actual serialize/deserialize path.
-    """
-    cloud_id = "obs-cloud"
-    local_id = 1
-    # Seed an observation row so _local_observation_id_by_cloud_id resolves.
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute(
-        "INSERT INTO observations (id, cloud_id, date) VALUES (?, ?, ?)",
-        (local_id, cloud_id, "2026-08-05"),
-    )
-    conn.commit()
-    conn.close()
-
-    accepted = {
-        'local_only_images': [{
-            'side': 'local_only', 'kind': 'image',
-            'local_id': 9, 'cloud_id': None,
-            'owning_local_image_id': None, 'owning_cloud_image_id': None,
-            'fingerprint': cloud_sync._asymmetry_fingerprint_local_image(
-                {'image_type': 'microscope', 'notes': 'baseline'}
-            ),
-            'accepted_at': '2026-08-05T00:00:00Z', 'choice': 'keep_local',
-        }],
-        'cloud_only_images': [], 'local_only_measurements': [],
-        'cloud_only_measurements': [],
-    }
-    # 1. Persist a schema-2 snapshot with acceptance through the REAL path.
-    initial = cloud_sync._cloud_observation_snapshot(
-        {'id': cloud_id}, [], [], accepted_asymmetry=accepted,
-    )
-    cloud_sync._store_cloud_observation_snapshot(cloud_id, initial)
-    # 2. Close/reopen — new connection reads the persisted row.
-    reloaded_1 = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(cloud_id)
-    )
-    assert reloaded_1.get('schema_version') == 2
-    assert reloaded_1['accepted_asymmetry']['local_only_images'], "step 3: written and reloaded"
-
-    # 3. Now simulate the counterpart appearing locally.  Insert a matching
-    # local image row that carries a cloud_id, then run ORDINARY sync's
-    # _store_remote_snapshot (no plan context).  It must prune the entry.
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute(
-        "INSERT INTO images (id, observation_id, cloud_id, image_type, filepath, notes) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (9, local_id, "c9", "microscope", "/tmp/nine.jpg", "baseline"),
-    )
-    conn.commit()
-    conn.close()
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False):
-            return [{"id": "c9", "desktop_id": 9, "image_type": "microscope"}]
-
-    cloud_sync._store_remote_snapshot(
-        Client(), cloud_id,
-        remote_images=[{"id": "c9", "desktop_id": 9, "image_type": "microscope"}],
-        remote_measurements=[],
-    )
-    # 4. Close/reopen again — pruning must have persisted.
-    reloaded_2 = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(cloud_id)
-    )
-    accepted_after = reloaded_2.get('accepted_asymmetry')
-    assert not accepted_after or not accepted_after.get('local_only_images'), (
-        "acceptance should be pruned once counterpart materialized"
-    )
-
-    # 5. Remove the counterpart (isolated fixture only) — the local-only image
-    # will conflict as a new item; there must be no lingering acceptance to
-    # rehide it.
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute("UPDATE images SET cloud_id = NULL WHERE id = 9")
-    conn.commit()
-    conn.close()
-    reloaded_3 = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(cloud_id)
-    )
-    accepted_final = reloaded_3.get('accepted_asymmetry')
-    assert not accepted_final or not accepted_final.get('local_only_images')
 
 
 def test_sqlite_old_snapshot_without_schema_version_still_loads(isolated_sqlite_profile):
@@ -739,89 +504,6 @@ def test_sqlite_old_snapshot_without_schema_version_still_loads(isolated_sqlite_
     )
     assert 'schema_version' not in parsed
     assert 'accepted_asymmetry' not in parsed
-
-
-def test_sqlite_ordinary_sync_never_creates_acceptance(isolated_sqlite_profile):
-    """Ordinary sync's _store_remote_snapshot must not invent acceptance entries."""
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
-
-    # Seed observation so cloud→local id resolution works.
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute("INSERT INTO observations (id, cloud_id, date) VALUES (1, 'obs-cloud', '2026-08-05')")
-    conn.execute(
-        "INSERT INTO images (id, observation_id, image_type, filepath) "
-        "VALUES (?, ?, ?, ?)",
-        (9, 1, "microscope", "/tmp/nine.jpg"),
-    )
-    conn.commit()
-    conn.close()
-
-    cloud_sync._store_remote_snapshot(Client(), "obs-cloud",
-                                     remote_images=[], remote_measurements=[])
-    reloaded = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot("obs-cloud")
-    )
-    accepted = reloaded.get('accepted_asymmetry')
-    assert not accepted or not any(accepted.get(k) for k in (
-        'local_only_images', 'cloud_only_images',
-        'local_only_measurements', 'cloud_only_measurements',
-    ))
-
-
-def test_sqlite_snapshot_round_trip_prunes_measurement_when_owner_changes(isolated_sqlite_profile):
-    """Measurement acceptance is pruned when its owning image changes."""
-    cloud_id = "obs-cloud"
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute("INSERT INTO observations (id, cloud_id, date) VALUES (1, ?, '2026-08-05')", (cloud_id,))
-    conn.execute("INSERT INTO images (id, observation_id, image_type, filepath) VALUES (5, 1, 'microscope', '/tmp/a.jpg')")
-    conn.execute("INSERT INTO images (id, observation_id, image_type, filepath) VALUES (7, 1, 'microscope', '/tmp/b.jpg')")
-    conn.execute(
-        "INSERT INTO spore_measurements (id, image_id, length_um, width_um, measurement_type) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (31, 5, 5.0, 3.0, 'spore'),
-    )
-    conn.commit()
-    conn.close()
-
-    accepted = {
-        'local_only_images': [], 'cloud_only_images': [],
-        'local_only_measurements': [{
-            'side': 'local_only', 'kind': 'measurement',
-            'local_id': 31, 'cloud_id': None,
-            'owning_local_image_id': 5, 'owning_cloud_image_id': None,
-            'fingerprint': cloud_sync._asymmetry_fingerprint_local_measurement(
-                {'length_um': 5.0, 'image_id': 5}
-            ),
-            'accepted_at': '', 'choice': 'keep_local',
-        }],
-        'cloud_only_measurements': [],
-    }
-    initial = cloud_sync._cloud_observation_snapshot(
-        {'id': cloud_id}, [], [], accepted_asymmetry=accepted,
-    )
-    cloud_sync._store_cloud_observation_snapshot(cloud_id, initial)
-    # Move the measurement to another image.
-    conn = sqlite3.connect(isolated_sqlite_profile)
-    conn.execute("UPDATE spore_measurements SET image_id = 7 WHERE id = 31")
-    conn.commit()
-    conn.close()
-
-    class Client:
-        get_observation_child_inventory = inventory_from_reads
-        def get_observation(self, _cid): return {"id": _cid}
-        def pull_image_metadata(self, _cid, include_deleted_for_sync=False): return []
-
-    cloud_sync._store_remote_snapshot(Client(), cloud_id,
-                                     remote_images=[], remote_measurements=[])
-    reloaded = cloud_sync._parse_cloud_observation_snapshot(
-        cloud_sync._load_cloud_observation_snapshot(cloud_id)
-    )
-    accepted_after = reloaded.get('accepted_asymmetry')
-    assert not accepted_after or not accepted_after.get('local_only_measurements')
 
 
 # ── Fix 4: Presentation-retry integration ────────────────────────────────────
@@ -1185,21 +867,17 @@ class _GateEnv:
                             lambda _id: [dict(r) for r in env.local_measurements])
         monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
                             lambda _id, value, **_k: env.local_obs.__setitem__('spore_statistics', value))
-        monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync",
-                            lambda *a: [dict(r) for r in env.remote_images])
-        monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
-                            lambda *a: [dict(r) for r in env.remote_measurements])
+        pass
+        pass
         monkeypatch.setattr(cloud_sync, "_load_local_measurement_lookup",
                             lambda _id: env._measurement_lookup())
         monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot",
                             lambda _cid: env._snapshot_json())
         monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields",
                             lambda *a, **k: env._apply_fields(a, k))
-        monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local",
-                            lambda *a, **k: env._apply_remote_images(a, k))
-        monkeypatch.setattr(cloud_sync, "_import_remote_measurements_for_observation",
-                            lambda *a, **k: env._import_remote_measurements(a, k))
-        monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation",
+        pass
+        pass
+        monkeypatch.setattr(cloud_sync, "reconcile_child_measurements",
                             lambda *a, **k: env._push_measurements(a, k))
         monkeypatch.setattr(cloud_sync, "_push_images_for_observation",
                             lambda *a, **k: env._push_images(a, k))

@@ -165,7 +165,7 @@ def _analyze_observation_push_conflicts(
       (via :func:`_analyze_observation_field_changes` ``conflict_fields``).
     * ``images`` — a shared image was edited on both sides.
     * ``measurements`` — a shared spore measurement differs local vs remote
-      (mirrors :func:`_import_remote_measurements_for_observation` ``conflict``).
+      (one decision per measurement, as the child reconciler decides it).
     * ``remote_removed_media`` — cloud removed an image still present locally
       (mirrors pull_all's ``removed_keys`` review-needed guard).
     """

@@ -8,6 +8,7 @@ import pytest
 from types import SimpleNamespace
 
 import utils.cloud_sync as cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
 def _b64url(payload: bytes) -> str:
@@ -368,6 +369,7 @@ def test_from_stored_credentials_refreshes_from_saved_refresh_token(monkeypatch)
 
 def test_push_images_for_observation_surfaces_auth_errors(monkeypatch):
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
             raise cloud_sync.CloudSyncError(
                 'GET observation_images?observation_id=eq.26&select=*: {"code":"PGRST303","message":"JWT expired"}'
@@ -380,7 +382,7 @@ def test_push_images_for_observation_surfaces_auth_errors(monkeypatch):
             DummyClient(),
             {"id": 1},
             "cloud-obs-1",
-            prepare_images_cb=lambda obs, progress_cb: ([], None, []),
+            prepare_images_cb=lambda obs, progress_cb: ([], None, []), remote_rows=DummyClient().pull_image_metadata("cloud-obs-1")
         )
 
 

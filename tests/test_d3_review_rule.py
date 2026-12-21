@@ -17,6 +17,7 @@ from tests.sync_state_helpers import under_review
 from tests.test_cloud_sync_interleavings import _cloud, _desktop_edit, _linked, _pull
 from tests.test_sync_key_child_identity import _push, _row, _set, two_desktops  # noqa: F401
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
 def _record(obs_id, units, *, unread=False, reasons=("stale_editor",)):
@@ -313,11 +314,11 @@ def test_r7_8_the_gate_never_recomputes_reviewed_statistics(two_desktops, monkey
     assert all(plan.get("derived_statistics") == "unchanged" for plan in plans if plan.get("automatic_plan"))
 
 
-def test_r7_11_a_partial_baseline_never_gains_reviewed_children():
+def test_r7_11_an_observation_baseline_never_gains_children():
+    # R2a: child rows are baselined per row only; an observation baseline
+    # write strips any child arrays it is given.
     new = json.dumps({"observation": {"notes": "x"}, "images": [{"id": "photo"}]})
-    old = json.dumps({"observation": {"notes": "x"}})
-    kept = json.loads(state.protected_baseline(new, old, {"images"}))
-    assert "images" not in kept
+    assert "images" not in json.loads(state._without_child_parts(new))
 
 
 def test_r7_12_a_resolution_ends_only_the_reviews_it_decided(two_desktops, monkeypatch):
@@ -402,8 +403,6 @@ def test_r8_2_a_waiting_resolution_never_sends_a_unit_reviewed_since(two_desktop
 
 
 def test_r8_3_reviewed_measurements_are_no_automatic_write(two_desktops, monkeypatch):
-    from utils.cloud_sync_impl import measurements
-
     _cloud_, obs_id, _cid = _linked(notes="first")
     _record(obs_id, ["measurements"])
 
@@ -411,12 +410,18 @@ def test_r8_3_reviewed_measurements_are_no_automatic_write(two_desktops, monkeyp
         # Reads are allowed (S4b: each row is decided on its own); no write.
         user_id = "u"
 
+        def get_observation_child_inventory(self, cloud_id):
+            return {"observation": {"id": cloud_id}, "complete": True, "images": [], "measurements": []}
+
         def __getattr__(self, name):
             if name.startswith(("pull_", "_get", "_read", "_observation_", "_measurement_supports")):
                 return lambda *a, **k: []
             raise AssertionError(f"a reviewed measurement reached the cloud ({name})")
 
-    measurements._push_measurements_for_observation(NoWrites(), obs_id)
+    try:
+        cloud_sync.push_observation_measurements(NoWrites(), obs_id)
+    except cloud_sync.ChildOpHeld:
+        pass                    # (held on its review: nothing written)
 
 
 def test_r8_5_a_review_opened_after_the_detail_stays_open(two_desktops):
@@ -754,6 +759,7 @@ def test_r11_10_a_gateway_word_is_no_proof_the_insert_was_refused():
             return {"code": "ERROR", "message": "bad gateway"}
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
         user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
@@ -818,6 +824,7 @@ def test_r12_9_a_gateway_code_outside_the_sqlstate_classes_proves_nothing():
             return {"code": "HTTP2"}
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
         user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()
@@ -919,6 +926,7 @@ def test_r13_8_no_definite_refusal_without_a_database_refusal(status, code):
             return {"code": code} if code else {}
 
     class Client:
+        get_observation_child_inventory = inventory_from_reads
         _REST_BASE_URL, _REST_TIMEOUT = "https://example.invalid", 1
         user_id = "u1"
         _s = type("S", (), {"request": lambda self, *a, **k: Response()})()

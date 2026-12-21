@@ -78,11 +78,7 @@ def test_migrate_database_adds_ai_selected_columns_idempotently(tmp_path, monkey
 def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> None:
     db_path = _init_fresh_database(tmp_path, monkeypatch)
     _patch_connection_helpers(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": [], "conflict": False, "imported": 0},
-    )
+    pass
 
     cloud_obs = {
         "id": "cloud-123",
@@ -236,11 +232,7 @@ def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> 
 def test_cloud_pull_backfills_taxonomy_from_selected_ai_scientific_name(tmp_path, monkeypatch) -> None:
     db_path = _init_fresh_database(tmp_path, monkeypatch)
     _patch_connection_helpers(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": [], "conflict": False, "imported": 0},
-    )
+    pass
 
     cloud_obs = {
         "id": "cloud-124",

@@ -197,8 +197,9 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
                                withdrawn: dict | None = None) -> str:
     """The observation baseline after the rebase: the shown cloud row for the
     decided units, the previous baseline for every other unit (unrecorded
-    where it had none), the previous child arrays and accepted asymmetry
-    (with this plan's keep-only choices added)."""
+    where it had none), and the accepted asymmetry (with this plan's
+    keep-only choices added). Child rows keep their own per-row baselines
+    (R2a): this observation baseline never carries them."""
     previous = _parse_cloud_observation_snapshot(previous_text)
     rebased = _cloud_observation_snapshot(cloud_obs, None, None, include_images=False, include_measurements=False)
     section = json.loads(rebased).get('observation') or {}
@@ -215,9 +216,6 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
         keep.add('species_guess')
     text = _with_previous_observation_fields(rebased, previous, keep) if keep else rebased
     document = json.loads(text)
-    for part in ('images', 'measurements'):
-        if isinstance(previous.get(part), list):
-            document[part] = previous[part]
     asymmetry = previous.get('accepted_asymmetry') if isinstance(previous.get('accepted_asymmetry'), dict) else {}
     if withdrawn:
         # A row chosen now for the other side (upload, download) is no

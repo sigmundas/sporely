@@ -252,7 +252,7 @@ def test_a_kept_row_is_refused_at_its_create_authorization(two_desktops, tmp_pat
     """Challenge item 12: the keep-only choice is read again in the create's
     authorization transaction (a resolution applied while a push ran)."""
     from tests.test_sync_key_child_identity import _create_full, _measurement
-    from utils.cloud_sync_impl import measurements as measurement_push
+    from utils.cloud_sync_impl import child_reconcile
 
     cloud = VersionedCloud()
     obs_id, microscope_id, _m = _create_full(tmp_path)
@@ -266,7 +266,7 @@ def test_a_kept_row_is_refused_at_its_create_authorization(two_desktops, tmp_pat
     cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
                                          "items": [{**spec, "choice": "keep_local"}]})
     # The push's early filter read before the Apply (stale): nothing kept.
-    monkeypatch.setattr(measurement_push, "kept_only_on_this_device", lambda _cid: (set(), set()))
+    monkeypatch.setattr(child_reconcile, "_kept_measurement_ids", lambda _ctx: set())
 
     _push(cloud.client())
 
@@ -294,8 +294,8 @@ def test_an_upload_chosen_later_withdraws_the_keep_choice(two_desktops, tmp_path
 def test_a_failed_local_read_keeps_the_keep_choice(two_desktops, tmp_path, monkeypatch):
     """Challenge item 14: a transient read failure is no evidence that a
     kept row is gone; the baseline is not rewritten without it."""
-    from database.models import MeasurementDB
     from tests.test_sync_key_child_identity import _create_full, _measurement
+    from utils.cloud_sync_impl import baseline
 
     cloud = VersionedCloud()
     obs_id, microscope_id, _m = _create_full(tmp_path)
@@ -309,14 +309,21 @@ def test_a_failed_local_read_keeps_the_keep_choice(two_desktops, tmp_path, monke
                                          "items": [{**spec, "choice": "keep_local"}]})
     assert kept in _kept_measurements(obs_cloud_id)
 
-    def locked(_obs_id):
+    def locked():
         raise RuntimeError("database is locked")
 
+    real = baseline.get_connection
+    calls = {"n": 0}
+
+    def flaky():
+        # The baseline load reads first; the keep-only pruning read fails.
+        calls["n"] += 1
+        return real() if calls["n"] == 1 else locked()
+
     with monkeypatch.context() as patch:
-        patch.setattr(MeasurementDB, "get_measurements_for_observation", staticmethod(locked))
+        patch.setattr(baseline, "get_connection", flaky)
         with pytest.raises(RuntimeError):
-            cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id, cloud.rows("observations")[0],
-                                              cloud.rows("observation_images"), cloud.rows("spore_measurements"))
+            cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id, cloud.rows("observations")[0])
     assert kept in _kept_measurements(obs_cloud_id)
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 import utils.r2_storage as r2_storage
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
@@ -110,29 +111,25 @@ class RetryingClient:
         }
         self.download_attempts: list[str] = []
         self.pull_image_metadata_calls = 0
-        self.pull_bulk_calls = 0
-        self.pull_measurement_calls = 0
+        self.inventory_calls = 0
         self.set_image_desktop_id_calls: list[tuple[str, int]] = []
         self.set_measurement_desktop_id_calls: list[tuple[str, int]] = []
         self.failures_remaining = len(self.remote_images)
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
-        self.pull_bulk_calls += 1
-        if "cloud-obs-1" not in set(obs_cloud_ids or []):
-            return []
-        return [dict(row) for row in self.remote_images]
+    def get_observation_child_inventory(self, cloud_id):
+        """The observation's one coherent child read (R2a)."""
+        self.inventory_calls += 1
+        if cloud_id != "cloud-obs-1":
+            return None
+        return {"observation": dict(self.remote_observation), "complete": True,
+                "images": [dict(row) for row in self.remote_images],
+                "measurements": [dict(row) for row in self.remote_measurements]}
 
     def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
         self.pull_image_metadata_calls += 1
         if cloud_id != "cloud-obs-1":
             return []
         return [dict(row) for row in self.remote_images]
-
-    def pull_measurements_for_images(self, image_cloud_ids):
-        self.pull_measurement_calls += 1
-        if "cloud-image-1" not in set(image_cloud_ids or []) and "cloud-image-2" not in set(image_cloud_ids or []):
-            return []
-        return [dict(row) for row in self.remote_measurements]
 
     def get_observation(self, cloud_id):
         if cloud_id != "cloud-obs-1":
@@ -480,12 +477,15 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
         assert len(client.download_attempts) == 4
         assert [row[0] for row in rows] == ["cloud-image-1", "cloud-image-2"]
         assert all(Path(row[1]).exists() for row in rows)
-        assert second_snapshot == first_snapshot
+        # The observation's own baseline is unchanged; the rows imported now
+        # carry their own baselines.
+        assert json.loads(second_snapshot[0])["observation"] == json.loads(first_snapshot[0])["observation"]
+        assert len(json.loads(second_snapshot[0])["images"]) == 2
 
     first_snapshot_payload = json.loads(first_snapshot[0])
-    assert "images" not in first_snapshot_payload
-    assert "measurements" not in first_snapshot_payload
-    assert profiler.retry_missing_cloud_media_branch_runs == 0
+    # No child row was baselined while its media was missing (R2a: one
+    # baseline per row, written with the row).
+    assert not first_snapshot_payload.get("images") and not first_snapshot_payload.get("measurements")
 
 
 def test_pull_all_defers_remote_media_without_acknowledging_child_snapshot(
@@ -649,20 +649,16 @@ def test_pull_all_defers_remote_media_without_acknowledging_child_snapshot(
     assert "has not been materialized locally" in result["errors"][0]
     assert client.download_attempts == []
     assert generate_calls == []
-    assert client.pull_bulk_calls == 1
-    assert client.pull_measurement_calls == 1
+    assert client.inventory_calls == 1, "one coherent child read per candidate"
     assert profiler.download_image_file_calls == 0
     assert profiler.generate_all_sizes_calls == 0
-    assert profiler.store_remote_snapshot_fetch_images_count == 0
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 0
-    assert profiler.retry_missing_cloud_media_branch_runs == 0
     assert observation == ("cloud-obs-1", "synced")
     assert image_count == 0
     assert measurement_count == 0
     assert snapshot_row is not None
     snapshot = json.loads(snapshot_row[0])
-    assert "images" not in snapshot
-    assert "measurements" not in snapshot
+    assert not snapshot.get("images")
+    assert not snapshot.get("measurements")
 
 
 def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
@@ -731,26 +727,15 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
                 "species": "velutipes",
             }
             self.download_attempts: list[str] = []
-            self.pull_bulk_calls = 0
-            self.pull_measurement_calls = 0
+            self.inventory_calls = 0
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
-            self.pull_bulk_calls += 1
-            if "cloud-obs-1" not in set(obs_cloud_ids or []):
-                return []
-            return [dict(row) for row in self.remote_images]
-
-        def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
+        def get_observation_child_inventory(self, cloud_id):
+            self.inventory_calls += 1
             if cloud_id != "cloud-obs-1":
-                return []
-            return [dict(row) for row in self.remote_images]
-
-        def pull_measurements_for_images(self, image_cloud_ids):
-            self.pull_measurement_calls += 1
-            image_ids = set(image_cloud_ids or [])
-            if "cloud-image-1" not in image_ids and "cloud-image-2" not in image_ids:
-                return []
-            return [dict(row) for row in self.remote_measurements]
+                return None
+            return {"observation": dict(self.remote_observation), "complete": True,
+                    "images": [dict(row) for row in self.remote_images],
+                    "measurements": [dict(row) for row in self.remote_measurements]}
 
         def get_observation(self, cloud_id):
             if cloud_id != "cloud-obs-1":
@@ -881,12 +866,8 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
     assert result["errors"] == []
     assert len(client.download_attempts) == len(remote_images)
     assert len(generate_calls) == len(remote_images)
-    assert client.pull_bulk_calls == 1
-    assert client.pull_measurement_calls == 1
+    assert client.inventory_calls == 1, "one coherent child read per candidate"
     assert profiler.generate_all_sizes_calls == len(remote_images)
-    assert profiler.store_remote_snapshot_fetch_images_count == 0
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 0
-    assert profiler.retry_missing_cloud_media_branch_runs == 0
     assert observation == ("cloud-obs-1", "synced")
     assert image_count == len(remote_images)
     assert measurement_count == len(remote_measurements)
@@ -1094,8 +1075,6 @@ def test_materialize_cloud_media_for_observation_uses_snapshot_and_is_idempotent
         conn.close()
 
     assert first_result["status"] == "ok"
-    assert first_result["used_snapshot_data"] is True
-    assert first_result["used_live_fallback"] is False
     assert first_result["remote_images_considered"] == 1
     assert first_result["skipped_already_materialized"] == 0
     assert first_result["downloaded"] == 1
@@ -1103,22 +1082,19 @@ def test_materialize_cloud_media_for_observation_uses_snapshot_and_is_idempotent
     assert first_result["measurements_imported"] == 1
     assert first_result["errors"] == []
     assert second_result["status"] == "ok"
-    assert second_result["used_snapshot_data"] is True
-    assert second_result["used_live_fallback"] is False
     assert second_result["remote_images_considered"] == 1
     assert second_result["skipped_already_materialized"] == 1
     assert second_result["downloaded"] == 0
     assert second_result["failed"] == 0
     assert len(client.download_attempts) == 1
-    assert client.pull_image_metadata_calls == 0
-    assert client.pull_measurement_calls == 0
+    # Download from Cloud reads the observation's one inventory each time
+    # (R2a), never a cached snapshot as the cloud's rows.
+    assert client.inventory_calls == 2 and client.pull_image_metadata_calls == 0
     # No identity is written onto a cloud row (per-record sync keys).
     assert client.set_image_desktop_id_calls == []
     assert client.set_measurement_desktop_id_calls == []
     assert len(generate_calls) == 1
     assert profiler.generate_all_sizes_calls == 1
-    assert profiler.store_remote_snapshot_fetch_images_count == 0
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 0
     assert [row[0] for row in image_rows] == ["cloud-image-1"]
     assert Path(image_rows[0][1]).exists()
     assert [row[0] for row in measurement_rows] == ["cloud-measurement-1"]
@@ -1192,18 +1168,13 @@ def test_materialize_cloud_media_for_observation_falls_back_when_snapshot_missin
         conn.close()
 
     assert result["status"] == "ok"
-    assert result["used_snapshot_data"] is False
-    assert result["used_live_fallback"] is True
     assert result["remote_images_considered"] == 1
     assert result["downloaded"] == 1
     assert result["failed"] == 0
     assert len(client.download_attempts) == 1
-    assert client.pull_image_metadata_calls == 1
-    assert client.pull_measurement_calls == 1
+    assert client.inventory_calls == 1 and client.pull_image_metadata_calls == 0
     assert len(generate_calls) == 1
     assert profiler.generate_all_sizes_calls == 1
-    assert profiler.store_remote_snapshot_fetch_images_count == 0
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 0
     assert [row[0] for row in image_rows] == ["cloud-image-1"]
     assert [row[0] for row in measurement_rows] == ["cloud-measurement-1"]
 
@@ -1349,8 +1320,9 @@ def test_materialize_cloud_media_for_observation_repairs_missing_file(
     assert result["failed"] == 0
     assert result["skipped_already_materialized"] == 0
     assert len(client.download_attempts) == 1
-    assert client.pull_image_metadata_calls == 0
-    assert client.pull_measurement_calls == 0
+    # Download from Cloud reads the observation's one inventory (R2a), never
+    # a cached snapshot as the cloud's rows.
+    assert client.inventory_calls == 1 and client.pull_image_metadata_calls == 0
     assert len(generate_calls) == 1
     assert profiler.generate_all_sizes_calls == 1
     assert [row[0] for row in image_rows] == ["cloud-image-1"]

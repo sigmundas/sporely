@@ -1,4 +1,3 @@
-import json
 import sqlite3
 from pathlib import Path
 
@@ -6,6 +5,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils import original_sync_policy as policy
 
 
@@ -86,6 +86,7 @@ def _seed_image(
 
 
 class _MemoryOriginalSyncClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, remote_images: list[dict] | None = None):
         super().__init__("token", "user-123")
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]
@@ -246,7 +247,7 @@ def test_original_upload_skips_when_setting_is_disabled_and_keeps_derivative_flo
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -275,7 +276,7 @@ def test_raw_lineage_does_not_upload_originals_by_default(monkeypatch, tmp_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -307,20 +308,10 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     expected_key = client._build_original_storage_path("cloud-obs-1", "cloud-image-1", source_path)
-    snapshot_remote = {"id": "cloud-obs-1", "desktop_id": 1, "date": "2026-05-01"}
-
-    cloud_sync._store_remote_snapshot(
-        client,
-        "cloud-obs-1",
-        remote=snapshot_remote,
-        remote_images=None,
-        remote_measurements=[],
-    )
-    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot("cloud-obs-1"))
 
     assert result is True
     assert summary_warnings == []
@@ -336,7 +327,6 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
         }
     ]
     assert client.remote_images[0]["original_storage_path"] == expected_key
-    assert snapshot["images"][0]["original_storage_path"] == expected_key
 
 
 def test_converted_local_original_upload_prefers_original_filepath(monkeypatch, tmp_path):
@@ -358,7 +348,7 @@ def test_converted_local_original_upload_prefers_original_filepath(monkeypatch, 
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -395,7 +385,7 @@ def test_ineligible_original_rows_are_skipped(monkeypatch, tmp_path, source_role
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -427,7 +417,7 @@ def test_original_upload_failure_does_not_write_original_storage_path(monkeypatc
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     assert result is True
@@ -465,7 +455,7 @@ def test_too_large_original_is_skipped(monkeypatch, tmp_path):
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     assert result is True

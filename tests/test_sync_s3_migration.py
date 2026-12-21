@@ -210,7 +210,7 @@ def test_the_migration_on_a_real_profile_shape(tmp_path):
         "SELECT cloud_id, snapshot FROM observation_sync_baselines")}
     assert "images" not in raw["901"] and "measurements" not in raw["901"]
     assert raw["901"]["observation"] == {"id": "901", "notes": "cloud 901", "row_version": 2}
-    assert raw["901"][state.CHILD_PARTS_KEY] == ["images", "measurements"]
+    assert state.CHILD_PARTS_KEY not in raw["901"], "child rows are baselined per row only (R2a)"
     assert raw["903"] == {"observation": {"id": "903"}}, "a snapshot without arrays is unchanged"
     assert raw["999"]["images"] == [_photo("7999", "seed")]
 
@@ -250,7 +250,7 @@ def test_the_migration_is_idempotent(tmp_path):
     assert "reviews_rekeyed" not in counts and "child_baselines" not in counts
 
 
-@pytest.mark.parametrize("failing", ["_store_child_parts", "_ensure_child_rekey_triggers"])
+@pytest.mark.parametrize("failing", ["_backfill_child_rows", "_ensure_child_rekey_triggers"])
 def test_a_failure_mid_migration_changes_nothing(tmp_path, monkeypatch, failing):
     path = _pre_s3_profile(tmp_path)
     before = _dump(path)
@@ -259,7 +259,7 @@ def test_a_failure_mid_migration_changes_nothing(tmp_path, monkeypatch, failing)
 
     def flaky(*args, **kwargs):
         calls["n"] += 1
-        if calls["n"] >= 1 and (failing != "_store_child_parts" or calls["n"] == 2):
+        if calls["n"] >= 1 and (failing != "_backfill_child_rows" or calls["n"] == 2):
             raise RuntimeError("injected")
         return real(*args, **kwargs)
 
@@ -367,21 +367,24 @@ def test_a_child_review_follows_its_rows_link(tmp_path):
     conn.close()
 
 
-def test_a_child_baseline_round_trip_and_per_row_protection(tmp_path):
+def test_child_baselines_are_per_row_and_an_observation_write_never_stores_them(tmp_path):
+    """R2a: one baseline per child row (``write_child_baseline``); an
+    observation baseline, whatever arrays its document carries, stores none
+    and leaves the rows' own; the loader shows the rows as its arrays."""
     conn = _fresh(tmp_path)
     cursor = conn.cursor()
-    old_doc = _snapshot("901", [_photo("7001", "old 1"), _photo("7002", "old 2")], [])
-    state.write_baseline(cursor, 1, "901", old_doc, 0)
-    assert json.loads(state.load_baseline(cursor, "901")) == json.loads(old_doc)
-    assert set(state.child_baselines(cursor, 1, "photo")) == {"7001", "7002"}
-
-    new_doc = _snapshot("901", [_photo("7001", "new 1"), _photo("7002", "new 2"), _photo("7003", "new 3")], [])
-    kept = state.protected_baseline(new_doc, state.load_baseline(cursor, "901"), {"photo:7002"})
-    state.write_baseline(cursor, 1, "901", kept, 0)
+    state.write_baseline(cursor, 1, "901", _snapshot("901", [_photo("7001", "old 1")], []), 0)
+    assert state.child_baselines(cursor, 1, "photo") == {}
+    for cloud_id, notes in (("7001", "row 1"), ("7002", "row 2")):
+        state.write_child_baseline(cursor, kind="photo", cloud_id=cloud_id, observation_id=1, link_generation=0,
+                                   local_id=None, row_version=3, snapshot=_photo(cloud_id, notes))
+    state.write_baseline(cursor, 1, "901", _snapshot("901", [_photo("7001", "bulk")], []), 0)
     photos = state.child_baselines(cursor, 1, "photo")
-    assert photos["7001"]["notes"] == "new 1", "an unreviewed photo moves on"
-    assert photos["7002"]["notes"] == "old 2", "the reviewed photo keeps its baseline"
-    assert photos["7003"]["notes"] == "new 3"
+    assert {key: row["notes"] for key, row in photos.items()} == {"7001": "row 1", "7002": "row 2"}
+    loaded = json.loads(state.load_baseline(cursor, "901"))
+    assert [row["notes"] for row in loaded["images"]] == ["row 1", "row 2"] and loaded["measurements"] == []
+    stored = json.loads(cursor.execute("SELECT snapshot FROM observation_sync_baselines").fetchone()[0])
+    assert "images" not in stored and state.CHILD_PARTS_KEY not in stored
 
     # Unlink: no child baseline of the old binding is read again.
     state.forget_cloud_binding(cursor, 1, status="local")
@@ -414,19 +417,19 @@ if __name__ == "__main__":  # pragma: no cover
 
 # ── Codex S3 round 1 cases ───────────────────────────────────────────────────
 
-def test_contested_child_rows_stay_inline(tmp_path):
-    """A child id claimed by two bound snapshots has no single owner: both
-    keep their arrays inline (still read by the loader), nothing is lost."""
+def test_contested_child_rows_get_no_baseline(tmp_path):
+    """A child id claimed by two bound snapshots has no single owner: no
+    baseline is taken for either, and the next sync classifies the rows
+    afresh (a difference without a baseline is a review)."""
     path = _pre_s3_profile(tmp_path, contested=True)
     counts = _migrate(path)
     assert counts["child_conflicts"] == 2
     conn = _connect(path)
     try:
         assert {row[0] for row in conn.execute("SELECT DISTINCT observation_id FROM child_sync_baselines")} == set()
-        doc_901 = json.loads(state.load_baseline(conn.cursor(), "901"))
-        doc_902 = json.loads(state.load_baseline(conn.cursor(), "902"))
-        assert [row["id"] for row in doc_901["images"]] == ["7001", "7002"]
-        assert [row.get("id") for row in doc_902["images"]] == ["7003", None, "7001"]
+        for cloud_id in ("901", "902"):
+            document = json.loads(state.load_baseline(conn.cursor(), cloud_id))
+            assert document["images"] == [] and document["measurements"] == []
     finally:
         conn.close()
 
@@ -568,25 +571,6 @@ def test_a_concurrent_recorder_cannot_revert_an_unread_review(tmp_path):
     conn.close()
 
 
-def test_an_observation_only_document_keeps_a_reviewed_rows_baseline(tmp_path):
-    conn = _fresh(tmp_path)
-    cursor = conn.cursor()
-    state.write_baseline(cursor, 1, "901", _snapshot("901", [_photo("7002", "old")], []), 0)
-    kept = state.protected_baseline(json.dumps({"observation": {"id": "901"}}),
-                                    state.load_baseline(cursor, "901"), {"photo:7002"})
-    state.write_baseline(cursor, 1, "901", kept, 0)
-    assert state.child_baselines(cursor, 1, "photo")["7002"]["notes"] == "old"
-    conn.close()
-
-
-def test_a_live_baseline_records_the_bound_local_row(tmp_path):
-    conn = _fresh(tmp_path)
-    cursor = conn.cursor()
-    state.write_baseline(cursor, 1, "901", _snapshot("901", [_photo("7002", "x")], []), 0)
-    assert cursor.execute("SELECT local_id FROM child_sync_baselines WHERE cloud_id = '7002'").fetchone()[0] == 12
-    conn.close()
-
-
 def test_the_publish_exclusion_repair_leaves_a_reviewed_photo_alone():
     from database import models
     import inspect
@@ -628,18 +612,7 @@ def test_a_new_store_is_marked_migrated_so_its_attempts_are_never_downgraded(tmp
     conn.close()
 
 
-def test_a_live_write_never_takes_another_observations_child_baseline(tmp_path):
-    conn = _fresh(tmp_path)
-    cursor = conn.cursor()
-    cursor.execute("INSERT INTO observations (id, cloud_id, sync_status) VALUES (2, '902', 'synced')")
-    state.write_baseline(cursor, 1, "901", _snapshot("901", [_photo("7002", "at 901")], []), 0)
-    state.write_baseline(cursor, 2, "902", _snapshot("902", [_photo("7002", "at 902")], []), 0)
-    assert state.child_baselines(cursor, 1, "photo")["7002"]["notes"] == "at 901"
-    assert json.loads(state.load_baseline(cursor, "902"))["images"][0]["notes"] == "at 902", "kept inline"
-    conn.close()
-
-
-def test_malformed_and_self_duplicated_legacy_arrays_stay_inline(tmp_path):
+def test_malformed_and_self_duplicated_legacy_arrays_get_no_baseline(tmp_path):
     path = _pre_s3_profile(tmp_path)
     conn = _connect(path)
     conn.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = '903'",
@@ -652,8 +625,8 @@ def test_malformed_and_self_duplicated_legacy_arrays_stay_inline(tmp_path):
     assert counts["child_conflicts"] == 1
     conn = _connect(path)
     try:
-        notes = [row["notes"] for row in json.loads(state.load_baseline(conn.cursor(), "902"))["images"]]
-        assert notes == ["first", "second"], "both values kept, inline"
+        assert json.loads(state.load_baseline(conn.cursor(), "902"))["images"] == [], \
+            "which value is the baseline is unknown: none"
     finally:
         conn.close()
 

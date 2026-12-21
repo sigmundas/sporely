@@ -157,13 +157,8 @@ class CloudSyncProfiler:
     download_image_file_bytes: int = 0
     generate_all_sizes_calls: int = 0
     generate_all_sizes_duration_ms: float = 0.0
-    pull_bulk_image_metadata_calls: int = 0
-    pull_bulk_image_metadata_rows: int = 0
     pull_measurements_for_images_calls: int = 0
     pull_measurements_for_images_rows: int = 0
-    store_remote_snapshot_fetch_images_count: int = 0
-    store_remote_snapshot_fetch_measurements_count: int = 0
-    retry_missing_cloud_media_branch_runs: int = 0
     original_upload_calls: int = 0
     original_upload_bytes: int = 0
     original_upload_skipped_disabled: int = 0
@@ -219,13 +214,6 @@ class CloudSyncProfiler:
         except Exception:
             pass
 
-    def record_pull_bulk_image_metadata(self, row_count: int) -> None:
-        try:
-            self.pull_bulk_image_metadata_calls += 1
-            self.pull_bulk_image_metadata_rows += max(0, int(row_count))
-        except Exception:
-            pass
-
     def record_pull_measurements_for_images(self, row_count: int) -> None:
         try:
             self.pull_measurements_for_images_calls += 1
@@ -233,20 +221,6 @@ class CloudSyncProfiler:
         except Exception:
             pass
 
-    def record_store_remote_snapshot_fetch(self, *, images: bool = False, measurements: bool = False) -> None:
-        try:
-            if images:
-                self.store_remote_snapshot_fetch_images_count += 1
-            if measurements:
-                self.store_remote_snapshot_fetch_measurements_count += 1
-        except Exception:
-            pass
-
-    def record_retry_missing_cloud_media_branch(self) -> None:
-        try:
-            self.retry_missing_cloud_media_branch_runs += 1
-        except Exception:
-            pass
 
     def record_original_upload_success(self, bytes_uploaded: int = 0) -> None:
         try:
@@ -337,20 +311,9 @@ class CloudSyncProfiler:
                         'calls': self.generate_all_sizes_calls,
                         'duration_ms': round(self.generate_all_sizes_duration_ms, 3),
                     },
-                    'pull_bulk_image_metadata': {
-                        'calls': self.pull_bulk_image_metadata_calls,
-                        'rows': self.pull_bulk_image_metadata_rows,
-                    },
                     'pull_measurements_for_images': {
                         'calls': self.pull_measurements_for_images_calls,
                         'rows': self.pull_measurements_for_images_rows,
-                    },
-                    'store_remote_snapshot': {
-                        'fetched_images': self.store_remote_snapshot_fetch_images_count,
-                        'fetched_measurements': self.store_remote_snapshot_fetch_measurements_count,
-                    },
-                    'retry_missing_cloud_media': {
-                        'branch_runs': self.retry_missing_cloud_media_branch_runs,
                     },
                     'original_upload': {
                         'calls': self.original_upload_calls,

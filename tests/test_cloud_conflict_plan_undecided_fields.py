@@ -351,8 +351,8 @@ def test_materializing_media_from_the_snapshot_keeps_its_observation_section(two
 
     result = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
 
-    assert result["used_snapshot_data"] and result["warnings"] == [], result
-    assert _baseline_observation(obs_cloud_id) == kept
+    assert result["status"] == "ok" and result["warnings"] == [], result
+    assert _baseline_observation(obs_cloud_id) == kept, "Download from Cloud never rewrites the observation's baseline"
 
 
 # ── The writer: a guess and a name from different snapshots ──────────────────
@@ -406,7 +406,7 @@ def test_a_fresh_guess_kept_beside_an_old_name_keeps_its_meaning():
     assert _guess_change(local, remote, stored) == "local_only_fields"
 
 
-def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktops, tmp_path):
+def test_a_missing_cloud_observation_keeps_the_stored_observation_section(two_desktops, tmp_path):
     cloud, obs_id, obs_cloud_id = _linked_observation(
         genus="Mycena", species="pura", species_guess="Mycena rosea",
     )
@@ -415,8 +415,7 @@ def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktop
         "observations", int(obs_cloud_id), species="rosea", species_guess="Mycena haematopus",
     )
     record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id)
-    # A kept explicit guess, a cache without measurements, and a live read
-    # that finds no row.
+    # A kept explicit guess, and an inventory read that finds no row.
     stored = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))
     stored["observation"][cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY] = True
     stored.pop("measurements", None)
@@ -424,9 +423,9 @@ def test_a_failed_live_fallback_keeps_the_stored_observation_section(two_desktop
     kept = _baseline_observation(obs_cloud_id)
     assert kept.get(cloud_sync.EXPLICIT_GUESS_SNAPSHOT_KEY) is True
     client = cloud.client()
-    client.get_observation = lambda cloud_id: None
+    client.get_observation_child_inventory = lambda cloud_id: None
 
     result = cloud_sync.materialize_cloud_media_for_observation(client, obs_id)
 
-    assert result["used_live_fallback"], result
+    assert result["status"] == "error" and result["reason"] == "inventory_refused", result
     assert _baseline_observation(obs_cloud_id) == kept

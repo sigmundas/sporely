@@ -328,7 +328,7 @@ def load_measurements_with_context(observation_id: int) -> list[dict[str, Any]]:
       mount_medium, stain, sample_type, contrast, micro_category
 
     Filters to `image_type = 'microscope'` — matches the filter used by
-    `_push_measurements_for_observation` when pushing raw spore
+    the measurement push (``child_reconcile``) when pushing raw spore
     measurements to the cloud. Without this filter, a spore_measurement
     attached to a non-microscope image (a data-cleanliness edge case)
     would count toward the summary's `n_paired` but would NOT push to

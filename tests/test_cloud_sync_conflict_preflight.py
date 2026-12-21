@@ -15,7 +15,7 @@ These tests pin the mirrored contract:
   remote-removed media.
 * When ``report.has_conflict`` is true, push_all stops before any
   mutation (``push_observation``, ``prepare_images_cb``,
-  ``_push_measurements_for_observation``, ``_push_spore_mosaic_for_observation``,
+  ``reconcile_child_measurements``, ``_push_spore_mosaic_for_observation``,
   image PATCH / delete), stays dirty, marks
   ``sync_blocked_reason='conflict_review_pending'``, and emits one
   review-needed error covering every diverged category.
@@ -35,6 +35,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import under_review
 
 
@@ -350,6 +351,7 @@ def _save_as_push(params: dict) -> dict:
 
 
 class _StubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Client stub matching the surface push_all + resolution paths touch."""
 
     def __init__(
@@ -386,7 +388,7 @@ class _StubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def pull_measurements_for_images(self, image_cloud_ids):
@@ -503,14 +505,15 @@ def _track_push_calls(monkeypatch):
         calls["images"].append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
         return True
 
-    def fake_push_measurements(client, obs_local_id):
-        calls["measurements"].append(int(obs_local_id))
+    def fake_push_measurements(client, child_pass, *, send=False, **_kwargs):
+        if send:                # (a push without media sends no measurement)
+            calls["measurements"].append(int(child_pass.observation_id))
 
     def fake_push_mosaic(client, obs_local_id, cloud_id):
         calls["mosaic"].append((int(obs_local_id), str(cloud_id)))
 
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", fake_push_measurements)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", fake_push_measurements)
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", fake_push_mosaic)
     return calls
 
@@ -1177,6 +1180,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     calls = _track_push_calls(monkeypatch)
 
     class _SiblingClient(_StubClient):
+        get_observation_child_inventory = inventory_from_reads
         def push_observation(self, obs, remote_obs=None, **kwargs):
             self.push_observation_calls.append(dict(obs))
             # obs 2 has no cloud_id yet — return a fresh one.

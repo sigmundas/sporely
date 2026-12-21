@@ -260,11 +260,11 @@ def test_identity_only_cloud_change_is_a_meaningful_remote_change():
 
     before = _remote(83668, row_version=1)
     stored = cloud_sync._cloud_observation_snapshot(before, [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(before), [], [], stored) is False
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(before), stored) is False
     after = _remote(99, row_version=1)
     bump_row_version(before, after)
     assert after["row_version"] == 2, "an identity-only edit is a versioned change"
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(after, [], [], stored) is True
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(after, stored) is True
 
 
 def test_pre_identity_snapshot_reconciles_once_then_is_quiet():
@@ -275,9 +275,9 @@ def test_pre_identity_snapshot_reconciles_once_then_is_quiet():
     old = json.dumps({"schema_version": 2, "observation": {
         k: v for k, v in _snapshot_of(remote)["observation"].items() if k not in {F, "row_version"}
     }})
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), [], [], old) is True
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), old) is True
     new = cloud_sync._cloud_observation_snapshot(remote, [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), [], [], new) is False
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), new) is False
 
 
 def test_three_way_analysis_reports_identity_with_the_identification():

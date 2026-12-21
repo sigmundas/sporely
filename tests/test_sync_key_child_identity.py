@@ -906,7 +906,9 @@ def test_a_linked_measurement_whose_cloud_copy_was_purged_is_never_recreated(two
 
     cloud.requests.clear()
     result = _push(cloud.client())
-    assert any("was not found" in str(error) for error in result["errors"]), result["errors"]
+    # The complete inventory read proves it gone: that row is reviewed (R2a),
+    # never re-created or unlinked.
+    assert any("no longer in the cloud; review" in str(error) for error in result["errors"]), result["errors"]
     assert cloud.rows("spore_measurements") == []
     assert cloud.writes("spore_measurements") == []
     assert _row("spore_measurements", measurement_id)["cloud_id"] is not None
@@ -1301,51 +1303,6 @@ def test_a_judged_image_that_vanishes_before_the_baseline_stays_in_it(
     assert [str(image["id"]) for image in images] == [str(judged_id)], (
         "the removal after the adoption read stays a remote change against the judged baseline"
     )
-
-
-def test_judged_rows_never_outlive_an_interrupted_push(two_desktops, monkeypatch, tmp_path):
-    cloud = ChildCloud()
-    obs_id = _observation()
-    _image(obs_id, tmp_path, image_type="field")
-    _copy_database(two_desktops["A"], two_desktops["B"])
-    assert _push(cloud.client())["errors"] == []
-
-    two_desktops["B"].activate(monkeypatch)
-    adopted = {}
-
-    def note_adoption_read(read_table, filters):
-        if read_table == "observation_images" and any(
-            column == "sync_key" and value.startswith("eq.") for column, value in filters
-        ):
-            adopted["read"] = True
-
-    def fail_listing_after_adoption(read_table, filters):
-        # The baseline's child read fails after the adoption judged a row.
-        if adopted and read_table == "observation_images" and any(
-            column == "observation_id" for column, _ in filters
-        ):
-            return _error(400, "22P02", "listing refused")
-        return None
-
-    cloud.after_get = note_adoption_read
-    cloud.fail_get = fail_listing_after_adoption
-    client = cloud.client()
-    result = _push(client)
-    assert any("listing refused" in str(error) for error in result["errors"]), result["errors"]
-    assert adopted, "the adoption judged a row before the push stopped short of its baseline"
-    assert not getattr(client, "_judged_child_rows", {}), "dropped when the push ends"
-
-    cloud.fail_get = None
-    cloud.media_upgrade_required = True
-    _image(obs_id, tmp_path / "later", image_type="field", name="b.jpg")
-
-    # sync_all catches the refusal and goes on to pull with the same client.
-    result = cloud_sync.sync_all(
-        client, sync_images=True, prepare_images_cb=_prepare_all,
-        materialize_remote_images=False, full_pull=False,
-    )
-    assert result.get("upload_blocked") == "upgrade_required"
-    assert not getattr(client, "_judged_child_rows", {})
 
 
 # ── Review round 3: a crashed anchor promotion is rescheduled ────────────

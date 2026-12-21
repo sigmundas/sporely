@@ -402,7 +402,7 @@ def test_all_non_spore_measurements_returns_empty_list():
 def test_load_measurements_with_context_filters_to_microscope_image_type():
     """The summary writer's loader must exclude spore_measurements
     attached to non-microscope images so the summary's `n_paired`
-    count matches what `_push_measurements_for_observation` will
+    count matches what the measurement push (``child_reconcile``) will
     actually push. Without this filter, summary rows can permanently
     advertise counts higher than the public raw measurement RPC will
     ever expose (obs-733 field regression)."""

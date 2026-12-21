@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
 # ── DB fixture ──────────────────────────────────────────────────────────────
@@ -131,6 +132,7 @@ def _insert_obs(db_path: Path, *, cloud_id: str | None, spore_data_visibility: s
 
 
 class _FakeClient:
+    get_observation_child_inventory = inventory_from_reads
     """Cheap stand-in for SporelyCloudClient — the backfill helper only reads
     `client.user_id` and passes the whole thing through to the pusher."""
 
@@ -148,7 +150,7 @@ def db(tmp_path, monkeypatch):
     # hook stub it themselves with monkeypatch.
     monkeypatch.setattr(
         cloud_sync,
-        '_push_measurements_for_observation',
+        'push_observation_measurements',
         lambda client, obs_local_id: None,
     )
     return db_path
@@ -454,7 +456,7 @@ def test_backfill_pushes_measurements_before_mosaic_by_default(db, monkeypatch):
         order.append(('mosaic', obs_local_id))
         return cloud_sync.MOSAIC_STATUS_GENERATED
 
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', fake_measurements)
+    monkeypatch.setattr(cloud_sync, 'push_observation_measurements', fake_measurements)
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', fake_mosaic)
 
     cloud_sync.backfill_public_spore_mosaics(_FakeClient())
@@ -477,7 +479,7 @@ def test_backfill_skips_measurement_push_when_disabled(db, monkeypatch):
         calls['mosaic'] += 1
         return cloud_sync.MOSAIC_STATUS_GENERATED
 
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', fake_measurements)
+    monkeypatch.setattr(cloud_sync, 'push_observation_measurements', fake_measurements)
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', fake_mosaic)
 
     cloud_sync.backfill_public_spore_mosaics(_FakeClient(), push_measurements=False)
@@ -499,7 +501,7 @@ def test_backfill_measurement_push_error_does_not_stop_mosaic(db, monkeypatch, c
         mosaic_calls.append(obs_local_id)
         return cloud_sync.MOSAIC_STATUS_GENERATED
 
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', failing_measurements)
+    monkeypatch.setattr(cloud_sync, 'push_observation_measurements', failing_measurements)
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', fake_mosaic)
 
     result = cloud_sync.backfill_public_spore_mosaics(_FakeClient())
@@ -524,7 +526,7 @@ def test_backfill_measurement_push_auth_error_aborts(db, monkeypatch):
     def failing_measurements(client, obs_local_id):
         raise AuthError('token expired')
 
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', failing_measurements)
+    monkeypatch.setattr(cloud_sync, 'push_observation_measurements', failing_measurements)
     monkeypatch.setattr(
         cloud_sync,
         '_push_spore_mosaic_for_observation',
@@ -579,6 +581,7 @@ def test_backfill_diagnose_default_off(db, monkeypatch):
 
 
 class _RecordingClient:
+    get_observation_child_inventory = inventory_from_reads
     """Records every mutating cloud call so we can assert what was (and
     wasn't) sent."""
 
@@ -899,7 +902,7 @@ def test_backfill_calls_metadata_helper_before_measurement_push(db, monkeypatch)
     )
     monkeypatch.setattr(
         cloud_sync,
-        '_push_measurements_for_observation',
+        'push_observation_measurements',
         lambda client, local_id: order.append('measurements'),
     )
     monkeypatch.setattr(

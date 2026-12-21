@@ -613,7 +613,7 @@ def test_duplicate_local_cloud_identity_is_reported_and_disables_actions(monkeyp
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _id: copy.deepcopy(local_images))
     monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation", lambda _id: [])
     monkeypatch.setattr(cloud_sync, "_load_local_measurement_lookup", lambda _id: ({}, {}))
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _id: "")
 
     class Client:

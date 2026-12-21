@@ -163,7 +163,7 @@ def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration
     assert posts[0][1]["observation_id"] == "cloud-obs-1"
 
 
-def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(monkeypatch, tmp_path):
+def test_an_inserted_cloud_photo_resolves_calibration_uuid_to_local_calibration_id(monkeypatch, tmp_path):
     db_path = _create_linkage_db(tmp_path)
     temp_root = tmp_path / "sync"
     temp_root.mkdir()
@@ -197,6 +197,7 @@ def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(
         return 23
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def download_image_file(self, storage_path, dest_path):
             dest = dest_path
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -207,20 +208,16 @@ def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(
 
     monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
 
-    cloud_sync._import_remote_images(
+    cloud_sync.insert_cloud_photo(
         DummyClient(),
-        {"id": "cloud-obs-1"},
         1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-1",
-                "storage_path": "user-123/cloud-obs-1/cloud-img-1_image.jpg",
-                "original_filename": "image.jpg",
-                "image_type": "field",
-                "calibration_uuid": calibration_uuid,
-            }
-        ],
+        {
+            "id": "cloud-img-1",
+            "storage_path": "user-123/cloud-obs-1/cloud-img-1_image.jpg",
+            "original_filename": "image.jpg",
+            "image_type": "field",
+            "calibration_uuid": calibration_uuid,
+        },
     )
 
     assert captured["kwargs"]["calibration_id"] == 1
@@ -277,6 +274,7 @@ def test_pull_calibrations_reconciles_images_from_stored_snapshots(monkeypatch, 
         conn.close()
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def list_remote_calibrations(self):
             return [dict(row) for row in remote_rows]
 

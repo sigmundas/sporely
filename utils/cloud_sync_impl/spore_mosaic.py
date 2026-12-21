@@ -17,13 +17,13 @@ from utils.cloud_sync_impl.anchors import (
     _ensure_metadata_only_microscope_images_for_observation,
 )
 from utils.cloud_sync_impl.capabilities import _require_child_versions
+from utils.cloud_sync_impl.child_reconcile import push_observation_measurements
 from utils.cloud_sync_impl.common import _normalize_cloud_media_key
 from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
 )
-from utils.cloud_sync_impl.measurements import _push_measurements_for_observation
 from utils.cloud_sync_impl.mosaic_signature import (
     _clear_local_mosaic_signature,
     _load_local_mosaic_signature,
@@ -1163,7 +1163,7 @@ def backfill_public_spore_mosaics(
         # the public strip.
         if push_measurements:
             try:
-                _push_measurements_for_observation(client, local_id)
+                push_observation_measurements(client, local_id)
             except Exception as exc:
                 if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                     raise

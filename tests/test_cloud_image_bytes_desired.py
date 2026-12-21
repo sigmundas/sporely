@@ -25,6 +25,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     CloudImageBytesNotDesiredError,
     CloudSyncError,
@@ -196,6 +197,7 @@ def _set_storage_excluded(db_path: Path, obs_id: int, excluded_ids: list[int]) -
 
 
 class _FakeClient:
+    get_observation_child_inventory = inventory_from_reads
     """Minimal fake of ``SporelyCloudClient`` for image-upload gate tests."""
 
     def __init__(self, *, user_id: str = "user-x") -> None:
@@ -250,6 +252,7 @@ def test_unchecked_microscope_without_measurements_has_no_bytes_no_anchor(
 
     # Anchors require public spore measurements; no measurements → no anchor.
     class _AnchorClient(_FakeClient):
+        get_observation_child_inventory = inventory_from_reads
         def __init__(self):
             super().__init__()
             self.pushed_meta: list[dict] = []
@@ -319,6 +322,7 @@ def test_unchecked_microscope_with_public_measurements_keeps_anchor(
     assert cloud_image_bytes_desired(500, 31) is False
 
     class _AnchorClient(_FakeClient):
+        get_observation_child_inventory = inventory_from_reads
         def __init__(self):
             super().__init__()
             self.upload_calls: list[tuple] = []
@@ -502,6 +506,7 @@ def test_prepare_images_cb_none_skips_undesired_images(monkeypatch, tmp_path):
     _set_storage_excluded(db_path, 500, [72])
 
     class _NoopClient(_FakeClient):
+        get_observation_child_inventory = inventory_from_reads
         def __init__(self):
             super().__init__()
             self.uploaded = []
@@ -821,6 +826,7 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
     original_upload_attempts: list[int] = []
 
     class _HeadlessClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
@@ -910,7 +916,7 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
         _HeadlessClient(),
         {"id": 900, "spore_data_visibility": "private"},
         "cloud-900",
-        prepare_images_cb=prepare_all,
+        prepare_images_cb=prepare_all, remote_rows=_HeadlessClient().pull_image_metadata("cloud-900")
     )
 
     assert result is True

@@ -1124,7 +1124,9 @@ def test_calibration_push_stops_on_a_refusal_swallowed_by_an_earlier_step(two_de
 
 
 def _rpcs(cloud: FakePostgrest) -> list[str]:
-    return [r["path"] for r in cloud.requests if r["table"] == "rpc"]
+    """The write RPCs sent (the child inventory is a read, R2a)."""
+    return [r["path"] for r in cloud.requests
+            if r["table"] == "rpc" and r["path"] != "rpc/get_observation_child_inventory"]
 
 
 def test_kill_after_insert_with_a_proven_selection_adopts_then_sends_it_as_a_local_change(two_desktops, monkeypatch):

@@ -22,6 +22,8 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
 
 
 # --- helpers ------------------------------------------------------------------
@@ -287,6 +289,7 @@ def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypat
     cloud_sync._refresh_local_cloud_media_signature(481)
 
     class _StubClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-1"
 
         def __init__(self) -> None:
@@ -335,20 +338,23 @@ def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypat
 
     client = _StubClient()
     obs = {"id": 481}
-    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
+    skip_ids = reconcile_linked_photos(
         client, obs, "cloud-obs-481", existing_rows
     )
 
     # Both already-linked images are skipped for WebP prep.
     assert skip_ids == {1825, 1826}
-    # S4: each linked row is reconciled on its own (push_image_metadata ->
-    # reconcile_child.push_linked_photo decides whether anything is sent),
-    # with the row read and the row's own storage key.
-    assert sorted(int(c["id"]) for c in client.push_image_metadata_calls) == [1825, 1826]
-    patched = next(c for c in client.push_image_metadata_calls if int(c["id"]) == 1825)
-    assert patched["_storage_path"] == "user-1/cloud-obs-481/cloud-image-1825.webp"
-    assert patched["_remote_row"] is existing_rows[0]
-    assert patched["_remote_row"]["notes"] == "cloud-updated note"
+    # R2a: each linked row has its one decision in the child reconciler;
+    # neither has a baseline, so the differing one is reviewed and the equal
+    # one needs nothing: no write is sent for either.
+    assert client.push_image_metadata_calls == []
+    from database import observation_sync_state as state
+    conn = cloud_sync.get_connection()
+    try:
+        assert "photo:cloud-image-1825" in state.review_ids(conn.cursor(), 481)
+        assert "photo:cloud-image-1826" not in state.review_ids(conn.cursor(), 481)
+    finally:
+        conn.close()
 
 
 def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeypatch, tmp_path):
@@ -400,6 +406,7 @@ def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeyp
     os.utime(image_path, (stat.st_atime + 5.0, stat.st_mtime + 5.0))
 
     class _StubClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-1"
 
         def __init__(self) -> None:
@@ -434,7 +441,7 @@ def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeyp
     ]
 
     client = _StubClient()
-    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
+    skip_ids = reconcile_linked_photos(
         client, {"id": 91}, "cloud-obs-91", existing_rows
     )
 
@@ -494,6 +501,7 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
         conn.close()
 
     class _StubClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-1"
 
         def _observation_images_support_ai_crop(self):
@@ -511,7 +519,7 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
         def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             return "cloud-image-703"
 
-    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
+    skip_ids = reconcile_linked_photos(
         _StubClient(),
         {"id": 93},
         "cloud-obs-93",
@@ -568,6 +576,7 @@ def test_push_linked_photos_without_new_bytes_never_prepares_recovery_cache_byte
         conn.close()
 
     class _StubClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-1"
 
         def _observation_images_support_ai_crop(self) -> bool:
@@ -596,7 +605,7 @@ def test_push_linked_photos_without_new_bytes_never_prepares_recovery_cache_byte
         }
     ]
 
-    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
+    skip_ids = reconcile_linked_photos(
         _StubClient(), {"id": 92}, "cloud-obs-92", existing_rows
     )
 

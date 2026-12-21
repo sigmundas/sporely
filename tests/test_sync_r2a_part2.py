@@ -1,0 +1,235 @@
+"""R2a part 2 of the desktop sync executor redesign: one per-row child
+reconciler for push, pull and Download from Cloud, from one inventory read
+per observation; child baselines written one row at a time.
+
+The cloud is the shared PostgREST double of ``test_sync_key_child_identity``
+(child ``row_version`` and the inventory RPC, option B). A mock transport:
+these tests prove the client flow, not live server behaviour.
+
+Design: docs/plans/active/2026-12-17-desktop-sync-executor-redesign.md §11.4
+(R2a), §11.8.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from database import observation_sync_state as state
+from database.models import ImageDB, MeasurementDB
+from database.schema import get_connection
+from tests.test_cloud_sync_interleavings import _pull
+from tests.test_sync_key_child_identity import (
+    ChildCloud,
+    _create_full,
+    _image,
+    _measurement,
+    _observation,
+    _push,
+    _row,
+    two_desktops,  # noqa: F401  (fixture)
+)
+from utils import cloud_sync
+
+
+def _baseline(obs_id: int, kind: str, cloud_id) -> tuple[dict, int | None] | None:
+    conn = get_connection()
+    try:
+        return state.child_baseline_row(conn.cursor(), obs_id, kind, str(cloud_id))
+    finally:
+        conn.close()
+
+
+def _reviews(obs_id: int) -> dict:
+    conn = get_connection()
+    try:
+        return state.review_ids(conn.cursor(), obs_id)
+    finally:
+        conn.close()
+
+
+def _inventory_reads(cloud: ChildCloud) -> list[dict]:
+    return [r for r in cloud.requests if r["path"] == "rpc/get_observation_child_inventory"
+            and r["payload"] != {"p_observation_id": 0}]
+
+
+def _linked_full(tmp_path):
+    cloud = ChildCloud()
+    obs_id, image_id, measurement_id = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    return cloud, obs_id, image_id, measurement_id, str(_row("observations", obs_id)["cloud_id"])
+
+
+# ── One inventory read per observation ───────────────────────────────────────
+
+
+def test_a_pull_reads_each_candidates_children_once_and_never_by_rest(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web")
+    cloud.requests.clear()
+
+    _pull(cloud.client(), full=True)
+
+    assert [r["payload"] for r in _inventory_reads(cloud)] == [{"p_observation_id": int(obs_cloud_id)}]
+    assert not [r for r in cloud.requests if r["method"] == "GET"
+                and r["table"] in ("observation_images", "spore_measurements")], "no separate child reads"
+
+
+def test_a_push_reads_each_observations_children_once(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    ImageDB.update_image(image_id, notes="desktop note")
+    cloud.requests.clear()
+
+    assert _push(cloud.client())["errors"] == []
+
+    assert len(_inventory_reads(cloud)) == 1
+    assert not [r for r in cloud.requests if r["method"] == "GET" and r["table"] == "observation_images"
+                and any(column == "observation_id" for column, _ in r.get("params") or [])]
+
+
+# ── Per-row baselines, never a bulk one ──────────────────────────────────────
+
+
+def test_every_created_child_row_has_its_own_baseline_at_its_version(two_desktops, tmp_path):
+    cloud, obs_id, image_id, measurement_id, _obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    [measurement] = cloud.rows("spore_measurements")
+
+    assert _baseline(obs_id, "photo", photo["id"]) is not None
+    snapshot, version = _baseline(obs_id, "measurement", measurement["id"])
+    assert version == measurement["row_version"], "the created row, at its version"
+    assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(measurement["id"])
+
+
+def test_a_measurement_create_installs_its_link_in_the_commit_that_consumes_its_record(
+        two_desktops, tmp_path, monkeypatch):
+    """S4b 1.13: no state where the record is gone and the row unlinked."""
+    from utils.cloud_sync_impl import sync_commit
+
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    new_id = _measurement(image_id, length=12.0)
+    seen = []
+    real = sync_commit.acknowledge_child_op
+
+    def recording(op, **kwargs):
+        result = real(op, **kwargs)
+        if op.op == "create" and op.kind == "measurement":
+            conn = get_connection()
+            try:
+                linked = conn.execute("SELECT cloud_id FROM spore_measurements WHERE id = ?",
+                                      (new_id,)).fetchone()[0]
+                record = state.load_child_op(conn.cursor(), "measurement", op.unit_key)
+            finally:
+                conn.close()
+            seen.append((bool(linked), record is None))
+        return result
+
+    monkeypatch.setattr(sync_commit, "acknowledge_child_op", recording)
+    import utils.cloud_sync_impl.child_identity as child_identity
+    monkeypatch.setattr(child_identity, "acknowledge_child_op", recording)
+
+    assert _push(cloud.client())["errors"] == []
+
+    assert seen == [(True, True)], "linked and consumed together"
+
+
+def test_an_unchanged_row_with_an_old_baseline_version_is_rebaselined_by_the_read(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    # The same value written back elsewhere: a new version, no content change.
+    cloud.edit_elsewhere("observation_images", photo["id"], notes=photo.get("notes"))
+    new_version = cloud.rows("observation_images")[0]["row_version"]
+
+    _pull(cloud.client(), full=True)
+
+    assert _baseline(obs_id, "photo", photo["id"])[1] == new_version
+
+
+# ── Pull: apply and insert-local, one row at a time ──────────────────────────
+
+
+def test_a_cloud_only_measurement_is_inserted_with_its_baseline(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    new = cloud.insert_legacy_row("spore_measurements", image_id=photo["id"], length_um=33.0, width_um=9.0,
+                                  measurement_type="manual", sync_key="4b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a10")
+
+    result = _pull(cloud.client(), full=True)
+
+    assert result["errors"] == []
+    [local] = [m for m in MeasurementDB.get_measurements_for_image(image_id)
+               if str(m.get("cloud_id") or "") == str(new["id"])]
+    assert local["length_um"] == 33.0
+    assert _baseline(obs_id, "measurement", new["id"])[1] == new["row_version"]
+
+
+def test_a_photo_kept_only_in_the_cloud_is_never_downloaded(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    extra = cloud.insert_legacy_row("observation_images", observation_id=int(obs_cloud_id), image_type="field",
+                                    storage_path=None, sync_key="5b0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a11")
+    stored = cloud_sync._parse_cloud_observation_snapshot(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id))
+    stored.pop("images", None)
+    stored.pop("measurements", None)
+    stored["accepted_asymmetry"] = {"cloud_only_images": [{"cloud_id": str(extra["id"]), "side": "cloud_only"}]}
+    import json
+    conn = get_connection()
+    try:
+        state.write_baseline(conn.cursor(), obs_id, obs_cloud_id, json.dumps(stored),
+                             _row("observations", obs_id)["sync_link_generation"])
+        conn.commit()
+    finally:
+        conn.close()
+
+    cloud_sync.reconcile_children(cloud.client(), obs_id, obs_cloud_id, materialize=True)
+
+    assert [img for img in ImageDB.get_images_for_observation(obs_id)
+            if str(img.get("cloud_id") or "") == str(extra["id"])] == []
+
+
+def test_a_linked_photo_the_cloud_observation_no_longer_holds_is_reviewed_never_unlinked(
+        two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    cloud.tables["observation_images"] = [r for r in cloud.tables["observation_images"] if r["id"] != photo["id"]]
+    cloud.tables["spore_measurements"].clear()
+
+    result = _pull(cloud.client(), full=True)
+
+    assert state.photo_unit(photo["id"]) in _reviews(obs_id)
+    assert str(_row("images", image_id)["cloud_id"]) == str(photo["id"])
+    assert cloud_sync.summarize_sync_issues(result["errors"])["conflicts"], result["errors"]
+
+
+def test_download_from_cloud_never_replaces_an_existing_working_file(two_desktops, tmp_path):
+    """V2: a working file is never overwritten in place (replacements are
+    R2b's staged installs); only a missing file is downloaded."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    path = Path(_row("images", image_id)["filepath"])
+    before = path.read_bytes()
+    cloud.media_requests.clear()
+
+    summary = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
+
+    assert summary["status"] == "ok", summary
+    assert path.read_bytes() == before
+    assert [m for m in cloud.media_requests if m[0] == "GET"] == []
+
+
+def test_a_held_photo_never_stops_the_other_rows(two_desktops, tmp_path):
+    """S4b 2.20: per-row outcomes."""
+    cloud = ChildCloud()
+    obs_id = _observation()
+    first = _image(obs_id, tmp_path, image_type="field", name="a.jpg")
+    second = _image(obs_id, tmp_path, image_type="field", name="b.jpg")
+    assert _push(cloud.client())["errors"] == []
+    rows = {r["id"]: r for r in cloud.rows("observation_images")}
+    first_cloud = _row("images", first)["cloud_id"]
+    second_cloud = _row("images", second)["cloud_id"]
+    cloud_sync.record_child_review(obs_id, [state.photo_unit(first_cloud)], reasons=["test"])
+    cloud.edit_elsewhere("observation_images", int(first_cloud), notes="web one")
+    cloud.edit_elsewhere("observation_images", int(second_cloud), notes="web two")
+    assert rows
+
+    _pull(cloud.client(), full=True)
+
+    assert _row("images", first)["notes"] != "web one", "the reviewed photo is held"
+    assert _row("images", second)["notes"] == "web two", "the other photo is applied"

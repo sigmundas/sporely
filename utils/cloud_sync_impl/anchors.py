@@ -556,6 +556,7 @@ def _ensure_metadata_only_microscope_images_for_observation(
     client: 'SporelyCloudClient',
     obs_local_id: int,
     obs_cloud_id: str,
+    remote_images: list[dict] | None = None,
 ) -> dict:
     """Loop wrapper around ``_ensure_metadata_only_microscope_image_for_public_spores``.
 
@@ -612,8 +613,8 @@ def _ensure_metadata_only_microscope_images_for_observation(
 
     selected_image_ids = _cloud_explicit_media_upload_selection(obs_local_id)
 
-    puller = getattr(client, 'pull_image_metadata', None)
-    remote_images: list[dict] = []
+    puller = getattr(client, 'pull_image_metadata', None) if remote_images is None else None
+    remote_images = [dict(row or {}) for row in remote_images or []]   # (the observation's one read, R2a)
     if callable(puller):
         try:
             remote_images = [
@@ -779,6 +780,7 @@ def _ensure_metadata_anchors_for_public_spore_observation(
     obs: dict,
     obs_local_id: int,
     obs_cloud_id: str,
+    remote_images: list[dict] | None = None,
 ) -> dict:
     """Public spore pre-step: create metadata-only microscope image anchors.
 
@@ -816,7 +818,7 @@ def _ensure_metadata_anchors_for_public_spore_observation(
         return empty
     try:
         result = _ensure_metadata_only_microscope_images_for_observation(
-            client, obs_local_id, obs_cloud_id,
+            client, obs_local_id, obs_cloud_id, remote_images,
         )
         inner_failures = result.get('failures') or []
         if inner_failures:

@@ -24,6 +24,7 @@ import pytest
 
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
+from tests.sync_state_helpers import empty_child_pass  # noqa: E402
 from utils.cloud_sync import (
     _analyze_observation_field_changes,
     _cloud_identification_prediction_taxon,
@@ -133,16 +134,8 @@ def test_create_local_from_remote_forwards_red_list_category(monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
     # B2: the link install is guarded on a real row; this test fakes the row.
     monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_images",
-        lambda *args, **kwargs: {"warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
 
     remote = {
         "id": "cloud-abc",
@@ -172,16 +165,8 @@ def test_create_local_from_remote_handles_missing_red_list(monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
     # B2: the link install is guarded on a real row; this test fakes the row.
     monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_images",
-        lambda *a, **kw: {"warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *a, **kw: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
 
     cloud_sync._create_local_from_remote({"id": "c1", "date": "2026-07-15"})
     assert captured.get("red_list_category") is None

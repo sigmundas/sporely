@@ -19,6 +19,8 @@ import pytest
 from database import models, schema
 from database.models import ImageDB, MeasurementDB, ObservationDB
 from utils import cloud_sync, db_share
+from tests.sync_state_helpers import empty_child_pass  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync_impl.image_push import _prepared_item_remote_payload
 from utils.cloud_sync_impl.preflight import (
     _local_image_snapshot_payload,
@@ -248,14 +250,8 @@ def test_create_observation_stores_location_provenance_and_key(installation):
 
 
 def test_pull_creates_observation_with_null_key_and_never_mints(installation, monkeypatch):
-    monkeypatch.setattr(
-        cloud_sync, "_import_remote_images",
-        lambda *a, **k: {"imported": 0, "warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync, "_import_remote_measurements_for_observation",
-        lambda *a, **k: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
     _forbid_minting(monkeypatch)
     local_id = cloud_sync._create_local_from_remote(
         {"id": "14", "desktop_id": 917, "date": "2026-09-15", "genus": "Conocybe", "species": "rugosa"}
@@ -278,32 +274,23 @@ def test_measurement_pull_insert_stores_null_key_without_minting(installation, m
             (obs_id, str(image_path)),
         ).lastrowid
         connection.commit()
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", lambda *a, **k: [])
+    pass
     _forbid_minting(monkeypatch)
 
     class Client:
-        def pull_measurements_for_images(self, image_cloud_ids):
-            raise AssertionError("remote measurements are supplied directly")
+        def get_observation_child_inventory(self, cloud_id):
+            return {"observation": {"id": cloud_id}, "complete": True, "images": [{
+                "id": "cloud-image-1", "observation_id": "cloud-obs", "image_type": "microscope",
+                "storage_path": "user/cloud-obs/cloud-image-1.jpg", "sort_order": 0,
+            }], "measurements": [{
+                "id": "cloud-measurement-1", "image_id": "cloud-image-1", "length_um": 12.5,
+                "width_um": 7.5, "measurement_type": "manual", "measured_at": "2026-05-01T12:00:00Z",
+                "row_version": 1,
+            }]}
 
-        def set_measurement_desktop_id(self, *args, **kwargs):
-            pass
+    result = cloud_sync.reconcile_children(Client(), obs_id, "cloud-obs", materialize=False)
 
-    result = cloud_sync._import_remote_measurements_for_observation(
-        Client(),
-        obs_id,
-        "cloud-obs",
-        remote_images=[{
-            "id": "cloud-image-1", "observation_id": "cloud-obs", "image_type": "microscope",
-            "storage_path": "user/cloud-obs/cloud-image-1.jpg", "sort_order": 0,
-        }],
-        remote_measurements=[{
-            "id": "cloud-measurement-1", "image_id": "cloud-image-1", "length_um": 12.5,
-            "width_um": 7.5, "measurement_type": "manual", "measured_at": "2026-05-01T12:00:00Z",
-        }],
-        materialize_remote_images=False,
-    )
-
-    assert result["imported"] == 1, result
+    assert result.inserted_measurements == 1, (result.messages, result.held, result.failed)
     with sqlite3.connect(schema.get_database_path()) as connection:
         rows = connection.execute(
             "SELECT image_id, cloud_id, sync_key FROM spore_measurements"
@@ -319,7 +306,7 @@ def test_every_image_pull_add_image_call_stores_the_cloud_key_and_never_mints():
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "add_image"
     ]
-    assert len(calls) == 3
+    assert len(calls) == 2, "insert-local of a photo with bytes and of a file-less anchor"
     for call in calls:
         keyword = next((kw for kw in call.keywords if kw.arg == "sync_key"), None)
         assert keyword is not None, f"add_image at line {call.lineno} would mint"
@@ -586,7 +573,7 @@ def test_observation_snapshot_ignores_sync_key():
     stored = cloud_sync._cloud_observation_snapshot(remote, [], [])
     assert "sync_key" not in json.loads(stored)["observation"]
     assert cloud_sync._cloud_observation_snapshot(_keyed(remote), [], []) == stored
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_keyed(remote), [], [], stored) is False
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(_keyed(remote), stored) is False
 
 
 def test_image_payloads_and_compare_ignore_sync_key():

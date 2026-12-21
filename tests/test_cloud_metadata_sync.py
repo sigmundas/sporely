@@ -7,6 +7,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from utils.cloud_sync_impl import child_identity
 
 
@@ -264,7 +265,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     baseline_remote = {
@@ -314,6 +315,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     push_calls: list[dict] = []
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -324,7 +326,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -416,10 +418,11 @@ def test_sync_all_ends_progress_on_neutral_finalizing_message(monkeypatch, tmp_p
     monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -429,7 +432,7 @@ def test_sync_all_ends_progress_on_neutral_finalizing_message(monkeypatch, tmp_p
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -464,11 +467,7 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
         lambda *a, **k: (None, cloud_sync.KEY_FREE),
     )
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: "")
-    monkeypatch.setattr(
-        cloud_sync,
-        "_pull_remote_measurements_for_images",
-        lambda client, ids: [{"id": "m1", "image_id": "img-1"}],
-    )
+    pass
     monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **k: 1)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
@@ -476,7 +475,8 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
 
     class DummyClient:
-        def pull_bulk_image_metadata(self, ids):
+        get_observation_child_inventory = inventory_from_photo_rows
+        def cloud_photo_rows(self, ids):
             return [{"id": "img-1", "observation_id": "cloud-obs-1"}]
 
         def set_desktop_id(self, *args, **kwargs):
@@ -493,11 +493,10 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     )
 
     assert "Checking local metadata cache…" in messages
-    assert "Loading cloud image metadata…" in messages
-    assert "Loading cloud measurements…" in messages
-    # EXIF check announced before the image-metadata fetch.
-    assert messages.index("Checking local metadata cache…") < messages.index("Loading cloud image metadata…")
-    assert messages.index("Loading cloud image metadata…") < messages.index("Loading cloud measurements…")
+    # R2a: no bulk child fetch; each observation's children are its own read.
+    assert "Loading cloud image metadata…" not in messages
+    assert messages.index("Checking local metadata cache…") < messages.index(
+        "Observation: Checking cloud observation 1/1…")
 
 
 def test_sync_all_emits_preflight_message_between_calibration_push_and_observation(monkeypatch, tmp_path, capsys):
@@ -535,10 +534,11 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
     monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -548,7 +548,7 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -584,7 +584,6 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
     assert "observation preflight: complete" in output
     assert "observation preflight: remote observations refreshed count=" in output
     assert "pull preflight: candidate build complete count=" in output
-    assert "pull preflight: cloud image metadata fetched" in output
     assert "pull preflight: complete" in output
 
 
@@ -619,7 +618,7 @@ def test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
 
     remote_state = {
@@ -650,8 +649,9 @@ def test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match
     monkeypatch.setattr(client, "fetch_current_user_id", lambda: "user-123")
     monkeypatch.setattr(client, "list_remote_observations", lambda: [dict(remote_state)])
     monkeypatch.setattr(client, "list_remote_calibrations", lambda: [])
-    monkeypatch.setattr(client, "pull_bulk_image_metadata", lambda obs_cloud_ids: [])
+    pass
     monkeypatch.setattr(client, "pull_image_metadata", lambda cloud_id, include_deleted_for_sync=False: [])
+    monkeypatch.setattr(client, "get_observation_child_inventory", lambda cid, _c=client: inventory_from_reads(_c, cid))
     monkeypatch.setattr(client, "pull_measurements_for_images", lambda image_cloud_ids: [])
     monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patch_calls.append((path, dict(payload))))
     monkeypatch.setattr(client, "_post", lambda *args, **kwargs: pytest.fail("no-op push should not POST"))
@@ -707,7 +707,7 @@ def test_pull_all_keeps_conflict_fields_local_and_reports_review_needed(monkeypa
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     baseline_remote = {
@@ -727,13 +727,14 @@ def test_pull_all_keeps_conflict_fields_local_and_reports_review_needed(monkeypa
     remote_current = dict(baseline_remote, genus="Remote genus")
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
         def list_remote_observations(self):
             return [dict(remote_current)]
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -776,7 +777,7 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cloud_sync,
@@ -812,13 +813,14 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     remote_current = dict(baseline_remote, notes="remote note")
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
         def list_remote_observations(self):
             return [dict(remote_current)]
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -903,6 +905,7 @@ def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
 
 
 class _RecordingMeasurementClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """Real client with `_get` stubbed to record the batched fetch requests."""
 
     def __init__(self, rows_by_image=None):

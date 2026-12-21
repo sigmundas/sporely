@@ -590,16 +590,17 @@ def test_a_local_observation_edit_beside_a_cloud_image_edit_converges(two_deskto
 
 
 # ── 7. Local saves during a pull ──────────────────────────────────────────────
-# The hook runs on the pull's child-row read, after the pull has read the
-# local row and before it applies the cloud fields and stamps the status.
+# The hook runs on the pull's child read (the observation's one inventory
+# read, R2a), after the pull has read the local row and before it applies the
+# cloud fields and stamps the status.
 
 def _pull_with_desktop_save(**values):
     cloud, obs_id, obs_cloud_id = _linked(notes="first note", habitat="first habitat")
     client = cloud.client()
     cloud.edit_elsewhere("observations", int(obs_cloud_id), habitat="web habitat")
-    cloud.at("after", "GET", "observation_images", lambda: _desktop_edit(obs_id, **values))
+    cloud.at("after", "POST", "rpc/get_observation_child_inventory", lambda: _desktop_edit(obs_id, **values))
     _pull(client, full=False)
-    assert cloud.fired == ["after GET observation_images"]
+    assert cloud.fired == ["after POST rpc/get_observation_child_inventory"]
     return cloud, client, obs_id, obs_cloud_id
 
 

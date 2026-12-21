@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_spore_mosaic import MOSAIC_PIPELINE_VERSION
 
 
@@ -348,6 +349,7 @@ def test_signature_input_order_does_not_matter(tmp_path, db):
 
 
 class _StubClient:
+    get_observation_child_inventory = inventory_from_reads
     """Records the mosaic-row and tile calls the pusher makes."""
 
     def __init__(self, *, user_id='user-uuid', existing_mosaic=None, existing_tiles=None):
@@ -762,6 +764,7 @@ def test_pusher_does_not_store_signature_on_tile_insert_failure(tmp_path, db, mo
     _mock_render(monkeypatch)
 
     class _BadTilesClient(_StubClient):
+        get_observation_child_inventory = inventory_from_reads
         def _post(self, path, payload, **_write_kw):
             self.calls.append(('_post', (path, payload)))
             if path == 'spore_measurement_mosaic_tiles':
@@ -842,7 +845,7 @@ def test_pusher_signature_skip_log_line(tmp_path, db, monkeypatch, capfd):
 def test_ensure_metadata_anchors_calls_helper_for_public_observation(monkeypatch):
     calls: list[tuple] = []
 
-    def fake(client, local_id, cloud_id):
+    def fake(client, local_id, cloud_id, remote_images=None):
         calls.append((local_id, cloud_id))
         return {}
 
@@ -952,7 +955,7 @@ def test_backfill_bypasses_signature_and_rebuilds(tmp_path, db, monkeypatch):
         return cloud_sync.MOSAIC_STATUS_GENERATED
 
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', fake_push)
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, 'reconcile_child_measurements', lambda *a, **kw: None)
     monkeypatch.setattr(
         cloud_sync,
         '_ensure_metadata_only_microscope_images_for_observation',
@@ -964,65 +967,9 @@ def test_backfill_bypasses_signature_and_rebuilds(tmp_path, db, monkeypatch):
     assert result['generated'] == 1
 
 
-# ── Sync-originated working-file swap must not re-key an unchanged mosaic ────
-#
-# Observation 917 (taxonomy-v2 closeout integrity round-trip): the first sync
-# uploaded microscope images, then `_sync_existing_remote_image_to_local`
-# replaced each local working file with the cloud copy (P9150704.jpg ->
-# P9150704.webp, same pixel grid). The mosaic signature fingerprints every
-# source image by resolved path, size and mtime, so the next push saw
-# different inputs and re-rendered, re-uploaded and re-keyed a mosaic whose
-# measurements and geometry had not changed. Reconstruction with the real
-# signature function proved the path swap was the sole trigger: 1,150 float
-# write-backs were all absorbed by the 6-dp canonicalisation.
-
-
-class _SwapClient:
-    """Stands in for the media download: writes the 'cloud copy' bytes."""
-
-    def __init__(self, payload: bytes):
-        self.payload = payload
-        self.downloads = []
-
-    def download_image_file(self, storage_path, target):
-        self.downloads.append(storage_path)
-        Path(target).write_bytes(self.payload)
-
-
-@pytest.fixture
-def swap_env(tmp_path, db, monkeypatch):
-    """The fixture DB plus the pull-side collaborators stubbed at their seams.
-
-    `ImageDB` and `SettingsDB` write through `database.models` connections, so
-    they are replaced with writers bound to the fixture DB — nothing here can
-    reach a real user database.
-    """
-    conn = sqlite3.connect(db)
-    conn.execute("ALTER TABLE images ADD COLUMN synced_at TEXT")
-    conn.commit()
-    conn.close()
-
-    def _update_image(image_id, **kw):
-        c = sqlite3.connect(db)
-        try:
-            if 'filepath' in kw:
-                c.execute('UPDATE images SET filepath = ? WHERE id = ?', (kw['filepath'], image_id))
-            if kw.get('scale') is not None:
-                c.execute('UPDATE images SET scale_microns_per_pixel = ? WHERE id = ?', (kw['scale'], image_id))
-            c.commit()
-        finally:
-            c.close()
-
-    monkeypatch.setattr(cloud_sync.ImageDB, 'update_image', staticmethod(_update_image))
-    monkeypatch.setattr(cloud_sync, '_remote_image_bytes_match_local', lambda *_a, **_k: False)
-    monkeypatch.setattr(cloud_sync, '_rename_to_detected_image_extension',
-                        lambda p: Path(p).rename(Path(p).with_suffix('.webp')) or Path(p).with_suffix('.webp'))
-    monkeypatch.setattr(cloud_sync, '_detected_image_extension', lambda _p: '.webp')
-    monkeypatch.setattr(cloud_sync, '_local_calibration_id_for_image', lambda _r: None)
-    monkeypatch.setattr(cloud_sync, '_update_image_columns_without_touching_observation', lambda *_a, **_k: None)
-    monkeypatch.setattr(cloud_sync, '_profile_generate_all_sizes', lambda *_a, **_k: None)
-    monkeypatch.setattr(cloud_sync, '_store_cloud_image_file_signature', lambda *_a, **_k: None)
-    return db
+# (R2a part 2: a sync never replaces an existing working file in place any
+# more, V2; a replacement is R2b's staged install. The swap tests went with
+# the in-place replacement.)
 
 
 def _seed_measured_microscope_image(tmp_path, db_path):
@@ -1052,60 +999,6 @@ def _local_image_row(db_path, image_id):
         return dict(c.execute('SELECT * FROM images WHERE id = ?', (image_id,)).fetchone())
     finally:
         c.close()
-
-
-def test_sync_swap_of_microscope_working_file_carries_a_current_mosaic_signature_forward(tmp_path, swap_env):
-    db_path = swap_env
-    obs, img, working = _seed_measured_microscope_image(tmp_path, db_path)
-    # The pusher just uploaded the mosaic and stored the signature of its inputs.
-    cloud_sync._store_local_mosaic_signature(obs, cloud_sync._current_local_mosaic_signature(obs))
-    signature_before = _read_signature(db_path, obs)
-
-    cloud_sync._sync_existing_remote_image_to_local(
-        _SwapClient(b'W' * 1024), _local_image_row(db_path, img), _remote_microscope_row())
-
-    swapped = _local_image_row(db_path, img)['filepath']
-    assert swapped.endswith('P9150704.webp'), 'the pull performed its working-file swap'
-    assert working.exists(), 'the desktop JPG is left on disk'
-    assert cloud_sync._current_local_mosaic_signature(obs) != signature_before, \
-        'the swap really changed the signature inputs (path, size, mtime)'
-    assert cloud_sync._local_mosaic_signature_is_current(obs), \
-        'the sync re-stamped its own change detector, so the next push will not re-render'
-
-
-def test_sync_swap_does_not_mask_an_already_stale_mosaic_signature(tmp_path, swap_env):
-    db_path = swap_env
-    obs, img, _ = _seed_measured_microscope_image(tmp_path, db_path)
-    cloud_sync._store_local_mosaic_signature(obs, 'stale-signature-from-an-older-mosaic')
-
-    cloud_sync._sync_existing_remote_image_to_local(
-        _SwapClient(b'W' * 1024), _local_image_row(db_path, img), _remote_microscope_row())
-
-    assert _read_signature(db_path, obs) == 'stale-signature-from-an-older-mosaic'
-    assert not cloud_sync._local_mosaic_signature_is_current(obs), \
-        'an out-of-date mosaic must still be rebuilt on the next push'
-
-
-def test_user_replacing_a_working_file_outside_sync_still_invalidates_the_signature(tmp_path, swap_env):
-    """Bytes-swap detection for genuine local edits is preserved."""
-    db_path = swap_env
-    obs, _img, working = _seed_measured_microscope_image(tmp_path, db_path)
-    cloud_sync._store_local_mosaic_signature(obs, cloud_sync._current_local_mosaic_signature(obs))
-
-    working.write_bytes(b'R' * 20000)   # replaced by the user, not by sync
-
-    assert not cloud_sync._local_mosaic_signature_is_current(obs)
-
-
-def test_sync_swap_without_a_stored_signature_stores_nothing(tmp_path, swap_env):
-    """No mosaic was ever pushed, so there is nothing to carry forward."""
-    db_path = swap_env
-    obs, img, _ = _seed_measured_microscope_image(tmp_path, db_path)
-
-    cloud_sync._sync_existing_remote_image_to_local(
-        _SwapClient(b'W' * 1024), _local_image_row(db_path, img), _remote_microscope_row())
-
-    assert not _read_signature(db_path, obs)
 
 
 def test_current_signature_follows_the_pushers_gates(tmp_path, db):

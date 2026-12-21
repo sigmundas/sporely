@@ -8,8 +8,8 @@ One linked photo at a time, acting on its one decision
   acknowledged by the committer; the row's new baseline is its old one with
   only the sent fields taken from the returned row;
 * ``apply``  — the cloud's values are committed into the local row with
-  the baseline, no cloud write (``reconcile_cloud_photos``, before a
-  post-push baseline is stored, from the same read);
+  the baseline, no cloud write (``child_reconcile``, from the
+  observation's one inventory read);
 * ``review`` — one review of that row (``photo:<cloud id>``), nothing sent
   or applied.
 
@@ -37,19 +37,12 @@ from database.schema import get_connection
 
 import utils.cloud_sync_impl.reconciliation.compare as compare
 import utils.cloud_sync_impl.child_writer as child_writer
-from utils.cloud_sync_impl.baseline import (
-    _load_cloud_observation_snapshot,
-    _parse_cloud_observation_snapshot,
-    image_snapshot_element,
-    measurement_snapshot_element,
-)
+from utils.cloud_sync_impl.baseline import image_snapshot_element, measurement_snapshot_element
 from utils.cloud_sync_impl.calibrations import _local_calibration_id_for_image
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.errors import CloudUploadRefusedError, CloudWriteRejectedError
-from utils.cloud_sync_impl.exif import _record_pull_injected_captured_at
 from utils.cloud_sync_impl.image_payloads import _remote_image_payload
 from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (the decision this module acts on)
-    APPLY,
     REVIEW,
     SEND,
     _ORDER,
@@ -60,32 +53,36 @@ from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     abandon_child_op,
     acknowledge_child_op,
-    commit_child_apply,
     hold_child_op_uncertain,
     record_child_review,
 )
 from utils.cloud_sync_impl.sync_writer import ChildOp, ChildOpHeld, WriteNoAnswerError
 
 
-def _baseline_children(obs_cloud_id: str, part: str) -> dict[str, dict]:
-    snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(str(obs_cloud_id or '')))
-    return {
-        str(row.get('id') or '').strip(): dict(row)
-        for row in (snapshot.get(part) or [])
-        if isinstance(row, dict) and str(row.get('id') or '').strip()
-    }
+def _baseline_children(obs_cloud_id: str, kind: str) -> dict[str, dict]:
+    """The per-row child baselines of one kind of the observation linked to
+    ``obs_cloud_id`` (``child_sync_baselines``), by cloud id."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        linked = state.linked_observation(cursor, str(obs_cloud_id or '').strip())
+        rows = state.child_baselines(cursor, int(linked[0]), kind) if linked else {}
+        conn.commit()
+    finally:
+        conn.close()
+    return rows
 
 
 def baseline_photos(obs_cloud_id: str) -> dict[str, dict]:
     """The acknowledged photo baselines of the observation linked to
     ``obs_cloud_id``, by photo cloud id."""
-    return _baseline_children(obs_cloud_id, 'images')
+    return _baseline_children(obs_cloud_id, 'photo')
 
 
 def baseline_measurements(obs_cloud_id: str) -> dict[str, dict]:
     """The acknowledged measurement baselines of the observation linked to
     ``obs_cloud_id``, by measurement cloud id."""
-    return _baseline_children(obs_cloud_id, 'measurements')
+    return _baseline_children(obs_cloud_id, 'measurement')
 
 
 def baseline_of_kind(kind: str):
@@ -660,79 +657,6 @@ def _photo_apply(local_id: int, remote_row: dict, fields) -> tuple[list[str], li
         columns.append(field)
         values.append(value)
     return columns, values
-
-
-def reconcile_cloud_photos(client, obs_cloud_id: str, obs_local_id: int, remote_rows: list[dict]) -> bool:
-    """Before a post-push baseline is stored (``before_store_images``), from
-    the same read: each linked photo whose cloud row changed alone gets the
-    cloud values in its local row and its own baseline, in one commit; a
-    photo changed on both sides, or without a baseline whose sides differ,
-    is reviewed (the snapshot then keeps its baseline, or none). A cloud
-    change that cannot be applied now (a write of the row is outstanding) is
-    reviewed too, so the snapshot never baselines a cloud value the local
-    row does not hold. Returns True when a local row was changed."""
-    from database.models import ImageDB
-
-    remote_by_id = {str(r.get('id') or '').strip(): dict(r) for r in remote_rows or [] if r}
-    conn = get_connection()
-    try:
-        row = conn.execute('SELECT sync_link_generation, sync_edit_seq FROM observations WHERE id = ?',
-                           (int(obs_local_id),)).fetchone()
-        conn.commit()
-    finally:
-        conn.close()
-    if row is None:
-        return False
-    generation, edit_seq = int(row[0] or 0), int(row[1] or 0)
-    baselines = baseline_photos(obs_cloud_id)
-    changed = False
-    for image_row in ImageDB.get_images_for_observation(int(obs_local_id)):
-        img = dict(image_row or {})
-        cloud_id = str(img.get('cloud_id') or '').strip()
-        remote = remote_by_id.get(cloud_id)
-        if remote is None:
-            continue
-        baseline = baselines.get(cloud_id)
-        decision = classify_photo(img, remote, baseline)
-        unit = state.photo_unit(cloud_id)
-        if decision.action == REVIEW:
-            record_child_review(int(obs_local_id), [unit], reasons=[f'photo_{decision.reason}', *decision.fields])
-            continue
-        fields = list(decision.fields) if decision.action == APPLY else []
-        if decision.order == APPLY:
-            fields.append(_ORDER)
-        if not fields:
-            continue
-        local_id = _safe_int(img.get('id'))
-        columns, values = _photo_apply(local_id, remote, fields)
-
-        def _apply(cursor, columns=columns, values=values, local_id=local_id):
-            cursor.execute(f"UPDATE images SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
-                           [*values, local_id])
-            return True
-
-        version = remote.get('row_version')
-        result = commit_child_apply(
-            observation_id=int(obs_local_id), cloud_observation_id=obs_cloud_id, link_generation=generation,
-            kind='photo', unit_key=unit, cloud_id=cloud_id, local_id=local_id,
-            row_version=version if isinstance(version, int) else None,
-            baseline=photo_baseline_of(remote), apply=_apply, authority=AUTOMATIC,
-            edit_seq=edit_seq, expected_baseline=baseline,
-        )
-        if result.committed:
-            changed = True
-            if 'captured_at' in fields:
-                # The local capture time is now the cloud's, not a pull-injected one.
-                _record_pull_injected_captured_at(local_id, _remote_image_payload(remote).get('captured_at'))
-            print(f'[cloud_sync] Observation {obs_local_id}: applied cloud photo values {fields} '
-                  f'for cloud image {cloud_id}')
-        elif result.reason in ('operation_outstanding', 'baseline_moved'):
-            record_child_review(int(obs_local_id), [unit], reasons=[f'cloud_change_not_applied:{result.reason}'])
-        # (Refused for an edit, a moved binding or a newer baseline: the
-        # enclosing guarded commit is refused by the same change or the row
-        # was decided by another commit; reviewed: the snapshot keeps the
-        # reviewed row's baseline.)
-    return changed
 
 
 # ── Measurements ─────────────────────────────────────────────────────────────

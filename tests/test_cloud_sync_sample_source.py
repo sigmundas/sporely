@@ -22,6 +22,7 @@ from __future__ import annotations
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     _IMG_PUSH_COLS,
     _SNAPSHOT_IMG_FIELDS,
@@ -143,6 +144,7 @@ def test_split_never_puts_spore_print_back_on_condition():
 
 
 class _FakeCloudClient:
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, *, supports_sample_source: bool, remote_sample_source: str | None = None):
         self._supports_sample_source = supports_sample_source
         self._remote_sample_source = remote_sample_source

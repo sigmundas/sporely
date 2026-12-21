@@ -26,6 +26,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -252,6 +253,7 @@ def _remote_cache_image_row(image_id: str, desktop_id: int, sort_order: int):
 
 
 class _StubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Minimal push_all client. Records nothing the gate depends on."""
 
     def __init__(self, remote_obs, remote_images):
@@ -270,7 +272,7 @@ class _StubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def pull_measurements_for_images(self, image_cloud_ids):
@@ -392,8 +394,10 @@ class _PushHarness:
         )
         monkeypatch.setattr(
             cloud_sync,
-            "_push_measurements_for_observation",
-            lambda *args, **kwargs: self.measurement_push_calls.append(int(args[1])),
+            "reconcile_child_measurements",
+            # (Called by every push; only a media push sends measurements.)
+            lambda *args, **kwargs: kwargs.get("send") and self.measurement_push_calls.append(
+                int(args[1].observation_id)),
         )
 
     def run(self, *, sync_images: bool = True):

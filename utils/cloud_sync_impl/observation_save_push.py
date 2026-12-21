@@ -854,10 +854,9 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
         return result
 
     # The observation section only: each child row keeps its own baseline.
-    snapshot_options = {'include_images': False, 'include_measurements': False}
     _store_remote_snapshot(
         client, str(attempt['request']['cloud_id']), remote=row_a,
-        keep_previous_observation_keys=withheld_fields, commit=_commit, **snapshot_options,
+        keep_previous_observation_keys=withheld_fields, commit=_commit,
     )
     if results and results[-1].committed:
         from utils.cloud_sync_impl.identity_refusals import clear_identity_release_refusal

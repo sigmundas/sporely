@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from database.schema import get_connection
 from utils import cloud_sync
 from tests.sync_state_helpers import under_review
 from tests.test_cloud_conflict_plan_execution import _GateEnv, _StubClient
@@ -74,6 +75,12 @@ def _wipe_image_baseline(obs_cloud_id: str) -> None:
     wiped.pop("images")
     wiped.pop("measurements")
     cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, json.dumps(wiped))
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM child_sync_baselines")      # (no child row has a baseline)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _baseline_image_ids(obs_cloud_id: str) -> list:
@@ -137,7 +144,7 @@ def test_pull_never_applies_a_differing_cloud_image_over_a_linked_row_without_ba
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
     assert _row("observations", obs_id)["sync_status"] == "dirty"
-    assert "images" not in _snapshot(obs_cloud_id), "no baseline is invented for the image"
+    assert not _snapshot(obs_cloud_id)["images"], "no baseline is invented for the image"
 
 
 def test_pull_without_any_snapshot_never_applies_a_differing_cloud_image(two_desktops, tmp_path):
@@ -444,7 +451,7 @@ def test_anchor_content_conflict_reaches_measurement_push_callers_typed(two_desk
     cloud.requests.clear()
 
     with pytest.raises(cloud_sync.ChildAdoptionConflictError) as raised:
-        cloud_sync._push_measurements_for_observation(cloud.client(), obs_id)
+        cloud_sync.push_observation_measurements(cloud.client(), obs_id)
     assert raised.value.reason == "content"
     assert cloud.writes("observation_images", "PATCH") == []
 

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import apply_cloud_photos, reconcile_linked_photos  # noqa: E402
 
 
 USER_ID = "user-123"
@@ -417,6 +419,7 @@ def _store_baseline(obs_cloud_id: str, images: list[dict]) -> None:
 
 
 class _SnapshotClient:
+    get_observation_child_inventory = inventory_from_reads
     user_id = USER_ID
 
     def __init__(self, obs_cloud_id, images):
@@ -435,12 +438,7 @@ class _SnapshotClient:
 
 def _run_post_push_baseline(obs_cloud_id, obs_local_id, remote_images):
     client = _SnapshotClient(obs_cloud_id, remote_images)
-    baseline_mod._store_remote_snapshot(
-        client, obs_cloud_id, remote_measurements=[],
-        before_store_images=lambda rows: reconcile_child.reconcile_cloud_photos(
-            client, obs_cloud_id, obs_local_id, rows,
-        ),
-    )
+    apply_cloud_photos(client, obs_cloud_id, obs_local_id)
     return json.loads(baseline_mod._load_cloud_observation_snapshot(obs_cloud_id))
 
 
@@ -496,7 +494,7 @@ def test_local_edit_of_other_field_is_reviewed_not_merged(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
     monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
 
-    skipped = cloud_sync._push_linked_photos_without_new_bytes(client, {"id": 9103}, "cloud-obs-9103", [remote])
+    skipped = reconcile_linked_photos(client, {"id": 9103}, "cloud-obs-9103", [remote])
 
     assert skipped == {9203}               # held: its bytes wait with it
     assert [b for p, b in patches if p.startswith("observation_images?id=eq.c-9203")] == []
@@ -511,7 +509,7 @@ def _reconcile_with_baseline(monkeypatch, local_image: dict, baseline_image: dic
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
     monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
     monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-    cloud_sync._push_linked_photos_without_new_bytes(
+    reconcile_linked_photos(
         client, {"id": linked_observation_for(obs_cloud_id)}, obs_cloud_id, [remote_image])
     return [b for p, b in patches if p.startswith("observation_images?")]
 
@@ -660,6 +658,7 @@ def test_web_capture_time_survives_two_pushes(monkeypatch):
 
 
 class _AiCropSnapshotClient(_SnapshotClient):
+    get_observation_child_inventory = inventory_from_reads
     def _observation_images_support_ai_crop(self):
         return True
 
@@ -711,12 +710,7 @@ def test_adopted_field_survives_the_second_push(monkeypatch, field):
 
     client.push_image_metadata(_db_image(image_id), obs_cloud, "")
     snapshot_client = _AiCropSnapshotClient(obs_cloud, [remote])
-    baseline_mod._store_remote_snapshot(
-        snapshot_client, obs_cloud, remote_measurements=[],
-        before_store_images=lambda rows: reconcile_child.reconcile_cloud_photos(
-            snapshot_client, obs_cloud, obs_id, rows,
-        ),
-    )
+    apply_cloud_photos(snapshot_client, obs_cloud, obs_id)
     local_after = _db_image(image_id)
     client.push_image_metadata(local_after, obs_cloud, "")
 
@@ -869,7 +863,7 @@ def test_web_calibration_reassignment_is_kept_and_adopted(monkeypatch):
     for body in _image_bodies(patches, "c-9611"):
         assert body.get("calibration_uuid", uuid_b) == uuid_b
     decision = reconcile_child.classify_photo(local, remote, base)
-    assert decision.action == reconcile_child.APPLY and "calibration_uuid" in decision.fields
+    assert decision.action == "apply" and "calibration_uuid" in decision.fields
 
 
 def test_existing_cloud_file_name_is_never_replaced(monkeypatch):

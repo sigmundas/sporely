@@ -22,6 +22,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.taxon_identity import TaxonIdentity
 from tests.test_cloud_sync_conflict_preflight import (  # noqa: F401  (autouse fixture)
     _StubClient,
@@ -323,6 +324,7 @@ def test_three_way_cloud_clear_is_adopted_not_reasserted(real_db):
 
 def test_missing_column_fallback_ignores_the_echoed_select_list():
     class _Client(cloud_sync.SporelyCloudClient):
+        get_observation_child_inventory = inventory_from_reads
         def __init__(self):
             self.user_id = "u"
 

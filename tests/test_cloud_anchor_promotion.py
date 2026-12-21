@@ -26,6 +26,8 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
 
 
 USER_ID = "user-123"
@@ -129,6 +131,7 @@ def _get_setting(db_path: Path, key: str) -> str | None:
 
 
 class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """In-memory client whose ``upload_image_file`` enforces the Worker's
     storage_path check: the named row must exist and must already carry
     exactly the key being uploaded (mirrors ``verifyImageRowMatchesUpload``).
@@ -313,7 +316,7 @@ def test_bare_anchor_promotes_existing_row_without_new_identity(tmp_path, monkey
     db_path, _image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     # The reservation ran against the existing row, conditional path first.
@@ -347,7 +350,7 @@ def test_promotion_failure_rolls_back_reservation_and_cleans_partials(tmp_path, 
     )
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
 
     reserved_key = client.reserve_calls[0][1]
@@ -373,10 +376,10 @@ def test_retry_after_failed_promotion_converges(tmp_path, monkeypatch):
     )
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     # Two attempts, one surviving object, still exactly one remote row with
@@ -404,7 +407,7 @@ def test_interrupted_promotion_does_not_trust_reserved_key(tmp_path, monkeypatch
     cloud_sync._store_cloud_image_file_signature(465, 1761, current_sig)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     # Bytes were uploaded to the already-reserved key on the same row; no
@@ -427,7 +430,7 @@ def test_interrupted_promotion_failure_rolls_back_to_clean_anchor(tmp_path, monk
     cloud_sync._store_pending_image_promotion_key(465, 1761, stale_key)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
 
     assert client.release_calls == [("3044", stale_key)]
@@ -460,7 +463,7 @@ def test_promotion_upload_returning_none_is_treated_as_failure(tmp_path, monkeyp
     monkeypatch.setattr(client, "upload_image_file", none_upload)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
 
     reserved_key = client.reserve_calls[0][1]
@@ -504,7 +507,7 @@ def test_promotion_upload_none_keeps_marker_when_release_unconfirmed(tmp_path, m
     )
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
 
     reserved_key = client.reserve_calls[0][1]
@@ -522,7 +525,7 @@ def test_unchecked_image_with_null_storage_path_stays_metadata_only(tmp_path, mo
     _set_setting(db_path, cloud_sync._cloud_image_storage_intent_ledger_key(465), json.dumps([1761]))
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     assert client.reserve_calls == []
@@ -542,7 +545,7 @@ def test_protected_metadata_only_anchor_is_never_promoted(tmp_path, monkeypatch)
     )
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     assert client.reserve_calls == []
@@ -560,7 +563,7 @@ def test_byte_backed_unchanged_row_stays_on_fast_path(tmp_path, monkeypatch):
     cloud_sync._store_cloud_image_file_signature(465, 1761, current_sig)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     assert client.reserve_calls == []
@@ -583,7 +586,7 @@ def test_unchanged_source_bytes_do_not_block_promotion(tmp_path, monkeypatch):
     )
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is True
 
     assert client.reserve_calls and client.reserve_calls[0][0] == "3044"
@@ -608,7 +611,7 @@ def test_reservation_conflict_fails_retryable_without_touching_row(tmp_path, mon
     monkeypatch.setattr(client, "reserve_image_storage_path_for_promotion", racing_reserve)
 
     assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
+        client, obs, "762", prepare_images_cb=prepare_cb, remote_rows=client.pull_image_metadata("762")
     ) is False
 
     assert client.upload_calls == []
@@ -645,7 +648,7 @@ def test_pending_marker_blocks_metadata_only_fast_path(tmp_path, monkeypatch):
     ]
     client = _PromotionSyncClient(remote_rows)
 
-    skip_ids = cloud_sync._push_linked_photos_without_new_bytes(
+    skip_ids = reconcile_linked_photos(
         client, {"id": 465}, "762", remote_rows,
     )
 

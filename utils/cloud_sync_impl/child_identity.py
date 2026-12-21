@@ -30,7 +30,6 @@ from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
 import utils.cloud_sync_impl.child_writer as child_writer
-from utils.cloud_sync_impl.baseline import remember_judged_child_row
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     abandon_child_op,
@@ -390,7 +389,19 @@ def create_child_row(
     )
     if recovered is not None:
         cloud_id = str(recovered.get('id') or '').strip()
-        remember_judged_child_row(client, spec.cloud_table, recovered)
+        if spec.cloud_table == 'spore_measurements':
+            # Linked here, with its baseline (a photo's link waits for the
+            # image push's link commit, R2b).
+            from utils.cloud_sync_impl.baseline import measurement_snapshot_element
+            from utils.cloud_sync_impl.sync_commit import commit_child_link
+
+            observation_id, _obs_cloud_id, generation = _local_observation_binding(table, local_row)
+            version = recovered.get('row_version')
+            commit_child_link(
+                kind='measurement', local_id=int(local_row['id']), observation_id=observation_id,
+                link_generation=generation, cloud_id=cloud_id, baseline=measurement_snapshot_element(recovered),
+                row_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
+            )
         print(
             f'[cloud_sync] legacy recovery: {spec.label} {local_id} linked to cloud '
             f'{cloud_id} (no cloud write)',
@@ -443,10 +454,8 @@ def create_child_row(
         except Exception:
             abandon_child_op(op)        # the row exists; its review decides it
             raise
-        acknowledge_child_op(op, baseline=None, row_version=None, cloud_id=str(remote.get('id') or ''),
-                             local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table])
+        _acknowledge_create(op, spec, remote, local_row)
         cloud_id = str(remote.get('id') or '').strip()
-        remember_judged_child_row(client, spec.cloud_table, remote)
         print(
             f'[cloud_sync] {spec.label} {local_id}: create already landed; adopted '
             f'cloud {cloud_id} by sync key (no PATCH)',
@@ -465,12 +474,34 @@ def create_child_row(
         # Accepted without a row: its key decides at the next sync.
         raise CloudSyncError(f'{spec.label} {local_id}: create returned no id')
     sync_fault_point('after_insert', table=spec.cloud_table)
-    # The INSERT is acknowledged: its record ends (the local link is the
-    # caller's commit, after the row's own work; a crash before it repeats
-    # the create, which the unique key turns into an adoption).
-    acknowledge_child_op(op, baseline=None, row_version=None, cloud_id=cloud_id,
-                         local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table])
+    returned = dict(rows[0] or {}) if isinstance(rows, list) else dict(rows)
+    _acknowledge_create(op, spec, returned, local_row)
     return cloud_id, None
+
+
+def _acknowledge_create(op, spec: ChildTable, row: dict, local_row: dict) -> None:
+    """A landed (or adopted) create's record ends, and the row's baseline
+    (the returned or judged row, at its version) is written in that same
+    commit. A measurement's link is installed there too (redesign §11.4
+    R2a), so no crash can leave a landed row consumed but unlinked. A
+    photo's link waits for its bytes (the image push's link commit; R2b
+    makes bytes part of the row)."""
+    from utils.cloud_sync_impl.baseline import image_snapshot_element, measurement_snapshot_element
+
+    cloud_id = str((row or {}).get('id') or '').strip()
+    version = (row or {}).get('row_version')
+    measurement = spec.cloud_table == 'spore_measurements'
+    parent_column = 'image_id' if measurement else 'observation_id'
+    acknowledge_child_op(
+        op,
+        # The row as created (or judged) is its first baseline: a later edit
+        # of either side is then a one-sided change, never a no-baseline one.
+        baseline=(measurement_snapshot_element if measurement else image_snapshot_element)(row)
+        if parent_column in (row or {}) else None,
+        row_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
+        cloud_id=cloud_id, local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table],
+        link=measurement,
+    )
 
 
 def _safe_local_id(local_row: dict) -> int | None:

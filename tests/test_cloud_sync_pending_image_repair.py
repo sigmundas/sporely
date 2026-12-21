@@ -22,6 +22,8 @@ from pathlib import Path
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
 def _create_sync_db(tmp_path: Path) -> Path:
@@ -106,6 +108,7 @@ def _cloud_id(db_path: Path, image_id: int) -> str | None:
 
 
 class _MemorySyncClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, remote_images: list[dict] | None = None):
         super().__init__("token", "user-123")
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]
@@ -315,7 +318,7 @@ def test_prepared_upload_omission_preserves_all_existing_remote_images(tmp_path,
         return [{"image_row": image_row, "upload_path": str(first_path)}], None, []
 
     assert cloud_sync._push_images_for_observation(
-        client, {"id": 500}, "cloud-obs-500", prepare_images_cb=prepare_only_first,
+        client, {"id": 500}, "cloud-obs-500", prepare_images_cb=prepare_only_first, remote_rows=client.pull_image_metadata("cloud-obs-500")
     ) is True
     assert len(client.upload_image_calls) == 1
     assert client.storage_remove_calls == []
@@ -608,11 +611,15 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
 
     client = _MemorySyncClient(remote_rows)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
+    # The child reconciler decides the unchanged siblings first (R2a); the
+    # byte pass then visits only the rest.
+    decided = reconcile_linked_photos(client, {"id": 704}, "cloud-obs-704", client.pull_image_metadata("cloud-obs-704"))
     assert cloud_sync._push_images_for_observation(
         client,
         {"id": 704},
         "cloud-obs-704",
-        prepare_images_cb=prepare_only_requested,
+        prepare_images_cb=prepare_only_requested, remote_rows=client.pull_image_metadata("cloud-obs-704"),
+        decided_image_ids=decided,
     ) is True
 
     assert encoded_ids == [4990]
@@ -642,11 +649,13 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
 
     encoded_ids.clear()
     client.upload_image_calls.clear()
+    decided = reconcile_linked_photos(client, {"id": 704}, "cloud-obs-704", client.pull_image_metadata("cloud-obs-704"))
     assert cloud_sync._push_images_for_observation(
         client,
         {"id": 704},
         "cloud-obs-704",
-        prepare_images_cb=prepare_only_requested,
+        prepare_images_cb=prepare_only_requested, remote_rows=client.pull_image_metadata("cloud-obs-704"),
+        decided_image_ids=decided,
     ) is True
     assert encoded_ids == []
     assert client.upload_image_calls == []
@@ -668,7 +677,7 @@ def test_actual_upload_when_no_remote_match_exists(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemorySyncClient([])
-    result = cloud_sync._push_images_for_observation(client, {"id": 433}, "cloud-obs-433")
+    result = cloud_sync._push_images_for_observation(client, {"id": 433}, "cloud-obs-433", remote_rows=client.pull_image_metadata("cloud-obs-433"))
     output = capsys.readouterr().out
 
     assert result is True

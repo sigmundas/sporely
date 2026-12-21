@@ -33,6 +33,7 @@ import pytest
 
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     _local_media_signatures_match,
     _local_cloud_media_signature,
@@ -350,6 +351,7 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-123"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -485,6 +487,7 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-123"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -628,6 +631,7 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
     post_calls: list[dict] = []
 
     class _RecordingClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-obs-631"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -749,11 +753,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
     # storage_path field is present but preserves the anchor state
     # (empty / normalized-empty) — no bytes were uploaded.
     assert not body.get("storage_path")
-
-    out = capsys.readouterr().out
-    assert "metadata-only image PATCH under Refresh" in out, (
-        f"Expected the new diagnostic log line; got: {out}"
-    )
 
 
 def test_metadata_only_refresh_excludes_field_images_from_patch(
@@ -897,6 +896,7 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
     post_calls: list[dict] = []
 
     class _RecordingClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-obs-389"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):

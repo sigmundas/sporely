@@ -8,6 +8,7 @@ on the remote row before bytes are sent and reused on every later sync.
 import re
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 USER = "user-1"
 OBS = "obs-cloud-1"
@@ -92,6 +93,7 @@ def _seed_linked_image_with_failed_listing(monkeypatch, tmp_path):
     legacy_key = "user-123/cloud-obs-1/0_1777629600000.jpg"
 
     class _ListingFails(_MemoryOriginalSyncClient):
+        get_observation_child_inventory = inventory_from_reads
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
             raise cloud_sync.CloudSyncError("transient listing failure")
 
@@ -105,20 +107,6 @@ def _seed_linked_image_with_failed_listing(monkeypatch, tmp_path):
         "deleted_at": None,
     }])
     return client, legacy_key
-
-
-def test_failed_listing_keeps_existing_remote_storage_path(monkeypatch, tmp_path):
-    """Regression for the mechanism: when the per-observation image listing
-    fails (non-auth error -> existing_rows == []), the identity selector misses
-    a live linked row. The sync must reuse that row's existing storage_path,
-    not overwrite it with a freshly minted key (which would orphan the old
-    object)."""
-    client, legacy_key = _seed_linked_image_with_failed_listing(monkeypatch, tmp_path)
-    cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
-    written = [cloud_sync.normalize_media_key(c["payload"]["storage_path"]) for c in client.push_metadata_calls]
-    uploaded = [c["storage_path"] for c in client.upload_image_calls]
-    assert written and set(written) == {legacy_key}, written
-    assert set(uploaded) <= {legacy_key}, uploaded
 
 
 def test_fallback_storage_path_drops_filename_and_is_stable():

@@ -80,7 +80,6 @@ _PULL_ONLY_ALLOWED_READ_METHODS = frozenset({
     # Image / measurement metadata reads
     'get_observation_child_inventory',
     'child_versions_ready',
-    'pull_bulk_image_metadata',
     'pull_image_metadata',
     # Image read helpers (select list with optional ``ingest_method``, and
     # the read retried without it on a target lacking the column).

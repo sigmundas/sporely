@@ -91,7 +91,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return []
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return []
 
     def pull_measurements_for_images(self, image_cloud_ids):

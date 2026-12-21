@@ -9,6 +9,7 @@ with ``external_id_resolution`` proof, and anything else stays
 ``external_unresolved`` with the provider's name and identifier intact.
 """
 from __future__ import annotations
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 
 import sqlite3
 from pathlib import Path
@@ -281,6 +282,7 @@ def _cloud_class():
     from utils import cloud_sync
 
     class SaveCloud(cloud_sync.SporelyCloudClient):
+        get_observation_child_inventory = inventory_from_photo_rows
         """One user's cloud ``observations`` table, held in memory."""
 
         def __init__(self, first_id: int = 4242):
@@ -319,7 +321,7 @@ def _cloud_class():
         def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_measurements_for_images(self, image_cloud_ids):

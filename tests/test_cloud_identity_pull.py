@@ -20,6 +20,8 @@ import pytest
 from database import models, schema
 from database.taxon_lookup import InstalledTaxonConcept, installed_taxon_concept
 from utils import cloud_sync
+from tests.sync_state_helpers import empty_child_pass  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.taxon_identity import (
     PROOF_CLOUD_SELECTED_UNVERIFIED,
     PROOF_EXTERNAL_ID_RESOLUTION,
@@ -42,14 +44,8 @@ def real_db(tmp_path, monkeypatch):
     monkeypatch.setattr(schema, "_migrate_reference_mounts_and_stains", lambda *a, **k: None)
     schema.init_database()
     monkeypatch.setattr(cloud_sync, "_installed_taxon_concept", lambda sid: _CONCEPTS.get(int(sid)))
-    monkeypatch.setattr(
-        cloud_sync, "_import_remote_images",
-        lambda *a, **k: {"imported": 0, "warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync, "_import_remote_measurements_for_observation",
-        lambda *a, **k: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
     return db_path
 
 
@@ -266,6 +262,7 @@ def test_legacy_local_52369_is_replaced_by_the_cloud_canonical_identity(real_db)
 
 
 class _ObservationReadClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """Records reads; optionally behaves like a server without the columns."""
 
     def __init__(self, *, supports_identity_columns: bool):

@@ -287,6 +287,8 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
     _CLOUD_SYNC_MAX_ROWS_PER_PAGE,
 )
 from utils.cloud_sync_impl.sync_commit import (
+    _install_created_link,
+    commit_child_link,
     _hand_over_create,
     sends_reviewed_unit,
     _sends_reviewed_unit,
@@ -373,6 +375,35 @@ from utils.cloud_sync_impl.image_policy import (  # noqa: F401  (facade re-expor
     set_image_cloud_selected,
     should_pull_cloud_image_to_desktop,
 )
+from utils.cloud_sync_impl.child_reconcile import (  # noqa: F401  (facade re-export; the per-row child reconciler, R2a)
+    CHILD_SEND_ALL,
+    CHILD_SEND_ANCHORS,
+    CHILD_SEND_NONE,
+    ChildPass,
+    _child_pass_binding,
+    _child_row_state,
+    _child_row_version,
+    _ensure_child_pass_anchors,
+    _insert_cloud_measurement,
+    _insert_cloud_photo_row,
+    _keep_child_baseline_current,
+    _kept_measurement_ids,
+    _local_photo_id_for_cloud,
+    _measured_on_microscope,
+    _observation_local_measurements,
+    _photo_send_allowed,
+    _raise_if_fatal_child_error,
+    _reconcile_linked_measurement,
+    _reconcile_linked_photo,
+    _review_child_row,
+    _stored_child_baseline_version,
+    begin_child_pass,
+    measurement_write_values,
+    push_observation_measurements,
+    reconcile_child_measurements,
+    reconcile_child_photos,
+    reconcile_children,
+)
 from utils.cloud_sync_impl.capabilities import (  # noqa: F401  (facade re-export)
     METADATA_PURPOSE_OWNER_SYNC,
     METADATA_PURPOSE_PUBLIC_MICROSCOPY,
@@ -383,8 +414,6 @@ from utils.cloud_sync_impl.capabilities import (  # noqa: F401  (facade re-expor
 )
 from utils.cloud_sync_impl.remote_reads import (  # noqa: F401  (facade re-export)
     _group_remote_measurements_by_observation,
-    _pull_remote_images_for_sync,
-    _pull_remote_measurements_for_images,
 )
 from utils.cloud_sync_impl.tombstones import (  # noqa: F401  (facade re-export)
     _local_tombstoned_cloud_image_ids,
@@ -624,14 +653,11 @@ from utils.cloud_sync_impl.local_files import (  # noqa: F401  (facade re-export
     _resolve_existing_local_image_asset_path,
 )
 from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
+    _prune_local_keep_entries,
     _record_sync_key,
     image_snapshot_element,
     measurement_snapshot_element,
-    _local_measurements_by_cloud_id,
-    held_child_rows,
-    _queued_removals,
     kept_only_on_this_device,
-    with_held_children,
     _linked_observation_id_strict,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
     _clear_cloud_observation_snapshot,
@@ -642,17 +668,11 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     _normalize_accepted_asymmetry_entry,
     _normalize_accepted_asymmetry_for_snapshot,
     _parse_cloud_observation_snapshot,
-    _JUDGED_CHILD_PARENT_COLUMNS,
-    _JUDGED_CHILD_ROWS_ATTR,
     _store_cloud_observation_snapshot,
     _store_remote_snapshot,
-    _with_judged_child_rows,
-    _with_previous_child_baseline,
     _with_previous_observation_fields,
     _GUESS_NAME_FIELDS,
     _guess_meaning,
-    forget_judged_child_rows,
-    remember_judged_child_row,
 )
 from utils.cloud_sync_impl.installed_taxonomy import (  # noqa: F401  (facade re-export)
     _installed_release_resolves_tuple,
@@ -1022,7 +1042,8 @@ from utils.cloud_sync_impl.image_files import (  # noqa: F401  (facade re-export
     _new_image_storage_suffix,
     _rename_to_detected_image_extension,
 )
-from utils.cloud_sync_impl.status_messages import (  # noqa: F401  (facade re-export)
+from utils.cloud_sync_impl.status_messages import (
+    _format_review_needed_error,  # noqa: F401  (facade re-export)
     _format_cloud_sync_observation_status,
     _observation_sync_species_label,
 )
@@ -1065,18 +1086,17 @@ from utils.cloud_sync_impl.original_recovery import (  # noqa: F401  (facade re-
     recover_full_original_for_image,
 )
 from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
-    _local_photo_change_pending,
+    _download_cloud_photo,
+    insert_cloud_photo,
+    restore_missing_photo_file,
+    _finish_downloaded_file,
+    local_photo_file_missing,
     _keep_pulled_capture_time_precision,
-    _photos_with_unsettled_writes,
     _adopt_remote_ingest_method,
-    _apply_remote_image_metadata_only_to_local,
-    _apply_remote_images_to_local,
-    _carry_forward_local_mosaic_signature,
     _cloud_image_captured_at_to_local,
     _cloud_missing_image_warning,
     _cloud_pulled_image_order_key,
     _ensure_local_metadata_only_microscope_anchor,
-    _import_remote_images,
     _is_missing_cloud_image_error,
     _load_local_image_lookup,
     _normalize_cloud_pulled_image_order,
@@ -1085,13 +1105,11 @@ from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
     _remote_ai_crop_box,
     _remote_ai_crop_is_custom,
     _remote_ai_crop_source_size,
-    _remote_image_bytes_match_local,
-    _remote_images_missing_locally,
-    _sync_existing_remote_image_to_local,
     _update_image_columns_without_touching_observation,
     cloud_media_materialization_state_for_observation,
 )
 from utils.cloud_sync_impl.child_identity import (  # noqa: F401  (facade re-export)
+    _acknowledge_create,
     CHILD_CREATE_PENDING_SETTING_PREFIX,
     _CREATE_KINDS,
     _CREATE_JOBS,
@@ -1138,10 +1156,8 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _upload_outcome_uncertain,
     _local_image_source_bytes_unchanged,
     _remote_image_compare_payload,
-    _lookup_unlisted_remote_image_storage_path,
     _prepared_item_remote_payload,
     _push_images_for_observation,
-    _push_linked_photos_without_new_bytes,
     _select_remote_image_identity_candidate,
     _stored_local_media_signature_image_stats,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
@@ -1266,7 +1282,6 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     baseline_photos,
     photo_baseline_of,
     push_linked_photo,
-    reconcile_cloud_photos,
     send_child_patch,
     settle_child_ops,
     settle_outstanding,
@@ -1283,14 +1298,10 @@ from utils.cloud_sync_impl.child_writer import (  # noqa: F401  (facade re-expor
     authorize_child,
 )
 from utils.cloud_sync_impl.measurements import (  # noqa: F401  (facade re-export)
-    _build_remote_measurement_identity_cache,
     _CLOUD_MEASUREMENT_RECONCILE_VERSION,
     _CLOUD_MEASUREMENT_RECONCILE_VERSION_SETTING,
     _cloud_measurement_remote_verification_due,
-    _measurement_push_lookup_keys,
-    _push_measurements_for_observation,
     _SPORE_MEASUREMENT_SELECT_COLUMNS,
-    fetch_remote_measurement_identity_cache,
 )
 from utils.cloud_sync_impl.spore_mosaic import (  # noqa: F401  (facade re-export)
     _classify_mosaic_build_skips,
@@ -2797,12 +2808,10 @@ def _commit_linked_observation(client, obs: dict, cloud_id: str, remote: dict, *
     """
     local_id = int(obs['id'])
     cloud_value = str(cloud_id or '').strip()
-    images = [dict(row or {}) for row in (client.pull_image_metadata(cloud_value) or [])]
-    measurements = list(_pull_remote_measurements_for_images(
-        client,
-        [str(row.get('id') or '').strip() for row in images if str(row.get('id') or '').strip()],
-    ))
-    snapshot = _cloud_observation_snapshot(dict(remote or {}), images, measurements)
+    # The observation's own baseline; its children get theirs one row at a
+    # time from the push's child pass (R2a).
+    snapshot = _cloud_observation_snapshot(dict(remote or {}), None, None, include_images=False,
+                                           include_measurements=False)
     parsed = _parse_cloud_observation_snapshot(snapshot)
     if parsed:
         snapshot = json.dumps(parsed, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
@@ -2878,15 +2887,6 @@ def _report_open_reviews(errors: list[str]) -> None:
             errors.append(_format_review_needed_error(int(local_id), str(cloud_id), ['review_open']))
 
 
-def _format_review_needed_error(local_id: int, cloud_id: str, reasons: list[str] | None = None) -> str:
-    reason_text = ', '.join(str(reason or '').strip() for reason in (reasons or []) if str(reason or '').strip())
-    base = (
-        f"cloud {str(cloud_id or '').strip() or '?'}: needs review before applying remaining "
-        f"cloud changes to local observation {int(local_id)}"
-    )
-    return f'{base} ({reason_text})' if reason_text else base
-
-
 def _route_child_adoption_conflict_to_review(
     errors: list[str],
     local_id: int,
@@ -2908,34 +2908,6 @@ def _route_child_adoption_conflict_to_review(
     _record_observation_review(int(local_id), {'images', 'measurements'})
     print(f"[cloud_sync] conflict push blocked: obs={int(local_id)} "
           f"categories=['child_sync_key_adoption'] action=review_required", flush=True)
-
-
-def _linked_no_baseline_image_conflicts(
-    local_id: int,
-    remote_images: list[dict] | None,
-    baseline_images: list[dict] | None,
-) -> set[str]:
-    """Cloud ids of linked images with no baseline row whose copies differ.
-
-    Uses the push gate's comparison (``_no_baseline_image_differences``).
-    """
-    baseline_ids = {str((row or {}).get('id') or '').strip() for row in (baseline_images or [])}
-    remote_by_id = {
-        str((row or {}).get('id') or '').strip(): dict(row or {})
-        for row in (remote_images or [])
-        if str((row or {}).get('id') or '').strip()
-    }
-    conflicts: set[str] = set()
-    for image_row in ImageDB.get_images_for_observation(int(local_id)):
-        img = dict(image_row or {})
-        linked_id = str(img.get('cloud_id') or '').strip()
-        if not linked_id or linked_id in baseline_ids or linked_id not in remote_by_id:
-            continue
-        if _no_baseline_image_differences(
-            _local_image_snapshot_payload(img), img, _remote_image_payload(remote_by_id[linked_id]),
-        ):
-            conflicts.add(linked_id)
-    return conflicts
 
 
 def _record_observation_review(local_id: int, units=(), reasons=None) -> None:
@@ -4168,32 +4140,13 @@ def remote_row_version_changed(remote: dict | None, baseline_observation: dict |
     return remote_version is None or baseline_version is None or remote_version != baseline_version
 
 
-def _remote_snapshot_has_meaningful_changes(
-    remote: dict | None,
-    remote_images: list[dict] | None,
-    remote_measurements: list[dict] | None,
-    stored_snapshot: str | None,
-) -> bool:
+def _remote_snapshot_has_meaningful_changes(remote: dict | None, stored_snapshot: str | None) -> bool:
+    """Whether the cloud observation row changed since its baseline. D3:
+    exactly when its ``row_version`` differs from the acknowledged one (a
+    baseline without a version is unknown: changed). Its children are
+    decided row by row (``child_reconcile``, R2a), never here."""
     snapshot = _parse_cloud_observation_snapshot(stored_snapshot)
-    if not snapshot:
-        return True
-    # D3: the observation's own content changed exactly when its row_version
-    # differs from the acknowledged one (deletion item 13: no field-by-field
-    # change predicate). A baseline without a version is unknown: changed.
-    if remote_row_version_changed(remote, snapshot.get('observation') or {}):
-        return True
-    baseline_images = [dict(row or {}) for row in (snapshot.get('images') or [])]
-    remote_image_payloads = [_remote_image_payload(img) for img in (remote_images or [])]
-    remote_image_changes = _analyze_image_changes(remote_image_payloads, baseline_images)
-    baseline_measurements = [dict(row or {}) for row in (snapshot.get('measurements') or [])]
-    remote_measurement_payloads = [_remote_measurement_snapshot_payload(row) for row in (remote_measurements or [])]
-    remote_measurement_changes = _analyze_measurement_changes(remote_measurement_payloads, baseline_measurements)
-    return bool(
-        remote_image_changes.get('added_keys')
-        or remote_image_changes.get('removed_keys')
-        or remote_image_changes.get('metadata_changed_keys')
-        or remote_measurement_changes.get('changed')
-    )
+    return not snapshot or remote_row_version_changed(remote, snapshot.get('observation') or {})
 
 
 def _set_observation_sync_blocked(local_id: int, raw_error: str, blocked_reason: str, *, error_code: str | None = None) -> str:
@@ -5188,24 +5141,6 @@ def _store_snapshot_then_commit(commit, *args, **kwargs):
     if result is None:
         result = commit(UNSET)
     return result
-
-
-def _store_post_push_snapshot(
-    client: "SporelyCloudClient", cloud_id: str, local_id: int, *, commit, **kwargs,
-) -> bool:
-    """Store the post-push baseline after copying cloud-only image edits into
-    the local rows (so the baseline never moves past a stale local row), in
-    ``commit`` with the row's state.
-
-    Returns True when cloud edits were copied into a local row."""
-    adopted: list[bool] = []
-    _store_snapshot_then_commit(
-        commit, client, cloud_id, **kwargs,
-        before_store_images=lambda rows: adopted.append(bool(
-            reconcile_cloud_photos(client, cloud_id, int(local_id), rows)
-        )),
-    )
-    return any(adopted)
 
 
 #: Whole-observation resolutions (``resolve_conflict``); ``plan`` is the
@@ -8159,40 +8094,6 @@ class SporelyCloudClient(
                 except Exception:
                     pass
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids: list[str]) -> list[dict]:
-        profiler = _cloud_sync_current_profiler()
-        all_images: list[dict] = []
-        success = False
-        try:
-            if not obs_cloud_ids:
-                success = True
-                return []
-            for i in range(0, len(obs_cloud_ids), _CLOUD_SYNC_IN_BATCH_SIZE):
-                chunk = obs_cloud_ids[i:i + _CLOUD_SYNC_IN_BATCH_SIZE]
-                ids_str = ','.join(chunk)
-                # Deterministic id.asc order + real pagination — without paging
-                # the response is silently truncated at db-max-rows=1000, which
-                # drops entire observations at the tail of a large batch and
-                # leaves them with an empty images list.
-                rows = self._read_observation_image_rows(
-                    self._get_paginated,
-                    lambda select, ids_str=ids_str: (
-                        f'observation_images?observation_id=in.({ids_str})'
-                        f'&user_id=eq.{self.user_id}'
-                        f'&order=id.asc'
-                        f'&select={select}'
-                    ),
-                )
-                all_images.extend(rows)
-            success = True
-            return all_images
-        finally:
-            if profiler is not None:
-                try:
-                    profiler.record_pull_bulk_image_metadata(len(all_images) if success else 0)
-                except Exception:
-                    pass
-
     def list_image_changes_since(self, cursor_ts: str, cursor_id: str) -> list[dict]:
         """Cheap probe: observation_images rows updated since cursor (updated_at-based).
 
@@ -9252,7 +9153,6 @@ def push_all(
         )
     finally:
         observation_sync_state.reset_child_write_guard(child_token)
-        forget_judged_child_rows(client)
 
 
 def _send_held_widening(client, guard: SyncGuard, held_units: set[str], cloud_id: str, acknowledged_row: dict):
@@ -9373,7 +9273,6 @@ def _push_all_once(
     _emit_progress(progress_cb, "Checking local observation changes…", progress_state)
 
     # Judged child rows belong to this push's baselines only.
-    forget_judged_child_rows(client)
     interrupted = redirty_interrupted_child_creates()
     if interrupted:
         print(
@@ -9517,11 +9416,16 @@ def _push_all_once(
             work_failed: list[str] = []
             cloud_id = str(obs.get('cloud_id') or '').strip()
             had_existing_cloud = bool(cloud_id)
+            child_pass = None
             if cloud_id and remote_lookup.get(cloud_id) is not None:
                 # S4: an outstanding child write is settled from its record
                 # before anything of the observation is read for a decision
                 # or sent (its acknowledgement moves the photo's baseline).
                 errors.extend(settle_child_ops(client, int(obs['id']), cloud_id))
+                # R2a: one coherent read of the children; every child
+                # decision of this push comes from it (a refused read stops
+                # this observation, never a fallback to separate reads).
+                child_pass = begin_child_pass(client, int(obs['id']), cloud_id)
             stored_snapshot = _load_cloud_observation_snapshot(cloud_id) if cloud_id else ''
             # The stored sync baseline, independent of whether the cloud has
             # diverged from it. Needed even on the no-cloud-change fast path:
@@ -9586,11 +9490,9 @@ def _push_all_once(
                         ),
                         progress_state,
                     )
-                remote_images = client.pull_image_metadata(cloud_id) or []
-                remote_measurements = _pull_remote_measurements_for_images(
-                    client,
-                    [str(row.get('id') or '').strip() for row in remote_images if str(row.get('id') or '').strip()],
-                )
+                remote_images = [row for row in child_pass.photos.values()
+                                 if not str(row.get('deleted_at') or '').strip()]
+                remote_measurements = list(child_pass.measurements.values())
                 remote_snapshot = _cloud_observation_snapshot(remote, remote_images, remote_measurements)
                 field_changes = _analyze_observation_field_changes(obs, remote, identity_baseline_obs or {})
                 if remote_snapshot != stored_snapshot:
@@ -9974,75 +9876,18 @@ def _push_all_once(
 
             images_synced = True
             # Set when this push acknowledged the local media signature; it
-            # is acknowledged again after the post-push baseline, which may
-            # copy cloud image edits into the local rows.
+            # is acknowledged again after the post-push baseline.
             media_signature_acknowledged = False
             child_adoption_conflicts: list[ChildAdoptionConflictError] = []
-            # The review rule is per child row (S4b): every child write is
-            # authorized by the writer under its row's review lock, the
-            # collective child units and the privacy hold; a reviewed photo
-            # or measurement no longer holds the others.
+            if child_pass is None and cloud_id:
+                # Created or linked by this push: its one child read now.
+                child_pass = begin_child_pass(client, local_obs_id, str(cloud_id))
+            if not sync_images:
+                # R2a: every linked photo's decision comes from the child
+                # reconciler, one row at a time; a push without media sends
+                # only the file-less anchors' metadata.
+                reconcile_child_photos(client, child_pass, send=CHILD_SEND_ANCHORS)
             if sync_images:
-
-                def _push_measurements_for_current_observation() -> None:
-                    if local_obs_id <= 0:
-                        return
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            f"Syncing measurements for observation {i + 1}/{max(1, total)}…",
-                        ),
-                        progress_state,
-                    )
-                    try:
-                        _push_measurements_for_observation(client, local_obs_id)
-                    except ChildOpHeld as e:
-                        # Measurements reviewed or held on their own rows (S4b):
-                        # the rest of the observation went out; it stays pending.
-                        errors.append(_format_review_needed_error(
-                            local_obs_id, cloud_id, ['push_blocked', str(e)],
-                        ) if e.reason in ('review', 'stale') else f'obs {obs["id"]}: {e}')
-                        work_failed.append('measurements')
-                    except Exception as e:
-                        if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
-                            raise
-                        if _is_reviewable_child_adoption_conflict(e):
-                            # Routed to conflict review by the loop's handler.
-                            raise
-                        failure_msg = (
-                            f'obs {obs["id"]}: measurement push failed: '
-                            f'{type(e).__name__}: {e}'
-                        )
-                        print(f'[cloud_sync] {failure_msg}')
-                        errors.append(failure_msg)
-                        work_failed.append('measurements')
-                        mark_observation_dirty(local_obs_id)
-                    else:
-                        print(
-                            f'[cloud_sync] Observation {obs["id"]}: measurements pushed '
-                            f'(local_id={local_obs_id})'
-                        )
-                    # (The public spore mosaic is a job: run_jobs below, when
-                    # owed. S4b, redesign §3.3 step 7.)
-
-
-                # Upload completeness is NOT render-signature equality.
-                #
-                # The local media signature describes whether local *render
-                # inputs* changed. It deliberately carries no cloud_id and no
-                # storage intent, so it cannot prove that the cloud identity
-                # or the bytes for the user's selected media actually exist.
-                # An observation whose render inputs never changed but whose
-                # selected images were never uploaded would take an image-prep
-                # fast path forever (the stranded-media state). Establish
-                # upload completeness separately, from the canonical per-image
-                # storage-intent ledger plus cloud-link state, and let it veto
-                # every image-prep fast path.
-                #
-                # Only for `sync_images=True` against an observation that
-                # already exists in cloud. Refresh/background sync
-                # (`sync_images=False`) never reaches this block.
                 pending_cloud_image_ids: list[int] = []
                 pending_image_uploads_complete = True
                 if had_existing_cloud and local_obs_id > 0:
@@ -10165,94 +10010,43 @@ def _push_all_once(
                         ),
                         flush=True,
                     )
+                # R2a: every linked photo whose bytes did not change is decided
+                # by the child reconciler (after the anchors this push owes);
+                # a photo whose bytes changed goes with its upload below.
+                reconcile_child_photos(client, child_pass, send=CHILD_SEND_ALL)
                 if image_render_unchanged:
                     measurement_only = bool(
-                        stored_local_media_signature
-                        and current_local_image_signature
-                        and not _local_media_signatures_match(
-                            stored_local_media_signature,
-                            current_local_image_signature,
-                        )
+                        stored_local_media_signature and current_local_image_signature
+                        and not _local_media_signatures_match(stored_local_media_signature,
+                                                              current_local_image_signature)
                     )
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            (
-                                f"Image/render media unchanged; skipping image prep for "
-                                f"observation {i + 1}/{max(1, total)} "
-                                f"(reason={'measurement_only' if measurement_only else 'unchanged'}, "
-                                f"no prepared upload candidates)"
-                            ),
-                        ),
-                        progress_state,
-                    )
-                    _push_measurements_for_current_observation()
+                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
+                        f"Image/render media unchanged; skipping image prep for "
+                        f"observation {i + 1}/{max(1, total)} "
+                        f"(reason={'measurement_only' if measurement_only else 'unchanged'}, "
+                        f"no prepared upload candidates)"
+                    )), progress_state)
                 elif tombstone_cleanup_only:
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            (
-                                f"Image/render media unchanged after tombstone cleanup; "
-                                f"skipping image prep for observation {i + 1}/{max(1, total)} "
-                                f"(reason=tombstone_only, metadata-only image sync)"
-                            ),
-                        ),
-                        progress_state,
-                    )
-                    original_upload_warnings = []
-                    images_synced = _push_images_for_observation(
-                        client,
-                        obs,
-                        cloud_id,
-                        prepare_images_cb=None,
-                        progress_cb=progress_cb,
-                        progress_state=progress_state,
-                        observation_index=i + 1,
-                        observation_total=total,
-                        summary_warnings=original_upload_warnings,
-                        original_summary=original_upload_summary,
-                        adoption_conflicts=child_adoption_conflicts,
-                    )
-                    if images_synced and local_obs_id > 0:
-                        _push_measurements_for_current_observation()
+                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
+                        f"Image/render media unchanged after tombstone cleanup; "
+                        f"skipping image prep for observation {i + 1}/{max(1, total)} "
+                        f"(reason=tombstone_only, metadata-only image sync)"
+                    )), progress_state)
                 elif metadata_only_image_sync:
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            (
-                                f"Image bytes unchanged; syncing image metadata only for "
-                                f"observation {i + 1}/{max(1, total)} "
-                                f"(reason=metadata_only, no prepared upload candidates)"
-                            ),
-                        ),
-                        progress_state,
-                    )
-                    original_upload_warnings = []
-                    images_synced = _push_images_for_observation(
-                        client,
-                        obs,
-                        cloud_id,
-                        prepare_images_cb=None,
-                        progress_cb=progress_cb,
-                        progress_state=progress_state,
-                        observation_index=i + 1,
-                        observation_total=total,
-                        summary_warnings=original_upload_warnings,
-                        original_summary=original_upload_summary,
-                        adoption_conflicts=child_adoption_conflicts,
-                    )
-                    if images_synced and local_obs_id > 0:
-                        _push_measurements_for_current_observation()
-                else:
+                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
+                        f"Image bytes unchanged; syncing image metadata only for "
+                        f"observation {i + 1}/{max(1, total)} "
+                        f"(reason=metadata_only, no prepared upload candidates)"
+                    )), progress_state)
+                if not image_render_unchanged:
                     original_upload_warnings: list[str] = []
                     images_synced = _push_images_for_observation(
                         client,
                         obs,
                         cloud_id,
-                        prepare_images_cb=prepare_images_cb,
+                        prepare_images_cb=(
+                            None if tombstone_cleanup_only or metadata_only_image_sync else prepare_images_cb
+                        ),
                         progress_cb=progress_cb,
                         progress_state=progress_state,
                         observation_index=i + 1,
@@ -10260,14 +10054,11 @@ def _push_all_once(
                         summary_warnings=original_upload_warnings,
                         original_summary=original_upload_summary,
                         adoption_conflicts=child_adoption_conflicts,
+                        remote_rows=list(child_pass.photos.values()),
+                        decided_image_ids=child_pass.decided_photo_ids,
                     )
-                    if images_synced and local_obs_id > 0:
-                        _push_measurements_for_current_observation()
                 if local_obs_id > 0:
-                    if images_synced:
-                        _refresh_local_cloud_media_signature(local_obs_id)
-                        media_signature_acknowledged = True
-                    else:
+                    if not images_synced:
                         work_failed.append('images')
                         mark_observation_dirty(local_obs_id)
                         if original_upload_warnings:
@@ -10283,111 +10074,42 @@ def _push_all_once(
                 ]
                 if reviewable_conflicts:
                     raise reviewable_conflicts[0]
-
-            # Metadata-only image PATCH pass under the fast Refresh mode
-            # (`sync_images=False`). The `if sync_images:` block above gates
-            # the byte-upload path AND the metadata PATCH path together —
-            # but pure metadata edits on already-linked cloud images (e.g.
-            # setting sample_source / mount_medium on a metadata-only
-            # microscope anchor) should still reach cloud on a normal
-            # Refresh, because they only require a PATCH, not a byte upload.
-            #
-            # Trigger policy: any observation that survived the dirty scan
-            # AND has a cloud_id is a candidate. We PATCH each of its images
-            # that already has a cloud_id. The push is idempotent — cloud
-            # rows whose values already match get a no-op PATCH — so we
-            # don't try to be clever about pre-filtering by signature. The
-            # earlier signature-only gate silently skipped legitimate edits
-            # whenever the stored signature was missing (e.g. after a manual
-            # recovery step that cleared it).
-            if not sync_images and had_existing_cloud and local_obs_id > 0:
-                try:
-                    local_images_for_patch = ImageDB.get_images_for_observation(local_obs_id)
-                except Exception as fetch_exc:
-                    print(
-                        f"[cloud_sync] Metadata-only patch: could not read local "
-                        f"images for obs {local_obs_id}: {fetch_exc}",
-                        flush=True,
-                    )
-                    local_images_for_patch = []
-                # Only metadata-only microscope anchors are safe to PATCH
-                # under Refresh (`sync_images=False`). Field images require
-                # byte-upload gating: PATCHing their metadata with an empty
-                # local `storage_path` would either wipe the cloud key or,
-                # for non-microscope rows, trip the RLS WITH CHECK
-                # (`storage_path IS NULL AND image_type = 'microscope'`)
-                # with a 42501 rejection. Media/storage edits on field
-                # images remain gated behind `sync_images=True`.
-                images_to_patch = [
-                    dict(img)
-                    for img in local_images_for_patch
-                    if _is_local_metadata_only_microscope_anchor(img)
-                ]
-                if images_to_patch:
-                    print(
-                        f'[cloud_sync] Observation {obs["id"]}: metadata-only '
-                        f'image PATCH under Refresh (sync_images=False) '
-                        f'image_ids={[img.get("id") for img in images_to_patch]}',
-                        flush=True,
-                    )
-                    _emit_progress(
-                        progress_cb,
-                        _format_cloud_sync_observation_status(
-                            obs,
-                            (
-                                f"Patching image metadata for observation "
-                                f"{i + 1}/{max(1, total)} "
-                                f"(no bytes uploaded)"
-                            ),
-                        ),
-                        progress_state,
-                    )
-                    images_metadata_synced = True
-                    for local_img in images_to_patch:
-                        try:
-                            client.push_image_metadata(
-                                local_img,
-                                cloud_id,
-                                str(local_img.get('storage_path') or ''),
-                            )
-                        except Exception as patch_exc:
-                            if (
-                                is_cloud_auth_error(patch_exc) or is_cloud_temporary_unavailable_error(patch_exc)
-                            ):
-                                raise
-                            images_metadata_synced = False
-                            print(
-                                f"[cloud_sync] Metadata-only PATCH failed for image "
-                                f"{local_img.get('id')} (cloud "
-                                f"{local_img.get('cloud_id')}): {patch_exc}",
-                                flush=True,
-                            )
-                    if images_metadata_synced and not _safe_int(obs.get('sync_child_pending')):
-                        # Only the anchors were sent: a waiting child edit of
-                        # another image must still read as a change (B2, S4).
+            if local_obs_id > 0:
+                _emit_progress(
+                    progress_cb,
+                    _format_cloud_sync_observation_status(
+                        obs, f"Syncing measurements for observation {i + 1}/{max(1, total)}…",
+                    ),
+                    progress_state,
+                )
+                # Measurements after the photos (a new photo's measurements
+                # are created under its link); sent only by a media push.
+                reconcile_child_measurements(client, child_pass, send=sync_images)
+                if sync_images and child_pass.settled:
+                    print(f'[cloud_sync] Observation {obs["id"]}: measurements pushed (local_id={local_obs_id})')
+                reviewable_conflicts = [exc for exc in child_pass.adoption_conflicts
+                                        if _is_reviewable_child_adoption_conflict(exc)]
+                if reviewable_conflicts:
+                    raise reviewable_conflicts[0]
+                errors.extend(child_pass.messages)
+                errors.extend(child_pass.held)
+                errors.extend(child_pass.failed)
+                if not child_pass.settled:
+                    # Each held, reviewed or failed row keeps the observation
+                    # pending; every other row went (S4b 2.20).
+                    work_failed.append('children')
+                if images_synced and (sync_images or not _safe_int(obs.get('sync_child_pending'))):
+                    # A push without media acknowledges the media signature
+                    # only when no child edit is waiting (S4, B2): a waiting
+                    # edit must still read as a change to a media push.
+                    try:
                         _refresh_local_cloud_media_signature(local_obs_id)
                         media_signature_acknowledged = True
-                    elif not images_metadata_synced:
-                        work_failed.append('image_metadata')
-                        mark_observation_dirty(local_obs_id)
-
-            # Metadata-only stored-signature refresh: runs AFTER the PATCH
-            # branch above (which needs to detect drift). Prevents the
-            # dirty-loop from obs 368 by acknowledging any drift the fast
-            # sync couldn't reconcile (e.g. sample_type canonicalization).
-            # A media-skipping push acknowledges the media signature only
-            # when no child edit is waiting (S4, B2): a waiting edit must
-            # still read as a change to the next sync that sends media.
-            if not sync_images and local_obs_id > 0 and not _safe_int(obs.get('sync_child_pending')):
-                try:
-                    _refresh_local_cloud_media_signature(local_obs_id)
-                    media_signature_acknowledged = True
-                except Exception as sig_exc:
-                    print(
-                        f"[cloud_sync] Could not refresh local media signature for obs "
-                        f"{local_obs_id}: {sig_exc}",
-                        flush=True,
-                    )
+                    except Exception as sig_exc:
+                        if is_cloud_auth_error(sig_exc) or is_cloud_temporary_unavailable_error(sig_exc):
+                            raise
+                        print(f"[cloud_sync] Could not refresh local media signature for obs "
+                              f"{local_obs_id}: {sig_exc}", flush=True)
 
             # Jobs (S4b, redesign §2 "pending job", §3.3 step 7): the owed
             # public spore mosaic and structured spore summaries run here,
@@ -10472,39 +10194,22 @@ def _push_all_once(
             if acknowledged_row is not None:
                 # D3: the observation baseline is the acknowledged row, stored
                 # unit by unit by the acknowledgement (or the create's own
-                # row): kept as stored. Only the child rows are re-read; this
-                # run may have created or linked them.
-                adopted_remote_edits = _store_post_push_snapshot(
-                    client, cloud_id, int(obs['id']),
-                    remote=acknowledged_row, keep_observation_section=True,
-                    commit=lambda snapshot: _final_commit(
+                # row): kept as stored. Each child row has its own baseline
+                # (R2a), from its own commit above.
+                _store_snapshot_then_commit(
+                    lambda snapshot: _final_commit(
                         snapshot, review=frozenset() if not identity_review_pending else UNSET,
                     ),
+                    client, cloud_id, remote=acknowledged_row, keep_observation_section=True,
                 )
-                if (
-                    adopted_remote_edits and media_signature_acknowledged
-                    and final_results and final_results[-1].committed
-                ):
-                    _refresh_local_cloud_media_signature(local_obs_id)
             else:
                 # A row linked without a write keeps the row it was judged on
                 # as its observation baseline; anything since then is a remote
-                # change. Its child rows are re-read: this run may have
-                # created or linked them under it.
+                # change.
                 if adopted_base is None:
-                    # Local rows first, so a failure cannot leave the
-                    # baseline at a cloud edit the local row lacks.
-                    adopted_remote_edits = _store_post_push_snapshot(
-                        client, cloud_id, int(obs['id']),
-                        commit=lambda snapshot: _final_commit(snapshot, review=frozenset()),
+                    _store_snapshot_then_commit(
+                        lambda snapshot: _final_commit(snapshot, review=frozenset()), client, cloud_id,
                     )
-                    if (
-                        adopted_remote_edits and media_signature_acknowledged
-                        and final_results and final_results[-1].committed
-                    ):
-                        # Adopted cloud image edits are acknowledged too, so
-                        # the next pull does not read them as local changes.
-                        _refresh_local_cloud_media_signature(local_obs_id)
                 else:
                     # The link commit settled the row (or held it for an
                     # unfinished identity step): store the judged base again
@@ -10967,7 +10672,6 @@ def pull_all(
     """
     # Push judgments never become pull-side baselines (push_all drops them on
     # every exit; this covers a pull after any other push-side caller).
-    forget_judged_child_rows(client)
     # Pull preflight: EXIF backfill, candidate build, and the bulk image /
     # measurement fetches all run before the first per-observation progress
     # update. On a no-change sync these were part of the silent gap that left the
@@ -11179,50 +10883,8 @@ def pull_all(
             'skipped_unchanged': len(fast_path_skipped_ids),
         }
 
-    if total:
-        _emit_progress(progress_cb, "Loading cloud image metadata…", progress_state)
-    bulk_start = _cloud_sync_perf_counter()
-    bulk_fetcher = getattr(client, 'pull_bulk_image_metadata', None)
-    if callable(bulk_fetcher):
-        bulk_images = [dict(row or {}) for row in (bulk_fetcher(candidate_cloud_ids) or [])]
-    else:
-        bulk_images = []
-        for cloud_id in candidate_cloud_ids:
-            bulk_images.extend(
-                dict(row or {})
-                for row in (client.pull_image_metadata(cloud_id, include_deleted_for_sync=True) or [])
-            )
-    bulk_elapsed = _cloud_sync_perf_counter() - bulk_start
-    print(
-        f"[cloud_sync] pull preflight: cloud image metadata fetched "
-        f"images={len(bulk_images)} duration={bulk_elapsed * 1000:.0f}ms",
-        flush=True,
-    )
-    remote_images_by_obs = {}
-    for img in bulk_images:
-        obs_id = str(img.get('observation_id') or '').strip()
-        if obs_id:
-            remote_images_by_obs.setdefault(obs_id, []).append(img)
-    # Bulk image metadata fetch complete.
-    _advance_progress(progress_state, 1)
-    _set_progress_phase(progress_state, 'pull_measurements', phase_total=1)
-    if total:
-        _emit_progress(progress_cb, "Loading cloud measurements…", progress_state)
-    measurements_start = _cloud_sync_perf_counter()
-    remote_measurements = _pull_remote_measurements_for_images(
-        client,
-        [str(row.get('id') or '').strip() for row in bulk_images if str(row.get('id') or '').strip()],
-    )
-    remote_measurements_by_obs = _group_remote_measurements_by_observation(
-        bulk_images,
-        remote_measurements,
-    )
-    measurements_elapsed = _cloud_sync_perf_counter() - measurements_start
-    print(
-        f"[cloud_sync] pull preflight: remote measurements fetched "
-        f"count={len(remote_measurements or [])} duration={measurements_elapsed * 1000:.0f}ms",
-        flush=True,
-    )
+    # R2a: no bulk child read. Each candidate's children come from its own
+    # coherent read (``get_observation_child_inventory``) in the loop below.
     _advance_progress(progress_state, 1)
     print(
         f"[cloud_sync] pull preflight: complete candidates={total} "
@@ -11245,14 +10907,6 @@ def pull_all(
         )
 
         try:
-            # DO NOT filter by should_pull_cloud_image_to_desktop here, otherwise the 
-            # conflict logic falsely thinks microscope images were deleted by the cloud!
-            remote_images = [dict(row or {}) for row in remote_images_by_obs.get(cloud_id, [])]
-            remote_measurements = [
-                dict(row or {})
-                for row in remote_measurements_by_obs.get(cloud_id, [])
-            ]
-
             if local_obs is None:
                 local_id = _create_local_from_remote(
                     remote,
@@ -11260,9 +10914,7 @@ def pull_all(
                     progress_state=progress_state,
                     remote_index=i + 1,
                     remote_total=total,
-                    remote_images=remote_images,
                     client=client,
-                    remote_measurements=remote_measurements,
                     materialize_remote_images=materialize_remote_images,
                 )
                 _refresh_local_cloud_media_signature(local_id)
@@ -11289,34 +10941,11 @@ def pull_all(
                 # Units whose intents this pull did not settle (unsent local
                 # work); a settle keeps them, so the row stays pending.
                 pull_keep_units: frozenset[str] = frozenset()
-                # Cloud media still missing locally: pull work, retried by the
-                # next pull (its synced time is cleared), never push work.
-                pull_media_retry = False
-                remote_images_raw = [dict(row or {}) for row in remote_images_by_obs.get(cloud_id, [])] if cloud_id else []
-                _record_remote_image_tombstones(
-                    remote_images_raw,
-                    local_observation_id=local_id,
-                    cloud_observation_id=cloud_id,
-                )
-                snapshot_data = _parse_cloud_observation_snapshot(stored_snapshot)
-                baseline_images = [dict(row or {}) for row in (snapshot_data.get('images') or [])]
-                tombstoned_remote_image_keys = (
-                    _deleted_remote_image_identity_keys(remote_images_raw)
-                    | _locally_tombstoned_snapshot_image_identity_keys(baseline_images)
-                )
-                remote_images = [
-                    dict(row or {})
-                    for row in remote_images_raw
-                    if not str(row.get('deleted_at') or '').strip() and should_pull_cloud_image_to_desktop(row)
-                ]
+                # R2a: the observation's one coherent child read; its photos
+                # and measurements are decided one row at a time below.
+                child_pass = begin_child_pass(client, local_id, cloud_id)
                 remote_changed = (
-                    (not stored_snapshot)
-                    or _remote_snapshot_has_meaningful_changes(
-                        remote,
-                        remote_images,
-                        remote_measurements,
-                        stored_snapshot,
-                    )
+                    _remote_snapshot_has_meaningful_changes(remote, stored_snapshot)
                     # A cloud location pair the local row does not hold yet
                     # (it is outside the snapshot field list).
                     or (
@@ -11325,11 +10954,7 @@ def pull_all(
                     )
                 )
                 should_store_snapshot = True
-                store_full_snapshot = True
                 local_media_changed = False
-                # Cloud ids of linked images with no baseline row whose copies
-                # differ: never applied over the local row, never baselined.
-                no_baseline_conflict_ids: set[str] = set()
                 # The row the snapshot is taken from. An identity disagreement
                 # with no baseline stores it WITHOUT the identity, so the
                 # baseline stays "unknown" and every later pull and push
@@ -11419,51 +11044,10 @@ def pull_all(
                             [_format_observation_metadata_field_label(TAXON_IDENTITY_SYNC_FIELD)],
                         ))
                         snapshot_remote = _remote_row_without_identity(remote)
-                    # No snapshot is no image baseline either: a linked image
-                    # whose copies differ goes to review, never cloud-wins.
-                    no_baseline_conflict_ids = _linked_no_baseline_image_conflicts(
-                        local_id, remote_images, [],
-                    )
-                    if no_baseline_conflict_ids:
-                        errors.append(_format_review_needed_error(
-                            local_id, cloud_id, ['images without a baseline differ'],
-                        ))
-                    warnings = _apply_remote_images_to_local(
-                        client,
-                        local_id,
-                        [
-                            row for row in remote_images
-                            if str(row.get('id') or '').strip() not in no_baseline_conflict_ids
-                        ],
-                        allow_delete=False,
-                        materialize_remote_images=materialize_remote_images,
-                    )
-                    errors.extend(warnings)
-                    measurement_result = _import_remote_measurements_for_observation(
-                        client,
-                        local_id,
-                        cloud_id,
-                        remote_images,
-                        remote_measurements,
-                        materialize_remote_images=materialize_remote_images,
-                    )
-                    errors.extend(measurement_result.get('warnings') or [])
-                    remote_media_pending = bool(
-                        _remote_images_missing_locally(local_id, remote_images)
-                        or measurement_result.get('skipped_materialization')
-                        or measurement_result.get('failed')
-                    )
-                    materialization_failed = bool(materialize_remote_images and remote_media_pending)
-                    pull_settle = not (
-                        measurement_result.get('conflict') or identity_conflict
-                        or identity_upgrade_pending or no_baseline_conflict_ids
-                    )
-                    pull_media_retry = materialization_failed
-                    if not remote_media_pending:
-                        _refresh_local_cloud_media_signature(local_id)
-                    store_full_snapshot = not remote_media_pending and not bool(measurement_result.get('conflict'))
+                    pull_settle = not (identity_conflict or identity_upgrade_pending)
                     pulled += 1
                 elif remote_changed:
+                    snapshot_data = _parse_cloud_observation_snapshot(stored_snapshot)
                     baseline_obs = _baseline_observation_compare_payload(
                         snapshot_data.get('observation') or {}
                     )
@@ -11478,13 +11062,6 @@ def pull_all(
                             name: stored.get(name) for name in kept_fields
                             if name in SNAPSHOT_OBSERVATION_FIELDS
                         }}
-                    remote_image_payloads = [_remote_image_payload(img) for img in remote_images]
-                    remote_image_changes = _analyze_image_changes(
-                        remote_image_payloads,
-                        baseline_images,
-                        ignored_keys=tombstoned_remote_image_keys,
-                    )
-                    remote_raw_map = {_image_compare_key(row): row for row in remote_images}
                     stored_local_media_signature = _load_local_cloud_media_signature(local_id)
                     current_local_media_signature = _local_cloud_media_signature(local_id)
                     local_media_changed = bool(
@@ -11501,16 +11078,6 @@ def pull_all(
                             stored_local_media_signature,
                             current_local_media_signature,
                         )
-                    if remote_image_changes.get('removed_keys'):
-                        errors.append(
-                            _format_review_needed_error(
-                                local_id,
-                                cloud_id,
-                                ['cloud removed local image files'],
-                            )
-                        )
-                        should_store_snapshot = False
-                        continue
                     _emit_progress(
                         progress_cb,
                         _format_cloud_sync_observation_status(
@@ -11547,59 +11114,6 @@ def pull_all(
                             )
                         )
 
-                    # A linked image with no baseline row that differs: which
-                    # copy changed is unknown, so the cloud copy is never
-                    # applied over it; it goes to conflict review.
-                    no_baseline_conflict_ids = _linked_no_baseline_image_conflicts(
-                        local_id, remote_images, baseline_images,
-                    )
-                    if no_baseline_conflict_ids:
-                        errors.append(_format_review_needed_error(
-                            local_id, cloud_id, ['images without a baseline differ'],
-                        ))
-                    applicable_remote_images = [
-                        row for row in remote_images
-                        if str(row.get('id') or '').strip() not in no_baseline_conflict_ids
-                    ]
-                    if remote_image_changes.get('changed'):
-                        warnings = _apply_remote_images_to_local(
-                            client,
-                            local_id,
-                            applicable_remote_images,
-                            allow_delete=False,
-                            materialize_remote_images=materialize_remote_images,
-                        )
-                        errors.extend(warnings)
-                    elif remote_image_changes.get('added_keys'):
-                        added_remote_images = [
-                            remote_raw_map[key]
-                            for key in remote_image_changes.get('added_keys') or []
-                            if key in remote_raw_map
-                            and str(remote_raw_map[key].get('id') or '').strip() not in no_baseline_conflict_ids
-                        ]
-                        if added_remote_images:
-                            warnings = _apply_remote_images_to_local(
-                                client,
-                                local_id,
-                                added_remote_images,
-                                allow_delete=False,
-                                materialize_remote_images=materialize_remote_images,
-                            )
-                            errors.extend(warnings)
-                    measurement_result = _import_remote_measurements_for_observation(
-                        client,
-                        local_id,
-                        cloud_id,
-                        remote_images,
-                        remote_measurements,
-                        materialize_remote_images=materialize_remote_images,
-                    )
-                    errors.extend(measurement_result.get('warnings') or [])
-                    remote_media_pending = bool(
-                        (not materialize_remote_images and _remote_images_missing_locally(local_id, remote_images))
-                        or measurement_result.get('skipped_materialization')
-                        or measurement_result.get('failed')
-                    )
                     effective_media_changed = local_media_changed if sync_images else False
                     # Stage C review round 2, item 3: a push-side identity
                     # clear whose read-back found the identity still
@@ -11621,20 +11135,15 @@ def pull_all(
                             field_changes,
                             local_media_changed=effective_media_changed,
                         )
-                        or measurement_result.get('conflict')
                         or identity_clear_verification_pending
-                        or no_baseline_conflict_ids
                     )
-                    remaining_local_changes = observation_work_left or bool(
-                        materialize_remote_images and remote_media_pending
-                    )
+                    remaining_local_changes = observation_work_left
                     should_store_snapshot = (
                         should_store_snapshot
                         and not bool(conflict_fields)
                         and not identity_clear_verification_pending
                     )
                     pull_settle = not observation_work_left
-                    pull_media_retry = bool(materialize_remote_images and remote_media_pending)
                     # Local-only fields the pull treats as non-blocking (the AI
                     # selection) are still unsent: their intents stay (B2).
                     pull_keep_units = _units_for_sync_fields(
@@ -11658,95 +11167,52 @@ def pull_all(
                             reasons.append(f"conflict_fields={sorted(field_changes['conflict_fields'])}")
                         if effective_media_changed:
                             reasons.append("local_media_changed")
-                        if measurement_result.get('conflict'):
-                            reasons.append("measurement_conflict")
-                        if no_baseline_conflict_ids:
-                            reasons.append("images_no_baseline")
                         print(
                             f"[cloud_sync] sync_status transition obs {local_id}: →dirty "
                             f"caller=pull_all reasons={reasons or ['unknown']} "
                             f"sync_images={sync_images}",
                             flush=True,
                         )
-                    # Metadata-only mode: even if bytes drifted, refresh the
-                    # stored signature to acknowledge current DB state so the
-                    # next sync doesn't re-flag the same drift.
-                    # B2 (S4): a local media change waits for a sync that sends
-                    # media (the row stays child-pending): its signature is
-                    # never acknowledged by a pull.
-                    if not local_media_changed and not remote_media_pending:
-                        _refresh_local_cloud_media_signature(local_id)
-                    store_full_snapshot = not remaining_local_changes and not bool(conflict_fields)
                     pulled += 1
                 elif str(local_obs.get('sync_status') or '').strip().lower() == 'synced':
-                    # Neither branch fired: the observation survived prune
-                    # (remote updated_at is newer than local synced_at, or the
-                    # timestamps couldn't be parsed) but the reconcile loop
-                    # found remote fully matched local snapshot. A clean row
-                    # (never a blocked or pending one) gets a guarded new
-                    # synced time so the next fast pull skips it instead of
-                    # paying the bulk image + measurement fetch cost forever.
+                    # Nothing of the observation changed in the cloud: a clean
+                    # row (never a blocked or pending one) gets a guarded new
+                    # synced time so the next fast pull skips it.
                     if cloud_id:
                         pull_settle = True
-                # Metadata-only pulls intentionally skip the retry pass because
-                # that branch exists solely to re-materialize missing cloud media.
-                if stored_snapshot and materialize_remote_images:
-                    # An undecided no-baseline image is never re-applied, even
-                    # when its local file is missing.
-                    retry_remote_images = [
-                        row for row in _remote_images_missing_locally(local_id, remote_images)
-                        if str(row.get('id') or '').strip() not in no_baseline_conflict_ids
-                    ]
-                    if retry_remote_images:
-                        profiler = _cloud_sync_current_profiler()
-                        if profiler is not None:
-                            try:
-                                profiler.record_retry_missing_cloud_media_branch()
-                            except Exception:
-                                pass
-                        _emit_progress(
-                            progress_cb,
-                            _format_cloud_sync_observation_status(
-                                remote,
-                                f"Retrying missing cloud media for local observation {local_id}…",
-                            ),
-                            progress_state,
-                        )
-                        warnings = _apply_remote_images_to_local(
-                            client,
-                            local_id,
-                            retry_remote_images,
-                            allow_delete=False,
-                            materialize_remote_images=materialize_remote_images,
-                        )
-                        errors.extend(warnings)
-                        measurement_result = _import_remote_measurements_for_observation(
-                            client,
-                            local_id,
-                            cloud_id,
-                            remote_images,
-                            remote_measurements,
-                            materialize_remote_images=materialize_remote_images,
-                        )
-                        errors.extend(measurement_result.get('warnings') or [])
-                        retry_remote_media_pending = bool(
-                            _remote_images_missing_locally(local_id, retry_remote_images)
-                            or measurement_result.get('skipped_materialization')
-                            or measurement_result.get('failed')
-                        )
-                        if (
-                            observation_work_left
-                            or measurement_result.get('conflict')
-                            or no_baseline_conflict_ids
-                        ):
-                            pull_settle = False
-                        elif pull_settle is not False:
-                            pull_settle = True
-                        pull_media_retry = pull_media_retry or retry_remote_media_pending
-                        if not local_media_changed and not retry_remote_media_pending:
-                            _refresh_local_cloud_media_signature(local_id)
-                        if not remote_changed:
-                            pulled += 1
+                if not pull_contradicts_bound_identity:
+                    _emit_progress(
+                        progress_cb,
+                        _format_cloud_sync_observation_status(
+                            remote, f"Checking cloud media for local observation {local_id}…",
+                        ),
+                        progress_state,
+                    )
+                    reconcile_child_photos(client, child_pass, insert=True,
+                                           materialize=materialize_remote_images)
+                    reconcile_child_measurements(client, child_pass, insert=True,
+                                                 materialize=materialize_remote_images)
+                    errors.extend(child_pass.messages)
+                    errors.extend(child_pass.held)
+                    errors.extend(child_pass.failed)
+                    if not child_pass.settled:
+                        # A held, reviewed or failed child row keeps the row
+                        # pending; every other row was decided.
+                        pull_settle = False
+                    if child_pass.changed_local and not remote_changed:
+                        pulled += 1
+                    if (child_pass.changed_local or remote_changed) and not local_media_changed \
+                            and not child_pass.media_missing:
+                        # Media this pull took from the cloud is acknowledged,
+                        # so the next push does not read it as a local change.
+                        # B2 (S4): a local media change waits for a sync that
+                        # sends media; its signature is never acknowledged by
+                        # a pull.
+                        _refresh_local_cloud_media_signature(local_id)
+                # Cloud media still missing locally: pull work, retried by the
+                # next pull (its synced time is cleared), never push work.
+                pull_media_retry = bool(materialize_remote_images and child_pass.media_missing)
+
                 # B2: one guarded commit: the baseline, the settled or held
                 # state and the review. A user edit made since this row was
                 # read refuses it and holds the row (audit S1).
@@ -11765,17 +11231,7 @@ def pull_all(
                     snapshot_remote = _keep_dependent_baseline_at_same_version(
                         snapshot_remote, stored_snapshot, remote,
                     )
-                    _store_snapshot_then_commit(
-                        _pull_commit,
-                        client,
-                        cloud_id,
-                        remote=snapshot_remote,
-                        remote_images=remote_images,
-                        remote_measurements=remote_measurements,
-                        include_images=store_full_snapshot,
-                        include_measurements=store_full_snapshot,
-                        withhold_image_ids=no_baseline_conflict_ids,
-                    )
+                    _store_snapshot_then_commit(_pull_commit, client, cloud_id, remote=snapshot_remote)
                 elif cloud_id and (
                     pull_settle is not None or pull_media_retry or not isinstance(pull_review, type(UNSET))
                 ):
@@ -11823,9 +11279,7 @@ def _create_local_from_remote(
     progress_state: dict | None = None,
     remote_index: int | None = None,
     remote_total: int | None = None,
-    remote_images: list[dict] | None = None,
     client: SporelyCloudClient | None = None,
-    remote_measurements: list[dict] | None = None,
     materialize_remote_images: bool = True,
 ) -> int:
     """Insert a cloud observation into local SQLite. Returns new local ID."""
@@ -11944,503 +11398,35 @@ def _create_local_from_remote(
         created_guard = dataclasses.replace(created_guard, cloud_id=str(remote['id']))
 
     cloud_id = str(remote.get('id') or '').strip()
-    image_result = {
-        'imported': 0,
-        'metadata_applied': 0,
-        'skipped_materialization': 0,
-        'failed': 0,
-        'warnings': [],
-        'errors': [],
-        'complete': True,
-    }
     if cloud_id:
-        image_result = _import_remote_images(
-            client,
-            remote,
-            local_id,
-            cloud_id,
-            progress_cb=progress_cb,
-            progress_state=progress_state,
-            remote_index=remote_index,
-            remote_total=remote_total,
-            remote_images=remote_images,
-            materialize_remote_images=materialize_remote_images,
-        )
-        measurement_result = _import_remote_measurements_for_observation(
-            client,
-            local_id,
-            cloud_id,
-            remote_images=remote_images,
-            remote_measurements=remote_measurements,
-            materialize_remote_images=materialize_remote_images,
-        )
-        if image_result.get('warnings'):
-            for warning in image_result['warnings']:
-                print(f'[cloud_sync] Observation {local_id}: {warning}')
-        if measurement_result.get('warnings'):
-            for warning in measurement_result['warnings']:
-                print(f'[cloud_sync] Observation {local_id}: {warning}')
-        complete = bool(image_result.get('complete')) and bool(measurement_result.get('complete'))
-        # Errors and conflicts keep the row held; media still missing is pull
+        # R2a: the new observation's children are inserted one row at a time
+        # from its one coherent read (each with its own baseline).
+        children = None
+        try:
+            children = reconcile_children(client, int(local_id), cloud_id, materialize=materialize_remote_images)
+        except Exception as exc:
+            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
+                raise
+            print(f'[cloud_sync] Observation {local_id}: cloud photos and measurements not imported: {exc}')
+        for message in (children.messages + children.held + children.failed) if children else []:
+            print(f'[cloud_sync] Observation {local_id}: {message}')
+        # Errors and reviews keep the row held; media still missing is pull
         # work, retried by the next pull (its synced time is cleared).
-        settled = bool(
-            not image_result.get('errors') and not measurement_result.get('errors')
-            and not measurement_result.get('conflict')
-        )
+        settled = bool(children is not None and children.settled)
         try:
             _store_snapshot_then_commit(
                 lambda snapshot: commit_sync_result(
                     created_guard, baseline=snapshot, settle=settled, hold=not settled,
-                    retry_remote_media=not complete,
+                    retry_remote_media=bool(children is None or children.media_missing),
                 ),
                 client,
                 cloud_id,
                 remote=remote,
-                remote_images=remote_images,
-                remote_measurements=remote_measurements,
-                include_images=complete,
-                include_measurements=complete,
             )
         except Exception:
             pass
 
     return local_id
-
-
-def _import_remote_measurements_for_observation(
-    client: SporelyCloudClient | None,
-    local_id: int,
-    cloud_id: str,
-    remote_images: list[dict] | None = None,
-    remote_measurements: list[dict] | None = None,
-    materialize_remote_images: bool = True,
-    overwrite_conflicts: bool = False,
-) -> dict:
-    warnings: list[str] = []
-    if not str(cloud_id or '').strip():
-        return {
-            'warnings': warnings,
-            'errors': [],
-            'conflict': False,
-            'imported': 0,
-            'skipped_materialization': 0,
-            'failed': 0,
-            'complete': True,
-        }
-    if client is None:
-        client = SporelyCloudClient.from_stored_credentials()
-    if client is None:
-        return {
-            'warnings': warnings,
-            'errors': ['Could not load Sporely Cloud credentials.'],
-            'conflict': False,
-            'imported': 0,
-            'skipped_materialization': 0,
-            'failed': 1,
-            'complete': False,
-        }
-
-    remote_images_raw = (
-        [dict(row or {}) for row in remote_images]
-        if remote_images is not None
-        else [dict(row or {}) for row in (client.pull_image_metadata(cloud_id) or [])]
-    )
-    remote_image_lookup = {
-        str(row.get('id') or '').strip(): row
-        for row in remote_images_raw
-        if str(row.get('id') or '').strip()
-    }
-    tombstoned_remote_image_ids = _local_tombstoned_cloud_image_ids(remote_image_lookup.keys())
-    measurement_rows_source = (
-        [dict(row or {}) for row in (remote_measurements or [])]
-        if remote_measurements is not None
-        else _pull_remote_measurements_for_images(client, list(remote_image_lookup.keys()))
-    )
-    remote_measurements_by_obs = _group_remote_measurements_by_observation(remote_images_raw, measurement_rows_source)
-    measurement_rows = [dict(row or {}) for row in remote_measurements_by_obs.get(str(cloud_id), [])]
-    if not measurement_rows:
-        return {
-            'warnings': warnings,
-            'errors': [],
-            'conflict': False,
-            'imported': 0,
-            'skipped_materialization': 0,
-            'failed': 0,
-            'complete': True,
-        }
-
-    def _load_local_images() -> tuple[dict[str, dict], dict[int, dict]]:
-        local_images = ImageDB.get_images_for_observation(int(local_id))
-        by_cloud_id: dict[str, dict] = {}
-        by_local_id: dict[int, dict] = {}
-        for image_row in local_images or []:
-            local_image_id = _safe_int(image_row.get('id'))
-            if local_image_id > 0:
-                by_local_id[local_image_id] = dict(image_row or {})
-            cloud_image_id = str(image_row.get('cloud_id') or '').strip()
-            if cloud_image_id:
-                by_cloud_id[cloud_image_id] = dict(image_row or {})
-        return by_cloud_id, by_local_id
-
-    def _measurement_write_values(remote_row: dict, local_image_id: int) -> dict:
-        return {
-            'image_id': int(local_image_id),
-            'length_um': remote_row.get('length_um'),
-            'width_um': remote_row.get('width_um'),
-            'measurement_type': _normalize_measurement_type_value(remote_row.get('measurement_type')),
-            'gallery_rotation': _safe_int(remote_row.get('gallery_rotation')),
-            'p1_x': remote_row.get('p1_x'),
-            'p1_y': remote_row.get('p1_y'),
-            'p2_x': remote_row.get('p2_x'),
-            'p2_y': remote_row.get('p2_y'),
-            'p3_x': remote_row.get('p3_x'),
-            'p3_y': remote_row.get('p3_y'),
-            'p4_x': remote_row.get('p4_x'),
-            'p4_y': remote_row.get('p4_y'),
-            'measured_at': (
-                str(remote_row.get('measured_at') or '').strip()
-                or datetime.now(timezone.utc).isoformat()
-            ),
-        }
-
-    local_images_by_cloud_id, local_images_by_id = _load_local_images()
-    local_measurements_by_cloud_id, local_measurements_by_id = _load_local_measurement_lookup(int(local_id))
-    # S4b: each linked measurement has one decision against its own baseline
-    # (``measurement_decision``); a reviewed row, or one with an unsettled
-    # write of this desktop, is applied by nothing.
-    # The local cloud_id is the link: pull never writes an identity onto a
-    # cloud row, and pairs by cloud id, else by sync_key (never by integer).
-    imported = 0
-    conflict = False
-    skipped_materialization = 0
-    failed = 0
-    skip_groups: dict[str, dict[str, object]] = {}
-
-    def _record_skip(key: str, remote_image_id: str | None) -> None:
-        bucket = skip_groups.setdefault(key, {'count': 0, 'image_ids': set()})
-        bucket['count'] = int(bucket['count'] or 0) + 1
-        if remote_image_id:
-            bucket['image_ids'].add(remote_image_id)
-
-    conn = get_connection()
-    conn.row_factory = __import__('sqlite3').Row
-    cursor = conn.cursor()
-    try:
-        measurement_has_sync_key = any(
-            str(info[1]) == 'sync_key'
-            for info in cursor.execute('PRAGMA table_info(spore_measurements)').fetchall()
-        )
-        def _begin_row() -> None:
-            # Each existing row's check and write are one IMMEDIATE
-            # transaction (V3), released before the next row (a missing
-            # photo is materialized on its own connection in between).
-            if conn.in_transaction:
-                conn.commit()
-            conn.execute('BEGIN IMMEDIATE')
-
-        for remote_row in measurement_rows:
-            remote_measurement_id = str(remote_row.get('id') or '').strip()
-            if not remote_measurement_id:
-                continue
-
-            remote_image_id = str(remote_row.get('image_id') or '').strip()
-            remote_image = remote_image_lookup.get(remote_image_id)
-            if not remote_image:
-                _record_skip('missing_remote_image', remote_image_id or None)
-                continue
-            if not _is_spore_measurement_source_image(remote_image):
-                _record_skip('excluded_image', remote_image_id or None)
-                continue
-            if remote_image_id in tombstoned_remote_image_ids:
-                _record_skip('tombstoned_image', remote_image_id or None)
-                continue
-
-            local_image = local_images_by_cloud_id.get(remote_image_id)
-            if local_image is None:
-                if not materialize_remote_images:
-                    skipped_materialization += 1
-                    warnings.append(
-                        f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} because cloud image {remote_image_id} has not been materialized locally"
-                    )
-                    continue
-                warnings.extend(
-                    _apply_remote_images_to_local(
-                        client,
-                        int(local_id),
-                        [remote_image],
-                        allow_delete=False,
-                        materialize_remote_images=materialize_remote_images,
-                    )
-                )
-                local_images_by_cloud_id, local_images_by_id = _load_local_images()
-                local_image = local_images_by_cloud_id.get(remote_image_id)
-            if local_image is None:
-                _record_skip('missing_local_anchor', remote_image_id or None)
-                continue
-
-            if not _is_spore_measurement_source_image(local_image):
-                _record_skip('excluded_image', remote_image_id or None)
-                continue
-
-            local_image_id = _safe_int(local_image.get('id'))
-            if local_image_id <= 0:
-                _record_skip('missing_local_anchor', remote_image_id or None)
-                continue
-
-            local_measurement = local_measurements_by_cloud_id.get(remote_measurement_id)
-
-            if local_measurement is None:
-                key_outcome, key_holder = classify_remote_sync_key(
-                    'spore_measurements', remote_row,
-                )
-                if key_outcome != KEY_FREE:
-                    # Never a second local row for a key this database holds;
-                    # a pending adoption is the upload's to link.
-                    warnings.append(
-                        f"obs {int(local_id)}: "
-                        f"{pull_key_skip_message('measurement', remote_row, key_outcome, key_holder)}"
-                    )
-                    continue
-                new_unit = observation_sync_state.measurement_unit(remote_measurement_id)
-                _begin_row()
-                if review_lock(cursor, int(local_id), [new_unit], AUTOMATIC):
-                    # A collective or whole-row review holds the measurements:
-                    # a new cloud row waits for it too.
-                    conn.commit()
-                    conflict = True
-                    warnings.append(
-                        f"obs {int(local_id)}: cloud measurement {remote_measurement_id} not imported: "
-                        f"the measurements are under review"
-                    )
-                    continue
-                write_values = _measurement_write_values(remote_row, local_image_id)
-                # Pull stores the cloud key, which may be NULL, and never mints
-                # one (a database without the column has no keys to store).
-                key_column = ', sync_key' if measurement_has_sync_key else ''
-                key_value = (remote_sync_key(remote_row),) if measurement_has_sync_key else ()
-                cursor.execute(
-                    f'''
-                    INSERT INTO spore_measurements (
-                        image_id, length_um, width_um, measurement_type, gallery_rotation,
-                        p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, p4_x, p4_y,
-                        measured_at, cloud_id{key_column}
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{', ?' if key_value else ''})
-                    ''',
-                    (
-                        write_values['image_id'],
-                        write_values['length_um'],
-                        write_values['width_um'],
-                        write_values['measurement_type'],
-                        write_values['gallery_rotation'],
-                        write_values['p1_x'],
-                        write_values['p1_y'],
-                        write_values['p2_x'],
-                        write_values['p2_y'],
-                        write_values['p3_x'],
-                        write_values['p3_y'],
-                        write_values['p4_x'],
-                        write_values['p4_y'],
-                        write_values['measured_at'],
-                        remote_measurement_id,
-                        *key_value,
-                    ),
-                )
-                new_local_measurement_id = _safe_int(cursor.lastrowid)
-                imported += 1
-                for job in MEASUREMENT_JOBS:            # owed with the row, in its transaction
-                    observation_sync_state.record_pending_job(cursor, int(local_id), job, reason='pull')
-                conn.commit()
-                local_measurements_by_cloud_id[remote_measurement_id] = {
-                    'id': new_local_measurement_id,
-                    'cloud_id': remote_measurement_id,
-                    'image_id': local_image_id,
-                    'image_cloud_id': str(local_image.get('cloud_id') or '').strip() or None,
-                    **write_values,
-                }
-                if new_local_measurement_id > 0:
-                    local_measurements_by_id[new_local_measurement_id] = dict(local_measurements_by_cloud_id[remote_measurement_id])
-                continue
-
-            # The local image the measurement should live under has already
-            # been resolved (via local_images_by_cloud_id above), so pin both
-            # sides to the same cloud image id — image_id is identity, not
-            # content, and this stops a stale/missing local images.cloud_id
-            # from making every measurement on that image look "locally
-            # modified". Routing through the shared comparator also picks up
-            # float tolerance and sqlite/pgrest type normalisation.
-            unit = observation_sync_state.measurement_unit(remote_measurement_id)
-            _begin_row()
-            if not overwrite_conflicts:
-                if review_lock(cursor, int(local_id), [unit], AUTOMATIC) \
-                        or observation_sync_state.load_child_op(cursor, 'measurement', unit) is not None:
-                    conn.commit()
-                    conflict = True
-                    warnings.append(
-                        f"obs {int(local_id)}: cloud measurement {remote_measurement_id} is under review "
-                        f"or has an unsettled write; not applied"
-                    )
-                    continue
-                # The local row, its parent and its baseline as they are now,
-                # in the transaction that applies (an edit or a move made
-                # since the lists above were read decides).
-                current = cursor.execute(
-                    'SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m '
-                    'JOIN images i ON i.id = m.image_id WHERE m.id = ?',
-                    (_safe_int(local_measurement.get('id')),),
-                ).fetchone()
-                if current is None:
-                    conn.commit()
-                    continue                    # deleted locally meanwhile: its tombstone decides
-                local_measurement = dict(current)
-                baseline_row = observation_sync_state.child_baseline_row(
-                    cursor, int(local_id), 'measurement', remote_measurement_id)
-                decision = classify_measurement(
-                    local_measurement, remote_row, baseline_row[0] if baseline_row else None,
-                    cloud_image_id=str(local_measurement.get('image_cloud_id') or '').strip(),
-                )
-                if decision.action == MEASUREMENT_REVIEW:
-                    conflict = True
-                    # Recorded with the decision, in its transaction.
-                    observation_sync_state.record_review(
-                        cursor, int(local_id), [unit], reasons=[f'measurement_{decision.reason}', *decision.fields])
-                    conn.commit()
-                    warnings.append(
-                        f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
-                        f"because the local copy changed and the cloud copy differs; review"
-                    )
-                    continue
-                if decision.action == MEASUREMENT_SEND:
-                    # This desktop's change: the push sends it.
-                    conn.commit()
-                    conflict = True
-                    warnings.append(
-                        f"obs {int(local_id)}: skipped cloud measurement {remote_measurement_id} "
-                        f"because the local copy changed"
-                    )
-                    continue
-                if decision.action != MEASUREMENT_APPLY:
-                    conn.commit()
-                    continue                    # the same values: nothing to apply, nothing owed
-
-            write_values = _measurement_write_values(remote_row, local_image_id)
-            # Gallery rotation is presentation state. For an existing
-            # desktop-originated measurement, keep the desktop value even
-            # while scientific cloud values are selected or refreshed.
-            write_values['gallery_rotation'] = _safe_int(
-                local_measurement.get('gallery_rotation')
-            )
-            cursor.execute(
-                '''
-                UPDATE spore_measurements
-                SET image_id = ?,
-                    length_um = ?,
-                    width_um = ?,
-                    measurement_type = ?,
-                    gallery_rotation = ?,
-                    p1_x = ?,
-                    p1_y = ?,
-                    p2_x = ?,
-                    p2_y = ?,
-                    p3_x = ?,
-                    p3_y = ?,
-                    p4_x = ?,
-                    p4_y = ?,
-                    measured_at = ?,
-                    cloud_id = ?
-                WHERE id = ?
-                ''',
-                (
-                    write_values['image_id'],
-                    write_values['length_um'],
-                    write_values['width_um'],
-                    write_values['measurement_type'],
-                    write_values['gallery_rotation'],
-                    write_values['p1_x'],
-                    write_values['p1_y'],
-                    write_values['p2_x'],
-                    write_values['p2_y'],
-                    write_values['p3_x'],
-                    write_values['p3_y'],
-                    write_values['p4_x'],
-                    write_values['p4_y'],
-                    write_values['measured_at'],
-                    remote_measurement_id,
-                    _safe_int(local_measurement.get('id')),
-                ),
-            )
-            imported += 1
-            if not overwrite_conflicts:
-                # The applied cloud value is the row's baseline, in the same
-                # transaction (a bulk baseline this pull may withhold for
-                # another row's conflict never decides it).
-                generation = cursor.execute('SELECT sync_link_generation FROM observations WHERE id = ?',
-                                            (int(local_id),)).fetchone()
-                version = remote_row.get('row_version')
-                observation_sync_state.write_child_baseline(
-                    cursor, kind='measurement', cloud_id=remote_measurement_id, observation_id=int(local_id),
-                    link_generation=int((generation or [0])[0] or 0),
-                    local_id=_safe_int(local_measurement.get('id')) or None,
-                    row_version=version if isinstance(version, int) else None,
-                    snapshot=measurement_snapshot_element(remote_row),
-                )
-            # The jobs these inputs feed are owed, with the applied value and
-            # in its transaction (S4b).
-            for job in MEASUREMENT_JOBS:
-                observation_sync_state.record_pending_job(cursor, int(local_id), job, reason='pull')
-            conn.commit()
-    finally:
-        conn.commit()
-        conn.close()
-
-    for key, template in (
-        (
-            'missing_remote_image',
-            'obs {local_id}: skipped {count} cloud measurement(s) because cloud images {image_ids} are unavailable',
-        ),
-        (
-            'excluded_image',
-            'obs {local_id}: skipped {count} cloud measurement(s) on {image_count} excluded image(s): {image_ids}',
-        ),
-        (
-            'tombstoned_image',
-            'obs {local_id}: skipped {count} cloud measurement(s) because cloud images {image_ids} have a local tombstone',
-        ),
-        (
-            'missing_local_anchor',
-            'obs {local_id}: skipped {count} cloud measurement(s) because {image_count} image anchor(s) could not be materialized: {image_ids}',
-        ),
-    ):
-        bucket = skip_groups.get(key)
-        if not bucket:
-            continue
-        count = int(bucket.get('count') or 0)
-        if count <= 0:
-            continue
-        image_ids = sorted(
-            {str(value) for value in bucket.get('image_ids') or set()},
-            key=lambda value: (len(value), value),
-        )
-        image_ids_text = ', '.join(image_ids) if image_ids else '?'
-        image_count = len(image_ids) if image_ids else 1
-        warnings.append(
-            template.format(
-                local_id=int(local_id),
-                count=count,
-                image_ids=image_ids_text,
-                image_count=image_count,
-            )
-        )
-
-    return {
-        'warnings': warnings,
-        'errors': [],
-        'conflict': conflict,
-        'imported': imported,
-        'skipped_materialization': skipped_materialization,
-        'failed': failed,
-        'complete': not conflict and skipped_materialization == 0 and failed == 0,
-    }
 
 
 @_with_child_write_guard
@@ -12449,6 +11435,10 @@ def materialize_cloud_media_for_observation(
     local_observation_id: int | str,
     progress_cb: ProgressCallback | None = None,
 ) -> dict:
+    """Download from Cloud for one observation: its photos and measurements
+    from its one coherent read, one row at a time (``child_reconcile``:
+    apply, insert-local, missing files downloaded; no cloud write). Each row
+    keeps its own baseline; the observation's own baseline is not touched."""
     _require_child_versions(client)
     summary = {
         'status': 'skipped',
@@ -12462,411 +11452,57 @@ def materialize_cloud_media_for_observation(
         'measurements_imported': 0,
         'warnings': [],
         'errors': [],
-        'used_snapshot_data': False,
-        'used_live_fallback': False,
     }
-
-    profiler = _cloud_sync_current_profiler()
-    owns_profiler = False
-    profile_token = None
-    if profiler is None and _cloud_sync_profile_enabled():
-        profiler = CloudSyncProfiler()
-        owns_profiler = True
-        try:
-            profile_token = _CLOUD_SYNC_PROFILE_CONTEXT.set(profiler)
-        except Exception:
-            profile_token = None
-
-    def _finish(result_summary: dict) -> dict:
-        if owns_profiler and profiler is not None:
-            try:
-                profiler.finish(result=result_summary)
-            except Exception:
-                pass
-        return result_summary
-
     local_id = _safe_int(local_observation_id)
-    if local_id <= 0:
-        summary['reason'] = 'invalid_local_observation_id'
-        if profile_token is not None:
-            try:
-                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-            except Exception:
-                pass
-        return _finish(summary)
-
-    local_obs = ObservationDB.get_observation(local_id)
+    local_obs = ObservationDB.get_observation(local_id) if local_id > 0 else None
     if not local_obs:
-        summary['reason'] = 'local_observation_not_found'
-        if profile_token is not None:
-            try:
-                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-            except Exception:
-                pass
-        return _finish(summary)
+        summary['reason'] = 'invalid_local_observation_id' if local_id <= 0 else 'local_observation_not_found'
+        return summary
     cloud_id = str(local_obs.get('cloud_id') or '').strip()
     summary['cloud_observation_id'] = cloud_id or None
-    # B2: the baseline refresh below is guarded by this read and by the
-    # baseline revision it started from.
-    materialize_guard = guard_from_row(local_obs)
-    _child_guard_holder()['guard'] = materialize_guard
-    conn = get_connection()
-    try:
-        materialize_baseline_revision = observation_sync_state.baseline_revision(conn.cursor(), local_id)
-    finally:
-        conn.close()
+    _child_guard_holder()['guard'] = guard_from_row(local_obs)
     if not cloud_id:
         summary['reason'] = 'no_cloud_snapshot'
-        if profile_token is not None:
-            try:
-                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-            except Exception:
-                pass
-        return _finish(summary)
-
+        return summary
     if client is None:
         client = SporelyCloudClient.from_stored_credentials()
     if client is None:
         summary['status'] = 'error'
         summary['errors'].append('Could not load Sporely Cloud credentials.')
-        if profile_token is not None:
-            try:
-                _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-            except Exception:
-                pass
-        return _finish(summary)
-
-    snapshot_data = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(cloud_id))
-    snapshot_has_media = 'images' in snapshot_data and 'measurements' in snapshot_data
-
-    remote = dict(snapshot_data.get('observation') or local_obs or {'id': cloud_id})
-    # ``remote`` is the stored observation section itself, kept as stored.
-    remote_is_stored_section = bool(snapshot_data.get('observation'))
-    remote_images_raw: list[dict] = []
-    remote_measurements_source: list[dict] = []
-
-    if snapshot_has_media:
-        summary['used_snapshot_data'] = True
-        remote_images_raw = [dict(row or {}) for row in (snapshot_data.get('images') or [])]
-        remote_measurements_source = [dict(row or {}) for row in (snapshot_data.get('measurements') or [])]
-    else:
-        # The child rows are read live; the observation row never is (D3,
-        # deletion item 12): its baseline comes only from a save's
-        # acknowledged row or a classified read.
-        summary['used_live_fallback'] = True
-        try:
-            remote_images_raw = [
-                dict(row or {})
-                for row in (client.pull_image_metadata(cloud_id, include_deleted_for_sync=True) or [])
-            ]
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            summary['errors'].append(f'obs {local_id}: could not fetch cloud image metadata: {exc}')
-            remote_images_raw = []
-        image_cloud_ids = [
-            str(row.get('id') or '').strip()
-            for row in remote_images_raw
-            if str(row.get('id') or '').strip()
-        ]
-        try:
-            remote_measurements_source = _pull_remote_measurements_for_images(client, image_cloud_ids)
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            summary['errors'].append(f'obs {local_id}: could not fetch cloud measurements: {exc}')
-            remote_measurements_source = []
-
-    _record_remote_image_tombstones(
-        remote_images_raw,
-        local_observation_id=local_id,
-        cloud_observation_id=cloud_id,
-    )
-
-    active_remote_images = [
-        row
-        for row in remote_images_raw
-        if should_pull_cloud_image_to_desktop(row)
-        and not str(row.get('deleted_at') or '').strip()
-        and str(row.get('id') or '').strip()
-    ]
-    active_remote_images.sort(
-        key=lambda row: (int(row.get('sort_order') or 0), str(row.get('id') or ''))
-    )
-    summary['remote_images_considered'] = len(active_remote_images)
-
-    remote_measurements_by_obs = _group_remote_measurements_by_observation(
-        remote_images_raw,
-        remote_measurements_source,
-    )
-    remote_measurements = [dict(row or {}) for row in remote_measurements_by_obs.get(cloud_id, [])]
-
-    local_images_by_cloud_id, local_images_by_id = _load_local_image_lookup(local_id)
-    tombstoned_remote_image_ids = _local_tombstoned_cloud_image_ids(
-        [str(row.get('id') or '').strip() for row in active_remote_images]
-    )
-
-    progress_state = {'done': 0, 'total': 0}
-    if active_remote_images:
-        _extend_progress_total(progress_state, len(active_remote_images))
-
-    observation_folder = str(local_obs.get('folder_path') or '').strip()
-    if observation_folder:
-        base_folder = Path(observation_folder)
-    else:
-        try:
-            base_folder = ObservationDB._build_observation_folder_path(
-                local_obs.get('genus'),
-                local_obs.get('species'),
-                local_obs.get('date'),
-            )
-        except Exception:
-            base_folder = get_images_dir() / f'observation_{local_id}'
-
-    def _local_image_asset_path(local_image: dict | None) -> Path | None:
-        if not local_image:
-            return None
-        return _resolve_existing_local_image_asset_path(local_image.get('filepath'))
-
-    def _fallback_local_image_path(remote_image: dict) -> Path:
-        filename = Path(str(remote_image.get('original_filename') or '')).name
-        if not filename:
-            filename = f"{str(remote_image.get('id') or local_id).strip() or local_id}.jpg"
-        return base_folder / filename
-
-    def _ensure_local_cloud_link(local_image: dict, remote_image: dict) -> None:
-        cloud_image_id = str(remote_image.get('id') or '').strip()
-        if not cloud_image_id:
-            return
-        local_image_id = _safe_int(local_image.get('id'))
-        if local_image_id <= 0:
-            return
-
-        # Local link only: no identity is written onto the cloud row.
-        current_cloud_id = str(local_image.get('cloud_id') or '').strip()
-        if current_cloud_id != cloud_image_id:
-            conn = get_connection()
-            try:
-                conn.execute('BEGIN IMMEDIATE')
-                if not observation_sync_state.child_write_allowed(conn.cursor(), local_id):
-                    conn.rollback()
-                    return      # unlinked or edited during the download (B2)
-                conn.execute(
-                    'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
-                    (cloud_image_id, datetime.now(timezone.utc).isoformat(), local_image_id),
-                )
-                conn.commit()
-                local_image['cloud_id'] = cloud_image_id
-            finally:
-                conn.close()
-
-    for idx, remote_image in enumerate(active_remote_images, start=1):
-        cloud_image_id = str(remote_image.get('id') or '').strip()
-        if not cloud_image_id:
-            continue
-        if cloud_image_id in tombstoned_remote_image_ids:
-            warning = _tombstoned_cloud_image_warning(local_id, cloud_image_id)
-            summary['warnings'].append(warning)
-            print(f'[cloud_sync] Warning: {warning}')
-            continue
-
-        _emit_progress(
-            progress_cb,
-            _format_cloud_sync_observation_status(
-                remote,
-                f"Materializing cloud image {idx}/{len(active_remote_images)}: {cloud_image_id}…",
-            ),
-            progress_state,
-        )
-
-        local_image = local_images_by_cloud_id.get(cloud_image_id)
-
-        if child_unit_locked(local_id, f'photo:{cloud_image_id}', AUTOMATIC):
-            # The review rule, per photo (S4b): a reviewed photo gets no
-            # cloud metadata or bytes until the user decides it.
-            summary['warnings'].append(f'obs {local_id}: cloud image {cloud_image_id} is under review; '
-                                       f'not materialized')
-            _advance_progress(progress_state, 1)
-            continue
-        if local_image is not None and f'photo:{cloud_image_id}' in _photos_with_unsettled_writes(local_id):
-            # An unsettled write of this desktop holds the photo: no cached
-            # metadata or bytes are applied until a sync settles it (S4).
-            summary['warnings'].append(f'obs {local_id}: cloud image {cloud_image_id} has an unsettled write; '
-                                       f'not materialized until a sync settles it')
-            _advance_progress(progress_state, 1)
-            continue
-
-        if local_image is not None:
-            if _is_metadata_only_microscope_cloud_image(remote_image):
-                _ensure_local_metadata_only_microscope_anchor(
-                    client,
-                    local_id,
-                    remote_image,
-                    local_image=local_image,
-                )
-                summary['skipped_already_materialized'] += 1
-                _ensure_local_cloud_link(local_image, remote_image)
-                _advance_progress(progress_state, 1)
-                continue
-
-            existing_asset_path = _local_image_asset_path(local_image)
-            if existing_asset_path is not None:
-                summary['skipped_already_materialized'] += 1
-                _ensure_local_cloud_link(local_image, remote_image)
-                _advance_progress(progress_state, 1)
-                continue
-
-            repair_local_image = dict(local_image)
-            if not str(repair_local_image.get('filepath') or '').strip():
-                repair_local_image['filepath'] = str(_fallback_local_image_path(remote_image))
-            try:
-                _sync_existing_remote_image_to_local(
-                    client,
-                    repair_local_image,
-                    remote_image,
-                    materialize_remote_images=True,
-                )
-            except CloudSyncError as exc:
-                if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                    raise
-                summary['failed'] += 1
-                summary['errors'].append(
-                    f'obs {local_id}: could not repair cloud image {cloud_image_id}: {exc}'
-                )
-                _advance_progress(progress_state, 1)
-                continue
-            except Exception as exc:
-                if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                    raise
-                summary['failed'] += 1
-                summary['errors'].append(
-                    f'obs {local_id}: could not repair cloud image {cloud_image_id}: {exc}'
-                )
-                _advance_progress(progress_state, 1)
-                continue
-
-            summary['downloaded'] += 1
-            _ensure_local_cloud_link(repair_local_image, remote_image)
-            local_images_by_cloud_id, local_images_by_id = _load_local_image_lookup(local_id)
-            _advance_progress(progress_state, 1)
-            continue
-
-        if _is_metadata_only_microscope_cloud_image(remote_image):
-            local_image_id = _ensure_local_metadata_only_microscope_anchor(
-                client,
-                local_id,
-                remote_image,
-            )
-            if local_image_id is None:
-                summary['failed'] += 1
-                summary['errors'].append(
-                    f'obs {local_id}: failed to materialize cloud image {cloud_image_id}'
-                )
-            else:
-                summary['skipped_already_materialized'] += 1
-            _advance_progress(progress_state, 1)
-            continue
-
-        try:
-            warnings = _apply_remote_images_to_local(
-                client,
-                local_id,
-                [remote_image],
-                allow_delete=False,
-                materialize_remote_images=True,
-            )
-            if warnings:
-                summary['warnings'].extend(warnings)
-        except CloudSyncError as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            summary['failed'] += 1
-            summary['errors'].append(
-                f'obs {local_id}: could not materialize cloud image {cloud_image_id}: {exc}'
-            )
-            _advance_progress(progress_state, 1)
-            continue
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            summary['failed'] += 1
-            summary['errors'].append(
-                f'obs {local_id}: could not materialize cloud image {cloud_image_id}: {exc}'
-            )
-            _advance_progress(progress_state, 1)
-            continue
-
-        local_images_by_cloud_id, local_images_by_id = _load_local_image_lookup(local_id)
-        created_local_image = local_images_by_cloud_id.get(cloud_image_id)
-        if created_local_image is None or _local_image_asset_path(created_local_image) is None:
-            summary['failed'] += 1
-            summary['errors'].append(
-                f'obs {local_id}: failed to materialize cloud image {cloud_image_id}'
-            )
-            _advance_progress(progress_state, 1)
-            continue
-
-        summary['downloaded'] += 1
-        _ensure_local_cloud_link(created_local_image, remote_image)
-        _advance_progress(progress_state, 1)
-
-    measurement_result = _import_remote_measurements_for_observation(
-        client,
-        local_id,
-        cloud_id,
-        remote_images=remote_images_raw,
-        remote_measurements=remote_measurements_source,
-        materialize_remote_images=False,
-    )
-    summary['measurements_imported'] = int(measurement_result.get('imported') or 0)
-    if measurement_result.get('warnings'):
-        summary['warnings'].extend(str(warning) for warning in measurement_result.get('warnings') or [])
-    if measurement_result.get('conflict'):
-        summary['warnings'].append(
-            f'obs {local_id}: some cloud measurements need review before they can be linked locally'
-        )
-
-    # Without a stored observation section there is no baseline to carry:
-    # the media is materialized and the next pull's classified read stores
-    # the baseline (the observation row is never read here, D3).
-    if remote_is_stored_section:
-        try:
-            _store_snapshot_then_commit(
-                lambda snapshot: commit_sync_result(
-                    materialize_guard, baseline=snapshot,
-                    expected_baseline_revision=materialize_baseline_revision,
-                ),
-                client,
-                cloud_id,
-                remote=remote,
-                remote_images=remote_images_raw,
-                remote_measurements=remote_measurements_source,
-                # The stored observation section itself: kept as stored,
-                # never rebuilt through the live-row field list.
-                keep_observation_section=True,
-            )
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            summary['warnings'].append(f'obs {local_id}: could not refresh cloud snapshot: {exc}')
-
+        return summary
+    _emit_progress(progress_cb, _format_cloud_sync_observation_status(
+        local_obs, 'Materializing cloud media…'), {'done': 0, 'total': 1})
+    try:
+        children = reconcile_children(client, local_id, cloud_id, materialize=True)
+    except ChildInventoryRefusedError as exc:
+        summary['status'] = 'error'
+        summary['reason'] = 'inventory_refused'
+        summary['errors'].append(str(exc))
+        return summary
+    considered = [row for cloud_image_id, row in children.photos.items()
+                  if cloud_image_id in children.live_photo_ids and should_pull_cloud_image_to_desktop(row)]
+    local_by_cloud_id = {str(img.get('cloud_id') or '').strip(): dict(img)
+                         for img in ImageDB.get_images_for_observation(local_id) if str(img.get('cloud_id') or '').strip()}
+    missing = [str(row.get('id')) for row in considered
+               if str(row.get('id')) not in local_by_cloud_id
+               or local_photo_file_missing(local_by_cloud_id[str(row.get('id'))], row)]
+    summary['remote_images_considered'] = len(considered)
+    summary['downloaded'] = children.downloaded
+    summary['measurements_imported'] = children.inserted_measurements
+    summary['failed'] = len(missing) + len(children.failed)
+    summary['skipped_already_materialized'] = max(0, len(considered) - children.downloaded - len(missing))
+    summary['warnings'].extend(children.messages + children.held)
+    summary['errors'].extend(children.failed)
+    summary['errors'].extend(f'obs {local_id}: could not materialize cloud image {cloud_image_id}'
+                             for cloud_image_id in missing)
     try:
         _refresh_local_cloud_media_signature(local_id)
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
             raise
         summary['warnings'].append(f'obs {local_id}: could not refresh local media signature: {exc}')
-
-    if summary['failed'] > 0 or summary['errors']:
-        summary['status'] = 'partial'
-    else:
-        summary['status'] = 'ok'
-    if profile_token is not None:
-        try:
-            _CLOUD_SYNC_PROFILE_CONTEXT.reset(profile_token)
-        except Exception:
-            pass
-    return _finish(summary)
+    summary['status'] = 'partial' if summary['failed'] or summary['errors'] else 'ok'
+    return summary
 
 
 # D3: the save scheduler composes two facade helpers it may not import.

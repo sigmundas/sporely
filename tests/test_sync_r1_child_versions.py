@@ -41,6 +41,7 @@ def test_the_inventory_is_the_observation_and_every_child_row_with_its_version(t
     obs_id, cloud_id = _linked(tmp_path, cloud)
     [photo] = cloud.rows("observation_images")
     cloud.edit_elsewhere("observation_images", photo["id"], deleted_at="2026-12-20T10:00:00+00:00")
+    cloud.requests.clear()
 
     inventory = cloud.client().get_observation_child_inventory(cloud_id)
 
@@ -174,7 +175,9 @@ def test_a_sync_with_option_b_runs_after_one_probe(two_desktops, tmp_path):
                                  materialize_remote_images=False, full_pull=False)
 
     assert [e for e in result["errors"] if "reference" not in str(e)] == []   # (the double has no reference feed)
-    assert [r["path"] for r in cloud.requests].count("rpc/get_observation_child_inventory") == 1
+    probes = [r for r in cloud.requests if r["path"] == "rpc/get_observation_child_inventory"
+              and r["payload"] == {"p_observation_id": 0}]
+    assert len(probes) == 1, "one capability probe; each observation's child read is its own"
     assert cloud.rows("observation_images"), "the photo row was created"
 
 

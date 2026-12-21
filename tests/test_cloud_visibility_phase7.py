@@ -9,9 +9,14 @@ from database import models, schema
 from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
+from tests.sync_state_helpers import (  # noqa: E402
+    empty_child_pass,
+    inventory_from_photo_rows,
+    inventory_from_reads,
+    link_created_measurement,
+    seed_baseline,
+)
 
-
-from tests.sync_state_helpers import inventory_from_reads
 
 @pytest.fixture(autouse=True)
 def _d3_observation_saves_accepted(monkeypatch):
@@ -126,6 +131,7 @@ def _init_push_all_sync_db(tmp_path):
 
 
 class _PushAllImageClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(
         self,
         *,
@@ -294,6 +300,7 @@ class _PushAllImageClient(cloud_sync.SporelyCloudClient):
 
     def push_measurement(self, meas: dict, cloud_image_id: str, remote_measurement_cache=None) -> str:
         self.measurement_push_calls.append((int(meas["id"]), str(cloud_image_id)))
+        link_created_measurement(int(meas["id"]), f"cloud-measurement-{int(meas['id'])}")
         return f"cloud-measurement-{int(meas['id'])}"
 
     def _delete(self, path: str, **_write_kw) -> None:
@@ -435,6 +442,8 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
         }
     ]
     stored_snapshot = cloud_sync._cloud_observation_snapshot(remote_obs, remote_images, remote_measurements)
+    # The synced rows' own baselines (R2a: one per child row).
+    seed_baseline(db_path, "cloud-obs-1", stored_snapshot)
 
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
@@ -443,6 +452,13 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
     refresh_calls: list[int] = []
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
+        metadata_pushes: list = []
+
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **kwargs):
+            self.metadata_pushes.append((int(img.get("id") or 0), str(obs_cloud_id)))
+            return str(img.get("cloud_id") or "")
+
         def push_observation(self, obs, remote_obs=None, **kwargs):
             return "cloud-obs-1"
 
@@ -670,6 +686,8 @@ def _setup_push_all_tombstone_cleanup_case(
         "date": "2026-05-02",
     }
     stored_snapshot = cloud_sync._cloud_observation_snapshot(remote_obs, remote_images, remote_measurements)
+    # The synced rows' own baselines (R2a: one per child row).
+    seed_baseline(db_path, "cloud-obs-1", stored_snapshot)
 
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
@@ -1330,7 +1348,7 @@ def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fai
     monkeypatch.setattr(client, "_storage_remove", lambda *args, **kwargs: storage_remove_calls.append((args, kwargs)) or True)
     monkeypatch.setattr(client, "_delete", lambda path, *args, **kwargs: delete_calls.append(path) or True)
 
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1450,7 +1468,7 @@ def test_push_images_for_observation_skips_already_synced_image_without_uploadin
             progress_cb=lambda message, current, total: progress_messages.append(str(message)),
             progress_state={"done": 0, "total": 0},
             observation_index=1,
-            observation_total=1,
+            observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
         )
 
     output = capsys.readouterr().out
@@ -1568,7 +1586,7 @@ def test_push_images_for_observation_metadata_patch_does_not_emit_uploading_prog
             progress_cb=lambda message, current, total: progress_messages.append(str(message)),
             progress_state={"done": 0, "total": 0},
             observation_index=1,
-            observation_total=1,
+            observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
         )
 
     output = capsys.readouterr().out
@@ -1666,7 +1684,7 @@ def test_push_images_for_observation_emits_uploading_when_file_bytes_are_sent(
         progress_cb=lambda message, current, total: progress_messages.append(str(message)),
         progress_state={"done": 0, "total": 0},
         observation_index=1,
-        observation_total=1,
+        observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     output = capsys.readouterr().out
@@ -1803,11 +1821,7 @@ def test_create_local_from_remote_preserves_interesting_comment(
 
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync.ObservationDB, "create_observation", fake_create_observation)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_images",
-        lambda *args, **kwargs: {"warnings": [], "errors": [], "complete": True},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
     monkeypatch.setattr(cloud_sync.SporelyCloudClient, "from_stored_credentials", staticmethod(lambda: None))
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
 
@@ -1818,7 +1832,7 @@ def test_create_local_from_remote_preserves_interesting_comment(
     if remote_value is not None:
         remote["interesting_comment"] = remote_value
 
-    local_id = cloud_sync._create_local_from_remote(remote, remote_images=[])
+    local_id = cloud_sync._create_local_from_remote(remote)
 
     assert local_id == 1
     assert captured["interesting_comment"] is expected
@@ -1986,6 +2000,7 @@ def test_push_all_blocks_privacy_slot_limit_and_continues_to_next_row(tmp_path, 
     conn.close()
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def push_observation(self, obs, remote_obs=None, **kwargs):
             if int(obs.get("id") or 0) == 1:
                 raise cloud_sync.CloudSyncError(
@@ -2069,6 +2084,7 @@ def test_push_all_marks_image_too_large_as_retryable_and_keeps_next_row_moving(t
     conn.close()
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def push_observation(self, obs, remote_obs=None, **kwargs):
             if int(obs.get("id") or 0) == 1:
                 raise cloud_sync.CloudSyncError(
@@ -2176,7 +2192,7 @@ def test_push_all_marks_image_upload_plan_limit_retryable_and_keeps_observation_
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_store_local_cloud_media_signature", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
 
     result = cloud_sync.push_all(
         client,
@@ -2267,7 +2283,7 @@ def test_push_all_keeps_optional_original_upload_failure_out_of_top_level_errors
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_store_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
 
     result = cloud_sync.push_all(
         client,
@@ -2328,8 +2344,8 @@ def test_push_all_announces_cloud_media_check_before_skip_message(
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fail_push_images)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -2384,8 +2400,8 @@ def test_push_all_skips_image_prep_for_measurement_only_change_but_pushes_measur
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fail_push_images)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -2414,32 +2430,6 @@ def test_push_all_skips_image_prep_for_measurement_only_change_but_pushes_measur
     assert any("no prepared upload candidates" in message for message in ctx.progress_messages)
     assert "image prep diagnostics" not in output
     assert "measurements pushed" in output
-
-
-def test_push_measurements_for_observation_logs_finalization_timing(
-    tmp_path,
-    monkeypatch,
-    capsys,
-):
-    ctx = _setup_push_all_existing_media_case(tmp_path, monkeypatch)
-    with sqlite3.connect(ctx.db_path) as conn:
-        conn.execute("UPDATE images SET image_type = ? WHERE id = ?", ("microscope", 11))
-        conn.commit()
-    push_calls: list[tuple[int, str, bool]] = []
-
-    def push_measurement(meas, cloud_image_id, remote_measurement_cache=None):
-        push_calls.append((int(meas["id"]), str(cloud_image_id), bool(remote_measurement_cache)))
-        return f"cloud-measurement-{int(meas['id'])}"
-
-    monkeypatch.setattr(ctx.client, "push_measurement", push_measurement, raising=False)
-
-    cloud_sync._push_measurements_for_observation(ctx.client, 1)
-
-    output = capsys.readouterr().out
-    assert push_calls == [(21, "cloud-image-11", True)]
-    assert "measurement push finalized" in output
-    assert "measurements=1" in output
-    assert "pushed=1" in output
 
 
 def test_push_all_prepares_images_for_source_file_changes(
@@ -2484,8 +2474,8 @@ def test_push_all_prepares_images_for_source_file_changes(
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -2568,8 +2558,8 @@ def test_push_all_uses_metadata_only_image_sync_for_metadata_mutations(
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -2677,8 +2667,8 @@ def test_push_all_prepares_images_for_new_image(
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -2730,8 +2720,8 @@ def test_push_all_skips_image_prep_for_tombstone_only_cleanup(
     monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -3155,7 +3145,7 @@ def test_checked_metadata_only_anchor_uploads_bytes_and_clears_anchor_state(
         ctx.client,
         {"id": 1, "spore_data_visibility": "public"},
         "cloud-obs-1",
-        prepare_images_cb=prepare_images,
+        prepare_images_cb=prepare_images, remote_rows=ctx.client.pull_image_metadata("cloud-obs-1")
     ) is True
 
     assert [call["img_cloud_id"] for call in ctx.client.upload_image_calls] == [
@@ -3396,480 +3386,6 @@ def test_summarize_image_changes_does_not_claim_photo_provenance():
     ]
 
 
-def test_import_remote_images_preserves_original_filename(monkeypatch, tmp_path):
-    temp_root = tmp_path / "sync"
-    temp_root.mkdir()
-    captured = {}
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"fake image")
-
-    class DummyConn:
-        def execute(self, *args, **kwargs):
-            return self
-
-        def commit(self):
-            pass
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: DummyConn())
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(
-        cloud_sync.ImageDB,
-        "add_image",
-        lambda **kwargs: (captured.setdefault("filepath", kwargs["filepath"]) or 1) and 1,
-    )
-
-    cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-1",
-                "storage_path": "user/cloud-obs-1/cloud-img-1_cloud_1.jpg",
-                "original_filename": "cloud_1.jpg",
-                "image_type": "field",
-            }
-        ],
-    )
-
-    assert Path(captured["filepath"]).name == "cloud_1.jpg"
-
-
-def test_import_remote_images_preserves_metadata_without_identity_write(monkeypatch, tmp_path):
-    temp_root = tmp_path / "sync-meta"
-    temp_root.mkdir()
-    captured = {}
-    desktop_id_calls = []
-    conn_statements = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"cloud image bytes")
-
-        def set_image_desktop_id(self, cloud_image_id, desktop_id):
-            desktop_id_calls.append((cloud_image_id, desktop_id))
-
-    class DummyConn:
-        def execute(self, sql, params=()):
-            conn_statements.append((sql, tuple(params)))
-            return self
-
-        def commit(self):
-            pass
-
-        def close(self):
-            pass
-
-    def fake_add_image(**kwargs):
-        captured.update(kwargs)
-        return 23
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: DummyConn())
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-1",
-                "storage_path": "user/cloud-obs-1/cloud-img-1_cloud_1.jpg",
-                "original_filename": "cloud_1.jpg",
-                "image_type": "field",
-                "sort_order": 4,
-                "micro_category": "Spores",
-                "objective_name": "100X Plan achro",
-                "scale_microns_per_pixel": 0.0315,
-                "resample_scale_factor": 2.0,
-                "mount_medium": "Water",
-                "stain": "Congo Red",
-                "sample_type": "spores",
-                "contrast": "BF",
-                "measure_color": "blue",
-                "crop_mode": "manual",
-                "notes": "cloud note",
-                "gps_source": True,
-                "ai_crop_x1": 1.0,
-                "ai_crop_y1": 2.0,
-                "ai_crop_x2": 3.0,
-                "ai_crop_y2": 4.0,
-                "ai_crop_source_w": 640,
-                "ai_crop_source_h": 480,
-                "ai_crop_is_custom": True,
-                "captured_at": "2026-05-01T12:34:56Z",
-            }
-        ],
-    )
-
-    assert captured["scale"] == 0.0315
-    assert captured["notes"] == "cloud note"
-    assert captured["micro_category"] == "Spores"
-    assert captured["objective_name"] == "100X Plan achro"
-    assert captured["measure_color"] == "blue"
-    assert captured["mount_medium"] == "Water"
-    assert captured["stain"] == "Congo Red"
-    assert captured["sample_type"] == "spores"
-    assert captured["contrast"] == "BF"
-    assert captured["sort_order"] == 4
-    assert captured["crop_mode"] == "manual"
-    assert captured["gps_source"] is True
-    assert captured["resample_scale_factor"] == 2.0
-    assert captured["ai_crop_box"] == (1.0, 2.0, 3.0, 4.0)
-    assert captured["ai_crop_source_size"] == (640, 480)
-    assert captured["ai_crop_is_custom"] is True
-    assert captured["captured_at"] == cloud_sync._cloud_image_captured_at_to_local(
-        "2026-05-01T12:34:56Z"
-    )
-    assert captured["copy_to_folder"] is True
-    assert captured["mark_observation_dirty"] is False
-    assert captured["source_role"] == "cloud_recovery_cache"
-    assert captured["file_purpose"] == "cache"
-    assert captured["original_mime_type"] is None
-    assert captured["working_mime_type"] == "image/jpeg"
-    assert desktop_id_calls == []  # no identity write-back
-    assert any(
-        sql == "UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?"
-        and params[0] == "cloud-img-1"
-        and params[2] == 23
-        for sql, params in conn_statements
-    )
-
-
-def test_import_remote_images_creates_metadata_only_microscope_anchor_without_downloading(
-    monkeypatch,
-    tmp_path,
-    capsys,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    download_calls: list[str] = []
-    desktop_id_calls: list[tuple[str, int]] = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            raise AssertionError("metadata-only microscope anchors must not be downloaded")
-
-        def set_image_desktop_id(self, cloud_image_id, desktop_id):
-            desktop_id_calls.append((cloud_image_id, desktop_id))
-
-    def fake_add_image(**kwargs):
-        conn = sqlite3.connect(db_path)
-        try:
-            cursor = conn.execute(
-                """
-                INSERT INTO images (
-                    observation_id, filepath, image_type, sort_order,
-                    mount_medium, stain, sample_type, sample_source, contrast
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    kwargs["observation_id"],
-                    kwargs["filepath"],
-                    kwargs["image_type"],
-                    kwargs.get("sort_order"),
-                    kwargs.get("mount_medium"),
-                    kwargs.get("stain"),
-                    kwargs.get("sample_type"),
-                    kwargs.get("sample_source"),
-                    kwargs.get("contrast"),
-                ),
-            )
-            conn.commit()
-            return int(cursor.lastrowid)
-        finally:
-            conn.close()
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-
-    cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-image-1",
-                "storage_path": None,
-                "original_filename": "microscope-anchor.jpg",
-                "image_type": "microscope",
-                "mount_medium": "KOH",
-                "stain": "Melzer",
-                "sample_type": "Fresh",
-                "sample_source": "hymenium",
-                "contrast": "DIC",
-                "sort_order": 0,
-            }
-        ],
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        image_row = conn.execute(
-            """
-            SELECT cloud_id, filepath, image_type, mount_medium, stain, sample_type,
-                   sample_source, contrast, synced_at
-            FROM images
-            ORDER BY id
-            """,
-        ).fetchone()
-    finally:
-        conn.close()
-
-    output = capsys.readouterr().out
-    assert image_row is not None
-    assert image_row[:8] == (
-        "cloud-image-1",
-        "",
-        "microscope",
-        "KOH",
-        "Melzer",
-        "Fresh",
-        "Hymenium",
-        "DIC",
-    )
-    assert image_row[8] is not None
-    assert download_calls == []
-    assert desktop_id_calls == []  # no identity write-back
-    assert "Missing storage path" not in output
-
-
-def test_metadata_only_microscope_anchor_update_applies_sample_source(monkeypatch, tmp_path):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            """
-            INSERT INTO images (
-                id, observation_id, cloud_id, filepath, image_type, sample_source
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (7, 1, "cloud-image-1", "", "microscope", "Hymenium"),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    class DummyClient:
-        def set_image_desktop_id(self, cloud_image_id, desktop_id):
-            assert (cloud_image_id, desktop_id) == ("cloud-image-1", 7)
-
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-
-    local_id = cloud_sync._ensure_local_metadata_only_microscope_anchor(
-        DummyClient(),
-        1,
-        {
-            "id": "cloud-image-1",
-            "image_type": "microscope",
-            "storage_path": None,
-            "sample_source": "stipe",
-        },
-        local_image={
-            "id": 7,
-            "cloud_id": "cloud-image-1",
-            "filepath": "",
-            "image_type": "microscope",
-        },
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        sample_source = conn.execute(
-            "SELECT sample_source FROM images WHERE id = ?", (7,)
-        ).fetchone()[0]
-    finally:
-        conn.close()
-
-    assert local_id == 7
-    assert sample_source == "Stipe"
-
-
-def test_import_remote_images_warns_for_broken_non_microscope_image_without_downloading(
-    monkeypatch,
-    tmp_path,
-    capsys,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    download_calls: list[str] = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            raise AssertionError("broken non-microscope rows must not be downloaded")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            raise AssertionError("broken non-microscope rows must not be mapped")
-
-    def fake_add_image(**kwargs):
-        raise AssertionError("broken non-microscope rows must not create local images")
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-
-    cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-image-broken",
-                "storage_path": None,
-                "original_filename": "broken.jpg",
-                "image_type": "field",
-                "sort_order": 0,
-            }
-        ],
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        image_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
-    finally:
-        conn.close()
-
-    output = capsys.readouterr().out
-    assert image_count == 0
-    assert download_calls == []
-    assert "because it is missing storage path" in output
-    assert "Missing storage path" not in output
-
-
-def test_import_remote_images_leaves_working_mime_type_null_for_unknown_extension(monkeypatch, tmp_path):
-    temp_root = tmp_path / "sync-unknown-mime"
-    temp_root.mkdir()
-    captured = {}
-    desktop_id_calls = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"cloud image bytes")
-
-        def set_image_desktop_id(self, cloud_image_id, desktop_id):
-            desktop_id_calls.append((cloud_image_id, desktop_id))
-
-    class DummyConn:
-        def execute(self, *args, **kwargs):
-            return self
-
-        def commit(self):
-            pass
-
-        def close(self):
-            pass
-
-    def fake_add_image(**kwargs):
-        captured.update(kwargs)
-        return 24
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: DummyConn())
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-2",
-                "storage_path": "user/cloud-obs-1/cloud-img-2_cloud_1.unknown",
-                "original_filename": "cloud_1.unknown",
-                "image_type": "field",
-            }
-        ],
-    )
-
-    assert captured["source_role"] == "cloud_recovery_cache"
-    assert captured["file_purpose"] == "cache"
-    assert captured["original_mime_type"] is None
-    assert captured["working_mime_type"] is None
-    assert desktop_id_calls == []  # no identity write-back
-
-
-def test_import_remote_images_uses_passed_client_and_marks_deferred_materialization(
-    monkeypatch,
-    tmp_path,
-):
-    temp_root = tmp_path / "sync-deferred"
-    temp_root.mkdir()
-    download_calls: list[str] = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            raise AssertionError("materialize_remote_images=False must not download bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            raise AssertionError("deferred image materialization must not map desktop ids")
-
-    monkeypatch.setattr(
-        cloud_sync.SporelyCloudClient,
-        "from_stored_credentials",
-        lambda: (_ for _ in ()).throw(AssertionError("passed client should be used")),
-    )
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-
-    result = cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-deferred",
-                "storage_path": "user/cloud-obs-1/cloud-img-deferred.jpg",
-                "original_filename": "cloud-img-deferred.jpg",
-                "image_type": "field",
-                "sort_order": 0,
-            }
-        ],
-        materialize_remote_images=False,
-    )
-
-    assert download_calls == []
-    assert result["imported"] == 0
-    assert result["metadata_applied"] == 0
-    assert result["skipped_materialization"] == 1
-    assert result["failed"] == 0
-    assert result["complete"] is False
-    assert result["warnings"]
-
-
 def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pull(
     monkeypatch,
     tmp_path,
@@ -3893,10 +3409,11 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
     }
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def __init__(self):
             self.bulk_image_calls = []
 
-        def pull_bulk_image_metadata(self, cloud_ids):
+        def cloud_photo_rows(self, cloud_ids):
             self.bulk_image_calls.append(list(cloud_ids))
             return [dict(remote_image)]
 
@@ -3926,8 +3443,8 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
     local_id = cloud_sync._create_local_from_remote(
         remote,
         client=client,
-        remote_images=[remote_image],
-        remote_measurements=[],
+        
+        
         materialize_remote_images=False,
     )
 
@@ -3966,121 +3483,8 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
         full_pull=False,
     )
 
-    assert client.bulk_image_calls == [["cloud-obs-pending"]]
-
-
-def test_import_remote_images_returns_errors_when_download_fails(
-    monkeypatch,
-    tmp_path,
-):
-    temp_root = tmp_path / "sync-fail"
-    temp_root.mkdir()
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            raise RuntimeError("boom")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            raise AssertionError("failed downloads must not map desktop ids")
-
-    monkeypatch.setattr(
-        cloud_sync.SporelyCloudClient,
-        "from_stored_credentials",
-        lambda: (_ for _ in ()).throw(AssertionError("passed client should be used")),
-    )
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-
-    result = cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-fail",
-                "storage_path": "user/cloud-obs-1/cloud-img-fail.jpg",
-                "original_filename": "cloud-img-fail.jpg",
-                "image_type": "field",
-                "sort_order": 0,
-            }
-        ],
-    )
-
-    assert result["imported"] == 0
-    assert result["metadata_applied"] == 0
-    assert result["skipped_materialization"] == 0
-    assert result["failed"] == 1
-    assert result["complete"] is False
-    assert any("boom" in error for error in result["errors"])
-
-
-def test_import_remote_images_injects_obs_exif_fallback_for_field_images(
-    monkeypatch,
-    tmp_path,
-):
-    temp_root = tmp_path / "sync-exif"
-    temp_root.mkdir()
-    exif_calls = []
-    captured = {}
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"field image bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    class DummyConn:
-        def execute(self, *args, **kwargs):
-            return self
-
-        def commit(self):
-            pass
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(cloud_sync, "_load_obs_exif_fallback", lambda *args, **kwargs: (1.23, 4.56, 7.89, 0.12, "2026-05-01T00:00:00Z"))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_inject_obs_exif_into_field_image",
-        lambda *args, **kwargs: exif_calls.append((args, kwargs)),
-    )
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: DummyConn())
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(":memory:"))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(
-        cloud_sync.ImageDB,
-        "add_image",
-        lambda **kwargs: (captured.update(kwargs) or 1),
-    )
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    result = cloud_sync._import_remote_images(
-        DummyClient(),
-        {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-        1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-field",
-                "storage_path": "user/cloud-obs-1/cloud-img-field.jpg",
-                "original_filename": "cloud-img-field.jpg",
-                "image_type": "field",
-                "sort_order": 0,
-            }
-        ],
-    )
-
-    assert result["complete"] is True
-    assert exif_calls
-    assert captured["image_type"] == "field"
+    # One child read at the import, one for the pull that retries it (R2a).
+    assert client.bulk_image_calls == [["cloud-obs-pending"], ["cloud-obs-pending"]]
 
 
 def test_pull_all_existing_observation_records_remote_deleted_rows(monkeypatch, tmp_path):
@@ -4115,7 +3519,8 @@ def test_pull_all_existing_observation_records_remote_deleted_rows(monkeypatch, 
     add_calls: list[dict] = []
 
     class DummyClient:
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        get_observation_child_inventory = inventory_from_photo_rows
+        def cloud_photo_rows(self, obs_cloud_ids):
             bulk_calls.append(tuple(obs_cloud_ids))
             return [
                 {
@@ -4179,7 +3584,7 @@ def test_pull_all_existing_observation_records_remote_deleted_rows(monkeypatch, 
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
@@ -4467,7 +3872,8 @@ def test_pull_all_ignores_cloud_tombstone_even_when_local_media_changed(monkeypa
     bulk_calls: list[tuple[str, ...]] = []
 
     class DummyClient:
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        get_observation_child_inventory = inventory_from_photo_rows
+        def cloud_photo_rows(self, obs_cloud_ids):
             bulk_calls.append(tuple(obs_cloud_ids))
             return [
                 {
@@ -4495,7 +3901,7 @@ def test_pull_all_ignores_cloud_tombstone_even_when_local_media_changed(monkeypa
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
@@ -4588,7 +3994,8 @@ def test_pull_all_records_unmatched_cloud_tombstone_without_conflict(monkeypatch
     bulk_calls: list[tuple[str, ...]] = []
 
     class DummyClient:
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        get_observation_child_inventory = inventory_from_photo_rows
+        def cloud_photo_rows(self, obs_cloud_ids):
             bulk_calls.append(tuple(obs_cloud_ids))
             return [
                 {
@@ -4616,7 +4023,7 @@ def test_pull_all_records_unmatched_cloud_tombstone_without_conflict(monkeypatch
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
@@ -4740,7 +4147,7 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
         client,
         {"id": 1},
         "cloud-obs-1",
-        prepare_images_cb=prepare_images_cb,
+        prepare_images_cb=prepare_images_cb, remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     output = capsys.readouterr().out
@@ -4826,150 +4233,6 @@ def test_summarize_sync_issues_classifies_measurement_mismatch_as_conflict():
     assert summary["conflicts"][0]["measurement_ids"] == ["1344"]
 
 
-def test_import_remote_images_records_deleted_rows_and_imports_only_active_rows(
-    monkeypatch,
-    tmp_path,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    temp_root = tmp_path / "sync-tombstones"
-    temp_root.mkdir()
-    download_calls: list[str] = []
-    fetched_calls: list[tuple[str, bool]] = []
-    add_calls: list[dict] = []
-
-    images_root = tmp_path / "images"
-    image_path = images_root / "observation-1" / "image.jpg"
-    original_path = images_root / "observation-1" / "originals" / "image-original.jpg"
-    image_path.parent.mkdir(parents=True, exist_ok=True)
-    original_path.parent.mkdir(parents=True, exist_ok=True)
-    image_path.write_text("image", encoding="utf-8")
-    original_path.write_text("original", encoding="utf-8")
-
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT INTO observations (id, cloud_id, sync_status) VALUES (?, ?, ?)",
-            (1, "cloud-obs-1", "synced"),
-        )
-        conn.execute(
-            """
-            INSERT INTO images (
-                id, observation_id, cloud_id, filepath, original_filepath, image_type
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (11, 1, "cloud-image-1", str(image_path), str(original_path), "field"),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    class DummyClient:
-        def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
-            fetched_calls.append((cloud_id, include_deleted_for_sync))
-            return [
-                {
-                    "id": "cloud-image-1",
-                    "observation_id": "cloud-obs-1",
-                    "deleted_at": "2026-05-01 10:00:00",
-                    "storage_path": "user/cloud-obs-1/cloud-image-1_deleted.jpg",
-                    "original_filename": "deleted.jpg",
-                    "image_type": "field",
-                },
-                {
-                    "id": "cloud-image-2",
-                    "observation_id": "cloud-obs-1",
-                    "deleted_at": None,
-                    "storage_path": "user/cloud-obs-1/cloud-image-2_kept.jpg",
-                    "original_filename": "kept.jpg",
-                    "image_type": "field",
-                },
-            ]
-
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"cloud image bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    def fake_add_image(**kwargs):
-        add_calls.append(dict(kwargs))
-        conn = sqlite3.connect(db_path)
-        try:
-            cursor = conn.execute(
-                """
-                INSERT INTO images (observation_id, filepath, image_type, sort_order)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    kwargs["observation_id"],
-                    kwargs["filepath"],
-                    kwargs["image_type"],
-                    kwargs.get("sort_order"),
-                ),
-            )
-            local_id = cursor.lastrowid
-            conn.commit()
-            return local_id
-        finally:
-            conn.close()
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    summary = cloud_sync._new_sync_summary()
-    with cloud_sync._cloud_sync_summary_scope(summary):
-        cloud_sync._import_remote_images(
-            DummyClient(),
-            {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-            1,
-            "cloud-obs-1",
-        )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        tombstone = conn.execute(
-            """
-            SELECT deleted_cloud_id, deleted_at, deleted_storage_path,
-                   deleted_observation_cloud_id, local_observation_id, local_image_id
-            FROM image_tombstones
-            WHERE deleted_cloud_id = ?
-            """,
-            ("cloud-image-1",),
-        ).fetchone()
-        image_rows = conn.execute(
-            "SELECT id, cloud_id FROM images ORDER BY id"
-        ).fetchall()
-    finally:
-        conn.close()
-
-    assert fetched_calls == [("cloud-obs-1", True)]
-    assert len(add_calls) == 1
-    assert download_calls == ["user/cloud-obs-1/cloud-image-2_kept.jpg"]
-    assert tombstone == (
-        "cloud-image-1",
-        "2026-05-01 10:00:00",
-        "user/cloud-obs-1/cloud-image-1_deleted.jpg",
-        "cloud-obs-1",
-        1,
-        None,
-    )
-    assert image_rows == [
-        (11, "cloud-image-1"),
-        (12, "cloud-image-2"),
-    ]
-    assert image_path.exists()
-    assert original_path.exists()
-    assert summary["images_deleted_remote"] == 1
-
-
 def test_record_remote_image_tombstones_counts_new_deletions_only(monkeypatch, tmp_path):
     db_path = _init_tombstone_sync_db(tmp_path)
     conn = sqlite3.connect(db_path)
@@ -5030,286 +4293,6 @@ def test_record_remote_image_tombstones_counts_new_deletions_only(monkeypatch, t
     assert second == {"cloud-image-1"}
     assert tombstone_count == 1
     assert summary["images_deleted_remote"] == 1
-
-
-def test_import_remote_images_skips_tombstoned_cloud_image_and_keeps_unrelated_imports(
-    monkeypatch,
-    tmp_path,
-    capsys,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    temp_root = tmp_path / "sync-tombstones"
-    temp_root.mkdir()
-    download_calls: list[str] = []
-
-    conn = sqlite3.connect(db_path)
-    try:
-        schema._ensure_image_tombstones_table(conn.cursor())
-        conn.execute(
-            """
-            INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
-            """,
-            ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"cloud image bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    def fake_add_image(**kwargs):
-        conn = sqlite3.connect(db_path)
-        try:
-            cursor = conn.execute(
-                """
-                INSERT INTO images (observation_id, filepath, image_type, sort_order)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    kwargs["observation_id"],
-                    kwargs["filepath"],
-                    kwargs["image_type"],
-                    kwargs.get("sort_order"),
-                ),
-            )
-            local_id = cursor.lastrowid
-            conn.commit()
-            return local_id
-        finally:
-            conn.close()
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    summary = cloud_sync._new_sync_summary()
-    with cloud_sync._cloud_sync_summary_scope(summary):
-        cloud_sync._import_remote_images(
-            DummyClient(),
-            {"id": "cloud-obs-1", "genus": "Flammulina", "species": "velutipes"},
-            1,
-            "cloud-obs-1",
-            remote_images=[
-                {
-                    "id": "cloud-image-1",
-                    "storage_path": "user/cloud-obs-1/cloud-image-1_deleted.jpg",
-                    "original_filename": "deleted.jpg",
-                    "image_type": "field",
-                },
-                {
-                    "id": "cloud-image-2",
-                    "storage_path": "user/cloud-obs-1/cloud-image-2_kept.jpg",
-                    "original_filename": "kept.jpg",
-                    "image_type": "field",
-                },
-            ],
-        )
-
-    output = capsys.readouterr().out
-    conn = sqlite3.connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT cloud_id, image_type, filepath FROM images ORDER BY id"
-        ).fetchall()
-    finally:
-        conn.close()
-
-    assert download_calls == ["user/cloud-obs-1/cloud-image-2_kept.jpg"]
-    assert len(rows) == 1
-    assert rows[0][0] == "cloud-image-2"
-    assert rows[0][1] == "field"
-    assert "skipped cloud image cloud-image-1 because it has a local tombstone" in output
-    assert summary["images_deleted_remote"] == 0
-
-
-def test_apply_remote_images_to_local_skips_tombstoned_cloud_image_and_keeps_unrelated_imports(
-    monkeypatch,
-    tmp_path,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    temp_root = tmp_path / "apply-tombstones"
-    temp_root.mkdir()
-    download_calls: list[str] = []
-
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT INTO observations (id, cloud_id, sync_status) VALUES (?, ?, ?)",
-            (1, "cloud-obs-1", "synced"),
-        )
-        conn.execute(
-            """
-            INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
-            """,
-            ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            dest = Path(dest_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"cloud image bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    def fake_add_image(**kwargs):
-        conn = sqlite3.connect(db_path)
-        try:
-            cursor = conn.execute(
-                """
-                INSERT INTO images (observation_id, filepath, image_type, sort_order)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    kwargs["observation_id"],
-                    kwargs["filepath"],
-                    kwargs["image_type"],
-                    kwargs.get("sort_order"),
-                ),
-            )
-            local_id = cursor.lastrowid
-            conn.commit()
-            return local_id
-        finally:
-            conn.close()
-
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: Path(path))
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
-    monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    warnings = cloud_sync._apply_remote_images_to_local(
-        DummyClient(),
-        1,
-        [
-            {
-                "id": "cloud-image-1",
-                "observation_id": "cloud-obs-1",
-                "storage_path": "user/cloud-obs-1/cloud-image-1_deleted.jpg",
-                "original_filename": "deleted.jpg",
-                "image_type": "field",
-                "sort_order": 0,
-            },
-            {
-                "id": "cloud-image-2",
-                "observation_id": "cloud-obs-1",
-                "storage_path": "user/cloud-obs-1/cloud-image-2_kept.jpg",
-                "original_filename": "kept.jpg",
-                "image_type": "field",
-                "sort_order": 1,
-            },
-        ],
-        allow_delete=True,
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT cloud_id, image_type FROM images ORDER BY id"
-        ).fetchall()
-    finally:
-        conn.close()
-
-    assert download_calls == ["user/cloud-obs-1/cloud-image-2_kept.jpg"]
-    assert rows == [("cloud-image-2", "field")]
-    assert any("local tombstone" in warning for warning in warnings)
-
-
-def test_apply_remote_images_to_local_applies_metadata_without_downloading(
-    monkeypatch,
-    tmp_path,
-):
-    db_path = _init_tombstone_sync_db(tmp_path)
-    image_path = tmp_path / "images" / "existing.jpg"
-    image_path.parent.mkdir(parents=True, exist_ok=True)
-    image_path.write_bytes(b"existing-bytes")
-
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(
-            "INSERT INTO observations (id, cloud_id, sync_status, synced_at) VALUES (?, ?, ?, ?)",
-            (1, "cloud-obs-1", "synced", "2026-05-01T00:00:00Z"),
-        )
-        conn.execute(
-            """
-            INSERT INTO images (
-                id, observation_id, cloud_id, filepath, image_type, sort_order, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (11, 1, "cloud-image-1", str(image_path), "field", 0, "old note"),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    download_calls: list[str] = []
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            download_calls.append(storage_path)
-            raise AssertionError("metadata-only reconciliation must not download bytes")
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
-
-    warnings = cloud_sync._apply_remote_images_to_local(
-        DummyClient(),
-        1,
-        [
-            {
-                "id": "cloud-image-1",
-                "observation_id": "cloud-obs-1",
-                "storage_path": "user/cloud-obs-1/cloud-image-1.jpg",
-                "original_filename": "cloud-image-1.jpg",
-                "image_type": "field",
-                "sort_order": 3,
-                "notes": "new note",
-                "sample_type": "Fresh",
-            }
-        ],
-        allow_delete=False,
-        materialize_remote_images=False,
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        row = conn.execute(
-            "SELECT notes, sort_order, cloud_id FROM images WHERE id = ?",
-            (11,),
-        ).fetchone()
-    finally:
-        conn.close()
-
-    assert warnings == []
-    assert download_calls == []
-    assert row == ("new note", 3, "cloud-image-1")
 
 
 def test_push_images_for_observation_skips_tombstoned_cloud_image_and_keeps_unrelated_uploads(
@@ -5395,7 +4378,7 @@ def test_push_images_for_observation_skips_tombstoned_cloud_image_and_keeps_unre
     result = cloud_sync._push_images_for_observation(
         client,
         {"id": 1},
-        "cloud-obs-1",
+        "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     output = capsys.readouterr().out
@@ -5505,7 +4488,7 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
     result = cloud_sync._push_images_for_observation(
         client,
         {"id": 1},
-        "cloud-obs-1",
+        "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1")
     )
 
     conn = sqlite3.connect(db_path)
@@ -5522,48 +4505,3 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
     assert storage_remove_calls == []
     assert image_row == ("cloud-image-1",)
 
-
-def test_sync_existing_remote_field_image_preserves_local_file(monkeypatch, tmp_path):
-    local_file = tmp_path / "local_high_res.jpg"
-    local_bytes = b"LOCAL-HIGH-RES-BYTES"
-    remote_bytes = b"CLOUD-2MP-BYTES"
-    local_file.write_bytes(local_bytes)
-
-    class DummyClient:
-        def download_image_file(self, storage_path, dest_path):
-            Path(dest_path).write_bytes(remote_bytes)
-
-        def set_image_desktop_id(self, *args, **kwargs):
-            pass
-
-    class DummyConn:
-        def execute(self, *args, **kwargs):
-            return self
-
-        def commit(self):
-            pass
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: DummyConn())
-    monkeypatch.setattr(cloud_sync.ImageDB, "update_image", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-
-    cloud_sync._sync_existing_remote_image_to_local(
-        DummyClient(),
-        {
-            "id": 19,
-            "observation_id": 19,
-            "filepath": str(local_file),
-        },
-        {
-            "id": "cloud-img-19",
-            "storage_path": "user/cloud-obs-1/cloud-img-19.jpg",
-            "original_filename": "cloud-img-19.jpg",
-            "image_type": "field",
-        },
-    )
-
-    assert local_file.read_bytes() == local_bytes

@@ -2,6 +2,7 @@
 observation spore summaries)."""
 
 from __future__ import annotations
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 import math
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ FIXED_COMPUTED_AT = datetime(2026, 7, 12, 12, 0, 0, tzinfo=timezone.utc)
 
 
 class FakeSummaryClient:
+    get_observation_child_inventory = inventory_from_reads
     """A minimal duck-typed stand-in for SporelyCloudClient.
 
     Records every call and lets tests script GET responses and per-call
@@ -850,6 +852,7 @@ def _capture_owed_summaries(monkeypatch) -> list[dict]:
 
 
 class _ReconcileFakeClient:
+    get_observation_child_inventory = inventory_from_reads
     """A fake `SporelyCloudClient` for reconciliation tests. Tracks the
     bulk GET call and any per-observation writes."""
 
@@ -1061,6 +1064,7 @@ def test_reconcile_soft_skips_when_summary_table_missing(monkeypatch):
         },
     )
     class _MissingTableClient(_ReconcileFakeClient):
+        get_observation_child_inventory = inventory_from_reads
         def _get(self, path):
             raise Exception(
                 "GET observation_spore_summaries?...: "
@@ -1088,6 +1092,7 @@ def test_reconcile_records_unrelated_bulk_error_and_does_not_abort(monkeypatch):
         },
     )
     class _BadRequestClient(_ReconcileFakeClient):
+        get_observation_child_inventory = inventory_from_reads
         def _get(self, path):
             raise Exception("400 Bad Request: something else")
     writer_calls = _capture_owed_summaries(monkeypatch)
@@ -1110,6 +1115,7 @@ def test_reconcile_records_unrelated_bulk_error_and_does_not_abort(monkeypatch):
 
 
 class _PartialCoverageClient:
+    get_observation_child_inventory = inventory_from_reads
     """Fake client that records every REST call and lets the test
     script GET responses per invocation. Just enough surface for
     `sync_observation_spore_summaries` and the reconciliation probe."""
@@ -1377,7 +1383,7 @@ def test_measurement_reconcile_backfills_synced_observation_with_missing_cloud_i
     image is synced (cloud_id set), but some local spore_measurements
     have `cloud_id IS NULL` because the measurement push loop was
     skipped when the observation went clean. Reconciliation must call
-    `_push_measurements_for_observation` for that observation exactly
+    the measurement push (``child_reconcile``) for that observation exactly
     once."""
     from utils import cloud_sync as cs
 
@@ -1394,11 +1400,12 @@ def test_measurement_reconcile_backfills_synced_observation_with_missing_cloud_i
 
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
@@ -1421,10 +1428,11 @@ def test_measurement_reconcile_is_noop_when_all_measurements_have_cloud_ids(monk
     )
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def _get(self, path):
@@ -1456,6 +1464,7 @@ def test_measurement_reconcile_fast_path_skips_stamped_remote_verification(monke
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def _get(self, path):
@@ -1483,11 +1492,12 @@ def test_measurement_reconcile_fast_path_still_repairs_unstamped_measurements(mo
     push_calls: list[int] = []
     monkeypatch.setattr(
         cs,
-        "_push_measurements_for_observation",
+        "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def _get(self, path):
@@ -1516,11 +1526,12 @@ def test_measurement_reconcile_repairs_stale_local_cloud_ids(monkeypatch):
     )
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def _get(self, path):
@@ -1548,11 +1559,12 @@ def test_measurement_reconcile_restores_soft_deleted_parent_image(monkeypatch):
     push_calls: list[int] = []
     patch_calls: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
         def _get(self, path):
@@ -1592,7 +1604,7 @@ def test_measurement_reconcile_rebuilds_mosaic_after_raw_repair(monkeypatch):
     order: list[tuple] = []
     monkeypatch.setattr(
         cs,
-        "_push_measurements_for_observation",
+        "push_observation_measurements",
         lambda client, local_id: order.append(("measurements", local_id)),
     )
     # S4b: the mosaic is owed work, recorded and run by the jobs.
@@ -1601,6 +1613,7 @@ def test_measurement_reconcile_rebuilds_mosaic_after_raw_repair(monkeypatch):
     monkeypatch.setattr(cs, "run_jobs", lambda client, local_id, **k: order.append(("jobs", local_id)))
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
@@ -1628,10 +1641,11 @@ def test_measurement_reconcile_skips_when_image_has_no_cloud_id(monkeypatch):
     )
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
@@ -1640,7 +1654,7 @@ def test_measurement_reconcile_skips_when_image_has_no_cloud_id(monkeypatch):
 
 
 def test_measurement_reconcile_records_per_observation_errors(monkeypatch):
-    """When `_push_measurements_for_observation` raises a non-auth /
+    """When the measurement push (``child_reconcile``) raises a non-auth /
     non-temporary error for a specific observation, the reconciliation
     pass records it in `errors` and does NOT re-dirty the observation
     (D5=b: backfill failures are reported, not retried via dirty)."""
@@ -1657,13 +1671,14 @@ def test_measurement_reconcile_records_per_observation_errors(monkeypatch):
         raise RuntimeError("boom")
 
     dirty_calls: list[int] = []
-    monkeypatch.setattr(cs, "_push_measurements_for_observation", _boom)
+    monkeypatch.setattr(cs, "push_observation_measurements", _boom)
     def _fake_dirty(local_id: int) -> None:
         dirty_calls.append(int(local_id))
 
     monkeypatch.setattr(cs, "mark_observation_dirty", _fake_dirty)
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     errors: list[str] = []
@@ -1677,7 +1692,7 @@ def test_measurement_reconcile_records_per_observation_errors(monkeypatch):
 
 def test_measurement_reconcile_excludes_non_microscope_images(monkeypatch):
     """A local `spore_measurement` attached to a NON-microscope image
-    is invisible to `_push_measurements_for_observation` (which filters
+    is invisible to the measurement push (``child_reconcile``) (which filters
     `i.image_type = 'microscope'`). Reconciliation MUST also filter
     those out — otherwise the observation gets flagged as a candidate
     every sync but the push helper refuses to push its measurement,
@@ -1698,10 +1713,11 @@ def test_measurement_reconcile_excludes_non_microscope_images(monkeypatch):
     )
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
@@ -1710,7 +1726,7 @@ def test_measurement_reconcile_excludes_non_microscope_images(monkeypatch):
 
 
 def test_measurement_reconcile_excludes_tombstoned_images(monkeypatch):
-    """`_push_measurements_for_observation` explicitly skips
+    """the measurement push (``child_reconcile``) explicitly skips
     measurements whose parent image is in `image_tombstones`. The
     reconciliation query MUST mirror that — otherwise it flags the
     observation forever."""
@@ -1725,10 +1741,11 @@ def test_measurement_reconcile_excludes_tombstoned_images(monkeypatch):
     )
     push_calls: list[int] = []
     monkeypatch.setattr(
-        cs, "_push_measurements_for_observation",
+        cs, "push_observation_measurements",
         lambda client, local_id: push_calls.append(int(local_id)),
     )
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters = cs._reconcile_missing_spore_measurements(_FakeClient(), [])
@@ -1752,7 +1769,7 @@ def test_measurement_reconcile_is_idempotent_after_successful_push(monkeypatch):
     )
 
     def _stamp_all_local_cloud_ids(client, local_id):
-        # Emulate `_push_measurements_for_observation`'s
+        # Emulate the measurement push (``child_reconcile``)'s
         # local-cloud-id stamping side effect.
         c = conn.cursor()
         c.execute(
@@ -1762,8 +1779,9 @@ def test_measurement_reconcile_is_idempotent_after_successful_push(monkeypatch):
         )
         conn.commit()
 
-    monkeypatch.setattr(cs, "_push_measurements_for_observation", _stamp_all_local_cloud_ids)
+    monkeypatch.setattr(cs, "push_observation_measurements", _stamp_all_local_cloud_ids)
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-x"
 
     counters_1 = cs._reconcile_missing_spore_measurements(_FakeClient(), [])

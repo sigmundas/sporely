@@ -26,6 +26,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
@@ -112,6 +113,7 @@ def _init_db(tmp_path):
 
 
 class _RecordingClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Instrumented fake client so tests can assert what network calls fire."""
 
     user_id = "user-fast-path"
@@ -142,7 +144,7 @@ class _RecordingClient:
                 return dict(row)
         return {"id": str(cloud_id)}
 
-    def pull_bulk_image_metadata(self, cloud_ids):
+    def cloud_photo_rows(self, cloud_ids):
         self.bulk_image_calls.append(list(cloud_ids))
         return [
             dict(img)
@@ -478,9 +480,10 @@ def test_pull_all_fast_path_pulls_new_remote_without_local_row(tmp_path, monkeyp
     }]
     client = _RecordingClient(remote_obs)
 
-    # _create_local_from_remote runs a lot of image-import machinery; stub it
-    # so we can exercise only the candidate-pruning contract.
-    monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **kw: 999)
+    # _create_local_from_remote runs a lot of import machinery; stub it so we
+    # can exercise only the candidate-pruning contract.
+    created = []
+    monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **kw: created.append(a[0]) or 999)
 
     cloud_sync.pull_all(
         client,
@@ -490,9 +493,9 @@ def test_pull_all_fast_path_pulls_new_remote_without_local_row(tmp_path, monkeyp
         sync_images=False,
         full_pull=False,
     )
-    # New observation → still a candidate → bulk fetch runs for it.
-    assert len(client.bulk_image_calls) == 1
-    assert client.bulk_image_calls[0] == ["cloud-new"]
+    # New observation → still a candidate → imported (its children are its
+    # own inventory read inside the import, R2a).
+    assert [row["id"] for row in created] == ["cloud-new"]
 
 
 def test_pull_all_full_pull_fetches_everything(tmp_path, monkeypatch):

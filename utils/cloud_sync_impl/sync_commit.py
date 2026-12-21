@@ -688,7 +688,7 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
 
 def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, cloud_id: str,
                          local_id: int | None, apply: Callable[[sqlite3.Cursor], object] | None = None,
-                         pending_jobs=()) -> CommitResult:
+                         pending_jobs=(), link: bool = False) -> CommitResult:
     """Commit the acknowledgement of one child operation ``op``
     (``sync_writer.ChildOp``), or nothing: the operation record must still
     be outstanding and the binding it was authorized under unchanged. The
@@ -697,7 +697,11 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
     that locks the row opened since the authorization (V3: an operation
     authorized before a review may complete, but its acknowledgement neither
     baselines the reviewed row nor ends that review). ``pending_jobs``: jobs
-    this write makes owed (recorded in the same transaction)."""
+    this write makes owed (recorded in the same transaction). ``link``: a
+    landed create installs the local row's link to ``cloud_id`` in this
+    same commit (when the row is still the unlinked one it was authorized
+    for), and its baseline only while neither the local nor the cloud unit
+    is reviewed."""
     conn = get_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')
@@ -721,7 +725,12 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
             'SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?', (int(op.observation_id),),
         ).fetchone()
         bound = row is not None and int(row[1] or 0) == int(op.link_generation)
-        locked = review_lock(cursor, op.observation_id, [op.unit_key], op.authority)
+        unit_keys = [op.unit_key]
+        if link and bound and str(cloud_id or '').strip():
+            if not _install_created_link(cursor, op, str(cloud_id).strip()):
+                baseline = None         # deleted, moved or linked meanwhile: no baseline of it
+            unit_keys.append(f'{op.kind}:{str(cloud_id).strip()}')
+        locked = review_lock(cursor, op.observation_id, unit_keys, op.authority)
         applied = None
         if bound and not locked:
             if apply is not None:
@@ -741,6 +750,59 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
         state.refresh_sync_status(cursor, op.observation_id)
         conn.commit()
         return CommitResult(bool(bound), '' if bound else 'binding_changed', applied)
+    finally:
+        conn.close()
+
+
+def _install_created_link(cursor, op, cloud_id: str) -> bool:
+    """The link of a landed create, in its acknowledging commit: only onto
+    the row it was authorized for, still unlinked under that observation
+    with its key (the rekey trigger moves its local-key review)."""
+    if not _create_row_still_live(cursor, op):
+        return False
+    table = 'images' if op.kind == 'photo' else 'spore_measurements'
+    cursor.execute(f'UPDATE {table} SET cloud_id = ? WHERE id = ?', (cloud_id, int(op.local_id)))
+    columns = {row[1] for row in cursor.execute(f'PRAGMA table_info({table})').fetchall()}
+    if 'legacy_recovery_pending' in columns:
+        cursor.execute(f'UPDATE {table} SET legacy_recovery_pending = 0 WHERE id = ?', (int(op.local_id),))
+    return True
+
+
+def commit_child_link(*, kind: str, local_id: int, observation_id: int, link_generation: int, cloud_id: str,
+                      baseline: dict | None, row_version: int | None) -> CommitResult:
+    """Link a local child row to its own cloud copy found without a write
+    (a one-time legacy recovery): only onto the row still unlinked under
+    that observation and link; its baseline only while neither the local
+    nor the cloud unit is reviewed."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        binding = cursor.execute('SELECT sync_link_generation FROM observations WHERE id = ?',
+                                 (int(observation_id),)).fetchone()
+        table = 'images' if kind == 'photo' else 'spore_measurements'
+        if kind == 'photo':
+            local = cursor.execute('SELECT observation_id, cloud_id FROM images WHERE id = ?',
+                                   (int(local_id),)).fetchone()
+        else:
+            local = cursor.execute('SELECT i.observation_id, m.cloud_id FROM spore_measurements m '
+                                   'JOIN images i ON i.id = m.image_id WHERE m.id = ?', (int(local_id),)).fetchone()
+        if binding is None or int(binding[0] or 0) != int(link_generation) or local is None \
+                or int(local[0] or 0) != int(observation_id) or str(local[1] or '').strip():
+            conn.rollback()
+            return CommitResult(False, 'binding_changed')
+        cursor.execute(f'UPDATE {table} SET cloud_id = ? WHERE id = ?', (str(cloud_id), int(local_id)))
+        columns = {row[1] for row in cursor.execute(f'PRAGMA table_info({table})').fetchall()}
+        if 'legacy_recovery_pending' in columns:
+            cursor.execute(f'UPDATE {table} SET legacy_recovery_pending = 0 WHERE id = ?', (int(local_id),))
+        units = [f'{kind}:local:{int(local_id)}', f'{kind}:{cloud_id}']
+        if baseline is not None and not review_lock(cursor, int(observation_id), units, AUTOMATIC):
+            state.write_child_baseline(cursor, kind=kind, cloud_id=str(cloud_id), observation_id=int(observation_id),
+                                       link_generation=int(link_generation), local_id=int(local_id),
+                                       row_version=row_version, snapshot=baseline)
+        state.refresh_sync_status(cursor, int(observation_id))
+        conn.commit()
+        return CommitResult(True)
     finally:
         conn.close()
 
@@ -881,11 +943,16 @@ def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_g
         if edit_seq is not None and int(row[2] or 0) != int(edit_seq):
             conn.rollback()
             return CommitResult(False, 'edit_seq')
-        if local_id is not None and kind == 'photo':
-            image = cursor.execute('SELECT observation_id, cloud_id FROM images WHERE id = ?',
-                                   (int(local_id),)).fetchone()
-            if image is None or int(image[0] or 0) != int(observation_id) \
-                    or str(image[1] or '').strip() != str(cloud_id):
+        if local_id is not None:
+            if kind == 'photo':
+                local = cursor.execute('SELECT observation_id, cloud_id FROM images WHERE id = ?',
+                                       (int(local_id),)).fetchone()
+            else:
+                local = cursor.execute(
+                    'SELECT i.observation_id, m.cloud_id FROM spore_measurements m '
+                    'JOIN images i ON i.id = m.image_id WHERE m.id = ?', (int(local_id),)).fetchone()
+            if local is None or int(local[0] or 0) != int(observation_id) \
+                    or str(local[1] or '').strip() != str(cloud_id):
                 conn.rollback()
                 return CommitResult(False, 'binding_changed')
         if review_lock(cursor, observation_id, [unit_key], authority):
@@ -901,10 +968,13 @@ def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_g
             conn.rollback()
             return CommitResult(False, 'operation_outstanding')
         applied = apply(cursor) if apply is not None else None
+        if local_id is None and isinstance(applied, int) and not isinstance(applied, bool):
+            local_id = applied              # an insert-local: the row it inserted
         state.write_child_baseline(
             cursor, kind=kind, cloud_id=str(cloud_id), observation_id=int(observation_id),
             link_generation=int(link_generation), local_id=local_id, row_version=row_version, snapshot=baseline,
         )
+        state.refresh_sync_status(cursor, int(observation_id))
         conn.commit()
         return CommitResult(True, '', applied)
     finally:
@@ -1078,18 +1148,9 @@ def commit_resolution(rebase) -> CommitResult:
             # rename the observation's image folder on disk (a taxon change),
             # which a rollback would not undo.
             rebase.apply_cloud_fields(cursor)
-        # The child arrays as they are in this transaction (a per-row
-        # acknowledgement committed since the rebase was built is kept), with
-        # both parts present so a first child baseline is readable.
-        document = json.loads(rebase.baseline_text)
-        for part, kind in state.CHILD_PARTS.items():
-            document[part] = [] if rebase.install_link else [
-                json.loads(text) for (text,) in cursor.execute(
-                    'SELECT snapshot FROM child_sync_baselines WHERE observation_id = ? AND link_generation = ? '
-                    'AND kind = ?', (obs_id, generation, kind)).fetchall()]
-        state.write_baseline(cursor, obs_id, rebase.cloud_id,
-                             json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(',', ':')),
-                             generation)
+        # The observation's own baseline; each decided child row gets its own
+        # below (R2a: no child arrays in the observation baseline).
+        state.write_baseline(cursor, obs_id, rebase.cloud_id, rebase.baseline_text, generation)
         for child in rebase.children:
             if child.cloud_id and child.baseline is not None:
                 state.write_child_baseline(

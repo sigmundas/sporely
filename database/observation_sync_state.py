@@ -363,21 +363,18 @@ def _b2_backfill(cursor, counts: dict) -> None:
 #   ``measurement:local:<local id>``. The collective ``images`` and
 #   ``measurements`` units stay valid as locks on every row of their kind.
 # - ``child_sync_baselines`` holds one baseline per linked photo and
-#   measurement. The observation snapshot no longer stores the ``images`` and
-#   ``measurements`` arrays: ``write_baseline`` stores them here, and the
-#   observation snapshot records which parts it had (``child_parts``) so
-#   ``load_baseline`` returns the same document it was given. Unbound seeds
-#   (no observation) keep their arrays inline.
+#   measurement, written one row at a time (``write_child_baseline``, by the
+#   committer: an acknowledged write, an applied or inserted cloud row, a
+#   classified read; R2a). The observation snapshot stores no child arrays;
+#   ``load_baseline`` shows the rows here as its ``images`` and
+#   ``measurements`` (a read-only view). Unbound seeds (no observation) keep
+#   their arrays inline.
 
 S3_MIGRATION_MARKER = "s3_review_ids_child_baselines"
 #: Snapshot part -> child kind.
 CHILD_PARTS = {"images": "photo", "measurements": "measurement"}
-#: Key of the observation snapshot naming the child parts stored separately.
+#: Key an earlier branch build stored in the observation snapshot (stripped).
 CHILD_PARTS_KEY = "child_parts"
-#: A bulk snapshot's held child rows (``{kind: [cloud ids]}``), consumed by
-#: the store and never persisted: each keeps the baseline it has at commit
-#: time, or none (V6; ``baseline.held_child_rows``).
-HELD_CHILDREN_KEY = "held_children"
 CHILD_UNIT_PREFIXES = ("photo:", "measurement:")
 
 _REVIEWS_TABLE_SQL = """
@@ -635,11 +632,14 @@ def _s3_backfill(cursor, counts: dict) -> None:
         if data is not None and int(observation_id) in contested:
             counts["child_conflicts"] += 1
         elif data is not None:
-            text, stored, skipped = _store_child_parts(
-                cursor, int(observation_id), int(generation or 0), data, backfill=True)
+            stored, skipped = _backfill_child_rows(cursor, int(observation_id), int(generation or 0), data)
             counts["child_baselines"] += stored
             counts["child_elements_skipped"] += skipped
-            cursor.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?", (text, cloud_id))
+        if data is not None:
+            # (A contested document loses its arrays: those rows have no
+            # single baseline, and the next sync classifies them afresh.)
+            cursor.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?",
+                           (_without_child_parts(json.dumps(data)), cloud_id))
         if attempt:
             try:
                 record = json.loads(str(attempt))
@@ -663,142 +663,29 @@ def _s3_backfill(cursor, counts: dict) -> None:
     )
 
 
-def _store_child_parts(cursor, observation_id: int, link_generation: int, data: dict, *,
-                       backfill: bool = False) -> tuple[str, int, int]:
-    """Store ``data``'s child arrays as this observation's child baselines
-    (replacing the ones it had) and return the observation snapshot without
-    them, the number of rows stored and the number of elements skipped (an
-    element without a cloud ``id`` has no row to be the baseline of).
-
-    A live write records the bound local row and the acknowledged child
-    ``row_version`` when the element carries one; the backfill records
-    neither (§10.1: unknown before D6)."""
-    document = dict(data)
-    held = _held_children(cursor, int(observation_id), document.pop(HELD_CHILDREN_KEY, None),
-                          backfill=backfill)
-    parts = []
-    stored_keys: set[tuple[str, str]] = set()
-    local_ids: dict[str, dict[str, int]] = {}
-    skipped = 0
+def _backfill_child_rows(cursor, observation_id: int, link_generation: int, data: dict) -> tuple[int, int]:
+    """The S3 migration of an older build's inline child arrays: one
+    baseline per child row (no bound local row and no child version: both
+    unknown before D6). Returns the rows stored and the elements skipped
+    (no cloud ``id``)."""
+    stored = skipped = 0
     now = _now()
-    # A bulk snapshot carries no child version: an acknowledged version is
-    # kept while the row's acknowledged content is what the snapshot stores.
-    kept_versions = {} if backfill else {
-        (kind, cloud_id): (version, snapshot) for kind, cloud_id, version, snapshot in cursor.execute(
-            "SELECT kind, cloud_id, row_version, snapshot FROM child_sync_baselines "
-            "WHERE observation_id = ? AND row_version IS NOT NULL", (int(observation_id),),
-        ).fetchall()
-    }
-    existing = cursor.execute(
-        "SELECT kind, cloud_id FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),),
-    ).fetchall()
-    for kind, cloud_id in existing:
-        # A held row keeps its baseline (read now, in this transaction).
-        if (kind, str(cloud_id)) not in held:
-            cursor.execute("DELETE FROM child_sync_baselines WHERE kind = ? AND cloud_id = ?", (kind, cloud_id))
-    kept_kinds = {kind for kind, cloud_id in existing if (kind, str(cloud_id)) in held}
+    cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
     for part, kind in CHILD_PARTS.items():
-        elements = document.pop(part, None)
-        if not isinstance(elements, list):
-            if kind in kept_kinds:
-                parts.append(part)          # (the held rows stay readable)
-            continue
-        parts.append(part)
-        for element in elements:
+        elements = data.get(part)
+        for element in elements if isinstance(elements, list) else ():
             cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
             if not cloud_id:
                 skipped += 1
                 continue
-            if (kind, cloud_id) in held:
-                continue
-            version = None if backfill else element.get("row_version")
-            if version is None and (kind, cloud_id) in kept_versions:
-                old_version, old_snapshot = kept_versions[(kind, cloud_id)]
-                if _same_child_content(old_snapshot, element):
-                    version = old_version
-            if not backfill and kind not in local_ids:
-                local_ids[kind] = _bound_local_child_ids(cursor, kind, int(observation_id))
-            local_id = None if backfill else local_ids[kind].get(cloud_id)
             cursor.execute(
                 "INSERT OR REPLACE INTO child_sync_baselines "
                 "(kind, cloud_id, observation_id, link_generation, local_id, row_version, snapshot, stored_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (kind, cloud_id, int(observation_id), int(link_generation), local_id,
-                 int(version) if isinstance(version, int) and not isinstance(version, bool) else None,
-                 _value_text(element), now),
+                "VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
+                (kind, cloud_id, int(observation_id), int(link_generation), _value_text(element), now),
             )
-            stored_keys.add((kind, cloud_id))
-    stored = len(stored_keys)
-    document[CHILD_PARTS_KEY] = parts
-    return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":")), stored, skipped
-
-
-def _held_children(cursor, observation_id: int, named, *, backfill: bool) -> set[tuple[str, str]]:
-    """The child rows a baseline write leaves as they are: the ones the
-    snapshot names as held, and every row with an outstanding operation of
-    this desktop (its own acknowledgement decides its baseline)."""
-    held: set[tuple[str, str]] = set()
-    if isinstance(named, dict):
-        for kind, ids in named.items():
-            if kind in CHILD_OP_KINDS and isinstance(ids, list):
-                held.update((kind, str(cloud_id).strip()) for cloud_id in ids if str(cloud_id).strip())
-    if backfill:
-        return held
-    try:
-        rows = cursor.execute(
-            "SELECT kind, unit_key FROM observation_sync_child_ops WHERE observation_id = ?", (int(observation_id),),
-        ).fetchall()
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc):
-            raise
-        rows = []
-    for kind, unit_key in rows:
-        cloud_id = str(unit_key).split(":", 1)[1] if ":" in str(unit_key) else ""
-        if cloud_id and not cloud_id.startswith("local:"):
-            held.add((str(kind), cloud_id))
-    return held
-
-
-def _same_child_content(stored: str, element: dict) -> bool:
-    try:
-        old = json.loads(stored)
-    except (TypeError, ValueError):
-        return False
-    return isinstance(old, dict) and {k: v for k, v in old.items() if k != "row_version"} == \
-        {k: v for k, v in element.items() if k != "row_version"}
-
-
-def _claims_anothers_child(cursor, observation_id: int, document: dict) -> bool:
-    for part, kind in CHILD_PARTS.items():
-        for element in document.get(part) or []:
-            cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
-            if cloud_id and cursor.execute(
-                "SELECT 1 FROM child_sync_baselines c JOIN observations o ON o.id = c.observation_id "
-                "AND o.sync_link_generation = c.link_generation "
-                "WHERE c.kind = ? AND c.cloud_id = ? AND c.observation_id <> ?",
-                (kind, cloud_id, int(observation_id)),
-            ).fetchone():
-                return True
-    return False
-
-
-def _bound_local_child_ids(cursor, kind: str, observation_id: int) -> dict[str, int]:
-    """The observation's linked local child rows of one kind, by cloud id
-    (one read per baseline write)."""
-    try:
-        if kind == "photo":
-            rows = cursor.execute(
-                "SELECT cloud_id, MIN(id) FROM images WHERE observation_id = ? AND cloud_id IS NOT NULL "
-                "GROUP BY cloud_id", (observation_id,),
-            ).fetchall()
-        else:
-            rows = cursor.execute(
-                "SELECT m.cloud_id, MIN(m.id) FROM spore_measurements m JOIN images i ON i.id = m.image_id "
-                "WHERE i.observation_id = ? AND m.cloud_id IS NOT NULL GROUP BY m.cloud_id", (observation_id,),
-            ).fetchall()
-    except sqlite3.OperationalError:
-        return {}
-    return {str(cloud_id).strip(): int(local_id) for cloud_id, local_id in rows}
+            stored += 1
+    return stored, skipped
 
 
 def _int_or_zero(value) -> int:
@@ -809,19 +696,17 @@ def _int_or_zero(value) -> int:
 
 
 def _assemble_child_parts(cursor, observation_id: int, link_generation: int, text: str) -> str:
-    """The stored observation snapshot with its child arrays put back (the
-    document ``write_baseline`` was given)."""
+    """The stored observation snapshot with the observation's per-row child
+    baselines (``child_sync_baselines``, the only store of them) as its
+    child arrays: a read-only view for the readers of a snapshot document."""
     try:
         document = json.loads(text)
     except (TypeError, ValueError):
         return text
-    if not isinstance(document, dict) or CHILD_PARTS_KEY not in document:
+    if not isinstance(document, dict):
         return text
-    parts = document.pop(CHILD_PARTS_KEY) or []
-    for part in parts:
-        kind = CHILD_PARTS.get(str(part))
-        if kind is None:
-            continue
+    document.pop(CHILD_PARTS_KEY, None)
+    for part, kind in CHILD_PARTS.items():
         rows = [json.loads(row[0]) for row in cursor.execute(
             "SELECT snapshot FROM child_sync_baselines "
             "WHERE observation_id = ? AND link_generation = ? AND kind = ?",
@@ -1669,6 +1554,28 @@ def kept_local_ids(cursor, cloud_id: str, kind: str) -> set[int]:
             if isinstance(entry, dict) and str(entry.get("local_id") or "").isdigit()}
 
 
+def kept_cloud_ids(cursor, cloud_id: str, kind: str) -> set[str]:
+    """The cloud photo (or measurement) ids the user chose to keep only in
+    the cloud (never downloaded here), read in the caller's transaction."""
+    asymmetry = _accepted_asymmetry(cursor, cloud_id)
+    key = "cloud_only_images" if kind == "photo" else "cloud_only_measurements"
+    return {str(entry.get("cloud_id")).strip() for entry in asymmetry.get(key) or []
+            if isinstance(entry, dict) and str(entry.get("cloud_id") or "").strip()}
+
+
+def _accepted_asymmetry(cursor, cloud_id: str) -> dict:
+    if not _table_exists(cursor, "observation_sync_baselines"):
+        return {}
+    cursor.execute("SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?", (str(cloud_id or ""),))
+    row = cursor.fetchone()
+    try:
+        document = json.loads(str(row[0] or "null")) if row else None
+    except (TypeError, ValueError):
+        return {}
+    asymmetry = document.get("accepted_asymmetry") if isinstance(document, dict) else None
+    return asymmetry if isinstance(asymmetry, dict) else {}
+
+
 def kept_only_here(cursor, cloud_id: str, kind: str, local_id: int) -> bool:
     return int(local_id) in kept_local_ids(cursor, cloud_id, kind)
 
@@ -1792,7 +1699,8 @@ def review_protects(review_units, field: str) -> bool:
 def protected_baseline(snapshot: str, previous: str, review_units) -> str | None:
     """``snapshot`` with every reviewed field kept at its ``previous``
     baseline value; ``None`` (write nothing) when there is no previous
-    baseline to keep them from, or the whole row is under review."""
+    baseline to keep them from, or the whole row is under review. (Child
+    rows are not in an observation baseline: each keeps its own, R2a.)"""
     units = set(review_units or ())
     if not units:
         return snapshot
@@ -1822,28 +1730,6 @@ def protected_baseline(snapshot: str, previous: str, review_units) -> str | None
             new_obs["species_guess_explicit"] = True
         else:
             new_obs.pop("species_guess_explicit", None)
-    if units & {"images", "measurements"}:
-        # Reviewed media keep their baseline rows too (none, if none).
-        for part in ("images", "measurements"):
-            if part in old:
-                new[part] = old[part]
-            else:
-                new.pop(part, None)
-    for part, kind in CHILD_PARTS.items():
-        # A reviewed child row keeps its own baseline row (none, if none);
-        # the other rows of its kind move on. A document that did not read
-        # this kind at all keeps the previous rows of it whole.
-        reviewed = {u[len(kind) + 1:] for u in units if u.startswith(f"{kind}:") and not u.startswith(f"{kind}:local:")}
-        if not reviewed:
-            continue
-        if not isinstance(new.get(part), list):
-            if part in old:
-                new[part] = old[part]
-            continue
-        kept = {str(row.get("id")): row for row in (old.get(part) or []) if isinstance(row, dict)}
-        rows = [row for row in new[part] if not (isinstance(row, dict) and str(row.get("id")) in reviewed)]
-        rows.extend(kept[cloud_id] for cloud_id in sorted(reviewed) if cloud_id in kept)
-        new[part] = rows
     return json.dumps(new, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
@@ -1871,21 +1757,9 @@ def write_baseline(
         cursor.execute("DELETE FROM observation_sync_baselines WHERE cloud_id = ?", (cloud_value,))
         return
     if observation_id is not None:
-        # The child arrays become one baseline per child row (S3); the
-        # observation snapshot records which parts it had.
-        try:
-            document = json.loads(text)
-        except (TypeError, ValueError):
-            document = None
-        if isinstance(document, dict) and _claims_anothers_child(cursor, int(observation_id), document):
-            # A child row another linked observation holds the baseline of
-            # (a photo the cloud moved between them): this document keeps its
-            # arrays inline, as the migration keeps contested ones, so
-            # neither observation's baseline of it is lost.
-            cursor.execute("DELETE FROM child_sync_baselines WHERE observation_id = ?", (int(observation_id),))
-        elif isinstance(document, dict):
-            text, _stored, _skipped = _store_child_parts(
-                cursor, int(observation_id), int(link_generation), document)
+        # The observation's own baseline: child rows are baselined one row at
+        # a time (``write_child_baseline``, R2a), never by this write.
+        text = _without_child_parts(text)
     cursor.execute(
         "INSERT INTO observation_sync_baselines "
         "(cloud_id, observation_id, link_generation, revision, snapshot, stored_at, row_version) "
@@ -1898,6 +1772,18 @@ def write_baseline(
         (cloud_value, None if observation_id is None else int(observation_id),
          int(link_generation), text, _now(), snapshot_row_version(text)),
     )
+
+
+def _without_child_parts(text: str) -> str:
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    if not isinstance(document, dict):
+        return text
+    for key in (*CHILD_PARTS, CHILD_PARTS_KEY, "held_children"):
+        document.pop(key, None)
+    return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
 def snapshot_row_version(snapshot: str | None) -> int | None:
