@@ -2267,3 +2267,33 @@ docs commit after them, and the Codex fixes after it).**
 - *Not done (R2b, R3):* photo create links and anchors in the byte pass;
   byte replacement installs; derived outputs leaving out kept measurements
   (owner decision (a), R3).
+- *Codex challenge (gpt-6.2-astra), round 1 on `1a249a9`:* 19 findings (6
+  P1), verified. Fixed in the commit after it, with regression tests where
+  practical: 3 (an ambiguous old-build removal of a file-less photo is
+  reclassified unless a local image holds its cloud id), 4 (a measurement
+  create re-reads the inventory for a parent created after the read, and
+  never creates under one the cloud moved elsewhere), 5 (a pull or Download
+  from Cloud never acknowledges an unsent local media change: read before
+  the children are applied), 6 (held, reviewed or failed photos are left out
+  of the byte pass), 7 (`commit_child_apply` refuses a read older than the
+  acknowledged version), 8 (an inserted measurement's photo is checked again
+  in its transaction), 11 (a moved photo's dropped removal also retires its
+  baseline on the old observation), 14 (an unanswered removal stops only its
+  observation's removals), 15 (the S3 backfill leaves only a disputed row
+  without a baseline), 16 (Apply downloads a measurement under a photo it
+  links), 18 (linked photos adopt `ingest_method` again; Apply's download
+  copies it), 19 (an inserted measurement's baseline records its own local
+  id). Open: 1 (P1: the keep-only mark lives in the source observation's
+  baseline, so deleting or unlinking that observation after a move drops
+  it; a durable per-row mark is a SQLite persistence change: owner
+  decision), 2 (P1, rare: an inventory refusal, `too_large` or
+  `foreign_child`, stops that observation's whole push, a privacy narrowing
+  included; a child-only refusal path is a follow-up), 9 (crash between
+  inserting a cloud photo and installing its cloud id: R2b's staged
+  installs), 10 (a review of a linked child the cloud no longer holds is
+  offered under its local key in the dialog, so Apply cannot end it; needs
+  the dialog to carry the reviewed cloud key: follow-up), 12 (create
+  recovery after a restart and a later local edit: pre-existing S4b path,
+  follow-up), 13 (an unmaterialized cloud-only photo has no persisted retry
+  marker: R2b), 17 (anchor retirement still reads measurements by REST:
+  R2b's anchors).
