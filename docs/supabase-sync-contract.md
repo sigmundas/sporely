@@ -1283,6 +1283,35 @@ D5. Where this document names them, or a direct observation PATCH, it
 describes the server rule or a released client; the D3 desktop and the D2 web
 call none of them for an existing observation.
 
+## Child content versions and the child inventory (D6 version half; not deployed)
+
+Migration `20261218120000_child_row_version.sql` (sporely-web, branch
+`claude/d6-child-row-version`, draft PR; isolated stack only until the owner
+approves the production migration after D4a).
+
+- `observation_images.row_version`, `spore_measurements.row_version`:
+  server-owned content versions, 1 on INSERT, +1 on an UPDATE that changes a
+  versioned column; a supplied value is always overwritten (`zzx_` BEFORE
+  triggers, ENABLE ALWAYS). Unversioned: identity and bookkeeping (`id`,
+  `user_id`, `created_at`, `updated_at`, `desktop_id`, `sync_key`), media
+  state with its own preconditions (`media_version`, `canonical_bucket`,
+  storage keys, the byte facts the upload writes, purge and retirement
+  columns, measurement `image_key`/`thumb_key`). Released clients are
+  unaffected: they write as before and move the version as a side effect.
+- A version-conditional write is `PATCH ...?id=eq.X&user_id=eq.U&row_version=eq.N`
+  (and `deleted_at=is.null` for a live photo). Zero rows: not the row the
+  decision was made on. "Version unchanged" on a reread proves that a known
+  content-changing PATCH did not land, within one uninterrupted row history.
+- `get_observation_child_inventory(observation id)`: the caller's whole
+  observation row with every photo (tombstones included) and every
+  measurement of them, in one SQL statement (one snapshot). NULL for a
+  missing or foreign parent and while the account is being erased;
+  `complete: false` and no child rows when a child belongs to another user
+  or the observation exceeds 2 000 photos or 20 000 measurements. Several
+  REST reads are never a coherent read; the parent `updated_at` bracket is
+  not one either (transaction-start `now()`, touch triggers not ENABLE
+  ALWAYS).
+
 ## Observation field registry (sync-integrity C1)
 
 **Status (2026-12-16).** The desktop declares every observation field once,
@@ -1996,6 +2025,49 @@ Deletion should proceed as:
 5. purge permanently only through deliberate maintenance.
 
 An interruption after any step must be recoverable by repeating sync.
+
+### One write boundary (desktop redesign S2)
+
+Every mutating request the desktop sends to the Sporely cloud (PostgREST
+POST, PATCH and DELETE, every write RPC including `save_observation` and
+`settle_save_attempt`, avatar storage and Worker uploads and deletes) is one
+`sync_writer.send_once` under a `WriteTicket` that `sync_writer` alone
+mints. The ticket binds the account, method, target (path and filter
+query), payload digest (for an upload the staged bytes' digest and the
+object key) and delivery; a request that differs from it is refused before
+anything is sent. Each write path names its entry in the reviewed inventory
+`sync_writer.LEGACY_PATHS`; a path not listed cannot write.
+
+- A write is sent once. No transport retry, no redirect followed; the only
+  resend is one after a 401 (answered before the statement runs) and a token
+  refresh. A request without an answer, or a gateway's transient answer
+  (429, 5xx without a SQLSTATE), raises a temporary error to its caller; the
+  next sync decides from its own read. Reads keep their transient retry.
+- A child INSERT without an answer is settled by its own `sync_key`: found,
+  it is adopted; not found, the error goes to the caller (persisting the
+  outcome as held is the redesign's S4 operation record).
+- The app never writes storage with admin R2 credentials: calibration
+  reference images go through the Worker like every other upload.
+- Sign-in, token refresh and sign-out exchange credentials, not data, and
+  keep the retried transport.
+- A ticket is issued once and consumed by its delivery; each inventoried
+  path covers only its methods and resource; the account is checked before
+  every delivery (a refresh into another account is never resent); a
+  write's answer is temporary only when it proves nothing (429, or 5xx
+  without a SQLSTATE); a `returning` PATCH or a POST whose 2xx answer cannot
+  be read is an unknown outcome. Read-only and Download-from-Cloud clients
+  refuse every write at the same sender, the Worker's included.
+- Stated limits of S2 (later stages or operator scope): the reference
+  library's read RPCs that bump the server's rate-limit counters
+  (`list_my_reference_sharing` and the public reference reads) stay reads:
+  the counter is the server's bookkeeping, not the user's data; operator
+  tools with admin or service-role credentials (`tools/`,
+  `database/import_taxa_to_supabase.py`) are outside the app's boundary,
+  which binds the signed-in session; a ticket binds the body and target but
+  not the semantic headers (`Prefer`, the Worker's upload options), and an
+  upload's file is hashed and then reopened to send; a mosaic row switched
+  with a lost answer can leave the old atlas unreferenced. The S4 operation
+  records take over the last three.
 
 ## Cloud → desktop taxonomy identity
 
