@@ -2297,3 +2297,39 @@ docs commit after them, and the Codex fixes after it).**
   follow-up), 13 (an unmaterialized cloud-only photo has no persisted retry
   marker: R2b), 17 (anchor retirement still reads measurements by REST:
   R2b's anchors).
+- *Round 2 on `41a819b`:* 14 findings (5 P1), verified by reading the
+  code; not fixed (the two-round limit; serious findings kept coming, so
+  the stage stops here for a design decision). Confirmed: 2 (the
+  reclassification still guesses intent from an ambiguous record: a moved
+  file-less photo's real removal is marked done, and an old-build observed
+  removal whose local image survived stays pending), 3 (a photo whose
+  cloud apply is refused by a review opened meanwhile is not left out of
+  the byte pass), 10 (Upload in B cannot withdraw a keep mark stored in
+  A's baseline), 11 (a recompute offered for non-spore measurements rolls
+  back the whole Apply: `no_statistics_source`), 13 (a measurement kept
+  only in the cloud is checked for its photo before the keep choice, so it
+  schedules download retries). Plausible: 1 (a push's measurement decision
+  read before a concurrent Download from Cloud commits is sent unchecked:
+  the authorization does not recheck the local row and baseline), 4 (the
+  observation-wide media signature acknowledges a held photo's or a
+  concurrently replaced photo's bytes), 5 (restoring a missing file races
+  the user restoring the original), 6 (legacy measurement recovery races a
+  photo move), 7 (a concurrent pull and Download from Cloud can both insert
+  a keyless cloud measurement), 9 (a second unanswered removal escapes at
+  `settle_child_ops`), 12 (the child-change cursor can advance past an
+  observation whose inventory read failed), 14 (anchor failures are not
+  propagated into the pass). Rejected for real profiles: 8 (needs a
+  database migrated by the unreleased S3 build).
+- *What the rounds say about the design.* Most remaining defects are not
+  in the per-row decisions but around them: (a) decisions read outside the
+  transaction that commits or authorizes them, with several sync entry
+  points able to run on one observation (push, pull, Download from Cloud,
+  Apply), so each commit needs a recheck of what it decided on (as
+  `child_state` does for Apply) or one per-observation sync lock; (b)
+  observation-wide side channels that survive beside the per-row records:
+  the local media signature, keep-only marks inside observation baselines,
+  and the legacy removal queue whose records do not say whose intent they
+  carry; each wants a per-row record (a SQLite persistence change: owner
+  decision); (c) the byte pass still outside the reconciler (R2b), so a
+  photo's hold must be copied into a skip set instead of being one
+  decision.
