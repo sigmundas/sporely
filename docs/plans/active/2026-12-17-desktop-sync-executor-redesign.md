@@ -2268,7 +2268,7 @@ docs commit after them, and the Codex fixes after it).**
   byte replacement installs; derived outputs leaving out kept measurements
   (owner decision (a), R3).
 - *Codex challenge (gpt-6.2-astra), round 1 on `1a249a9`:* 19 findings (6
-  P1), verified. Fixed in the commit after it, with regression tests where
+  P1), verified. Fixed in `fc7cc4b`, with regression tests where
   practical: 3 (an ambiguous old-build removal of a file-less photo is
   reclassified unless a local image holds its cloud id), 4 (a measurement
   create re-reads the inventory for a parent created after the read, and
