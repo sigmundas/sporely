@@ -280,16 +280,18 @@ def _normalize_accepted_asymmetry_entry(entry: dict) -> dict:
     }
 
 
-def kept_only_on_this_device(obs_cloud_id: str) -> tuple[set[int], set[int]]:
+def kept_only_on_this_device() -> tuple[set[int], set[int]]:
     """The local photo and measurement ids the user chose to keep only on
-    this device ("Keep only on this device", the baseline's accepted
-    asymmetry): the ordinary push never uploads or creates them."""
-    asymmetry = _parse_cloud_observation_snapshot(
-        _load_cloud_observation_snapshot(str(obs_cloud_id or '').strip())).get('accepted_asymmetry') or {}
-    def ids(key: str) -> set[int]:
-        return {_safe_int(entry.get('local_id')) for entry in asymmetry.get(key) or []
-                if isinstance(entry, dict) and _safe_int(entry.get('local_id')) > 0}
-    return ids('local_only_images'), ids('local_only_measurements')
+    this device ("Keep only on this device", a baseline's accepted
+    asymmetry, wherever the row is now): the ordinary push never uploads or
+    creates them."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        return (observation_sync_state.kept_local_ids(cursor, 'photo'),
+                observation_sync_state.kept_local_ids(cursor, 'measurement'))
+    finally:
+        conn.close()
 
 
 def _normalized_snapshot_text(snapshot: str | None) -> str:

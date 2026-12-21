@@ -375,7 +375,7 @@ class _PushHarness:
             "_refresh_local_cloud_media_signature",
             lambda observation_id: baseline_signature,
         )
-        monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
+        monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
 
         real_push_images = cloud_sync._push_images_for_observation
 

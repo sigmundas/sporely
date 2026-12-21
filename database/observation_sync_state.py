@@ -1535,23 +1535,30 @@ def clear_review(cursor, observation_id: int) -> None:
 
 # ── Baselines ────────────────────────────────────────────────────────────────
 
-def kept_local_ids(cursor, cloud_id: str, kind: str) -> set[int]:
+def kept_local_ids(cursor, kind: str) -> set[int]:
     """The local photo (or measurement) ids the user chose to keep only on
-    this device (the observation baseline's accepted asymmetry), read in the
-    caller's transaction (a database without baselines has none)."""
+    this device (an observation baseline's accepted asymmetry), read in the
+    caller's transaction (a database without baselines has none).
+
+    Read across every observation's baseline: a local row keeps its mark
+    when it is moved to another observation (owner decision 2026-12-21; the
+    move never uploads it). An entry leaves when its row is gone or linked
+    (``baseline._prune_local_keep_entries``) or a later choice withdraws it."""
     if not _table_exists(cursor, "observation_sync_baselines"):
         return set()
-    cursor.execute("SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?", (str(cloud_id or ""),))
-    row = cursor.fetchone()
-    try:
-        document = json.loads(str(row[0] or "null")) if row else None
-    except (TypeError, ValueError):
-        return set()
-    asymmetry = document.get("accepted_asymmetry") if isinstance(document, dict) else None
     key = "local_only_images" if kind == "photo" else "local_only_measurements"
-    entries = asymmetry.get(key) if isinstance(asymmetry, dict) else None
-    return {int(entry["local_id"]) for entry in entries or []
-            if isinstance(entry, dict) and str(entry.get("local_id") or "").isdigit()}
+    cursor.execute("SELECT snapshot FROM observation_sync_baselines WHERE snapshot LIKE ?", (f'%"{key}"%',))
+    kept: set[int] = set()
+    for (text,) in cursor.fetchall():
+        try:
+            document = json.loads(str(text or "null"))
+        except (TypeError, ValueError):
+            continue
+        asymmetry = document.get("accepted_asymmetry") if isinstance(document, dict) else None
+        entries = asymmetry.get(key) if isinstance(asymmetry, dict) else None
+        kept.update(int(entry["local_id"]) for entry in entries or []
+                    if isinstance(entry, dict) and str(entry.get("local_id") or "").isdigit())
+    return kept
 
 
 def kept_cloud_ids(cursor, cloud_id: str, kind: str) -> set[str]:
@@ -1576,8 +1583,8 @@ def _accepted_asymmetry(cursor, cloud_id: str) -> dict:
     return asymmetry if isinstance(asymmetry, dict) else {}
 
 
-def kept_only_here(cursor, cloud_id: str, kind: str, local_id: int) -> bool:
-    return int(local_id) in kept_local_ids(cursor, cloud_id, kind)
+def kept_only_here(cursor, kind: str, local_id: int) -> bool:
+    return int(local_id) in kept_local_ids(cursor, kind)
 
 
 @_self_healing

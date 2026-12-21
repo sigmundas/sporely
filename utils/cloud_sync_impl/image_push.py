@@ -455,7 +455,7 @@ def _push_images_for_observation(
     # and images imported after a previous initialization get their default
     # here instead of falling through the byte gate as "desired" (empty
     # excluded set → everything desired; the 2026-08-19 mass microscope
-    # upload). Runs AFTER ``push_photo_tombstones`` (the push's first step)
+    # upload). Runs AFTER ``push_observation_photo_removals`` (before the observation's child read)
     # so that protected microscope anchors whose tombstones get cancelled in
     # that step are not incorrectly written into the excluded set by the
     # initializer's tombstone rule.
@@ -466,7 +466,7 @@ def _push_images_for_observation(
     # Photos the per-row reconciliation held (reviewed, uncertain): not synced.
     held_photos: list[str] = []
     # "Keep only on this device": never prepared, created or uploaded.
-    kept_here = kept_only_on_this_device(obs_cloud_id)[0]
+    kept_here = kept_only_on_this_device()[0]
     skip_prepare_image_ids: set[int] = set(kept_here) | {_safe_int(value) for value in decided_image_ids}
     if callable(prepare_images_cb):
         try:

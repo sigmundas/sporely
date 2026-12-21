@@ -465,7 +465,7 @@ def _isolate_side_effects(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_media_changes", lambda: None)
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_pending_local_images", lambda **_kwargs: None)
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda ids: set())
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_local_image_ids", lambda *args, **kwargs: set())
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)

@@ -375,7 +375,7 @@ def test_push_images_for_observation_surfaces_auth_errors(monkeypatch):
                 'GET observation_images?observation_id=eq.26&select=*: {"code":"PGRST303","message":"JWT expired"}'
             )
 
-    monkeypatch.setattr(cloud_sync, "push_photo_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
 
     with pytest.raises(cloud_sync.CloudSyncError, match="JWT expired"):
         cloud_sync._push_images_for_observation(

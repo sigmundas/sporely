@@ -228,52 +228,57 @@ def test_push_all_fast_path_runs_lightweight_spore_reconciliation(tmp_path, monk
     assert reconcile_calls == ["measurements", "summaries"]
 
 
-def test_push_all_fast_path_flushes_image_tombstones_without_dirty_observations(
-    tmp_path,
-    monkeypatch,
-):
+def _queue_removal_for_synced_observation(db_path):
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE image_tombstones (deleted_cloud_id TEXT PRIMARY KEY, deleted_at TEXT, "
+            "delete_synced_at TEXT, local_observation_id INTEGER, deleted_observation_cloud_id TEXT, "
+            "local_image_id INTEGER)"
+        )
+        conn.execute(
+            "INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (604, '2026-05-01', 'cloud-604', 'synced')"
+        )
+        conn.execute(
+            "INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, local_observation_id) "
+            "VALUES ('cloud-image-3694', '2026-05-02', 604)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_queued_photo_removal_makes_its_synced_observation_part_of_the_push(tmp_path, monkeypatch):
+    """R2a: a removal is its observation's own work, sent before that
+    observation's child read; a quiet sync selects the observation for it,
+    and a removal's warning is the push's error."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
-
-    tombstone_calls: list[object] = []
+    _queue_removal_for_synced_observation(db_path)
+    order: list[tuple] = []
     monkeypatch.setattr(
         cloud_sync,
-        "push_photo_tombstones",
-        lambda client: tombstone_calls.append(client) or [],
+        "push_observation_photo_removals",
+        lambda client, obs_id, cloud_id: order.append(("removals", obs_id, cloud_id))
+        or ["obs 604: could not sync cloud image tombstone cloud-image-3694"],
     )
 
-    client = _RecordingClient([])
+    def _read(client, obs_id, cloud_id, *a, **k):
+        order.append(("read", obs_id, cloud_id))
+        raise cloud_sync.CloudSyncError("stop after the read")
+
+    monkeypatch.setattr(cloud_sync, "begin_child_pass", _read)
+
     result = cloud_sync.push_all(
-        client,
+        _RecordingClient([{"id": "cloud-604"}]),
         sync_images=False,
         sync_calibrations=False,
         full_pull=False,
+        remote_obs=[{"id": "cloud-604"}],
     )
 
-    assert tombstone_calls == [client]
-    assert result["total"] == 0
-    assert result["errors"] == []
-
-
-def test_push_all_surfaces_image_tombstone_failures(tmp_path, monkeypatch):
-    db_path = _init_db(tmp_path)
-    _default_monkeypatches(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "push_photo_tombstones",
-        lambda client: ["obs 604: could not sync cloud image tombstone 3694"],
-    )
-
-    result = cloud_sync.push_all(
-        _RecordingClient([]),
-        sync_images=False,
-        sync_calibrations=False,
-        full_pull=False,
-    )
-
-    assert result["errors"] == [
-        "obs 604: could not sync cloud image tombstone 3694"
-    ]
+    assert order == [("removals", 604, "cloud-604"), ("read", 604, "cloud-604")]
+    assert "obs 604: could not sync cloud image tombstone cloud-image-3694" in result["errors"]
 
 
 def test_push_all_full_pull_still_runs_reconciliation(tmp_path, monkeypatch):

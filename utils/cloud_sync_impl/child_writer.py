@@ -113,8 +113,7 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             if held:
                 conn.rollback()
                 raise ChildOpHeld(f'obs {observation_id}: {unit_key} waits for {held}', reason='privacy')
-        if op == 'create' and state.kept_only_here(cursor, str(cloud_observation_id or ''), kind,
-                                                    int(unit_key.rsplit(':', 1)[1])):
+        if op == 'create' and state.kept_only_here(cursor, kind, int(unit_key.rsplit(':', 1)[1])):
             # "Keep only on this device", read in this transaction (a
             # resolution applied while this push ran included).
             conn.rollback()

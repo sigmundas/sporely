@@ -107,7 +107,7 @@ def _harness(monkeypatch, db_path, tmp_path, *, capability=True, real_tombstones
     )
     conn.commit()
     conn.close()
-    real_tombstone_push = cloud_sync.push_photo_tombstones
+    real_tombstone_push = cloud_sync.push_observation_photo_removals
     harness = _ChainHarness(monkeypatch, db_path, tmp_path)
     client = _OwnerSyncChainClient(
         harness.remote_obs, list(harness.client.remote_images), capability=capability,
@@ -116,7 +116,7 @@ def _harness(monkeypatch, db_path, tmp_path, *, capability=True, real_tombstones
     if real_tombstones:
         from tests.sync_state_helpers import route_tombstones_to_fake
 
-        monkeypatch.setattr(cloud_sync, "push_photo_tombstones", real_tombstone_push)
+        monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", real_tombstone_push)
         route_tombstones_to_fake(monkeypatch)
     return harness
 
@@ -367,7 +367,12 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
     )
     monkeypatch.setattr(models, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
 
-    cloud_sync.push_photo_tombstones(harness.client)
+    conn = sqlite3.connect(db_path)
+    try:
+        obs_cloud_id = conn.execute("SELECT cloud_id FROM observations WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
+    cloud_sync.push_observation_photo_removals(harness.client, 1, obs_cloud_id)
 
     assert cancelled == [cloud_image_id]
     assert harness.client.soft_deleted == []

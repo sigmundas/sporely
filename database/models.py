@@ -849,7 +849,11 @@ def _upsert_image_tombstone(
     image_type: str | None = None,
     filepath: str | None = None,
     original_filepath: str | None = None,
+    fresh_intent: bool = False,
 ) -> None:
+    """Record a photo removal. ``fresh_intent``: a removal the user just made
+    here; it is pending again (to be sent) even over an earlier record of the
+    same cloud row that was synced or observed, with this removal's time."""
     cloud_id = str(deleted_cloud_id or "").strip()
     if not cloud_id:
         return
@@ -873,16 +877,33 @@ def _upsert_image_tombstone(
             original_filepath
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deleted_cloud_id) DO UPDATE SET
+        """ + (
+            # A fresh removal over an earlier record: pending again (over a
+            # synced or observed record, with this removal's time) and where
+            # the photo is now.
+            """
+            deleted_at = CASE
+                WHEN delete_synced_at IS NOT NULL OR deleted_at IS NULL OR excluded.deleted_at < deleted_at
+                THEN excluded.deleted_at
+                ELSE deleted_at
+            END,
+            delete_synced_at = NULL,
+            deleted_observation_cloud_id = COALESCE(excluded.deleted_observation_cloud_id, deleted_observation_cloud_id),
+            local_observation_id = COALESCE(excluded.local_observation_id, local_observation_id),
+            local_image_id = COALESCE(excluded.local_image_id, local_image_id),
+            """ if fresh_intent else """
             deleted_at = CASE
                 WHEN deleted_at IS NULL OR excluded.deleted_at < deleted_at
                 THEN excluded.deleted_at
                 ELSE deleted_at
             END,
             delete_synced_at = COALESCE(delete_synced_at, excluded.delete_synced_at),
-            deleted_storage_path = COALESCE(deleted_storage_path, excluded.deleted_storage_path),
             deleted_observation_cloud_id = COALESCE(deleted_observation_cloud_id, excluded.deleted_observation_cloud_id),
             local_observation_id = COALESCE(local_observation_id, excluded.local_observation_id),
             local_image_id = COALESCE(local_image_id, excluded.local_image_id),
+            """
+        ) + """
+            deleted_storage_path = COALESCE(deleted_storage_path, excluded.deleted_storage_path),
             image_type = COALESCE(image_type, excluded.image_type),
             filepath = COALESCE(filepath, excluded.filepath),
             original_filepath = COALESCE(original_filepath, excluded.original_filepath)
@@ -1064,6 +1085,65 @@ def mark_image_tombstone_synced(
         )
         conn.commit()
         return bool(cursor.rowcount and cursor.rowcount > 0)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+OBSERVED_REMOVALS_MARKER = "r2a_observed_removals_reclassified"
+
+
+def reclassify_observed_remote_removals() -> int:
+    """Once per database: mark as synced the removals an older build recorded
+    when it observed a photo removed in the cloud (R2a part 2).
+
+    Older builds wrote an observed cloud removal like a local one, pending
+    (``delete_synced_at`` NULL), so this build would send it as the user's
+    removal, even over a restore made elsewhere since. Such a record is
+    identifiable: no ``local_image_id`` (a local deletion carries one) and a
+    cloud storage key in ``deleted_storage_path`` (a moved photo's and a
+    former publish exclusion's records hold a local file path; a cloud-copy
+    removal holds none). Ambiguous records (no storage path) stay queued: the
+    removal is sent only against the row version last seen here, so a restore
+    since is reviewed, not removed again. Returns the count reclassified."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        tables = {
+            str(row[0]) for row in cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        if not {"image_tombstones", "observation_sync_meta"} <= tables or not {
+                "delete_synced_at", "local_image_id", "deleted_storage_path", "filepath", "original_filepath",
+        } <= _table_columns(cursor, "image_tombstones"):
+            return 0
+        if cursor.execute(
+            "SELECT 1 FROM observation_sync_meta WHERE key = ?", (OBSERVED_REMOVALS_MARKER,)
+        ).fetchone():
+            return 0
+        cursor.execute(
+            """
+            UPDATE image_tombstones
+            SET delete_synced_at = COALESCE(deleted_at, ?)
+            WHERE delete_synced_at IS NULL
+              AND local_image_id IS NULL
+              AND TRIM(COALESCE(deleted_storage_path, '')) <> ''
+              AND deleted_storage_path IS NOT COALESCE(filepath, '')
+              AND deleted_storage_path IS NOT COALESCE(original_filepath, '')
+              AND deleted_storage_path NOT LIKE '/%'
+              AND deleted_storage_path NOT LIKE '\\%'
+              AND deleted_storage_path NOT LIKE '_:%'
+            """,
+            (_sqlite_now_text(),),
+        )
+        reclassified = max(0, cursor.rowcount or 0)
+        cursor.execute(
+            "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+            (OBSERVED_REMOVALS_MARKER, json.dumps({"at": _sqlite_now_text(), "reclassified": reclassified})),
+        )
+        conn.commit()
+        return reclassified
     except Exception:
         conn.rollback()
         raise
@@ -3416,6 +3496,7 @@ class ImageDB:
                     deleted_storage_path=None,
                     deleted_observation_cloud_id=observation_cloud_ids.get(observation_id or 0),
                     local_observation_id=observation_id,
+                    fresh_intent=True,
                     image_type=str(row["image_type"] or "").strip() or None,
                     filepath=filepath,
                     original_filepath=original_filepath,
@@ -4026,6 +4107,9 @@ class ImageDB:
                     deleted_observation_cloud_id=deleted_observation_cloud_id,
                     local_observation_id=observation_id,
                     local_image_id=image_id,
+                    # The user's deletion is a new removal; a pull applying a
+                    # cloud deletion is not.
+                    fresh_intent=not sync_owned,
                     image_type=image_type,
                     filepath=filepath,
                     original_filepath=original_filepath,

@@ -605,7 +605,7 @@ def _ensure_metadata_only_microscope_images_for_observation(
 
     # "Keep only on this device": an unlinked photo the user kept here gets
     # no cloud row, not even a metadata anchor.
-    kept_here = kept_only_on_this_device(obs_cloud_id)[0]
+    kept_here = kept_only_on_this_device()[0]
     rows = [row for row in rows if _safe_int(row.get('id')) not in kept_here
             or str(row.get('cloud_id') or '').strip()]
     if not rows:
@@ -726,7 +726,7 @@ def _retire_unneeded_owner_sync_parent(
       retire the parent that carries them.
 
     It only queues a cloud-copy tombstone; the canonical tombstone push
-    (`push_photo_tombstones`) performs the soft delete on the next
+    (`push_observation_photo_removals`) performs the soft delete on the next
     sync that runs it (in the normal chain the tombstone push precedes the
     parent pass, so retirement converges over two syncs). A later
     measurement revives the parent through `_cancel_microscope_anchor_tombstones`.

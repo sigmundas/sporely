@@ -568,7 +568,7 @@ def _ensure_child_pass_anchors(client, ctx: ChildPass) -> None:
 def _kept_measurement_ids(ctx: ChildPass) -> set[int]:
     conn = get_connection()
     try:
-        kept = state.kept_local_ids(conn.cursor(), ctx.obs_cloud_id, 'measurement')
+        kept = state.kept_local_ids(conn.cursor(), 'measurement')
         conn.commit()
     finally:
         conn.close()

@@ -233,3 +233,118 @@ def test_a_held_photo_never_stops_the_other_rows(two_desktops, tmp_path):
 
     assert _row("images", first)["notes"] != "web one", "the reviewed photo is held"
     assert _row("images", second)["notes"] == "web two", "the other photo is applied"
+
+
+# ── Removals per observation ─────────────────────────────────────────────────
+
+
+def _tombstone(cloud_image_id: str) -> dict | None:
+    conn = get_connection()
+    try:
+        conn.row_factory = __import__("sqlite3").Row
+        row = conn.execute("SELECT * FROM image_tombstones WHERE deleted_cloud_id = ?",
+                           (cloud_image_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _insert_tombstone(cloud_image_id: str, **values) -> None:
+    columns = {"deleted_cloud_id": cloud_image_id, "deleted_at": "2026-05-02 10:00:00", **values}
+    conn = get_connection()
+    try:
+        conn.execute(f"INSERT INTO image_tombstones ({', '.join(columns)}) "
+                     f"VALUES ({', '.join('?' for _ in columns)})", tuple(columns.values()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_an_older_builds_observed_cloud_removals_are_reclassified_once(two_desktops, tmp_path):
+    """Round-2 item 7: an older build wrote a removal it only observed in the
+    cloud as pending; this build marks those synced once (never sends them
+    as this device's removal) and leaves the user's own removals queued."""
+    from database.models import reclassify_observed_remote_removals
+
+    _insert_tombstone("observed", deleted_storage_path="user/obs/a.jpg", filepath="/photos/a.jpg")
+    _insert_tombstone("moved", deleted_storage_path="/photos/b.jpg", filepath="/photos/b.jpg")
+    _insert_tombstone("deleted-here", deleted_storage_path="user/obs/c.jpg", local_image_id=7)
+    _insert_tombstone("cloud-copy", deleted_storage_path=None)
+
+    assert reclassify_observed_remote_removals() == 1
+    assert _tombstone("observed")["delete_synced_at"] == "2026-05-02 10:00:00"
+    assert all(_tombstone(cid)["delete_synced_at"] is None for cid in ("moved", "deleted-here", "cloud-copy"))
+
+    _insert_tombstone("observed-later", deleted_storage_path="user/obs/d.jpg")
+    assert reclassify_observed_remote_removals() == 0, "once per database"
+    assert _tombstone("observed-later")["delete_synced_at"] is None
+
+
+def test_a_fresh_local_deletion_over_a_synced_record_is_sent(two_desktops, tmp_path):
+    """Round-2 item 7: deleting a photo again here, over an earlier synced
+    (or observed) record of its cloud row, is a new pending removal."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    cloud_image_id = str(_row("images", image_id)["cloud_id"])
+    _insert_tombstone(cloud_image_id, deleted_at="2026-01-01 00:00:00",
+                      delete_synced_at="2026-01-01 00:00:00", local_observation_id=obs_id)
+
+    ImageDB.delete_image(image_id)
+
+    record = _tombstone(cloud_image_id)
+    assert record["delete_synced_at"] is None
+    assert record["deleted_at"] != "2026-01-01 00:00:00"
+    assert int(record["local_image_id"]) == image_id
+    _push(cloud.client())
+    assert cloud.rows("observation_images")[0]["deleted_at"]
+
+
+def test_a_queued_removal_is_sent_by_its_observations_quiet_push(two_desktops, tmp_path):
+    """Round-1 item 11: removals are each observation's own work; a sync with
+    nothing else to do still visits the observation and sends it."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    second = _image(obs_id, tmp_path, image_type="field", name="second.jpg")
+    assert _push(cloud.client())["errors"] == []
+    cloud_image_id = str(_row("images", second)["cloud_id"])
+
+    ImageDB.delete_image(second)
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE observations SET sync_status = 'synced' WHERE id = ?", (obs_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    _push(cloud.client())
+
+    removed = [row for row in cloud.rows("observation_images") if str(row["id"]) == cloud_image_id]
+    assert removed and removed[0]["deleted_at"]
+    assert _tombstone(cloud_image_id)["delete_synced_at"]
+
+
+# ── Owner decision 2026-12-21: a kept photo keeps its mark when moved ───────
+
+
+def test_a_photo_kept_only_on_this_device_keeps_that_mark_when_moved(two_desktops, tmp_path):
+    from tests.test_sync_r2a_children import _review
+
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    target = _observation(genus="Russula", species="emetica")
+    assert _push(cloud.client())["errors"] == []
+    kept = _image(obs_id, tmp_path, image_type="field", name="kept.jpg")
+    kept_measurement = _measurement(kept, length=12.0)
+    _review(obs_id, ["images", "measurements"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    specs = [spec for spec in cloud_sync.choice_specs(detail)
+             if spec["kind"] in {"image", "measurement"} and spec.get("side") == "local_only"]
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "keep_local"} for spec in specs]})
+    photos = len(cloud.rows("observation_images"))
+    measurements = len(cloud.rows("spore_measurements"))
+
+    assert ImageDB.move_images_to_observation([kept], obs_id, target) == 1
+    _push(cloud.client())
+    _push(cloud.client())
+
+    assert len(cloud.rows("observation_images")) == photos, "the moved kept photo is never uploaded"
+    assert len(cloud.rows("spore_measurements")) == measurements, "nor its measurement"
+    assert kept in cloud_sync.kept_only_on_this_device()[0]
+    assert kept_measurement in cloud_sync.kept_only_on_this_device()[1]

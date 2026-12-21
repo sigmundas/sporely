@@ -21,6 +21,7 @@ from tests.test_sync_s4_child_ops import (
     _photo_patches,
 )
 from utils import cloud_sync
+from tests.sync_state_helpers import send_queued_removals  # noqa: E402
 
 
 def _remove_locally(image_id):
@@ -107,6 +108,31 @@ def test_a_photo_moved_to_another_observation_is_not_this_removals(two_desktops,
         conn.close()
 
 
+def test_a_review_left_on_the_old_parent_of_a_moved_photo_ends_with_its_removal(two_desktops, tmp_path):
+    """Round-2 item 10: a removal whose answer was lost was reviewed on its
+    old observation, then the web moved the photo; the removal and that
+    review end together (no dialog could show the photo there)."""
+    cloud = VersionedCloud()
+    obs_id, image_id, row = _linked_photo(tmp_path, cloud)
+    _remove_locally(image_id)
+    _review(obs_id, [state.photo_unit(row["id"])])
+    cloud.edit_elsewhere("observation_images", row["id"], observation_id=987654)
+
+    _push(cloud.client())
+
+    assert _photo_patches(cloud) == []
+    assert state.photo_unit(row["id"]) not in _review_units(obs_id)
+    assert list_pending_image_tombstones() == []
+
+
+def _review_units(obs_id):
+    conn = get_connection()
+    try:
+        return set(state.review_ids(conn.cursor(), obs_id))
+    finally:
+        conn.close()
+
+
 def test_a_photo_already_removed_in_the_cloud_gets_no_write(two_desktops, tmp_path):
     cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
@@ -166,7 +192,7 @@ def test_a_removal_queued_under_a_stale_local_parent_finds_it_by_its_cloud_id(tw
     _review(obs_id, ["images"])
     cloud.requests.clear()
 
-    warnings = cloud_sync.push_photo_tombstones(cloud.client())
+    warnings = send_queued_removals(cloud.client())
 
     assert _photo_patches(cloud) == [] and warnings
     conn = get_connection()
@@ -175,12 +201,13 @@ def test_a_removal_queued_under_a_stale_local_parent_finds_it_by_its_cloud_id(tw
         conn.commit()
     finally:
         conn.close()
-    assert cloud_sync.push_photo_tombstones(cloud.client()) == []
+    assert send_queued_removals(cloud.client()) == []
     assert cloud.rows("observation_images")[0]["deleted_at"]
 
 
 def test_a_removal_whose_observation_is_not_linked_here_waits(two_desktops, tmp_path):
-    """(Was D3 r6_7.) No live linked parent: nothing authorizes it."""
+    """(Was D3 r6_7.) No live linked parent: nothing authorizes it, and no
+    push visits it (removals are their observation's own work)."""
     cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _queue(row["id"], local_observation_id=None, observation_cloud_id=str(_row("observations", obs_id)["cloud_id"]))
@@ -192,11 +219,11 @@ def test_a_removal_whose_observation_is_not_linked_here_waits(two_desktops, tmp_
         conn.close()
     cloud.requests.clear()
 
-    warnings = cloud_sync.push_photo_tombstones(cloud.client())
+    warnings = send_queued_removals(cloud.client())
 
     assert _photo_patches(cloud) == []
     assert len(list_pending_image_tombstones()) == 1
-    assert warnings and all("held" in w for w in warnings)
+    assert warnings == []
 
 
 # ── "Keep only on this device" (R4 rounds 1 and 2, mapped to R2a) ───────────
@@ -288,7 +315,7 @@ def test_an_upload_chosen_later_withdraws_the_keep_choice(two_desktops, tmp_path
         [spec] = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "measurement"]
         cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
                                              "items": [{**spec, "choice": choice}]})
-        assert (kept in cloud_sync.kept_only_on_this_device(obs_cloud_id)[1]) is (choice == "keep_local")
+        assert (kept in cloud_sync.kept_only_on_this_device()[1]) is (choice == "keep_local")
 
 
 def test_a_failed_local_read_keeps_the_keep_choice(two_desktops, tmp_path, monkeypatch):
@@ -456,7 +483,7 @@ def test_another_accounts_client_sends_and_ends_no_removal(two_desktops, tmp_pat
 
     update_app_settings({"linked_cloud_user_id": cloud.client().user_id})   # where the binding check keeps it
 
-    warnings = cloud_sync.push_photo_tombstones(cloud.client("someone-else"))
+    warnings = send_queued_removals(cloud.client("someone-else"))
 
     assert warnings and len(list_pending_image_tombstones()) == 1
 
@@ -517,7 +544,7 @@ def test_a_retained_microscope_anchor_keeps_its_protection(two_desktops, tmp_pat
                         lambda local_id: int(local_id) == int(image_id))
     cloud.requests.clear()
 
-    cloud_sync.push_photo_tombstones(cloud.client())
+    send_queued_removals(cloud.client())
 
     assert _photo_patches(cloud) == [] and list_pending_image_tombstones() == []
 
@@ -539,7 +566,7 @@ def test_a_removal_landing_after_its_cancellation_on_an_answered_request_is_revi
         return answer
 
     monkeypatch.setattr(reconcile_child, "_send", cancel_while_in_flight)
-    cloud_sync.push_photo_tombstones(cloud.client())
+    send_queued_removals(cloud.client())
 
     assert f"photo:{row['id']}" in state.review_ids(get_connection().cursor(), obs_id)
 

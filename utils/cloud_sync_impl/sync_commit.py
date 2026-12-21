@@ -807,6 +807,27 @@ def commit_child_link(*, kind: str, local_id: int, observation_id: int, link_gen
         conn.close()
 
 
+def drop_moved_removal(observation_id: int, cloud_id: str) -> None:
+    """One commit: the queued removal of a photo the cloud moved to another
+    observation ends, and so does a review of that photo stranded on this
+    observation (no local row of it here, and the cloud observation no longer
+    holds it: no dialog could ever show it to decide)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        cursor.execute('DELETE FROM image_tombstones WHERE deleted_cloud_id = ?', (str(cloud_id),))
+        held_here = cursor.execute('SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?',
+                                   (int(observation_id), str(cloud_id))).fetchone()
+        if not held_here and int(observation_id or 0) > 0:
+            cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                           (int(observation_id), state.photo_unit(cloud_id)))
+            state.refresh_sync_status(cursor, int(observation_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def abandon_child_op(op, *, review_reasons=None, expect_delivery=None, expect_sent_at=None) -> CommitResult:
     """End child operation ``op`` without an acknowledgement (a definite
     refusal, or a lost answer the evidence settles against it). With

@@ -5,6 +5,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import send_queued_removals  # noqa: E402
 
 
 def _create_image_tombstone_test_db(conn: sqlite3.Connection) -> None:
@@ -428,7 +429,7 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
     the local image's filepath in ``deleted_storage_path``. That row was
     then indistinguishable from the historical external-publish tombstone
     shape and ``reconcile_legacy_publish_exclusion_tombstones()`` — which
-    runs at the top of ``push_photo_tombstones`` — silently
+    runs at the top of the push — silently
     removed it, so no removal ever reached the server
     and the image kept showing up in the web/mobile app.
 
@@ -509,7 +510,7 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
     monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor", lambda _id: False)
     monkeypatch.setattr(image_policy, "microscope_image_requires_owner_sync_anchor", lambda _id: False)
     client = _FakeCloudClient()
-    warnings = cloud_sync.push_photo_tombstones(client)
+    warnings = send_queued_removals(client)
     assert warnings == []
     assert len(client.soft_delete_calls) == 1
     assert client.soft_delete_calls[0][0] == fixture["image_cloud_id"]

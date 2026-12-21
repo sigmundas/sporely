@@ -52,6 +52,7 @@ from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     abandon_child_op,
+    drop_moved_removal,
     acknowledge_child_op,
     hold_child_op_uncertain,
     record_child_review,
@@ -825,21 +826,22 @@ def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dic
     return not _content_unchanged('photo', dict(snapshot or {}), current)
 
 
-def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
-    """Send every queued photo removal (the record the local deletion
-    writes, ``image_tombstones``), one row at a time, as a child operation
-    of its live parent observation: a PATCH of ``deleted_at`` pinned to the
-    row's ``row_version`` and its parent, under the parent's review lock and
-    privacy hold, recorded before it is sent and settled from that record
-    (redesign §11.4 R2a; R1 review item 2, S4b 2.3). A row already removed
-    in the cloud is acknowledged with no write; one moved to another
-    observation, or whose observation is gone here, is not this removal's.
+def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: str) -> list[str]:
+    """Send the queued removals of one observation's photos (the record the
+    local deletion writes, ``image_tombstones``, queued under this
+    observation or its cloud id), one row at a time, as child operations: a
+    PATCH of ``deleted_at`` pinned to the row's ``row_version`` and its
+    parent, under the review lock and privacy hold, recorded before it is
+    sent and settled from that record (redesign §11.4 R2a; R1 review item 2,
+    S4b 2.3). Part of the observation's own push (one photo's timeout stops
+    only this observation); the quiet sync selects an observation with a
+    queued removal. A row already removed in the cloud is acknowledged with
+    no write; one moved to another observation is not this removal's.
     Returns warnings; held rows stay queued."""
     from database.models import (
         ImageDB,
         list_pending_image_tombstones,
         mark_image_tombstone_synced,
-        reconcile_legacy_publish_exclusion_tombstones,
     )
     from utils.cloud_sync_impl.capabilities import _owner_sync_parents_supported
     from utils.cloud_sync_impl.errors import is_cloud_auth_error, is_cloud_temporary_unavailable_error
@@ -849,12 +851,6 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
     )
 
     warnings: list[str] = []
-    # Compatibility repair: older versions may have queued a cloud deletion
-    # merely because an external-publish checkbox was unchecked.
-    repaired = reconcile_legacy_publish_exclusion_tombstones()
-    if int(repaired.get("pending") or 0) or int(repaired.get("synced") or 0):
-        print("[cloud_sync] Reconciled legacy external-publish tombstones: "
-              f"{int(repaired.get('pending') or 0)} pending, {int(repaired.get('synced') or 0)} previously synced")
     bound = _bound_account()
     if bound and bound != str(getattr(client, 'user_id', '') or '').strip():
         # Another account's client: its reads would not see this database's
@@ -863,7 +859,9 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
     sent = 0
     for tombstone in list_pending_image_tombstones():
         cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
-        if not cloud_image_id:
+        if not cloud_image_id or not (
+                _safe_int(tombstone.get('local_observation_id')) == int(observation_id)
+                or str(tombstone.get('deleted_observation_cloud_id') or '').strip() == str(obs_cloud_id or '').strip()):
             continue
         local_image_id = _safe_int(tombstone.get('local_image_id')) or _retained_image_id(cloud_image_id)
         if local_image_id > 0 and (
@@ -887,8 +885,9 @@ def push_photo_tombstones(client: "SporelyCloudClient") -> list[str]:
                 sent += 1               # (its queue entry was completed with the acknowledgement)
             elif outcome == TOMBSTONE_MOVED:
                 # No longer this removal's: the queue entry goes, so the photo
-                # is imported under its new observation.
-                ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+                # is imported under its new observation, with any review of it
+                # left on this observation that nothing here can decide.
+                drop_moved_removal(observation_id, cloud_image_id)
             else:
                 mark_image_tombstone_synced(cloud_image_id)
         except ChildOpHeld as exc:

@@ -168,7 +168,7 @@ def test_per_image_upload_failure_recorded_in_summary_warnings():
             'failures': [], 'cloud_ids': [], 'metadata_only_cloud_ids': [],
         },
     ), patch_facade_object(
-        cloud_sync, 'push_photo_tombstones', return_value=[],
+        cloud_sync, 'push_observation_photo_removals', return_value=[],
     ), patch_facade_object(
         cloud_sync, '_ensure_cloud_image_storage_intent_initialized', return_value=None,
     ), patch_facade_object(
@@ -397,7 +397,7 @@ def _int_common_patches(monkeypatch, db_path: Path) -> None:
     monkeypatch.setattr(cloud_sync, '_mark_cloud_observations_dirty_for_media_changes', lambda: None)
     monkeypatch.setattr(cloud_sync, '_mark_cloud_observations_dirty_for_pending_local_images', lambda **_: None)
     monkeypatch.setattr(cloud_sync, 'push_calibrations', lambda *a, **kw: {'pushed': 0, 'total': 0, 'errors': []})
-    monkeypatch.setattr(cloud_sync, 'push_photo_tombstones', lambda client: [])
+    monkeypatch.setattr(cloud_sync, 'push_observation_photo_removals', lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, '_local_tombstoned_cloud_image_ids', lambda ids: set())
     monkeypatch.setattr(cloud_sync, '_local_tombstoned_local_image_ids', lambda *a, **kw: set())
     monkeypatch.setattr(cloud_sync, 'is_full_resolution_original_sync_enabled', lambda: False)

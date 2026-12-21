@@ -613,7 +613,7 @@ class _ChainHarness:
             lambda observation_id: baseline_signature,
         )
         monkeypatch.setattr(
-            cloud_sync, "push_photo_tombstones", lambda client: []
+            cloud_sync, "push_observation_photo_removals", lambda *a, **k: []
         )
 
         real_push_images = cloud_sync._push_images_for_observation

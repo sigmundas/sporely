@@ -1,4 +1,4 @@
-"""Local image tombstones (their queue is sent by ``reconcile_child.push_photo_tombstones``).
+"""Local image tombstones (their queue is sent per observation by ``reconcile_child.push_observation_photo_removals``).
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S3 of the cloud-sync extraction.

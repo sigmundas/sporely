@@ -309,3 +309,27 @@ def inventory_from_photo_rows(client, obs_cloud_id):
         observation = None
     observation = observation if isinstance(observation, dict) and observation else {"id": obs_cloud_id}
     return {"observation": dict(observation), "complete": True, "images": images, "measurements": measurements}
+
+
+def send_queued_removals(client) -> list[str]:
+    """What a push does for every linked observation with a queued photo
+    removal (R2a: removals are each observation's own work), after the
+    push-start repair of old external-publish removals: its removals sent,
+    warnings returned."""
+    from utils import cloud_sync
+
+    cloud_sync.reconcile_legacy_publish_exclusion_tombstones()
+    cloud_sync.reclassify_observed_remote_removals()
+    conn = cloud_sync.get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT o.id, o.cloud_id FROM observations o JOIN image_tombstones t "
+            "ON (t.local_observation_id = o.id OR t.deleted_observation_cloud_id = o.cloud_id) "
+            "WHERE t.delete_synced_at IS NULL AND TRIM(COALESCE(o.cloud_id, '')) <> '' ORDER BY o.id"
+        ).fetchall()
+    finally:
+        conn.close()
+    warnings: list[str] = []
+    for observation_id, cloud_id in rows:
+        warnings.extend(cloud_sync.push_observation_photo_removals(client, int(observation_id), str(cloud_id)))
+    return warnings

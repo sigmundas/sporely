@@ -66,6 +66,7 @@ from database.models import (
     list_pending_image_tombstones,
     mark_image_tombstone_synced,
     reconcile_legacy_publish_exclusion_tombstones,
+    reclassify_observed_remote_removals,
     derive_image_cloud_state,
 )
 from database.reverse_location_lookup import normalize_country_code
@@ -289,6 +290,7 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (
     _install_created_link,
     commit_child_link,
+    drop_moved_removal,
     _hand_over_create,
     sends_reviewed_unit,
     _sends_reviewed_unit,
@@ -1252,7 +1254,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     IN_FLIGHT_BOUND,
     _in_flight_bound_passed,
     send_photo_tombstone,
-    push_photo_tombstones,
+    push_observation_photo_removals,
     TOMBSTONE_SENT,
     TOMBSTONE_NOTHING,
     TOMBSTONE_MOVED,
@@ -9329,11 +9331,19 @@ def _push_all_once(
                 flush=True,
             )
 
-    # Image deletion is metadata work, not image-byte preparation. Flush the
-    # global queue before pruning to dirty observations so an unchecked image
-    # is removed from cloud views even when its observation otherwise takes
-    # the no-op fast path.
-    tombstone_warnings = push_photo_tombstones(client)
+    # Compatibility repair: older versions may have queued a cloud deletion
+    # merely because an external-publish checkbox was unchecked. (The queued
+    # removals themselves are sent per observation, below: R2a.)
+    repaired = reconcile_legacy_publish_exclusion_tombstones()
+    # Once: removals an older build recorded as pending when it only observed
+    # them in the cloud are marked synced, so they are never sent as this
+    # device's removal (R2a part 2).
+    reclassified = reclassify_observed_remote_removals()
+    if reclassified:
+        print(f"[cloud_sync] Marked {reclassified} cloud-observed photo removals of an older build as synced")
+    if int(repaired.get("pending") or 0) or int(repaired.get("synced") or 0):
+        print("[cloud_sync] Reconciled legacy external-publish tombstones: "
+              f"{int(repaired.get('pending') or 0)} pending, {int(repaired.get('synced') or 0)} previously synced")
 
     calibration_result = {'pushed': 0, 'total': 0, 'errors': []}
     if sync_calibrations:
@@ -9352,8 +9362,19 @@ def _push_all_once(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observation_sync_pending_jobs'"
         ).fetchone() else ''
     )
+    # A queued photo removal is the observation's own work (R2a): a quiet
+    # sync visits it, so an unchecked photo leaves the cloud views even when
+    # its observation otherwise takes the no-op fast path.
+    queued_removals = (
+        " OR id IN (SELECT local_observation_id FROM image_tombstones WHERE delete_synced_at IS NULL)"
+        " OR cloud_id IN (SELECT deleted_observation_cloud_id FROM image_tombstones WHERE delete_synced_at IS NULL)"
+        if cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'image_tombstones'"
+        ).fetchone() else ''
+    )
     cursor.execute(
-        f"SELECT * FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty'{owed_jobs} ORDER BY date DESC"
+        f"SELECT * FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty'{owed_jobs}{queued_removals} "
+        f"ORDER BY date DESC"
     )
     observations = [dict(r) for r in cursor.fetchall()]
     conn.close()
@@ -9373,7 +9394,6 @@ def _push_all_once(
     pushed = 0
     errors = (
         list(calibration_result.get('errors') or [])
-        + list(tombstone_warnings or [])
         + list(pending_delete_result.get('errors') or [])
     )
     progress_state = progress_state if isinstance(progress_state, dict) else {}
@@ -9422,6 +9442,9 @@ def _push_all_once(
                 # before anything of the observation is read for a decision
                 # or sent (its acknowledgement moves the photo's baseline).
                 errors.extend(settle_child_ops(client, int(obs['id']), cloud_id))
+                # The observation's queued photo removals, before its children
+                # are read (the read then shows them removed).
+                errors.extend(push_observation_photo_removals(client, int(obs['id']), cloud_id))
                 # R2a: one coherent read of the children; every child
                 # decision of this push comes from it (a refused read stops
                 # this observation, never a fallback to separate reads).

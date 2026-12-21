@@ -321,7 +321,7 @@ def _pending_cloud_pushable_image_ids(
             obs_row = None          # (a database without linked observations)
         obs_cloud_id = str((obs_row or [""])[0] or "").strip()
         if obs_cloud_id:
-            kept = sync_state.kept_local_ids(conn.cursor(), obs_cloud_id, "photo")
+            kept = sync_state.kept_local_ids(conn.cursor(), "photo")
             excluded_ids = {
                 _safe_int(dict(image).get("id")) for image in rows or []
                 if not str(dict(image).get("cloud_id") or "").strip() and _safe_int(dict(image).get("id")) in kept
