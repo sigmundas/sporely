@@ -259,6 +259,7 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                         f'photo {img.get("id")} (cloud {cloud_id}) is no longer in the cloud observation; review')
             else:
                 ctx.hold(f'photo {img.get("id")} (cloud {cloud_id}) is under review')
+            ctx.decided_photo_ids.add(_safe_int(img.get('id')))
             continue
         if str(remote.get('deleted_at') or '').strip() or not should_pull_cloud_image_to_desktop(remote):
             continue                # removed in the cloud: its recorded tombstone decides
@@ -269,9 +270,11 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                                     materialize=materialize)
         except ChildOpHeld as exc:
             ctx.hold(str(exc))
+            ctx.decided_photo_ids.add(_safe_int(img.get('id')))     # (its bytes wait with its row)
         except Exception as exc:
             _raise_if_fatal_child_error(exc)
             ctx.fail(f'photo {img.get("id")} (cloud {cloud_id}): {type(exc).__name__}: {exc}')
+            ctx.decided_photo_ids.add(_safe_int(img.get('id')))
     if insert:
         for cloud_id, remote in ctx.photos.items():
             if cloud_id in linked or cloud_id in tombstoned or not should_pull_cloud_image_to_desktop(remote):
@@ -316,7 +319,11 @@ def _photo_send_allowed(img: dict, remote: dict, send: str, stored_stats) -> boo
 def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, binding: tuple[int, int], *,
                             send: str, stored_stats, materialize: bool) -> None:
     from utils.cloud_sync_impl.image_payloads import _remote_image_payload
-    from utils.cloud_sync_impl.image_pull import local_photo_file_missing, restore_missing_photo_file
+    from utils.cloud_sync_impl.image_pull import (
+        _adopt_remote_ingest_method,
+        local_photo_file_missing,
+        restore_missing_photo_file,
+    )
     from utils.cloud_sync_impl.reconcile_child import _photo_apply, photo_baseline_of, settle_outstanding
 
     cloud_id = str(remote.get('id') or '').strip()
@@ -331,6 +338,7 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
     if outstanding:
         if send == CHILD_SEND_NONE:
             ctx.hold(f'photo {local_id} (cloud {cloud_id}): an earlier write is unsettled; not applied')
+            ctx.decided_photo_ids.add(local_id)
             return
         settled = settle_outstanding(client, 'photo', unit, local_id=local_id, baseline_of=photo_baseline_of,
                                      previous_baseline=baseline)
@@ -340,6 +348,7 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         outstanding, locked, baseline = _child_row_state('photo', ctx.observation_id, unit, cloud_id)
     if locked:
         ctx.hold(f'photo {local_id} (cloud {cloud_id}) is under review')
+        ctx.decided_photo_ids.add(local_id)     # (nor are its bytes sent: the review decides)
         return
     generation, edit_seq = binding
     decision = classify_photo(img, remote, baseline)
@@ -347,6 +356,7 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         _review_child_row(ctx, unit, [f'photo_{decision.reason}', *decision.fields],
                 f'photo {local_id} (cloud {cloud_id}) changed on both sides or has no baseline '
                 f'({", ".join(decision.fields)}); review')
+        ctx.decided_photo_ids.add(local_id)
         return
     applied_fields = list(decision.fields) if decision.action == APPLY else []
     if decision.order == APPLY:
@@ -378,6 +388,9 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
             return
     elif decision.action != SEND and decision.order != SEND:
         _keep_child_baseline_current(ctx, 'photo', unit, cloud_id, local_id, remote, baseline, edit_seq, generation)
+    # Provenance the desktop never sends: taken as the cloud holds it (an
+    # explicit NULL included; a row read without the column changes nothing).
+    _adopt_remote_ingest_method(local_id, remote, img)
     fills_file_name = remote.get('original_filename') is None and bool(str(img.get('filepath') or '').strip())
     if allowed and (decision.action == SEND or decision.order == SEND or fills_file_name):
         # One version-pinned PATCH of what this desktop changed (and the
@@ -504,13 +517,20 @@ def reconcile_child_measurements(client, ctx: ChildPass, *, send: bool = False, 
             ctx.fail(f'measurement {meas.get("id")} (cloud {cloud_id}): {type(exc).__name__}: {exc}')
     if send:
         kept = _kept_measurement_ids(ctx)
-        for meas in local_rows:
+        creates = [meas for meas in local_rows
+                   if not str(meas.get('cloud_id') or '').strip() and str(meas.get('image_cloud_id') or '').strip()
+                   and _safe_int(meas.get('id')) not in kept and _measured_on_microscope(meas)]
+        if any(str(meas.get('image_cloud_id')).strip() not in ctx.photos for meas in creates):
+            # A parent this push created after the read: read the children
+            # again, so a new row is only ever created under a photo the
+            # cloud observation holds now (never one moved elsewhere).
+            ctx.photos = {str(row.get('id') or '').strip(): dict(row)
+                          for row in read_child_inventory(client, ctx.obs_cloud_id).get('images') or []
+                          if str((row or {}).get('id') or '').strip()}
+            live_photos = ctx.live_photo_ids
+        for meas in creates:
             parent = str(meas.get('image_cloud_id') or '').strip()
-            if str(meas.get('cloud_id') or '').strip() or not parent or parent in tombstoned \
-                    or (parent in ctx.photos and parent not in live_photos) \
-                    or _safe_int(meas.get('id')) in kept or not _measured_on_microscope(meas):
-                # (A parent this push created after the read is linked and
-                # live; one the read shows removed is not.)
+            if parent in tombstoned or parent not in live_photos:
                 continue
             try:
                 client.push_measurement(meas, parent)
@@ -693,13 +713,17 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
     values['cloud_id'] = cloud_id
 
     def _insert(cursor):
+        if not cursor.execute('SELECT 1 FROM images WHERE id = ? AND observation_id = ? AND cloud_id = ?',
+                              (int(parent_local), ctx.observation_id, parent_cloud)).fetchone():
+            return False            # its photo moved or was relinked since it was looked up
         columns = {row[1] for row in cursor.execute('PRAGMA table_info(spore_measurements)').fetchall()}
         row = dict(values, **({'sync_key': remote_sync_key(remote)} if 'sync_key' in columns else {}))
         cursor.execute(f"INSERT INTO spore_measurements ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                        list(row.values()))
+        inserted_id = int(cursor.lastrowid)     # (before the job rows move ``lastrowid``)
         for job in MEASUREMENT_JOBS:
             state.record_pending_job(cursor, ctx.observation_id, job, reason='pull')
-        return int(cursor.lastrowid)
+        return inserted_id
 
     result = commit_child_apply(
         observation_id=ctx.observation_id, cloud_observation_id=ctx.obs_cloud_id, link_generation=binding[0],
@@ -711,6 +735,8 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
         ctx.inserted_measurements += 1
     elif result.reason == 'reviewed':
         ctx.hold(f'cloud measurement {cloud_id} not imported: the measurements are under review')
+    elif result.reason == 'apply_refused':
+        ctx.hold(f'cloud measurement {cloud_id} not imported: its photo changed here meanwhile')
 
 
 # ── One observation ──────────────────────────────────────────────────────────

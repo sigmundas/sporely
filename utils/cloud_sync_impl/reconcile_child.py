@@ -893,6 +893,12 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
         except ChildOpHeld as exc:
             warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
                             f"photo removal {cloud_image_id} held: {exc}")
+        except WriteNoAnswerError as exc:
+            # Unanswered: its record stays and the next sync settles it. The
+            # observation's other removals wait too; other observations go on.
+            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
+                            f"photo removal {cloud_image_id} got no answer; settled by the next sync ({exc})")
+            break
         except Exception as exc:
             if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                 raise

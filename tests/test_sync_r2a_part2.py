@@ -270,9 +270,19 @@ def test_an_older_builds_observed_cloud_removals_are_reclassified_once(two_deskt
     _insert_tombstone("moved", deleted_storage_path="/photos/b.jpg", filepath="/photos/b.jpg")
     _insert_tombstone("deleted-here", deleted_storage_path="user/obs/c.jpg", local_image_id=7)
     _insert_tombstone("cloud-copy", deleted_storage_path=None)
+    retained = _image(_observation(), tmp_path, image_type="field", name="retained.jpg")
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE images SET cloud_id = 'cloud-copy' WHERE id = ?", (retained,))
+        conn.commit()
+    finally:
+        conn.close()
+    _insert_tombstone("observed-fileless", deleted_storage_path=None)
 
-    assert reclassify_observed_remote_removals() == 1
+    assert reclassify_observed_remote_removals() == 2
     assert _tombstone("observed")["delete_synced_at"] == "2026-05-02 10:00:00"
+    assert _tombstone("observed-fileless")["delete_synced_at"], \
+        "nothing proves a file-less record was decided here (challenge item 3)"
     assert all(_tombstone(cid)["delete_synced_at"] is None for cid in ("moved", "deleted-here", "cloud-copy"))
 
     _insert_tombstone("observed-later", deleted_storage_path="user/obs/d.jpg")
@@ -439,3 +449,126 @@ def test_a_measurement_whose_photo_is_not_downloaded_cannot_be_downloaded_alone(
         cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"], "items": items})
     assert not [m for m in MeasurementDB.get_measurements_for_observation(obs_id) if m.get("cloud_id")
                 and str(m["cloud_id"]) not in {str(r["id"]) for r in cloud.rows("spore_measurements")[:1]}]
+
+
+# ── Codex challenge round 1 (R2a part 2) regressions ────────────────────────
+
+
+def _baseline_local_id(kind: str, cloud_id) -> int | None:
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT local_id FROM child_sync_baselines WHERE kind = ? AND cloud_id = ?",
+                           (kind, str(cloud_id))).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def test_an_inserted_measurements_baseline_holds_its_own_local_id(two_desktops, tmp_path):
+    """Item 19: ``lastrowid`` is read before the job rows move it."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    new = cloud.insert_legacy_row("spore_measurements", image_id=photo["id"], length_um=33.0, width_um=9.0,
+                                  measurement_type="manual", sync_key="ab0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a16")
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM observation_sync_pending_jobs")   # (so the job rows are new inserts)
+        conn.commit()
+    finally:
+        conn.close()
+
+    _pull(cloud.client(), full=True)
+
+    [local] = [m for m in MeasurementDB.get_measurements_for_image(image_id)
+               if str(m.get("cloud_id") or "") == str(new["id"])]
+    assert _baseline_local_id("measurement", new["id"]) == local["id"]
+
+
+def test_an_older_read_never_rolls_back_a_newer_acknowledged_row(two_desktops, tmp_path):
+    """Item 7: another pass acknowledged a newer version meanwhile."""
+    from utils.cloud_sync_impl.sync_commit import commit_child_apply
+
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    old = dict(photo)
+    cloud.edit_elsewhere("observation_images", photo["id"], notes="web v2")
+    _pull(cloud.client(), full=True)
+    newer = _baseline(obs_id, "photo", photo["id"])
+    assert newer[1] > old["row_version"]
+    row = _row("observations", obs_id)
+
+    result = commit_child_apply(
+        observation_id=obs_id, cloud_observation_id=obs_cloud_id, link_generation=row["sync_link_generation"],
+        kind="photo", unit_key=state.photo_unit(photo["id"]), cloud_id=str(photo["id"]), local_id=image_id,
+        row_version=old["row_version"], baseline=cloud_sync.photo_baseline_of(old), apply=None)
+
+    assert not result.committed and result.reason == "older_read"
+    assert _baseline(obs_id, "photo", photo["id"]) == newer
+
+
+def test_a_new_measurement_is_never_created_under_a_photo_moved_to_another_observation(two_desktops, tmp_path):
+    """Item 4: a parent the observation's inventory does not hold is read
+    again; one the cloud moved elsewhere gets no new measurement."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    count = len(cloud.rows("spore_measurements"))
+    _measurement(image_id, length=14.0)
+    cloud.edit_elsewhere("observation_images", photo["id"], observation_id=987654)
+    conn = get_connection()
+    try:
+        # A photo with no baseline (an older profile): its absence opens no
+        # review that would hold the create anyway.
+        conn.execute("DELETE FROM child_sync_baselines WHERE kind = 'photo'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    _push(cloud.client())
+
+    assert len(cloud.rows("spore_measurements")) == count
+
+
+def test_a_photo_under_review_is_left_out_of_the_byte_pass(two_desktops, tmp_path):
+    """Item 6: a held or reviewed photo's bytes wait with its row."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    cloud_sync.record_child_review(obs_id, [state.photo_unit(photo["id"])], reasons=["test"])
+    client = cloud.client()
+    ctx = cloud_sync.begin_child_pass(client, obs_id, obs_cloud_id)
+
+    cloud_sync.reconcile_child_photos(client, ctx, send=cloud_sync.CHILD_SEND_ALL)
+
+    assert image_id in ctx.decided_photo_ids
+
+
+def test_an_incoming_measurement_is_not_inserted_under_a_photo_that_moved_here_meanwhile(
+        two_desktops, tmp_path, monkeypatch):
+    """Item 8: the parent is checked again in the insert's transaction."""
+    from utils.cloud_sync_impl import child_reconcile
+
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    elsewhere = _image(_observation(genus="Russula", species="emetica"), tmp_path, image_type="microscope",
+                       name="elsewhere.jpg")
+    new = cloud.insert_legacy_row("spore_measurements", image_id=photo["id"], length_um=33.0, width_um=9.0,
+                                  measurement_type="manual", sync_key="bb0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a17")
+    monkeypatch.setattr(child_reconcile, "_local_photo_id_for_cloud", lambda *_a: elsewhere)
+
+    ctx = cloud_sync.reconcile_children(cloud.client(), obs_id, obs_cloud_id, materialize=False)
+
+    assert any("changed here meanwhile" in message for message in ctx.held)
+    assert not [m for m in MeasurementDB.get_measurements_for_image(elsewhere)
+                if str(m.get("cloud_id") or "") == str(new["id"])]
+
+
+def test_a_linked_photo_takes_the_clouds_ingest_method(two_desktops, tmp_path):
+    """Item 18: provenance the desktop never sends is adopted on every pull."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    [photo] = cloud.rows("observation_images")
+    for row in cloud.tables["observation_images"]:
+        if row["id"] == photo["id"]:
+            row["ingest_method"] = "camera"
+
+    cloud_sync.reconcile_children(cloud.client(), obs_id, obs_cloud_id, materialize=False)
+
+    assert _row("images", image_id)["ingest_method"] == "camera"

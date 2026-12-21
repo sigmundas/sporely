@@ -822,6 +822,10 @@ def drop_moved_removal(observation_id: int, cloud_id: str) -> None:
         if not held_here and int(observation_id or 0) > 0:
             cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
                            (int(observation_id), state.photo_unit(cloud_id)))
+            # Nor its baseline here: the photo is another observation's now
+            # (otherwise its absence would read as a cloud removal).
+            cursor.execute("DELETE FROM child_sync_baselines WHERE kind = 'photo' AND cloud_id = ? "
+                           "AND observation_id = ?", (str(cloud_id), int(observation_id)))
             state.refresh_sync_status(cursor, int(observation_id))
         conn.commit()
     finally:
@@ -979,8 +983,14 @@ def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_g
         if review_lock(cursor, observation_id, [unit_key], authority):
             conn.rollback()
             return CommitResult(False, 'reviewed')
+        current = state.child_baseline_row(cursor, observation_id, kind, str(cloud_id))
+        if isinstance(row_version, int) and current is not None and isinstance(current[1], int) \
+                and current[1] > row_version:
+            # An older read than the one already acknowledged (another pass
+            # committed a newer version meanwhile): never rolled back.
+            conn.rollback()
+            return CommitResult(False, 'older_read')
         if expected_baseline is not UNSET:
-            current = state.child_baseline_row(cursor, observation_id, kind, str(cloud_id))
             if (current[0] if current is not None else None) != (
                     dict(expected_baseline) if expected_baseline is not None else None):
                 conn.rollback()
@@ -989,6 +999,10 @@ def commit_child_apply(*, observation_id: int, cloud_observation_id: str, link_g
             conn.rollback()
             return CommitResult(False, 'operation_outstanding')
         applied = apply(cursor) if apply is not None else None
+        if applied is False:
+            # The apply found its own precondition gone (in this transaction).
+            conn.rollback()
+            return CommitResult(False, 'apply_refused')
         if local_id is None and isinstance(applied, int) and not isinstance(applied, bool):
             local_id = applied              # an insert-local: the row it inserted
         state.write_child_baseline(

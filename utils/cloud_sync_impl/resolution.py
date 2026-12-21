@@ -623,6 +623,8 @@ def _downloaded_child(kind: str, cloud_id: str, photos: dict, measurements: dict
         insert = dict(zip(columns, values))
         insert.update({'image_type': str(row.get('image_type') or 'field'), 'filepath': '',
                        'sync_key': remote_sync_key(row)})
+        if 'ingest_method' in row:
+            insert['ingest_method'] = row.get('ingest_method')
         return ChildRebase('photo', unit, str(cloud_id), None, image_snapshot_element(row), _version(row),
                            download=True, insert=insert)
     row = measurements.get(str(cloud_id))
@@ -631,7 +633,9 @@ def _downloaded_child(kind: str, cloud_id: str, photos: dict, measurements: dict
     if any(str(m.get('cloud_id') or '').strip() == str(cloud_id) for m in local_measurements):
         raise CloudSyncError(f'Cloud measurement {cloud_id} is already on this device; reopen the conflict')
     parent_cloud = str(row.get('image_id') or '').strip()
-    parent = _local_image_for_cloud_photo(parent_cloud, local_images)
+    parent = _local_image_for_cloud_photo(parent_cloud, local_images) or next(
+        ({'id': child.local_id} for child in children if child.kind == 'photo' and child.link
+         and child.local_id and child.cloud_id == parent_cloud), None)    # linked by this Apply
     in_this_apply = parent is None and any(
         child.kind == 'photo' and child.download and child.cloud_id == parent_cloud for child in children)
     if parent is None and not in_this_apply:

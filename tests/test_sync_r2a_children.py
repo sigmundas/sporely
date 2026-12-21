@@ -61,8 +61,9 @@ def test_a_lost_answer_of_a_landed_removal_is_acknowledged_without_a_resend(two_
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _remove_locally(image_id)
     cloud.lose_next_patch_answer = True
-    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
-        _push(cloud.client())
+    result = _push(cloud.client())
+    assert any("got no answer" in error for error in result["errors"]), \
+        "an unanswered removal stops only its observation's removals (challenge item 14)"
     assert _child_op("photo", f"photo:{row['id']}") is not None
     cloud.requests.clear()
 
@@ -123,6 +124,13 @@ def test_a_review_left_on_the_old_parent_of_a_moved_photo_ends_with_its_removal(
     assert _photo_patches(cloud) == []
     assert state.photo_unit(row["id"]) not in _review_units(obs_id)
     assert list_pending_image_tombstones() == []
+    conn = get_connection()
+    try:
+        assert not conn.execute("SELECT 1 FROM child_sync_baselines WHERE kind = 'photo' AND cloud_id = ? "
+                                "AND observation_id = ?", (str(row["id"]), obs_id)).fetchone(), \
+            "nor its baseline here (challenge item 11)"
+    finally:
+        conn.close()
 
 
 def _review_units(obs_id):
@@ -401,8 +409,7 @@ def test_a_refused_inventory_refuses_the_comparison_with_its_status(two_desktops
 def _lose_removal_answer(cloud, image_id):
     _remove_locally(image_id)
     cloud.drop_next_patch = True
-    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
-        _push(cloud.client())
+    assert any("got no answer" in error for error in _push(cloud.client())["errors"])
 
 
 def test_a_cancelled_removal_is_never_sent_again(two_desktops, tmp_path):
@@ -425,8 +432,7 @@ def test_a_removal_landing_after_its_cancellation_is_reviewed(two_desktops, tmp_
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     _remove_locally(image_id)
     cloud.lose_next_patch_answer = True
-    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
-        _push(cloud.client())
+    assert any("got no answer" in error for error in _push(cloud.client())["errors"])
     ImageDB.clear_image_tombstone_by_deleted_cloud_id(str(row["id"]))
 
     _push(cloud.client())

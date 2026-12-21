@@ -11213,6 +11213,15 @@ def pull_all(
                         ),
                         progress_state,
                     )
+                    if not remote_changed:
+                        # A local media change, read before the children are
+                        # applied (the parent-change path reads it above): it
+                        # is never acknowledged by this pull.
+                        stored_signature = _load_local_cloud_media_signature(local_id)
+                        current_signature = _local_cloud_media_signature(local_id)
+                        local_media_changed = bool(
+                            stored_signature and current_signature
+                            and not _local_media_signatures_match(stored_signature, current_signature))
                     reconcile_child_photos(client, child_pass, insert=True,
                                            materialize=materialize_remote_images)
                     reconcile_child_measurements(client, child_pass, insert=True,
@@ -11498,6 +11507,11 @@ def materialize_cloud_media_for_observation(
     _emit_progress(progress_cb, _format_cloud_sync_observation_status(
         local_obs, 'Materializing cloud media…'), {'done': 0, 'total': 1})
     try:
+        stored_signature = _load_local_cloud_media_signature(local_id)
+        current_signature = _local_cloud_media_signature(local_id)
+        # A local media change not sent yet is never acknowledged here.
+        local_media_changed = bool(stored_signature and current_signature
+                                   and not _local_media_signatures_match(stored_signature, current_signature))
         children = reconcile_children(client, local_id, cloud_id, materialize=True)
     except ChildInventoryRefusedError as exc:
         summary['status'] = 'error'
@@ -11521,7 +11535,8 @@ def materialize_cloud_media_for_observation(
     summary['errors'].extend(f'obs {local_id}: could not materialize cloud image {cloud_image_id}'
                              for cloud_image_id in missing)
     try:
-        _refresh_local_cloud_media_signature(local_id)
+        if not local_media_changed:
+            _refresh_local_cloud_media_signature(local_id)
     except Exception as exc:
         if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
             raise

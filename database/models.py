@@ -1104,17 +1104,19 @@ def reclassify_observed_remote_removals() -> int:
     removal, even over a restore made elsewhere since. Such a record is
     identifiable: no ``local_image_id`` (a local deletion carries one) and a
     cloud storage key in ``deleted_storage_path`` (a moved photo's and a
-    former publish exclusion's records hold a local file path; a cloud-copy
-    removal holds none). Ambiguous records (no storage path) stay queued: the
-    removal is sent only against the row version last seen here, so a restore
-    since is reviewed, not removed again. Returns the count reclassified."""
+    former publish exclusion's records hold a local file path). A record with
+    no storage path either (a file-less photo's) is taken as observed too
+    unless a local image still holds its cloud id (a cloud-copy removal of a
+    photo kept here): nothing proves it was decided here, and sending it
+    could remove a photo restored elsewhere (no baseline would show the
+    restore). Returns the count reclassified."""
     conn = get_connection()
     try:
         cursor = conn.cursor()
         tables = {
             str(row[0]) for row in cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-        if not {"image_tombstones", "observation_sync_meta"} <= tables or not {
+        if not {"image_tombstones", "observation_sync_meta", "images"} <= tables or not {
                 "delete_synced_at", "local_image_id", "deleted_storage_path", "filepath", "original_filepath",
         } <= _table_columns(cursor, "image_tombstones"):
             return 0
@@ -1128,12 +1130,14 @@ def reclassify_observed_remote_removals() -> int:
             SET delete_synced_at = COALESCE(deleted_at, ?)
             WHERE delete_synced_at IS NULL
               AND local_image_id IS NULL
-              AND TRIM(COALESCE(deleted_storage_path, '')) <> ''
-              AND deleted_storage_path IS NOT COALESCE(filepath, '')
-              AND deleted_storage_path IS NOT COALESCE(original_filepath, '')
-              AND deleted_storage_path NOT LIKE '/%'
-              AND deleted_storage_path NOT LIKE '\\%'
-              AND deleted_storage_path NOT LIKE '_:%'
+              AND ((TRIM(COALESCE(deleted_storage_path, '')) <> ''
+                    AND deleted_storage_path IS NOT COALESCE(filepath, '')
+                    AND deleted_storage_path IS NOT COALESCE(original_filepath, '')
+                    AND deleted_storage_path NOT LIKE '/%'
+                    AND deleted_storage_path NOT LIKE '\\%'
+                    AND deleted_storage_path NOT LIKE '_:%')
+                OR (TRIM(COALESCE(deleted_storage_path, '')) = ''
+                    AND NOT EXISTS (SELECT 1 FROM images i WHERE i.cloud_id = image_tombstones.deleted_cloud_id)))
             """,
             (_sqlite_now_text(),),
         )

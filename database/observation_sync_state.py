@@ -590,10 +590,10 @@ def _s3_backfill(cursor, counts: dict) -> None:
     The baseline's ``revision`` is not advanced: the document it holds is
     the same (``load_baseline`` returns it unchanged), and an outstanding
     attempt is guarded by that revision. A child row claimed by two bound
-    snapshots (a photo moved between observations, never re-baselined) has
-    no single owner: those snapshots keep their arrays inline, which
-    ``load_baseline`` still reads, and the next baseline write of each
-    moves them."""
+    snapshots (a photo moved between observations, never re-baselined), or
+    twice by one, has no single owner: it gets no baseline (the next sync
+    classifies it afresh); every other row of those snapshots keeps its own.
+    The arrays then leave the observation baselines."""
     cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (S3_MIGRATION_MARKER,))
     if cursor.fetchone() is not None:
         return
@@ -622,22 +622,22 @@ def _s3_backfill(cursor, counts: dict) -> None:
                         continue
                     if child in seen:
                         # The same row twice in one snapshot: which value is
-                        # the baseline is unknown, so the snapshot stays inline.
+                        # the baseline is unknown: the row gets none.
                         owners.setdefault((kind, child), set()).add(-int(observation_id))
                     seen.add(child)
                     owners.setdefault((kind, child), set()).add(int(observation_id))
-    contested = {abs(owner) for ids in owners.values() if len(ids) > 1 for owner in ids}
+    # Only a disputed row is left without a baseline; its siblings keep theirs.
+    contested = {identity for identity, ids in owners.items() if len(ids) > 1}
+    counts["child_conflicts"] += len(contested)
     for cloud_id, observation_id, generation, _snapshot, attempt in rows:
         data = documents.get(cloud_id)
-        if data is not None and int(observation_id) in contested:
-            counts["child_conflicts"] += 1
-        elif data is not None:
-            stored, skipped = _backfill_child_rows(cursor, int(observation_id), int(generation or 0), data)
+        if data is not None:
+            stored, skipped = _backfill_child_rows(cursor, int(observation_id), int(generation or 0), data,
+                                                   contested=contested)
             counts["child_baselines"] += stored
             counts["child_elements_skipped"] += skipped
-        if data is not None:
-            # (A contested document loses its arrays: those rows have no
-            # single baseline, and the next sync classifies them afresh.)
+            # (A contested row has no single baseline: the next sync
+            # classifies it afresh.)
             cursor.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?",
                            (_without_child_parts(json.dumps(data)), cloud_id))
         if attempt:
@@ -663,7 +663,8 @@ def _s3_backfill(cursor, counts: dict) -> None:
     )
 
 
-def _backfill_child_rows(cursor, observation_id: int, link_generation: int, data: dict) -> tuple[int, int]:
+def _backfill_child_rows(cursor, observation_id: int, link_generation: int, data: dict, *,
+                         contested: set = frozenset()) -> tuple[int, int]:
     """The S3 migration of an older build's inline child arrays: one
     baseline per child row (no bound local row and no child version: both
     unknown before D6). Returns the rows stored and the elements skipped
@@ -677,6 +678,8 @@ def _backfill_child_rows(cursor, observation_id: int, link_generation: int, data
             cloud_id = str((element or {}).get("id") or "").strip() if isinstance(element, dict) else ""
             if not cloud_id:
                 skipped += 1
+                continue
+            if (kind, cloud_id) in contested:
                 continue
             cursor.execute(
                 "INSERT OR REPLACE INTO child_sync_baselines "

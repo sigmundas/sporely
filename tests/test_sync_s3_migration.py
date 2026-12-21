@@ -418,18 +418,17 @@ if __name__ == "__main__":  # pragma: no cover
 # ── Codex S3 round 1 cases ───────────────────────────────────────────────────
 
 def test_contested_child_rows_get_no_baseline(tmp_path):
-    """A child id claimed by two bound snapshots has no single owner: no
-    baseline is taken for either, and the next sync classifies the rows
-    afresh (a difference without a baseline is a review)."""
+    """A child id claimed by two bound snapshots has no single owner: that
+    row gets no baseline (the next sync classifies it afresh: a difference
+    without a baseline is a review), while every other row of both
+    snapshots keeps its own (R2a part 2 challenge item 15)."""
     path = _pre_s3_profile(tmp_path, contested=True)
     counts = _migrate(path)
-    assert counts["child_conflicts"] == 2
+    assert counts["child_conflicts"] == 1
     conn = _connect(path)
     try:
-        assert {row[0] for row in conn.execute("SELECT DISTINCT observation_id FROM child_sync_baselines")} == set()
-        for cloud_id in ("901", "902"):
-            document = json.loads(state.load_baseline(conn.cursor(), cloud_id))
-            assert document["images"] == [] and document["measurements"] == []
+        ids = {row[0] for row in conn.execute("SELECT cloud_id FROM child_sync_baselines WHERE kind = 'photo'")}
+        assert ids == {"7002", "7003"}, "only the disputed photo 7001 has none"
     finally:
         conn.close()
 
