@@ -20,6 +20,7 @@ from utils.cloud_sync_impl.capabilities import _require_child_versions
 from utils.cloud_sync_impl.child_reconcile import push_observation_measurements
 from utils.cloud_sync_impl.common import _normalize_cloud_media_key
 from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
+from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
 from utils.cloud_sync_impl.errors import (
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
@@ -1007,6 +1008,7 @@ def _push_spore_mosaic_for_observation(
     return MOSAIC_STATUS_GENERATED
 
 
+@exclusive_sync_entry()
 def backfill_public_spore_mosaics(
     client: 'SporelyCloudClient',
     *,

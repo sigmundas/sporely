@@ -1652,10 +1652,11 @@ def local_child_state(local_id: int) -> dict:
             for (row_id,) in cursor.execute(sql, (int(local_id),)).fetchall():
                 children[f'{kind}:{int(row_id)}'] = child_state(cursor, kind, int(row_id), int(local_id))
         marker = _marker_state(cursor, int(local_id))
+        revision = observation_sync_state.baseline_revision(cursor, int(local_id))
         conn.commit()
     finally:
         conn.close()
-    return {'child_state': children, 'create_marker': marker}
+    return {'child_state': children, 'create_marker': marker, 'baseline_revision': revision}
 
 
 def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote_images: list[dict],
@@ -1674,7 +1675,9 @@ def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote
         'cloud_id': str(cloud_id or '').strip(),
         'edit_seq': int(guard.edit_seq) if guard is not None else None,
         'link_generation': int(guard.link_generation) if guard is not None else None,
-        'baseline_revision': int(guard.baseline_revision or 0) if guard is not None else None,
+        # Read before the cloud rows; the Apply compares it in its
+        # transaction (a sync may run while the dialog is open).
+        'baseline_revision': int(local_state.get('baseline_revision') or 0) if guard is not None else None,
         'review_ids': {str(unit): int(review_id) for unit, review_id in (review_ids or {}).items()},
         'cloud_observation': dict(remote_obs or {}),
         'cloud_photos': {str(row.get('id')): dict(row) for row in remote_images or [] if row.get('id') is not None},

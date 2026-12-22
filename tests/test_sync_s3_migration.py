@@ -226,8 +226,8 @@ def test_the_migration_on_a_real_profile_shape(tmp_path):
     assert not {"shown_reviews", "resolution_snapshot", "settle_children", "guess_choice"} & set(attempt), \
         "the resolution's own effects go with its authority"
     assert attempt["mutation_id"] == "a-1" and attempt["request"] == {"cloud_id": "902"}
-    # The attempt still settles: its guard is the baseline's revision, which
-    # the migration leaves as it was (the document it holds is the same).
+    # The migration leaves the baseline's revision as it was (the document
+    # it holds is the same).
     assert attempt["baseline_revision"] == state.baseline_revision(conn.cursor(), 2) == 1
     assert {row["cloud_id"]: row["row_version"] for row in conn.execute(
         "SELECT cloud_id, row_version FROM child_sync_baselines")} == dict.fromkeys(

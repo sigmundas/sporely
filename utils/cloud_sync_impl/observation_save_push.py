@@ -602,7 +602,6 @@ def new_attempt(guard: SyncGuard, request: wire.SaveRequest, classification: Cla
         'request': request.to_record(),
         'edit_seq': int(guard.edit_seq),
         'link_generation': int(guard.link_generation),
-        'baseline_revision': guard.baseline_revision,
         'remote': remote,
         'sent_units': sorted(carried),
         'decisions': dict(classification.decisions),
@@ -821,7 +820,6 @@ def acknowledge(client, observation_id: int, attempt: dict, row_a: dict, *, repl
     guard = SyncGuard(
         int(observation_id), int(current_guard.edit_seq), current_guard.cloud_id,
         int(current_guard.link_generation), child_pending,
-        attempt.get('baseline_revision'),
     )
     held = bool(hold or replay or kept_for_intents or moved)
     if 'review_after' in attempt:
@@ -1973,7 +1971,7 @@ def _acknowledge_visibility_only(current_guard: SyncGuard, attempt: dict) -> boo
     stays pending."""
     guard = SyncGuard(
         int(current_guard.observation_id), int(current_guard.edit_seq), current_guard.cloud_id,
-        int(current_guard.link_generation), current_guard.child_pending, attempt.get('baseline_revision'),
+        int(current_guard.link_generation), current_guard.child_pending,
     )
     result = commit_sync_result(
         guard, hold=True, acknowledge_attempt=str(attempt['mutation_id']),

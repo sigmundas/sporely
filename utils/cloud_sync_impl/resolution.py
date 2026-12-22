@@ -71,6 +71,7 @@ from utils.cloud_sync_impl.photo_decision import classify_photo
 from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_IDENTITY, BUNDLE_POINT
 from utils.cloud_sync_impl.reconciliation.measurements import _normalize_measurement_type_value
 from utils.cloud_sync_impl.sync_state import _cloud_local_media_signature_key
+from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
 
 _RECOMPUTE = 'recompute_from_measurements'
 #: The measurement columns a cloud-side choice writes (presentation stays).
@@ -648,6 +649,7 @@ def _downloaded_child(kind: str, cloud_id: str, photos: dict, measurements: dict
                        download=True, insert=insert, parent_cloud_id=parent_cloud if in_this_apply else None)
 
 
+@exclusive_sync_entry(waits=True)
 def apply_resolution(local_id: int, plan: dict, *, converge: bool = False) -> dict:
     """Apply a plan as a local rebase (module docstring): no network. Raises
     ``CloudSyncError`` when anything it decides on changed since the

@@ -23,6 +23,8 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.errors": 1,
     # R1: the option-B refusal raises a typed error.
     "utils.cloud_sync_impl.capabilities": 2,
+    # R2c: the sync lock refuses with a typed error.
+    "utils.cloud_sync_impl.sync_lock": 2,
     "utils.cloud_sync_impl.sync_state": 1,
     # Sync-integrity B2: the guarded sync commit is a leaf over the database
     # state store.

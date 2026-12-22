@@ -300,7 +300,6 @@ from utils.cloud_sync_impl.sync_commit import (
     CommitResult,
     SyncGuard,
     _Unset,
-    _current_baseline_revision,
     _guard_values,
     _read_state_row,
     commit_sync_result,
@@ -1165,6 +1164,19 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _stored_local_media_signature_image_stats,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
     should_push_local_image_to_cloud,
+)
+from utils.cloud_sync_impl.sync_lock import (  # noqa: F401  (facade re-export)
+    APPLY_SYNC_WAIT_SECONDS,
+    SYNC_BUSY_MESSAGE,
+    SyncBusyError,
+    _file_unlock,
+    _held,
+    _lock_path,
+    _process_lock,
+    _try_file_lock,
+    exclusive_sync,
+    exclusive_sync_entry,
+    sync_lock_held,
 )
 from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
     AUTOMATIC,
@@ -3191,6 +3203,7 @@ def _push_phase_requires_remote_observation_refresh(
     return False
 
 
+@exclusive_sync_entry()
 @within_sync_binding
 def sync_all(
     client: SporelyCloudClient,
@@ -5152,6 +5165,7 @@ def _store_snapshot_then_commit(commit, *args, **kwargs):
 RESOLUTION_PRESETS = ('keep_local', 'keep_cloud', 'merge', 'plan')
 
 
+@exclusive_sync_entry(waits=True)
 def resolve_conflict(
     client: "SporelyCloudClient",
     local_id: int,
@@ -9122,6 +9136,7 @@ def _format_cloud_image_too_large_error(
 
 # ── High-level sync entry points ──────────────────────────────────────────────
 
+@exclusive_sync_entry()
 @within_sync_binding
 def push_all(
     client: SporelyCloudClient,
@@ -9170,7 +9185,7 @@ def _send_held_widening(client, guard: SyncGuard, held_units: set[str], cloud_id
     local = ObservationDB.get_observation(local_id) or {}
     snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(cloud_id))
     baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
-    current_guard = dataclasses.replace(guard, baseline_revision=_current_baseline_revision(local_id))
+    current_guard = guard
     field_changes = _analyze_observation_field_changes(local, acknowledged_row, baseline_obs)
     if not field_changes.get('local_only_fields'):
         return None
@@ -9844,9 +9859,6 @@ def _push_all_once(
                 acknowledged_row = created_row
             guard = dataclasses.replace(guard, cloud_id=str(cloud_id))
             if not had_existing_cloud and adopted_base is None and created_row:
-                guard = dataclasses.replace(
-                    guard, baseline_revision=_current_baseline_revision(int(obs['id'])),
-                )
                 phase_two = save_created_identity(client, guard, push_payload, created_row)
                 if phase_two is not None:
                     if phase_two.settled:
@@ -9854,21 +9866,6 @@ def _push_all_once(
                     else:
                         work_failed.append('identity')
                         _report_save_outcome(errors, obs, cloud_id, phase_two)
-                    guard = dataclasses.replace(
-                        guard, baseline_revision=_current_baseline_revision(int(obs['id'])),
-                    )
-            if save_outcome is not None:
-                # The acknowledgement stored the baseline: the final commit
-                # follows it.
-                guard = dataclasses.replace(
-                    guard, baseline_revision=_current_baseline_revision(int(obs['id'])),
-                )
-            if adopted_base is not None:
-                # The link commit stored the judged baseline: the final commit
-                # follows it (its revision moved by this push's own write).
-                guard = dataclasses.replace(
-                    guard, baseline_revision=_current_baseline_revision(int(obs['id'])),
-                )
             child_guard['guard'] = guard
             if identity_review_pending:
                 # The other fields went out; the identity disagreement did
@@ -10160,10 +10157,6 @@ def _push_all_once(
                                                  acknowledged_row)
                     if second is not None and second.settled:
                         acknowledged_row = second.acknowledged_row or acknowledged_row
-                        guard = dataclasses.replace(
-                            guard, baseline_revision=_current_baseline_revision(local_obs_id),
-                        )
-                        child_guard['guard'] = guard
                     elif second is not None:
                         _report_save_outcome(errors, obs, cloud_id, second)
                         work_failed.append('widening')     # its units stay pending with their intents
@@ -10671,6 +10664,7 @@ def _reconcile_missing_spore_summaries(
 #     the remote-mosaic-row presence check.
 
 
+@exclusive_sync_entry()
 @within_sync_binding
 @_with_child_write_guard
 def pull_all(
@@ -11463,6 +11457,7 @@ def _create_local_from_remote(
     return local_id
 
 
+@exclusive_sync_entry()
 @_with_child_write_guard
 def materialize_cloud_media_for_observation(
     client: SporelyCloudClient | None,

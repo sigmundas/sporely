@@ -86,7 +86,6 @@ class SyncGuard:
     cloud_id: str | None
     link_generation: int
     child_pending: int | None = None    # the child-pending count read (None: unknown)
-    baseline_revision: int | None = None  # the baseline revision read (None: not checked)
 
 
 class _Unset:
@@ -120,20 +119,7 @@ def guard_from_row(row: dict | sqlite3.Row) -> SyncGuard:
     return SyncGuard(
         int(data["id"]), edit_seq, cloud_id, generation,
         int(child_pending) if child_pending is not None else None,
-        _current_baseline_revision(int(data["id"])),
     )
-
-
-def _current_baseline_revision(observation_id: int) -> int | None:
-    conn = get_connection()
-    try:
-        revision = state.baseline_revision(conn.cursor(), int(observation_id))
-        conn.commit()
-        return revision
-    except sqlite3.OperationalError:
-        return None
-    finally:
-        conn.close()
 
 
 def read_guard(observation_id: int) -> SyncGuard | None:
@@ -152,7 +138,6 @@ def read_guard(observation_id: int) -> SyncGuard | None:
     edit_seq, cloud_id, generation = _guard_values(row)
     return SyncGuard(
         int(row["id"]), edit_seq, cloud_id, generation, int(row["sync_child_pending"] or 0),
-        _current_baseline_revision(int(row["id"])),
     )
 
 
@@ -191,7 +176,6 @@ def commit_sync_result(
     hold: bool = False,
     child_pending: bool = False,
     install_cloud_id: str | None = None,
-    expected_baseline_revision: int | None = None,
     retry_remote_media: bool = False,
     keep_intent_units: frozenset[str] | set[str] = frozenset(),
     acknowledge_attempt: str | None = None,
@@ -217,9 +201,6 @@ def commit_sync_result(
     - ``retry_remote_media``: cloud media is still missing locally; the
       synced time is cleared so the next pull reads the row again and
       retries the download (pull work, never push work);
-    - ``expected_baseline_revision``: also refuse when another writer stored
-      a baseline since this one read it (a slow media materializer must not
-      restore an older baseline, D0 §13.7).
     - ``acknowledge_attempt``: this commit consumes the row's outstanding
       ``save_observation`` attempt with that mutation id (D3, D0 §7.2), in
       the same transaction; refused when the row holds no such attempt, so
@@ -274,16 +255,9 @@ def commit_sync_result(
             conn.rollback()
             return CommitResult(False, "cloud_id")
         obs_id = int(guard.observation_id)
-        expected_revision = (
-            expected_baseline_revision if expected_baseline_revision is not None
-            else guard.baseline_revision
-        )
-        if expected_revision is not None and state.baseline_revision(cursor, obs_id) != int(expected_revision):
-            # Another sync result was committed since this one read the row
-            # (a resolution beside a background pull): never restore an
-            # older baseline or review over it (D0 §13.7).
-            conn.rollback()
-            return CommitResult(False, "baseline_revision")
+        # No baseline-revision recheck: sync entry points run one at a time
+        # (the sync lock, R2c), so no other sync result can be committed
+        # between this sync's read and its commit.
         outstanding = state.load_save_attempt(cursor, obs_id)
         if acknowledge_attempt is not None:
             if outstanding is None or str(outstanding.get("mutation_id") or "") != str(acknowledge_attempt):
@@ -403,16 +377,13 @@ def commit_sync_result(
 
 
 def _hand_over_create(cursor, obs_id: int, cloud_id: str, generation: int, attempt: dict | None) -> None:
-    """End the create marker; store its phase-2 attempt, if any, bound to the
-    baseline revision this transaction leaves (D0 §10)."""
+    """End the create marker; store its phase-2 attempt, if any (D0 §10)."""
     state.delete_create_marker(cursor, obs_id)
     if attempt is None:
         return
     record = dict(attempt)
     if not state.store_save_attempt(cursor, obs_id, record):
         state.create_attempt_carrier(cursor, obs_id, cloud_id, generation, record)
-    record["baseline_revision"] = state.baseline_revision(cursor, obs_id)
-    state.store_save_attempt(cursor, obs_id, record)
 
 
 def install_link(
@@ -457,7 +428,7 @@ def install_link(
             return CommitResult(False, "missing")
         if str(row["sync_key"] or "") != str(sync_key):
             return CommitResult(False, "sync_key")
-    guard = SyncGuard(int(observation_id), int(edit_seq), None, int(link_generation))  # no baseline check
+    guard = SyncGuard(int(observation_id), int(edit_seq), None, int(link_generation))
     return commit_sync_result(
         guard,
         install_cloud_id=str(cloud_id),
@@ -497,8 +468,8 @@ def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
     """Persist an attempt before it is dispatched, in its own commit.
 
     Refused (nothing recorded, the row held) when the row moved since the
-    classification read it: a user edit, an unlink or reset, another
-    baseline, or an attempt already outstanding (one save per observation,
+    classification read it: a user edit, an unlink or reset, or an attempt
+    already outstanding (one save per observation,
     D0 decision b). The request is then never sent; the row is classified
     again (intent spec §3.3).
     """
@@ -521,8 +492,6 @@ def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
             reason = "link_generation"
         elif cloud_id != guard.cloud_id:
             reason = "cloud_id"
-        elif guard.baseline_revision is not None and state.baseline_revision(cursor, obs_id) != int(guard.baseline_revision):
-            reason = "baseline_revision"
         elif state.load_save_attempt(cursor, obs_id) is not None:
             reason = "attempt"
         elif edit_seq != guard.edit_seq:

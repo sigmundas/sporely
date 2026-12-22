@@ -641,20 +641,6 @@ def test_a_compound_edit_binds_the_dependent_to_the_new_dependency(two_desktops)
     assert (context["identity"]["genus"], context["identity"]["species"]) == ("Boletus", "edulis")
 
 
-def test_two_sync_results_from_one_read_never_both_commit(two_desktops):
-    """D0 §13.7: a second result read before the first committed is refused."""
-    obs_id = _observation()
-    _link(obs_id)
-    guard = read_guard(obs_id)
-
-    assert commit_sync_result(guard, baseline='{"observation":{"notes":"first"}}', review={"notes"})
-    late = commit_sync_result(guard, baseline='{"observation":{"notes":"older"}}', review=frozenset())
-
-    assert not late and late.reason == "baseline_revision"
-    assert json.loads(cloud_sync._load_cloud_observation_snapshot("c-1"))["observation"]["notes"] == "first"
-    assert cloud_sync._observation_under_review(obs_id)
-
-
 def test_a_child_mark_made_during_a_push_survives_its_settle(two_desktops):
     obs_id = _observation()
     _link(obs_id)

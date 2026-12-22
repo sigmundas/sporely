@@ -44,6 +44,7 @@ import utils.cloud_sync_impl.reconciliation.compare as compare
 import utils.cloud_sync_impl.sync_writer as sync_writer
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.errors import CloudSyncError
+from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
 
 MARKER_VERSION = 1
 
@@ -298,6 +299,7 @@ def create_uncertain_observation_ids() -> list[int]:
     return list(_conn_call(state.create_uncertain_observation_ids))
 
 
+@exclusive_sync_entry()
 def recreate_uncertain_creates(observation_ids) -> list[int]:
     """The user's choice for an uncertain create: send a new INSERT.
 
@@ -489,7 +491,6 @@ def phase_two_attempt(marker: dict, cloud_id, row: dict, *, settle_first: bool) 
         'request': request.to_record(),
         'edit_seq': int(marker.get('edit_seq') or 0),
         'link_generation': int(marker.get('link_generation') or 0),
-        'baseline_revision': None,  # set in the transaction that installs the link
         'remote': dict(row or {}),
         'sent_units': list(phase2.get('carried') or ()),
         'decisions': dict(phase2.get('decisions') or {}),

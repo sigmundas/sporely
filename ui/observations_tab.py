@@ -208,6 +208,7 @@ from utils.cloud_sync import (
     CHILD_VERSIONS_MISSING_MESSAGE,
     AccountMismatchError,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
+    SyncBusyError,
     CloudSyncError,
     SporelyCloudClient,
     cloud_observation_uses_privacy_slot,
@@ -609,6 +610,11 @@ class _CloudAutoSyncWorker(QThread):
             _cloud_sync_completion_timing("worker sync_finished emit returned", emit_start)
         except KeyboardInterrupt:
             self.sync_finished.emit({"pushed": 0, "pulled": 0, "errors": [], "skipped": True, "cancelled": True})
+        except SyncBusyError:
+            # Another sync entry point (a media download, the conflict
+            # dialog's Apply, a second app instance) holds the sync lock:
+            # nothing was read or written.
+            self.sync_finished.emit({"pushed": 0, "pulled": 0, "errors": [], "skipped": True, "busy": True})
         except AccountMismatchError:
             self.error.emit(ACCOUNT_MISMATCH_MESSAGE)
         except Exception as exc:
@@ -4243,7 +4249,10 @@ class ObservationsTab(QWidget):
                 blocked_messages.append(message)
         deleted_count = len(deleted_remote)
         if result.get("skipped"):
-            if self._cloud_sync_show_status:
+            if result.get("busy") and self._cloud_sync_show_status:
+                self._set_status_progress_cancel_visible(False)
+                self._set_status_progress(self.tr("Sporely Cloud sync already running..."), 0, 1)
+            elif self._cloud_sync_show_status:
                 self._set_status_progress_visible(False)
                 self._set_status_progress_cancel_visible(False)
                 self._reset_status_progress()
