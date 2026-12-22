@@ -434,4 +434,7 @@ class DatabaseSettingsDialog(QDialog):
         except Exception:
             pass
 
-        self._save_tag_settings()
+        if will_move_db or _same_file_path(previous_db, get_database_path()):
+            self._save_tag_settings()
+        else:
+            self._load_settings()       # another database has its own tags

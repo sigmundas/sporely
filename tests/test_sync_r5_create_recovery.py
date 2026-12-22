@@ -75,15 +75,17 @@ def test_a_local_edit_after_a_lost_create_is_sent_without_a_review(two_desktops,
 
 
 @pytest.mark.parametrize("table", list(TABLES))
-def test_an_edit_on_both_sides_after_a_lost_create_is_one_review(two_desktops, tmp_path, table):
+def test_an_edit_on_both_sides_after_a_lost_create_is_reviewed(two_desktops, tmp_path, table):
     cloud, obs_id, local_id, row = _lost_create(tmp_path, table)
     _edit(table, local_id)
     stored = next(r for r in cloud.tables[table] if r["id"] == row["id"])
     stored.update({"notes": "web"} if table == "observation_images" else {"length_um": 30.0})
     stored["row_version"] += 1
     _push(cloud.client())
-    kind = "photo" if table == "observation_images" else "measurement"
-    assert list(_reviews(obs_id)) == [f"{kind}:{row['id']}"]
+    assert _reviews(obs_id), "both values are shown"
+    values = _row(TABLES[table], local_id)
+    assert values["notes"] == "edited after the restart" if table == "observation_images" \
+        else values["length_um"] == 21.0
 
 
 @pytest.mark.parametrize("choice", ["keep_local", "keep_cloud"])

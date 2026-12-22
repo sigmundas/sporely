@@ -623,7 +623,7 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
 
 def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, cloud_id: str,
                          local_id: int | None, apply: Callable[[sqlite3.Cursor], object] | None = None,
-                         link: bool = False) -> CommitResult:
+                         link: bool = False, seen_file: dict | None = None) -> CommitResult:
     """Commit the acknowledgement of one child operation ``op``
     (``sync_writer.ChildOp``), or nothing: the operation record must still
     be outstanding and the binding it was authorized under unchanged. The
@@ -669,7 +669,13 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
         bound = row is not None and int(row[1] or 0) == int(op.link_generation)
         unit_keys = [op.unit_key]
         if link and bound and str(cloud_id or '').strip():
-            if not _install_created_link(cursor, op, str(cloud_id).strip()) and state.queued_deletion_of(
+            linked = _install_created_link(cursor, op, str(cloud_id).strip())
+            if linked and seen_file is not None:
+                # The cloud's object is another file than this device's, by
+                # its own change: this one is recorded as seen, never sent.
+                state.store_photo_media_entry(cursor, op.observation_id, int(op.local_id), {
+                    'image': {'id': int(op.local_id), 'filepath': dict(seen_file)}, 'measurements': []})
+            if not linked and state.queued_deletion_of(
                     state.queued_measurement_deletions(cursor, op.observation_id), {'sync_key': op.sync_key}) is None:
                 # Deleted, moved or linked meanwhile: no baseline of it (a
                 # measurement deleted here keeps what was sent: what its
@@ -796,6 +802,19 @@ def complete_unsent_removal(cloud_id: str) -> None:
         conn.close()
 
 
+def end_child_review(observation_id: int, unit: str) -> None:
+    """End one row's own review (its question is asked again if it returns)."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                       (int(observation_id), str(unit)))
+        state.refresh_sync_status(cursor, int(observation_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def forget_served_outputs(observation_id: int) -> None:
     conn = get_connection()
     try:
@@ -831,7 +850,7 @@ def end_absent_child_reviews(observation_id: int, photo_ids: set[str], measureme
                 continue
             cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
                            (observation_id, unit))
-        state.refresh_sync_status(cursor, observation_id)
+            state.refresh_sync_status(cursor, observation_id)
         conn.commit()
     finally:
         conn.close()
@@ -1321,25 +1340,26 @@ def commit_resolution(rebase) -> CommitResult:
                     f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
                     [*(child.local_columns[c] for c in columns), int(child.local_id)],
                 )
+        from database.models import MeasurementDB
+
+        before = MeasurementDB.shared_spore_statistics_text(cursor, obs_id)
         for kind, row_id in rebase.withdraw_kept:
             state.withdraw_kept_local(cursor, kind, row_id)
         for kind, row_id, entry in rebase.kept_local:
             state.record_kept_local(cursor, kind, row_id, entry)
         edit_seq = int(rebase.edit_seq)
         local_units = set(rebase.local_units)
-        # The statistics text follows what the user keeps only here or
-        # uploads after all (owner decision 2026-12-23 A).
-        from database.models import MeasurementDB
-
+        # The statistics text follows what the user keeps only here, uploads
+        # after all or moves here (owner decision 2026-12-23 A).
         stored = cursor.execute('SELECT spore_statistics FROM observations WHERE id = ?', (obs_id,)).fetchone()[0]
         text = MeasurementDB.shared_spore_statistics_text(cursor, obs_id)
-        gained = rebase.withdraw_kept or any(child.move_from for child in rebase.children)
-        if rebase.statistics or ((stored or None) != text and (
-                (text and gained) or (stored and rebase.kept_local))):
-            if text is None and not any(child.deletion for child in rebase.children) and not cursor.execute(
-                    'SELECT 1 FROM spore_measurements m JOIN images i ON i.id = m.image_id '
-                    'WHERE i.observation_id = ? AND m.id NOT IN (SELECT id FROM spore_measurements '
-                    "WHERE COALESCE(LOWER(measurement_type), '') = 'calibration') LIMIT 1", (obs_id,)).fetchone():
+        moved_here = text is not None and any(child.move_from for child in rebase.children)
+        if rebase.statistics or ((stored or None) != text and (moved_here or text != before)):
+            if text is None and before is None and not any(child.deletion for child in rebase.children) \
+                    and not cursor.execute(
+                        'SELECT 1 FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+                        "WHERE i.observation_id = ? AND COALESCE(LOWER(m.measurement_type), '') <> 'calibration' "
+                        'LIMIT 1', (obs_id,)).fetchone():
                 # Nothing to recompute from: existing statistics are never
                 # cleared by a recompute.
                 conn.rollback()

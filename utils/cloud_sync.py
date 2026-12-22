@@ -292,6 +292,7 @@ from utils.cloud_sync_impl.sync_commit import (
     complete_unsent_removal,
     end_absent_child_reviews,
     end_absent_deletion,
+    end_child_review,
     forget_served_outputs,
     _photo_ops_outstanding,
     _install_created_link,
@@ -1269,7 +1270,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     restore_photo_row,
     settle_create,
     _acknowledge_deletion,
-    _keep_replaced_object,
+    _photo_file_generation,
     _send,
     PHOTO_CONTENT_FIELDS,
     PHOTO_FILL_ONLY_FIELDS,
@@ -7146,7 +7147,7 @@ class SporelyCloudClient(
         row matched the conditions.
 
         This is NOT the post-upload confirmation — bytes do not exist yet
-        when this runs. See :meth:`set_image_storage_path` for attaching a
+        when this runs. See :meth:`push_image_metadata` for attaching a
         confirmed key, and :meth:`release_image_storage_path_reservation`
         for the failure rollback.
         """

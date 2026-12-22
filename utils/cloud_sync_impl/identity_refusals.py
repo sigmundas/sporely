@@ -8,8 +8,7 @@ identity then differ for a reason no further push can change.
 
 When that happens the push writes down which local identity the cloud refused
 and which identity the cloud held afterwards. Change detection
-(`_classify_identity_sync_change`) and the local-change check
-(`_local_has_real_changes_since_snapshot`) treat that exact pair as settled,
+(`_classify_identity_sync_change`) treats that exact pair as settled,
 so a full pull does not mark the observation dirty again on every run
 (2026-12-13). A different local identity or a different cloud identity does
 not match the record. A later successful identity RPC for the observation

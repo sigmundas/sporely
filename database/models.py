@@ -5070,6 +5070,24 @@ class MeasurementDB:
             label=label.group() if label else "Spores:")
 
     @staticmethod
+    def outgoing_spore_statistics(cursor, observation_id: int) -> str | None:
+        """The statistics text that may leave this device now: the stored
+        one, unless a spore kept only here counts in the observation's
+        statistics; then the text without it."""
+        shared = MeasurementDB.shared_spore_statistics_text(cursor, observation_id)
+        everything = cursor.execute("SELECT m.* FROM spore_measurements m JOIN images i ON i.id = m.image_id "
+                                    "WHERE i.observation_id = ?", (int(observation_id),))
+        names = [column[0] for column in everything.description]
+        rows = [dict(zip(names, row)) for row in everything.fetchall()]
+        kept = len(MeasurementDB.shared_spore_measurements(cursor, observation_id)) < len(rows)
+        if kept and MeasurementDB.format_spore_statistics(rows) != MeasurementDB.format_spore_statistics(
+                MeasurementDB.shared_spore_measurements(cursor, observation_id)):
+            return shared
+        stored = cursor.execute("SELECT spore_statistics FROM observations WHERE id = ?",
+                                (int(observation_id),)).fetchone()
+        return (stored[0] if stored else None) or None
+
+    @staticmethod
     def refresh_kept_spore_statistics() -> list[int]:
         """Rewrite the statistics text of every observation holding a
         measurement kept only on this device whose text still counts it (a
@@ -5079,15 +5097,14 @@ class MeasurementDB:
         conn = get_connection()
         try:
             cursor = conn.cursor()
-            measurements, photos = kept_local_ids(cursor, "measurement"), kept_local_ids(cursor, "photo")
-            if not measurements and not photos:
+            if not kept_local_ids(cursor, "measurement") and not kept_local_ids(cursor, "photo"):
                 return []
-            stored = {row[2]: row[3] for row in cursor.execute(
-                "SELECT m.id, m.image_id, o.id, o.spore_statistics FROM spore_measurements m "
-                "JOIN images i ON i.id = m.image_id JOIN observations o ON o.id = i.observation_id "
-                "WHERE COALESCE(o.spore_statistics, '') <> ''").fetchall()
-                if row[0] in measurements or row[1] in photos}
-            wanted = {observation_id: MeasurementDB.shared_spore_statistics_text(cursor, observation_id)
+            stored = {row[0]: row[1] for row in cursor.execute(
+                "SELECT id, spore_statistics FROM observations WHERE COALESCE(spore_statistics, '') <> '' AND id IN ("
+                "SELECT i.observation_id FROM images i JOIN spore_measurements m ON m.image_id = i.id "
+                "WHERE m.id IN (SELECT measurement_id FROM sync_kept_local_measurements) "
+                "OR i.id IN (SELECT image_id FROM sync_kept_local_photos))").fetchall()}
+            wanted = {observation_id: MeasurementDB.outgoing_spore_statistics(cursor, observation_id)
                       for observation_id in stored}
         finally:
             conn.close()

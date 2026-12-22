@@ -82,6 +82,7 @@ from utils.cloud_sync_impl.sync_commit import (
     commit_child_apply,
     end_absent_child_reviews,
     end_absent_deletion,
+    end_child_review,
     forget_served_outputs,
     record_child_review,
     review_lock,
@@ -796,17 +797,16 @@ def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
         cloud_id = str(remote['id']).strip()
         _outstanding, locked, _baseline = _child_row_state(
             'measurement', ctx.observation_id, state.measurement_unit(cloud_id), cloud_id)
-        if locked:
-            if str(remote.get('image_id') or '').strip() not in ctx.live_photo_ids:
-                # Its photo was removed in the cloud and hides it there; the
-                # dialog shows neither: nothing is left to decide.
-                end_absent_deletion(ctx.observation_id, {**deletion, 'cloud_id': cloud_id}, set(ctx.photos))
-                continue
+        photo_live = str(remote.get('image_id') or '').strip() in ctx.live_photo_ids
+        if locked and photo_live:
             ctx.hold(f'{name} is under review')
             continue
+        if locked:
+            end_child_review(ctx.observation_id, state.measurement_unit(cloud_id))
         try:
-            send_measurement_deletion(client, ctx.observation_id, ctx.obs_cloud_id, deletion, remote)
-            del ctx.measurements[cloud_id]
+            if send_measurement_deletion(client, ctx.observation_id, ctx.obs_cloud_id, deletion, remote,
+                                         photo_live=photo_live):
+                del ctx.measurements[cloud_id]
         except ChildOpHeld as exc:
             ctx.hold(str(exc))
         except Exception as exc:

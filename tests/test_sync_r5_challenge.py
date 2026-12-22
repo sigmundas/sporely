@@ -92,13 +92,14 @@ def test_a_queued_deletion_survives_keeping_the_source_copy_first(two_desktops, 
     assert gone not in _cloud_measurements(cloud) and _queue() == []
 
 
+@pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("table", ["observation_images", "spore_measurements"])
-def test_a_keyed_row_this_create_never_wrote_is_no_baseline(two_desktops, tmp_path, table):
+def test_a_keyed_row_this_create_never_wrote_is_no_baseline(two_desktops, tmp_path, table, version):
     """A restored backup: the row carrying the key is an earlier upload."""
     cloud, obs_id, local_id, row = _lost_create(tmp_path, table)
     stored = next(r for r in cloud.tables[table] if r["id"] == row["id"])
     stored.update({"notes": "earlier"} if table == "observation_images" else {"length_um": 5.0})
-    assert stored["row_version"] == 1
+    stored["row_version"] = version
     _edit(table, local_id)
     _push(cloud.client())
     assert _reviews(obs_id), "both values are shown"
@@ -139,7 +140,16 @@ def test_a_reviewed_deletion_under_a_removed_photo_ends(two_desktops, tmp_path):
     [photo] = cloud.tables["observation_images"]
     photo.update(deleted_at="2026-12-22T00:00:00+00:00", row_version=photo["row_version"] + 1)
     _push(cloud.client())
-    assert f"measurement:{gone}" not in _reviews(obs_id) and _queue() == []
+    assert f"measurement:{gone}" not in _reviews(obs_id) and _deletes(cloud) == []
+    # The deletion is still the user's: asked again when the photo comes back.
+    photo.update(deleted_at=None, row_version=photo["row_version"] + 1)
+    _execute("DELETE FROM image_tombstones")
+    _push(cloud.client())
+    assert _reviews(obs_id) and _deletes(cloud) == [] and len(_queue()) == 1
+    # (First the removed photo's collective review; then the measurement's own.)
+    _committed(state.clear_review, obs_id)
+    _push(cloud.client())
+    assert f"measurement:{gone}" in _reviews(obs_id)
 
 
 def test_a_statistics_review_ends_when_every_spore_is_kept_here(two_desktops, tmp_path):
@@ -175,9 +185,31 @@ def test_publishing_never_uses_a_text_that_counts_a_kept_spore(two_desktops, tmp
     assert "99.0" in obs["spore_statistics"]
     tab = SimpleNamespace(_localize_spore_stats_for_publish=lambda text: text or "", window=lambda: None)
     assert "99.0" not in ObservationsTab._publish_spore_stats_text(tab, obs_id, obs)
+    MeasurementDB.refresh_kept_spore_statistics()       # (a sync corrected it since ``obs`` was read)
+    assert "99.0" not in ObservationsTab._publish_spore_stats_text(tab, obs_id, obs)
+
+
+def test_a_text_without_a_kept_spore_is_never_touched(two_desktops, tmp_path):
+    cloud = DeletingCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud)
+    for row_id in measurements:
+        MeasurementDB.delete_measurement(row_id)
+    bar = MeasurementDB.replace_calibration_measurement(image_id, ((0, 0), (10, 0)), 5.0)
+    assert _push(cloud.client())["errors"] == []
+    ObservationDB.update_spore_statistics(obs_id, "Spores: from an old book")
+    # The bar is gone in the cloud: each choice settles its review.
+    cloud.tables["spore_measurements"].clear()
+    _execute("UPDATE observations SET synced_at = NULL WHERE id = ?", (obs_id,))
+    _pull(cloud.client())
+    assert _reviews(obs_id)
+    _decide(cloud, obs_id, "keep_local")
+    assert _reviews(obs_id) == {} and bar in _committed(state.kept_local_ids, "measurement")
+    assert MeasurementDB.refresh_kept_spore_statistics() == []
+    assert _row("observations", obs_id)["spore_statistics"] == "Spores: from an old book"
 
 
 def test_a_folder_with_another_database_is_opened_never_overwritten(qtbot, tmp_path):
+    from database.database_tags import DatabaseTerms
     from ui.database_settings_dialog import DatabaseSettingsDialog
 
     old, other = tmp_path / "old", tmp_path / "other"
@@ -187,6 +219,8 @@ def test_a_folder_with_another_database_is_opened_never_overwritten(qtbot, tmp_p
     import sqlite3
     with sqlite3.connect(other / "mushrooms.db") as conn:
         conn.execute("INSERT INTO observations (date, genus) VALUES ('2026-01-01', 'Mycena')")
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                     (DatabaseTerms.setting_key("stain"), json.dumps(["Only_in_B"])))
     conn.close()
     settings = schema.SETTINGS_PATH
     before = settings.read_bytes() if settings.exists() else None
@@ -198,6 +232,8 @@ def test_a_folder_with_another_database_is_opened_never_overwritten(qtbot, tmp_p
         dialog._save_settings()
         assert (old / "mushrooms.db").exists()
         conn = sqlite3.connect(other / "mushrooms.db")
+        assert conn.execute("SELECT value FROM settings WHERE key = ?",
+                            (DatabaseTerms.setting_key("stain"),)).fetchone() == (json.dumps(["Only_in_B"]),)
         assert conn.execute("SELECT genus FROM observations").fetchall() == [("Mycena",)]
         conn.close()
     finally:

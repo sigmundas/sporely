@@ -9809,10 +9809,13 @@ class ObservationsTab(QWidget):
         }
 
     def _publish_spore_stats_text(self, observation_id: int, obs: dict, spore_stats: dict | None = None) -> str:
-        if int(observation_id) in MeasurementDB.refresh_kept_spore_statistics():
-            # (The stored text still counted what is kept only on this device.)
-            obs = {**obs, **(ObservationDB.get_observation(int(observation_id)) or {})}
-        stats_text = self._localize_spore_stats_for_publish(obs.get("spore_statistics"))
+        # (Read now: ``obs`` was read before the photos were prepared.)
+        conn = get_connection()
+        try:
+            outgoing = MeasurementDB.outgoing_spore_statistics(conn.cursor(), int(observation_id))
+        finally:
+            conn.close()
+        stats_text = self._localize_spore_stats_for_publish(outgoing)
         if stats_text:
             return stats_text
         stats = spore_stats if isinstance(spore_stats, dict) else MeasurementDB.shared_spore_statistics(observation_id)
