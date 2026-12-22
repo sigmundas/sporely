@@ -672,7 +672,10 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
             linked = _install_created_link(cursor, op, str(cloud_id).strip())
             if linked and seen_file is not None:
                 # The cloud's object is another file than this device's, by
-                # its own change: this one is recorded as seen, never sent.
+                # its own change: this one is recorded as seen, never sent
+                # (the photo's upload is done, so its later edits are sent).
+                cursor.execute('UPDATE images SET synced_at = ? WHERE id = ?',
+                               (datetime.now(timezone.utc).isoformat(), int(op.local_id)))
                 state.store_photo_media_entry(cursor, op.observation_id, int(op.local_id), {
                     'image': {'id': int(op.local_id), 'filepath': dict(seen_file)}, 'measurements': []})
             if not linked and state.queued_deletion_of(

@@ -516,12 +516,15 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> tuple[li
 def settle_create(client, record: dict) -> str | None:
     """Settle an outstanding child create from its record and its key
     (redesign §2 "uncertain outcome"): never sent (``authorized``): it
-    ends; a row carrying its ``sync_key`` with the values sent: it landed,
-    so the local row is linked to it in the commit that ends the record, with
-    the row as its baseline: an edit made here since is this device's change,
-    never a difference without a baseline; one with other values: the record
-    ends and the next create is judged against it; no such row: uncertain, held and
-    reported (returns the message), never sent again automatically."""
+    ends; a row carrying its ``sync_key``: the local row is linked to it in
+    the commit that ends the record. When the row is this create's (it holds
+    the values sent, or the storage key this create reserved), the baseline is
+    what was sent, so a change made since is its own side's change, a removal
+    or a new order in the cloud included. Else (an earlier upload, by a
+    database restored from a backup since, or a photo whose file was replaced)
+    it gets no baseline: a value that differs is reviewed. No such row:
+    uncertain, held and reported (returns the message), never sent again
+    automatically."""
     from utils.cloud_sync_impl.child_identity import read_child_rows
 
     op = ChildOp.from_record(record)
@@ -537,18 +540,14 @@ def settle_create(client, record: dict) -> str | None:
     if rows:
         row = rows[0]
         version = row.get('row_version')
-        if not _content_unchanged(op.kind, op.sent, row):
-            # Not what this create sent: changed since, or an earlier upload
-            # of the row (a restored backup). The record cannot tell, so the
-            # next create is judged against it and both values are shown.
-            abandon_child_op(op)
-            return None
-        replaced = op.kind == 'photo' and not _same_text(row.get('storage_path'), op.sent.get('storage_path'))
+        as_sent = _content_unchanged(op.kind, op.sent, row)
+        same_object = op.kind == 'photo' and _same_text(row.get('storage_path'), op.sent.get('storage_path'))
         acknowledge_child_op(
-            op, baseline=baseline_of_kind(op.kind)(row),
-            row_version=version if isinstance(version, int) else None,
+            op, baseline=baseline_of_kind(op.kind)({**row, **op.sent, 'storage_path': row.get('storage_path')})
+            if as_sent or same_object else None,
+            row_version=version if isinstance(version, int) and as_sent else None,
             cloud_id=str(row.get('id')), local_id=op.local_id, link=True,
-            seen_file=_photo_file_generation(op.local_id) if replaced else None)
+            seen_file=_photo_file_generation(op.local_id) if op.kind == 'photo' and not same_object else None)
         _increment_sync_summary(_cloud_sync_current_summary(),
                                 'images_adopted' if op.kind == 'photo' else 'measurements_adopted')
         return None
@@ -558,14 +557,16 @@ def settle_create(client, record: dict) -> str | None:
             f'uncertain, held (Upload again sends it once more)')
 
 
-def _photo_file_generation(image_id: int | None) -> dict | None:
+def _photo_file_generation(image_id: int | None) -> dict:
+    """The photo's file now, as a receipt; ``unread`` when it cannot be read
+    (``image_push.same_generation``)."""
     conn = get_connection()
     try:
         row = conn.execute('SELECT filepath, original_filepath FROM images WHERE id = ?', (image_id,)).fetchone()
         conn.commit()
     finally:
         conn.close()
-    return state.file_generation_now(row[0] or row[1]) if row is not None else None
+    return (state.file_generation_now(row[0] or row[1]) if row is not None else None) or {'unread': True}
 
 
 def _obs_cloud_id(observation_id: int) -> str:

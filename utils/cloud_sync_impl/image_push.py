@@ -285,9 +285,13 @@ def file_generation(path_value, *, known: dict | None = None) -> dict | None:
 def same_generation(acknowledged: dict | None, current: dict | None) -> bool:
     """Whether ``current`` is the file ``acknowledged`` names: the same path,
     size and time, or the same content (a digest acknowledged with it). A
-    missing acknowledgement is never a match (no ``synced_at`` stands in)."""
+    missing acknowledgement is never a match (no ``synced_at`` stands in);
+    an ``unread`` one (the file could not be read when the photo was linked to
+    a row with another object) is the first file read after it."""
     if not isinstance(acknowledged, dict) or not isinstance(current, dict):
         return False
+    if acknowledged.get('unread'):
+        return True
     if not acknowledged.get('exists', True) or not current.get('exists', True):
         return False
     if all(acknowledged.get(key) == current.get(key) for key in GENERATION_STAT_KEYS):
