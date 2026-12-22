@@ -1426,6 +1426,132 @@ values are narrower than the baseline becomes one row per narrower field
   back means restoring the pre-upgrade backup. The migration's report
   (counts per table, skipped elements) is written to the log.
 
+### 10.5 R2c: per-row records and the sync lock (owner decisions 2026-12-22)
+
+Approved by the owner on 2026-12-22 (§11.7 item 9). Three whole-observation
+records become per-row records; nothing else in the schema changes. All of
+it is created by `ensure_observation_sync_state_schema` in its own savepoint
+(`r2c_migration`) after the S4 one, and converted once, marked by
+`R2C_MIGRATION_MARKER` (`r2c_per_row_records`) in `observation_sync_meta`.
+Every connection the app opens has `PRAGMA foreign_keys = ON`
+(`database.schema.get_connection`), so the cascades below are enforced.
+Both images and measurements are `AUTOINCREMENT` tables: a deleted row's id
+is never handed out again, so a record keyed by a local id cannot fall on a
+new row.
+
+**(a) "Keep only on this device", one record per local row.**
+
+```sql
+CREATE TABLE IF NOT EXISTS sync_kept_local_photos (
+    image_id    INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+    entry       TEXT    NOT NULL,   -- JSON: the accepted-asymmetry entry recorded with the choice
+                                    -- (side, kind, local_id, fingerprint, accepted_at, choice)
+    recorded_at TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_kept_local_measurements (
+    measurement_id INTEGER PRIMARY KEY REFERENCES spore_measurements(id) ON DELETE CASCADE,
+    entry          TEXT    NOT NULL,   -- as above, plus owning_local_image_id
+    recorded_at    TEXT    NOT NULL
+);
+```
+
+The record lives with the local row: a move to another observation, an
+unlink or deletion of the source observation, and an account reset leave
+it; deleting the row deletes it (cascade). It ends only by a later choice
+for that row (upload in any observation's comparison) or a link installed
+on the row. The observation baseline's `accepted_asymmetry` keeps only the
+`cloud_only_*` entries (they name a cloud row of that observation); the
+comparison reads the `local_only_*` entries from these tables.
+Conversion: every `local_only_images` / `local_only_measurements` entry of
+every observation baseline whose local row exists and has no `cloud_id`
+becomes a record (an id named twice keeps the newest `accepted_at`); the
+entries are removed from the baseline documents without a new baseline
+revision (the loader returns the same keep set).
+
+**(b) Whose intent a queued photo removal carries.**
+
+```sql
+ALTER TABLE image_tombstones ADD COLUMN intent TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (intent IN ('local', 'observed', 'unknown'));
+```
+
+`local`: the user removed the photo, or its cloud copy, or moved it to
+another observation here (written by `ImageDB.delete_image`,
+`queue_image_tombstones_for_local_images`, the move); sent. `observed`: this
+desktop recorded a removal it read in the cloud (`_record_remote_image_tombstones`);
+written with `delete_synced_at` set, never sent. A later local removal of
+the same cloud row makes the record `local` and pending again. `unknown`:
+a pending record an older build wrote whose shape does not say whose it
+is; it is sent only when the evidence shows the user's removal is still
+the last word: the cloud row is live, on the parent it was queued under,
+**and** has a child baseline that the current row equals (version, else
+content). Otherwise: a removed row is completed with no write; a live row
+without a baseline or changed since it is reviewed
+(`photo_removal_intent_unknown`), never removed unseen.
+Conversion (once, from the `c46cee9` state and from branch states):
+`local_image_id` set → `local`; a cloud storage key in
+`deleted_storage_path` (not a local path, not the record's own file paths)
+→ `observed`, and completed if pending (only the observed-removal writer
+stores a cloud key); a local file path in `deleted_storage_path` (a local
+deletion or a move, both of which store the file path) → `local`; an empty
+`deleted_storage_path` (a cloud-copy removal, a file-less moved photo and
+an observed removal of a cloud row without a storage key all look alike)
+→ `unknown`. Completed records take the same rule (their intent is only
+read when a later removal reuses the record). `reclassify_observed_remote_removals`
+and its marker go: the conversion replaces it.
+
+**(c) The local media signature per photo.**
+
+```sql
+CREATE TABLE IF NOT EXISTS sync_photo_media_signatures (
+    image_id       INTEGER PRIMARY KEY,   -- images.id; no foreign key: the entry of a
+                                          -- removed photo stays until its observation's
+                                          -- media is acknowledged, so the removal reads
+                                          -- as a change (as the observation signature did)
+    observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+                                          -- the observation it was acknowledged under
+    entry          TEXT    NOT NULL,      -- JSON: {"render_version", "image": <the photo's
+                                          -- signature entry>, "measurements": [<its
+                                          -- measurements' entries>]}
+    stored_at      TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sync_photo_media_signatures_observation
+    ON sync_photo_media_signatures(observation_id);
+```
+
+An observation's signature (the payload the fast paths compare) is
+assembled from the entries acknowledged under it; an observation with
+photos and no entry has none (full preparation, as before), one with
+neither has the empty signature. A push acknowledges each photo it
+completed, with the entry read **before** its bytes were prepared (a file
+replaced during the push reads as a change next time); a photo held,
+reviewed, failed or left out of the byte pass keeps its previous entry.
+A moved photo's entry is under its old observation, so both read as
+changed. Apply forgets only the entries of photos chosen from this device;
+an unlink or account reset forgets the observation's entries.
+Conversion: every `sporely_cloud_local_media_sig_obs_<id>` setting of an
+existing observation is split into per-photo entries (each measurement
+entry goes with the photo its `image_id` names; a photo id named by two
+observations' signatures keeps the entry of the observation it belongs to
+now) and the setting is deleted; a signature of a missing observation is
+dropped.
+
+**(d) No table for the lock.** The sync lock (§11.8 R2c) is an operating
+system file lock on `<database file>.sync-lock`, not a SQLite lease: the
+operating system releases it when the process ends, so a crash leaves no
+stale lease to expire, it never holds a SQLite write transaction open for
+the length of a sync (the UI keeps writing), and it excludes a second app
+instance on the same profile as well as a second thread of this one.
+
+**Tests** (`tests/test_sync_r2c_migration.py`): from a `c46cee9`-shaped
+database and from an R2a-shaped one, with `foreign_keys = ON` after each
+step (inserts that must pass and that must fail: a keep record of a missing
+row, a signature of a missing observation, an intent outside the CHECK);
+the conversion run twice (idempotent); an exception injected inside it
+(nothing changes); every old record's classification, including the
+round-2 item 2 cases (a moved file-less photo's removal, an observed
+removal whose local image survived).
+
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
@@ -1816,6 +1942,18 @@ S4c, S5 and S6 are replaced and will not be implemented.
    device (implemented with R3's jobs). (b) A photo kept only on this device
    keeps that mark when it is moved to another observation: the move never
    uploads it, nor its measurements (implemented in R2a part 2).
+9. (2026-12-22, after R2a part 2.) (A) **One sync lock**: push, pull,
+   Download from Cloud, the dialog's Apply and every other sync entry point
+   run one at a time, process-wide and against a second app instance on the
+   same profile; Apply waits for, or is refused with a clear status during, a
+   running sync. Checks that only protect against another local sync path
+   are deleted; checks against the cloud changing (versions) stay. (B)
+   **Per-row SQLite records** replace the three whole-observation records:
+   the keep-only mark per local row, the photo-removal queue entry with
+   whose intent it carries (one-time conversion of existing entries), the
+   local media signature per photo (schema §10.5). Changes to unreleased
+   branch tables or new tables; the conversion starts from the `c46cee9`
+   state too. Implemented as R2c (§11.8).
 
 **Open items from the R0 Codex challenge (2026-12-20), mapped:**
 - *In-flight PATCH* (R2a). An unchanged `row_version` on a reread does not
