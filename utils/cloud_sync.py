@@ -9254,7 +9254,8 @@ def _push_all_once(
                         local_images=[dict(row or {}) for row in (local_images_for_preflight or [])],
                         local_measurements_by_cloud_id=local_measurements_by_cloud_id,
                         remote_obs=dict(remote or {}),
-                        remote_images=[dict(row or {}) for row in (remote_images or [])],
+                        # (Removed rows included: a removal is no conflict.)
+                        remote_images=[dict(row) for row in child_pass.photos.values()],
                         remote_measurements=[dict(row or {}) for row in (remote_measurements or [])],
                         baseline_snapshot=snapshot_data,
                     )

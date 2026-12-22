@@ -150,12 +150,14 @@ def _analyze_observation_push_conflicts(
     ]
 
     # ---- Image removals: mirror pull_all "cloud removed local image files" ----
-    remote_images = list(remote_images or [])
-    remote_image_payloads = [_remote_image_payload(img) for img in remote_images]
+    # (A row the cloud holds as removed is an ordinary removal, recorded as
+    # its tombstone; only a photo missing from the cloud is reviewed.)
     tombstoned_remote_image_keys = (
         _deleted_remote_image_identity_keys(remote_images)
         | _locally_tombstoned_snapshot_image_identity_keys(baseline_images)
     )
+    remote_images = [row for row in remote_images or [] if not str((row or {}).get('deleted_at') or '').strip()]
+    remote_image_payloads = [_remote_image_payload(img) for img in remote_images]
     remote_image_changes = _analyze_image_changes(
         remote_image_payloads,
         baseline_images,
