@@ -147,6 +147,27 @@ def test_no_object_is_sent_after_the_photo_stopped_allowing_it(two_desktops, mon
     assert len(_puts(cloud)) == changed_at[0], "nothing is sent after it"
 
 
+def test_an_owed_original_is_not_reserved_during_a_privacy_narrowing(two_desktops, tmp_path, monkeypatch):
+    cloud = ChildCloud()
+    obs_id = _observation()
+    _execute("UPDATE observations SET sharing_scope = 'public' WHERE id = ?", (obs_id,))
+    image_id = _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    source = _row("images", image_id)["filepath"]
+    monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
+                        lambda _img: {"source_path": source, "source_kind": "filepath"})
+    _narrow(obs_id, image_id)
+    cloud.media_requests.clear()
+
+    with pytest.raises(image_push.ChildOpHeld):
+        image_push.push_photo_bytes(cloud.client(), _row("observations", obs_id),
+                                    str(_row("observations", obs_id)["cloud_id"]), _row("images", image_id),
+                                    cloud.rows("observation_images")[0], image_push.OWED_ORIGINAL)
+
+    assert _puts(cloud) == []
+    assert not cloud.rows("observation_images")[0].get("original_storage_path"), "no key is bound either"
+
+
 # ── Finding 4: unwanted bytes of an unfinished promotion are removed ─────────
 
 
@@ -234,3 +255,39 @@ def test_a_linked_anchor_moved_after_the_read_is_not_linked_back(two_desktops, t
     assert (moved["observation_id"], moved["cloud_id"]) == (target_id, None), "the old row is never linked again"
     assert _value("SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL",
                   (str(anchor["id"]),)), "the removal of the old row stays queued"
+
+
+# ── Finding 8: a bound original key is not an uploaded original ──────────────
+
+
+def test_an_original_interrupted_after_its_key_was_bound_is_sent_by_the_next_sync(
+        two_desktops, tmp_path, monkeypatch):
+    cloud = ChildCloud()
+    obs_id = _observation()
+    image_id = _image(obs_id, tmp_path)
+    monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
+    monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
+                        lambda img: {"source_path": img["filepath"], "source_kind": "filepath"})
+    real_media = cloud.media
+
+    def media(method, url, **kwargs):
+        if method.upper() == "PUT" and "/originals/" in url:
+            raise _Killed()
+        return real_media(method, url, **kwargs)
+
+    monkeypatch.setattr(cloud, "media", media)
+    with pytest.raises(_Killed):
+        _push(cloud.client())
+    monkeypatch.setattr(cloud, "media", real_media)
+    [row] = cloud.rows("observation_images")
+    key = row["original_storage_path"]
+    assert key and key not in cloud.objects, "the key is bound, its object missing"
+
+    cloud.requests.clear()
+    assert _push(cloud.client())["errors"] == []
+
+    assert key in cloud.objects, "the missing original is sent, to the key the row names"
+    assert not [w for w in cloud.writes("observation_images", "PATCH") if "original_storage_path" in w["payload"]]
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert cloud.media_requests == [], "confirmed: never sent again"

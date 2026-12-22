@@ -234,7 +234,7 @@ def test_a_photo_waiting_for_a_held_measurement_does_not_upload_its_bytes_again(
     assert not [k for m, k in cloud.media_requests if m == "PUT"], "never the same bytes again"
 
 
-def test_an_original_upload_that_sends_nothing_is_a_failure(tmp_path, monkeypatch):
+def test_an_original_upload_that_sends_nothing_is_a_failure(two_desktops, tmp_path, monkeypatch):
     """Round 1 item 5: an uploader that returns no key (its source vanished)
     is no original; its reserved key is released."""
     import pytest
@@ -245,7 +245,7 @@ def test_an_original_upload_that_sends_nothing_is_a_failure(tmp_path, monkeypatc
     source.write_bytes(b"original")
     monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
                         lambda _img: {"source_path": str(source), "source_kind": "filepath"})
-    monkeypatch.setattr(image_push, "cloud_image_bytes_desired", lambda *_a, **_k: True)
+    monkeypatch.setattr(image_push, "require_photo_bytes_allowed", lambda *_a: None)
     patches, removed = [], []
 
     class _Client:
@@ -268,7 +268,7 @@ def test_an_original_upload_that_sends_nothing_is_a_failure(tmp_path, monkeypatc
 
     summary: dict = {}
     with pytest.raises(CloudSyncError):
-        image_push._push_original(_Client(), {"id": 1}, "obs", {"id": 7}, "img", {}, [], summary)
+        image_push._push_original(_Client(), {"id": 1}, "obs", {"id": 7}, {"id": "img"}, {}, [], summary)
     assert ("clear", {"original_storage_path": None}) in patches
     assert summary.get("uploaded") is None and summary.get("failed_uploads") == 1
 

@@ -94,6 +94,19 @@ def _clear_pending_image_promotion_key(observation_id: int | str, image_id: int 
     SettingsDB.set_setting(_cloud_image_promotion_pending_key(observation_id, image_id), '')
 
 
+# The full-resolution original's key, from before it is bound to the cloud row
+# (the Worker accepts only the row's own key, so the key is on the row before
+# the object is stored) until its upload is confirmed. While it equals the
+# row's ``original_storage_path``, that original is still owed.
+def _pending_original_key(observation_id: int | str, image_id: int | str) -> str:
+    return _normalize_cloud_media_key(
+        SettingsDB.get_setting(f'sporely_cloud_image_original_pending_{observation_id}_{image_id}', '') or '')
+
+
+def _set_pending_original_key(observation_id: int | str, image_id: int | str, key: str) -> None:
+    SettingsDB.set_setting(f'sporely_cloud_image_original_pending_{observation_id}_{image_id}', key)
+
+
 def _cloud_metadata_only_image_ids(observation_id: int | str) -> set[int]:
     raw = SettingsDB.get_setting(_cloud_metadata_only_image_ids_key(observation_id), '[]')
     try:

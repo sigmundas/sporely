@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 
@@ -77,7 +78,9 @@ from utils.cloud_sync_impl.sync_state import (
     mark_observation_child_pending,
     _clear_pending_image_promotion_key,
     _load_pending_image_promotion_key,
+    _pending_original_key,
     _set_cloud_image_metadata_only_state,
+    _set_pending_original_key,
 )
 
 
@@ -305,13 +308,16 @@ def acknowledged_file(image_id: int) -> dict | None:
     return files.get(int(image_id))
 
 
-def _original_owed(client, img: dict, remote: dict | None) -> bool:
+def _original_owed(client, observation_id: int, img: dict, remote: dict | None) -> bool:
     """The full-resolution original is owed while original sync is on, the
     photo has an eligible source within the size limit and its cloud row
-    names no original (read from the row, so a failed original is owed
-    again by every later visit of the photo)."""
-    if remote is None or 'original_storage_path' not in remote \
-            or _normalize_cloud_media_key(remote.get('original_storage_path')):
+    names no original, or names one whose upload was never confirmed here
+    (a crash after the key was bound), so a failed original is owed again
+    by every later visit of the photo."""
+    if remote is None or 'original_storage_path' not in remote:
+        return False
+    named = _normalize_cloud_media_key(remote.get('original_storage_path'))
+    if named and named != _pending_original_key(observation_id, _safe_int(img.get('id'))):
         return False
     if not is_full_resolution_original_sync_enabled():
         return False
@@ -361,7 +367,7 @@ def bytes_owed(client, observation_id: int, img: dict, remote: dict | None, *,
         return OWED_ATTACH, generation         # a promotion whose reserved key never got its bytes: resumed
     if not same_generation(acknowledged, generation):
         return OWED_REPLACE, generation
-    if _original_owed(client, img, remote):
+    if _original_owed(client, observation_id, img, remote):
         return OWED_ORIGINAL, generation
     return None, generation
 
@@ -393,8 +399,7 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
     warnings = warnings if isinstance(warnings, list) else []
     _increment_sync_summary(_cloud_sync_current_summary(), 'images_checked')
     if owed == OWED_ORIGINAL:
-        _push_original(client, obs, obs_cloud_id, img, str(remote.get('id') or ''), {}, warnings,
-                       original_summary)
+        _push_original(client, obs, obs_cloud_id, img, remote, {}, warnings, original_summary)
         return
     item, cleanup, prep_warnings = _prepare_photo(obs, img, prepare_photo_cb, progress)
     for warning in prep_warnings:
@@ -486,8 +491,9 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             if is_legacy_link(adopted):
                 return              # another database's row: no original either
         original_key = (remote or {}).get('original_storage_path')
-        if _original_owed(client, img, {'original_storage_path': original_key}):
-            _push_original(client, obs, obs_cloud_id, img, img_cloud_id, upload_meta, warnings, original_summary)
+        if _original_owed(client, obs_id, img, {'original_storage_path': original_key}):
+            _push_original(client, obs, obs_cloud_id, img, {**(remote or {}), 'id': img_cloud_id}, upload_meta,
+                           warnings, original_summary)
         elif not _normalize_cloud_media_key(original_key):
             _record_original_skip(img, warnings, original_summary)
     finally:
@@ -601,11 +607,13 @@ def _record_original_skip(img: dict, warnings: list[str], original_summary: dict
         original_summary[metric] = _safe_int(original_summary.get(metric)) + 1
 
 
-def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, img_cloud_id: str, upload_meta: dict,
+def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, remote: dict, upload_meta: dict,
                    warnings: list[str], original_summary: dict | None) -> None:
     """The photo's full-resolution original, its own outcome: a failure
     raises (the photo's row is decided; its original stays owed while the
-    row names none, so the next visit sends it again)."""
+    row names none, or names the key recorded here as unconfirmed, so the
+    next visit sends it again)."""
+    img_cloud_id = str(remote.get('id') or '')
     obs_id = _safe_int(obs.get('id'))
     local_image_id = _safe_int(img.get('id'))
     profiler = _cloud_sync_current_profiler()
@@ -623,28 +631,38 @@ def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, img_cloud_id
         source_size = 0
     original_meta = {**dict(upload_meta or {}), 'source_role': source.get('source_role'),
                      'source_kind': source_kind, 'upload_mode': 'full', 'upload_variant': 'original'}
-    key = client._build_original_storage_path(obs_cloud_id, img_cloud_id, source_path)
+    require_photo_bytes_allowed(obs_id, local_image_id, img_cloud_id)
+    # (A key the row already names is this device's own unconfirmed one: resumed.)
+    key = _normalize_cloud_media_key(remote.get('original_storage_path'))
     try:
-        if not cloud_image_bytes_desired(obs_id, local_image_id, img):
-            raise CloudImageBytesNotDesiredError(f'cloud original bytes not desired: obs={obs_id} image={local_image_id}')
-        # Bound before the private upload so the Worker can verify the image
-        # identity against this exact key.
-        client.set_image_original_storage_path(img_cloud_id, key)
+        if not key:
+            # Bound before the private upload so the Worker can verify the
+            # image identity against this exact key; recorded here as
+            # unconfirmed before that, until the object is stored.
+            key = client._build_original_storage_path(obs_cloud_id, img_cloud_id, source_path)
+            _set_pending_original_key(obs_id, local_image_id, key)
+            client.set_image_original_storage_path(img_cloud_id, key)
         uploaded = client.upload_original_image_file(
             source_path, obs_cloud_id, img_cloud_id, storage_path=key, upload_meta=original_meta,
             observation_id=obs_id, image_id=local_image_id,
         )
         if not _normalize_cloud_media_key(uploaded):
             raise CloudSyncError(f'image {local_image_id}: its original source is missing; nothing uploaded')
+        _set_pending_original_key(obs_id, local_image_id, '')
+    except ChildOpHeld:
+        raise                       # not sent: its key waits, still owed
     except CloudSyncError as exc:
-        if not isinstance(exc, WriteNoAnswerError):
-            # Refused: no object stays behind the key (sent and unanswered,
-            # the original may have landed; its key stays for the next sync).
+        if not _upload_outcome_uncertain(exc):
+            # Refused: no object stays behind the key, and the row stops
+            # naming it (unanswered, or not cleaned up, it stays owed).
             try:
                 client._storage_remove([key])
-            finally:
-                client._patch(f'observation_images?id=eq.{img_cloud_id}&user_id=eq.{client.user_id}',
+                client._patch(f'observation_images?id=eq.{img_cloud_id}&user_id=eq.{client.user_id}'
+                              f'&original_storage_path=eq.{quote(key, safe="")}',
                               {'original_storage_path': None}, write='photo.storage_keys')
+                _set_pending_original_key(obs_id, local_image_id, '')
+            except CloudSyncError as cleanup:
+                warnings.append(f'original of image {local_image_id} not cleaned up: {cleanup}')
         if profiler is not None:
             try:
                 profiler.record_original_upload_failed()

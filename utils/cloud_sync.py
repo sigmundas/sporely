@@ -338,6 +338,8 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _explicit_image_restore_source_key,
     _load_local_cloud_media_signature,
     _load_pending_image_promotion_key,
+    _pending_original_key,
+    _set_pending_original_key,
     _set_cloud_image_metadata_only_state,
     _store_local_cloud_media_signature,
     _store_pending_image_promotion_key,
