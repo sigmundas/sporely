@@ -1435,8 +1435,11 @@ in its own savepoint (`r2c_kept_local`, `r2c_removal_intents`,
 `r2c_photo_signatures`, in that order), and each converted once by the
 startup migration, marked in `observation_sync_meta` (`r2c_kept_local_rows`,
 `r2c_removal_intents`, `r2c_photo_media_signatures`). A first use in a
-database the startup migration never saw (the self-healing path) adds the
-structure only, as for B2's state.
+database the startup migration never saw (the self-healing path) converts
+the keep marks and the removal intents too (an empty keep set or an
+unclassified removal must never let an upload or a removal through; R2c
+round 1 item 8), and adds the signature table only (a missing signature
+costs one preparation).
 Every connection the app opens has `PRAGMA foreign_keys = ON`
 (`database.schema.get_connection`), so the cascades below are enforced.
 Both images and measurements are `AUTOINCREMENT` tables: a deleted row's id
@@ -1463,7 +1466,10 @@ The record lives with the local row: a move to another observation, an
 unlink or deletion of the source observation, and an account reset leave
 it; deleting the row deletes it (cascade). It ends only by a later choice
 for that row (upload in any observation's comparison) or a link installed
-on the row. The observation baseline's `accepted_asymmetry` keeps only the
+on the row (two `AFTER UPDATE OF cloud_id` triggers,
+`sync_kept_local_photo_ends_on_link` and `sync_kept_local_measurement_ends_on_link`,
+delete the record when any writer installs a non-empty link; R2c round 1
+item 12). The observation baseline's `accepted_asymmetry` keeps only the
 `cloud_only_*` entries (they name a cloud row of that observation); the
 comparison reads the `local_only_*` entries from these tables.
 Conversion: every `local_only_images` / `local_only_measurements` entry of
@@ -1488,8 +1494,9 @@ the same cloud row makes the record `local` and pending again. `unknown`:
 a pending record an older build wrote whose shape does not say whose it
 is (also the default a row written by an older build gets); it is sent
 only when the evidence shows the user's removal is still the last word: the cloud row is live, on the parent it was queued under,
-**and** has a child baseline that the current row equals (version, else
-content). Otherwise: a removed row is completed with no write; a live row
+**and** has a child baseline with a `row_version` the current row still
+holds (a content match is no proof: a row restored elsewhere with the same
+content matches an older build's versionless baseline; R2c round 1 item 1). Otherwise: a removed row is completed with no write; a live row
 without a baseline or changed since it is reviewed
 (`photo_removal_intent_unknown`), never removed unseen.
 Conversion (once, from the `c46cee9` state and from branch states):

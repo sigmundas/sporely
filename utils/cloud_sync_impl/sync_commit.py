@@ -1164,6 +1164,12 @@ def commit_resolution(rebase) -> CommitResult:
                     conn.rollback()
                     return CommitResult(False, 'child_download')
                 inserted[(child.kind, str(child.cloud_id))] = local_child
+            if child.absent_cloud_id and cursor.execute(
+                    f'SELECT 1 FROM {table} WHERE cloud_id = ? LIMIT 1', (str(child.absent_cloud_id),)).fetchone():
+                # Downloaded since the comparison (R2c round 1 item 10): the
+                # choice was made about a row that is not cloud-only any more.
+                conn.rollback()
+                return CommitResult(False, 'child_state')
             if child.unlink_cloud_id and child.local_id:
                 cursor.execute(f'UPDATE {table} SET cloud_id = NULL WHERE id = ? AND cloud_id = ?',
                                (int(child.local_id), str(child.unlink_cloud_id)))

@@ -268,3 +268,58 @@ def test_apply_forgets_only_the_photos_chosen_from_this_device(two_desktops, tmp
                                          "items": [{**spec, "choice": "local"} for spec in specs]})
 
     assert set(_entries(obs_id)) == {image_id}
+
+
+# ── Codex challenge round 1 (R2c) ────────────────────────────────────────────
+
+
+def test_an_unknown_removal_with_a_versionless_baseline_is_reviewed_never_sent(two_desktops, tmp_path):
+    """Round 1 item 1: an older build's versionless baseline matching a row
+    restored elsewhere with the same content is no proof of the removal."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _sql("UPDATE child_sync_baselines SET row_version = NULL WHERE kind = 'photo' AND cloud_id = ?", cloud_image_id)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+
+    _push(cloud.client())
+
+    assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"]
+    assert f"photo:{cloud_image_id}" in _reviews(obs_id)
+
+
+def test_identical_copies_with_a_queued_removal_are_never_converged(two_desktops, tmp_path):
+    """Round 1 item 2: the gate's automatic convergence ended the removal's
+    review and wrote the evidence that then let the removal through."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    _review(obs_id, [f"photo:{cloud_image_id}"])
+
+    cloud_sync.finalize_sync_candidates(cloud.client(), [{"local_id": obs_id, "cloud_id": obs_cloud_id}])
+
+    assert f"photo:{cloud_image_id}" in _reviews(obs_id)
+
+
+def test_a_link_installed_on_a_kept_row_ends_its_mark(two_desktops, tmp_path):
+    """Round 1 item 12: the link only hid the mark; an unlink revived it."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    kept = _image(obs_id, tmp_path, image_type="field", name="kept.jpg")
+    _keep_locally(cloud, obs_id, obs_cloud_id)
+
+    _sql("UPDATE images SET cloud_id = 'linked-later' WHERE id = ?", kept)
+    _sql("UPDATE images SET cloud_id = NULL WHERE id = ?", kept)
+
+    assert kept not in cloud_sync.kept_only_on_this_device()[0]
+
+
+def test_a_photo_replaced_during_the_push_is_owed_to_the_next_media_sync(two_desktops, tmp_path):
+    """Round 1 item 7: a photo left unacknowledged must also be revisited."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    _sql("UPDATE observations SET sync_child_pending = 0 WHERE id = ?", obs_id)
+    before = media_signature._local_cloud_media_signature(obs_id)
+    with open(_row("images", image_id)["filepath"], "ab") as handle:
+        handle.write(b"replaced")
+
+    media_signature._refresh_local_cloud_media_signature(obs_id, before=before)
+
+    assert int(_row("observations", obs_id)["sync_child_pending"] or 0) > 0

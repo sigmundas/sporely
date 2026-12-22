@@ -320,3 +320,16 @@ def test_the_signature_table_enforces_its_observation(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM sync_photo_media_signatures").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_keep_marks_are_converted_on_first_use_too(tmp_path):
+    """Round 1 item 8: a first use (self-healing, no startup migration) must
+    not see an empty keep set while the baselines still hold the choices."""
+    path = _r2a_profile(tmp_path)
+    conn = _connect(path)
+    try:
+        state.ensure_observation_sync_state_schema(conn.cursor(), backfill=False)
+        conn.commit()
+        assert state.kept_local_ids(conn.cursor(), "photo") == {22}
+    finally:
+        conn.close()

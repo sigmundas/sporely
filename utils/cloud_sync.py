@@ -1272,6 +1272,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     TOMBSTONE_SENT,
     TOMBSTONE_NOTHING,
     TOMBSTONE_MOVED,
+    _acknowledged_row_version,
     _changed_since_acknowledged,
     _retained_image_id,
     _bound_account,
@@ -5039,7 +5040,10 @@ def finalize_sync_candidates(
         if not _observation_under_review(local_id):
             continue                # converged, or one-sided work the ordinary sync does
         automatic = detail.get('automatic_decisions') or {}
-        if _copies_identical(detail, False, bool(automatic.get('fields') or automatic.get('media'))):
+        if _copies_identical(detail, False, bool(automatic.get('fields') or automatic.get('media'))) \
+                and not _photo_removal_queued(local_id, cloud_id):
+            # (A queued photo removal is never converged away: its review is
+            # the user's to decide, R2c round 1 item 2.)
             try:
                 apply_resolution(local_id, {'items': [], 'baseline': detail.get('plan_baseline')}, converge=True)
             except Exception as exc:
@@ -9237,6 +9241,20 @@ def _report_save_outcome(errors: list[str], obs: dict, cloud_id, outcome) -> Non
     print(f"[cloud_sync] obs {local_id}: save pending ({outcome.status}: {outcome.detail})", flush=True)
 
 
+def _photo_removal_queued(local_id: int, cloud_id: str | None) -> bool:
+    """Whether a photo removal of this observation is still queued here."""
+    conn = get_connection()
+    try:
+        return conn.execute(
+            'SELECT 1 FROM image_tombstones WHERE delete_synced_at IS NULL AND (local_observation_id = ? '
+            'OR (? <> \'\' AND deleted_observation_cloud_id = ?)) LIMIT 1',
+            (int(local_id), str(cloud_id or ''), str(cloud_id or ''))).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
+
+
 def _narrow_visibility_under_review(client, guard: SyncGuard, local: dict, remote: dict | None,
                                     errors: list[str], *, held: str) -> bool:
     """The privacy exception of a push that stops for review (audit
@@ -9454,7 +9472,13 @@ def _push_all_once(
                 # S4: an outstanding child write is settled from its record
                 # before anything of the observation is read for a decision
                 # or sent (its acknowledgement moves the photo's baseline).
-                errors.extend(settle_child_ops(client, int(obs['id']), cloud_id))
+                settle_held, settle_stopped = settle_child_ops(client, int(obs['id']), cloud_id)
+                errors.extend(settle_held)
+                if settle_stopped:
+                    # A resend got no answer again: nothing else of this
+                    # observation goes in this sync (R2c round 1 item 9).
+                    _advance_progress(progress_state, 1)
+                    continue
                 # The observation's queued photo removals, before its children
                 # are read (the read then shows them removed).
                 errors.extend(push_observation_photo_removals(client, int(obs['id']), cloud_id))
@@ -9468,7 +9492,17 @@ def _push_all_once(
                     # alone (V8; R2a part 2 round 1 item 2); everything else
                     # of it waits for a read the server serves.
                     errors.append(f"obs {obs['id']}: {exc}")
-                    if load_outstanding_save_attempt(int(obs['id'])) is None:
+                    # An outstanding save (a narrowing's included) is resolved
+                    # first, as below (R2c round 1 item 3).
+                    outstanding = load_outstanding_save_attempt(int(obs['id']))
+                    if outstanding is not None and drop_unsent_phase_two(int(obs['id']), outstanding,
+                                                                          remote_lookup.get(cloud_id)):
+                        outstanding = None
+                    if outstanding is not None:
+                        if save_pause_until() is None:
+                            _report_save_outcome(errors, obs, cloud_id,
+                                                 resolve_outstanding(client, int(obs['id']), outstanding))
+                    else:
                         _narrow_visibility_under_review(client, guard, obs, remote_lookup.get(cloud_id), errors,
                                                         held='the rest of the observation')
                     _advance_progress(progress_state, 1)

@@ -138,6 +138,8 @@ class ChildRebase:
     #: A linked local row whose cloud row the comparison did not show (gone
     #: from the cloud observation): the decision for it ends that link.
     unlink_cloud_id: str | None = None
+    #: A cloud-only row kept in the cloud: still on no local row at Apply.
+    absent_cloud_id: str | None = None
 
 
 @dataclass
@@ -431,7 +433,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                     cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
                 withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
             elif choice == 'keep_cloud' and item_cloud:
-                children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None))
+                children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
+                                            absent_cloud_id=item_cloud))
                 if child_kind == 'photo' and item_cloud in photos:
                     cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
             else:

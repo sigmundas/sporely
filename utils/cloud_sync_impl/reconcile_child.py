@@ -458,10 +458,13 @@ def _same_account(client, op: ChildOp) -> None:
                           reason='account', units=[op.unit_key])
 
 
-def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str]:
+def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> tuple[list[str], bool]:
     """Settle every outstanding child operation of an observation before
     anything else of it is sent (the record decides, §6). Returns the
-    messages of rows left held (uncertain, or reviewed by the evidence)."""
+    messages of rows left held (uncertain, or reviewed by the evidence) and
+    whether the observation's work stops here (a resend got no answer: its
+    record stays for the next sync and nothing else of the observation goes
+    in this sync)."""
     conn = get_connection()
     try:
         records = state.observation_child_ops(conn.cursor(), int(observation_id))
@@ -490,8 +493,8 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str
             # part 2 round 2 item 9); other observations go on.
             held.append(f'obs {observation_id}: {record["unit_key"]} got no answer again; settled by the next sync '
                         f'({exc})')
-            break
-    return held
+            return held, True
+    return held, False
 
 
 def settle_create(client, record: dict) -> str | None:
@@ -765,8 +768,8 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     another observation (no longer this removal's). A row the cloud changed
     since this desktop last acknowledged it is reviewed, never removed
     unseen. A record whose intent is unknown (an older build's, §10.5 (b))
-    is sent only when the row has a baseline the current row still equals;
-    otherwise it is reviewed. Raises :class:`ChildOpHeld` when it waits."""
+    is sent only when the row has a versioned baseline the current row
+    still holds; otherwise it is reviewed. Raises :class:`ChildOpHeld` when it waits."""
     from utils.cloud_sync_impl.observation_delete import pending_observation_delete_ids
 
     cloud_id = str(tombstone.get('deleted_cloud_id') or '').strip()
@@ -805,10 +808,12 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
         record_child_review(observation_id, [unit], reasons=['photo_removed_here_changed_in_cloud'])
         raise ChildOpHeld(f'{unit}: removed here and changed in the cloud since the last sync; review',
                           reason='review', units=[unit])
-    if changed is None and str(tombstone.get('intent') or 'unknown') != 'local':
+    if str(tombstone.get('intent') or 'unknown') != 'local' and (
+            changed is None or _acknowledged_row_version(observation_id, cloud_id) is None):
         # An older build's record that may be a removal it only observed:
-        # with no acknowledged row to show the user's removal is still the
-        # last word (a restore elsewhere since), the user decides.
+        # without an acknowledged *version* the current row still holds (a
+        # content match cannot tell a restore elsewhere from the row the
+        # removal was decided against: R2c round 1 item 1), the user decides.
         record_child_review(observation_id, [unit], reasons=['photo_removal_intent_unknown'])
         raise ChildOpHeld(f'{unit}: an older removal record whose origin is unknown; review',
                           reason='review', units=[unit])
@@ -823,6 +828,17 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=current, baseline_of=photo_baseline_of,
              previous_baseline=baseline_photos(parent).get(cloud_id))
     return TOMBSTONE_SENT
+
+
+def _acknowledged_row_version(observation_id: int, cloud_id: str) -> int | None:
+    conn = get_connection()
+    try:
+        row = state.child_baseline_row(conn.cursor(), int(observation_id), 'photo', str(cloud_id))
+        conn.commit()
+    finally:
+        conn.close()
+    version = row[1] if row else None
+    return version if isinstance(version, int) and not isinstance(version, bool) else None
 
 
 def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dict) -> bool | None:

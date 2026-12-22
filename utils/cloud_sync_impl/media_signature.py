@@ -22,7 +22,11 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
     _normalize_snapshot_value,
 )
-from utils.cloud_sync_impl.sync_state import _CLOUD_LOCAL_MEDIA_RENDER_VERSION, _store_local_cloud_media_signature
+from utils.cloud_sync_impl.sync_state import (
+    _CLOUD_LOCAL_MEDIA_RENDER_VERSION,
+    _store_local_cloud_media_signature,
+    mark_observation_child_pending,
+)
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
 
 
@@ -172,8 +176,11 @@ def _refresh_local_cloud_media_signature(observation_id: int | str, *, before: s
     previous entry."""
     signature = _local_cloud_media_signature(observation_id)
     if str(signature or '').strip():
-        _store_local_cloud_media_signature(observation_id, signature,
-                                           skip={*skip, *_files_changed_since(before, signature)})
+        changed = _files_changed_since(before, signature)
+        _store_local_cloud_media_signature(observation_id, signature, skip={*skip, *changed})
+        if changed:
+            # Their bytes are owed to the next media sync (R2c round 1 item 7).
+            mark_observation_child_pending(int(observation_id))
     return signature
 
 

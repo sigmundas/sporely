@@ -106,12 +106,13 @@ def test_a_second_app_instance_on_the_same_profile_is_excluded(tmp_path):
     """The file lock excludes another process (a second app instance)."""
     lock_path = f"{schema.get_database_path()}.sync-lock"
     script = textwrap.dedent(f"""
-        import fcntl, os, sys, time
+        import os, sys
         handle = open({lock_path!r}, 'a+b')
         if os.name == 'nt':
             import msvcrt
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         else:
+            import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         print('held', flush=True)
         sys.stdin.readline()

@@ -150,7 +150,8 @@ def test_a_settle_resend_without_an_answer_stops_only_its_observation(two_deskto
     monkeypatch.setattr(reconcile_child, "settle_outstanding", settle)
     monkeypatch.setattr(reconcile_child, "baselines_of_kind", lambda kind, obs: {})
 
-    held = reconcile_child.settle_child_ops(object(), 1, "c-1")
+    held, stopped = reconcile_child.settle_child_ops(object(), 1, "c-1")
 
     assert seen == ["photo:1"], "the observation's other records wait"
     assert held and "no answer" in held[0]
+    assert stopped, "and nothing else of the observation goes in this sync"

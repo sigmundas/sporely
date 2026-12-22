@@ -286,13 +286,17 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     if has_observations:
         with _savepoint(cursor, "s4_migration"):
             _ensure_s4_structure(cursor, counts)
-    # R2c: per-row records (§10.5), each converted once (by the startup
-    # migration; a first use adds the structure only).
+    # R2c: per-row records (§10.5), each converted once. The keep marks and
+    # the removal intents are converted on first use too (an empty keep set
+    # or an unclassified removal would let an upload or a removal through
+    # before the startup migration ran: R2c round 1 item 8); the media
+    # signatures only by the startup migration (a missing one costs a
+    # preparation, nothing else).
     if has_observations:
         with _savepoint(cursor, "r2c_kept_local"):
-            _ensure_kept_local(cursor, counts, convert=backfill)
+            _ensure_kept_local(cursor, counts)
         with _savepoint(cursor, "r2c_removal_intents"):
-            _ensure_removal_intents(cursor, counts, convert=backfill)
+            _ensure_removal_intents(cursor, counts)
         with _savepoint(cursor, "r2c_photo_signatures"):
             _ensure_photo_signatures(cursor, counts, convert=backfill)
     return counts
@@ -929,6 +933,15 @@ def _ensure_kept_local(cursor, counts: dict, *, convert: bool = True) -> None:
         return
     for statement in _KEPT_LOCAL_SQL:
         cursor.execute(statement)
+    for kind, (table, column, row_table, _key) in KEPT_LOCAL_TABLES.items():
+        if "cloud_id" in _columns(cursor, row_table):
+            # A link installed on a kept row ends its mark, whichever writer
+            # installs it (R2c round 1 item 12).
+            cursor.execute(
+                f"CREATE TRIGGER IF NOT EXISTS sync_kept_local_{kind}_ends_on_link "
+                f"AFTER UPDATE OF cloud_id ON {row_table} "
+                f"WHEN TRIM(COALESCE(NEW.cloud_id, '')) <> '' "
+                f"BEGIN DELETE FROM {table} WHERE {column} = NEW.id; END")
     if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
                                      (R2C_KEPT_MARKER,)).fetchone():
         return
