@@ -429,3 +429,25 @@ def test_a_stored_original_is_never_sent_over(two_desktops, tmp_path, monkeypatc
     assert _push(cloud.client())["errors"] == []
     assert key not in _puts(cloud), "the stored original is kept"
     assert not cloud_sync._pending_original_key(obs_id, image_id), "and confirmed"
+
+
+def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_desktops, tmp_path, monkeypatch):
+    """Finding 3."""
+    from utils.cloud_sync_impl.disclosure import widening_hold
+
+    cloud, obs_id, image_id, _m, _anchor = _failed_thumbnail(tmp_path, monkeypatch)
+    _execute("DELETE FROM observation_sync_pending_jobs")
+
+    def hold():
+        conn = get_connection()
+        try:
+            return widening_hold(conn.cursor(), obs_id)
+        finally:
+            conn.close()
+
+    assert hold() is None, "a wanted photo's unfinished upload holds nothing"
+    cloud_sync.set_image_cloud_selected(image_id, False)
+    assert "unchecked photo" in hold()
+    assert _push(cloud.client(), images=False)["errors"] == []
+    _execute("DELETE FROM observation_sync_pending_jobs")
+    assert hold() is None

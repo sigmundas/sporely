@@ -132,8 +132,8 @@ def widening_fields(local: dict, remote: dict) -> list[str]:
 def widening_hold(cursor, observation_id: int) -> str | None:
     """Why a save that widens this observation's disclosure must wait
     (``None``: it may go): a disclosure-relevant pending job (the mosaic,
-    the spore summaries, a repair), an outstanding child write or a queued
-    photo removal. (Unsent mosaic inputs are the save scheduler's check,
+    the spore summaries, a repair), an outstanding child write, a queued
+    photo removal, or the stored bytes of an unchecked photo. (Unsent mosaic inputs are the save scheduler's check,
     ``observation_save_push._mosaic_inputs_unsent``, skipped once this sync
     sent the children.) The rest of the save goes; the
     widening waits for a later save (V8)."""
@@ -158,4 +158,24 @@ def widening_hold(cursor, observation_id: int) -> str | None:
         removal = None
     if removal:
         return 'a queued photo removal'
+    if _unwanted_promotions(cursor, observation_id):
+        return 'the bytes of an unchecked photo, not removed yet'
     return None
+
+
+def _unwanted_promotions(cursor, observation_id: int) -> list[int]:
+    """The unchecked photos whose unfinished promotion may still have bytes
+    in the cloud (``anchors.release_unwanted_promotion`` removes them)."""
+    from utils.cloud_sync_impl.image_policy import cloud_image_bytes_desired
+    from utils.cloud_sync_impl.sync_state import _cloud_image_promotion_pending_key
+
+    prefix = _cloud_image_promotion_pending_key(observation_id, '')
+    try:
+        keys = cursor.execute("SELECT key FROM settings WHERE substr(key, 1, ?) = ? AND value <> ''",
+                              (len(prefix), prefix)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' not in str(exc):
+            raise
+        keys = []
+    ids = [int(key[len(prefix):]) for (key,) in keys if key[len(prefix):].isdigit()]
+    return [image_id for image_id in ids if not cloud_image_bytes_desired(observation_id, image_id)]

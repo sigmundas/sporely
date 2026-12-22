@@ -1240,6 +1240,7 @@ from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (facade re-export)
     _cloud_visibility,
     _narrower_disclosure_fields,
     _narrowing_target,
+    _unwanted_promotions,
     privacy_hold,
 )
 from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (facade re-export)
