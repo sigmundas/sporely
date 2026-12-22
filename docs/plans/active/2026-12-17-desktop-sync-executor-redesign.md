@@ -1429,10 +1429,14 @@ values are narrower than the baseline becomes one row per narrower field
 ### 10.5 R2c: per-row records and the sync lock (owner decisions 2026-12-22)
 
 Approved by the owner on 2026-12-22 (§11.7 item 9). Three whole-observation
-records become per-row records; nothing else in the schema changes. All of
-it is created by `ensure_observation_sync_state_schema` in its own savepoint
-(`r2c_migration`) after the S4 one, and converted once, marked by
-`R2C_MIGRATION_MARKER` (`r2c_per_row_records`) in `observation_sync_meta`.
+records become per-row records; nothing else in the schema changes. They are
+created by `ensure_observation_sync_state_schema` after the S4 tables, each
+in its own savepoint (`r2c_kept_local`, `r2c_removal_intents`,
+`r2c_photo_signatures`, in that order), and each converted once by the
+startup migration, marked in `observation_sync_meta` (`r2c_kept_local_rows`,
+`r2c_removal_intents`, `r2c_photo_media_signatures`). A first use in a
+database the startup migration never saw (the self-healing path) adds the
+structure only, as for B2's state.
 Every connection the app opens has `PRAGMA foreign_keys = ON`
 (`database.schema.get_connection`), so the cascades below are enforced.
 Both images and measurements are `AUTOINCREMENT` tables: a deleted row's id
@@ -1482,8 +1486,8 @@ desktop recorded a removal it read in the cloud (`_record_remote_image_tombstone
 written with `delete_synced_at` set, never sent. A later local removal of
 the same cloud row makes the record `local` and pending again. `unknown`:
 a pending record an older build wrote whose shape does not say whose it
-is; it is sent only when the evidence shows the user's removal is still
-the last word: the cloud row is live, on the parent it was queued under,
+is (also the default a row written by an older build gets); it is sent
+only when the evidence shows the user's removal is still the last word: the cloud row is live, on the parent it was queued under,
 **and** has a child baseline that the current row equals (version, else
 content). Otherwise: a removed row is completed with no write; a live row
 without a baseline or changed since it is reviewed
