@@ -1434,12 +1434,10 @@ created by `ensure_observation_sync_state_schema` after the S4 tables, each
 in its own savepoint (`r2c_kept_local`, `r2c_removal_intents`,
 `r2c_photo_signatures`, in that order), and each converted once by the
 startup migration, marked in `observation_sync_meta` (`r2c_kept_local_rows`,
-`r2c_removal_intents`, `r2c_photo_media_signatures`). A first use in a
-database the startup migration never saw (the self-healing path) converts
-the keep marks and the removal intents too (an empty keep set or an
-unclassified removal must never let an upload or a removal through; R2c
-round 1 item 8), and adds the signature table only (a missing signature
-costs one preparation).
+`r2c_removal_intents`, `r2c_photo_media_signatures`). The startup migration
+is the only entry point: a sync refuses a database without these markers
+(§11.7 item 10 (2); the self-healing first-use path that used to convert on
+first use is deleted).
 Every connection the app opens has `PRAGMA foreign_keys = ON`
 (`database.schema.get_connection`), so the cascades below are enforced.
 Both images and measurements are `AUTOINCREMENT` tables: a deleted row's id
@@ -1492,13 +1490,9 @@ desktop recorded a removal it read in the cloud (`_record_remote_image_tombstone
 written with `delete_synced_at` set, never sent. A later local removal of
 the same cloud row makes the record `local` and pending again. `unknown`:
 a pending record an older build wrote whose shape does not say whose it
-is (also the default a row written by an older build gets); it is sent
-only when the evidence shows the user's removal is still the last word: the cloud row is live, on the parent it was queued under,
-**and** has a child baseline with a `row_version` the current row still
-holds (a content match is no proof: a row restored elsewhere with the same
-content matches an older build's versionless baseline; R2c round 1 item 1). Otherwise: a removed row is completed with no write; a live row
-without a baseline or changed since it is reviewed
-(`photo_removal_intent_unknown`), never removed unseen.
+is (also the default a row written by an older build gets). It is never
+sent: the conversion completes it, and the sender completes one met later
+without a write (§11.7 item 10 (1)).
 Conversion (once, from the `c46cee9` state and from branch states):
 `local_image_id` set → `local`; a cloud storage key in
 `deleted_storage_path` (not a local path, not the record's own file paths)
@@ -1507,7 +1501,7 @@ stores a cloud key); a local file path in `deleted_storage_path` (a local
 deletion or a move, both of which store the file path) → `local`; an empty
 `deleted_storage_path` (a cloud-copy removal, a file-less moved photo and
 an observed removal of a cloud row without a storage key all look alike)
-→ `unknown`. Completed records take the same rule (their intent is only
+→ `unknown`, completed. Completed records take the same rule (their intent is only
 read when a later removal reuses the record). `reclassify_observed_remote_removals`
 and its marker go: the conversion replaces it.
 
@@ -1965,6 +1959,18 @@ S4c, S5 and S6 are replaced and will not be implemented.
    local media signature per photo (schema §10.5). Changes to unreleased
    branch tables or new tables; the conversion starts from the `c46cee9`
    state too. Implemented as R2c (§11.8).
+
+10. (2026-12-22, after R2c.) (1) **Photo removals of unknown origin**
+   (`image_tombstones.intent = 'unknown'`) are never sent; they are
+   treated as completed (the photo stays in the cloud). The owner's real
+   database held 271 removal entries in the 2026-12-18 backup, all already
+   synced, none pending; new entries always carry their intent. The
+   evidence rules that tried to classify them are deleted. (2) **One
+   migration entry point**: a sync refuses to start unless the startup
+   migration's R2c markers exist, with a clear status; the self-healing
+   first-use creation and conversion path is deleted. (3) **A linked child
+   whose cloud row moved to another observation** is not uploaded again; it
+   becomes kept only on this device (`sync_key` stays immutable).
 
 **Open items from the R0 Codex challenge (2026-12-20), mapped:**
 - *In-flight PATCH* (R2a). An unchanged `row_version` on a reread does not
