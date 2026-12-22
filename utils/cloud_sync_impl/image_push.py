@@ -42,7 +42,7 @@ from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
 )
-from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
+from utils.cloud_sync_impl.sync_writer import ChildOpHeld, WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     CloudImageBytesNotDesiredError,
     CloudSyncError,
@@ -408,9 +408,6 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
         upload_path = str(item.get('upload_path') or img.get('filepath') or '').strip()
         if not upload_path:
             raise CloudSyncError(f'image {local_image_id}: no upload file')
-        if not cloud_image_bytes_desired(obs_id, local_image_id, img):
-            # Unchecked between the decision and the upload: nothing is sent.
-            raise CloudImageBytesNotDesiredError(f'cloud image bytes not desired: obs={obs_id} image={local_image_id}')
         remote = dict(remote or {}) or None
         img_cloud_id = str((remote or {}).get('id') or '').strip()
         storage_path = _normalize_cloud_media_key((remote or {}).get('storage_path')) or _build_worker_storage_path(
@@ -421,7 +418,9 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             progress(f'Uploading cloud image {local_image_id}…')
         print(f'[cloud_sync] Observation {obs_id}: uploading cloud image bytes image_id={local_image_id} '
               f'cloud_image_id={img_cloud_id or "new"} owed={owed} storage_path={storage_path}')
-        _require_byte_operation_allowed(obs_id, local_image_id, img_cloud_id)
+        # (Before the row is created or its key reserved; the uploader asks
+        # again before each object.)
+        require_photo_bytes_allowed(obs_id, local_image_id, img_cloud_id)
         if owed == OWED_CREATE:
             img_cloud_id = client.push_image_metadata(img, obs_cloud_id, storage_path)
             adopted = take_adopted_child(client, 'observation_images', img_cloud_id)
@@ -447,7 +446,6 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             # (A legacy recovery link, or a row adopted without a key, is
             # another database's row: its media are never written.)
             mark_child_create_pending(obs_id)
-            _require_byte_operation_allowed(obs_id, local_image_id, img_cloud_id)
             try:
                 key = client.upload_image_file(
                     upload_path, obs_cloud_id, img_cloud_id, storage_path=storage_path, upload_meta=upload_meta,
@@ -500,17 +498,25 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 pass
 
 
-def _require_byte_operation_allowed(observation_id: int, image_id: int, cloud_id: str) -> None:
-    """Read again right before a row is created or reserved and before the
-    object is sent (preparation can take long): the observation's binding
-    and the photo's row are unchanged, no review locks the photo and no
-    privacy narrowing waits. Raises ``ChildOpHeld``."""
+def require_photo_bytes_allowed(observation_id: int, image_id: int, cloud_id: str) -> None:
+    """The one check of a photo's byte work, read again right before a row
+    is created or a key reserved and before every object sent to the Worker
+    (``SporelyCloudClient._photo_upload_worker``; encoding can take long):
+    its cloud bytes are still wanted (``CloudImageBytesNotDesiredError``; a
+    caller without the photo's identity is refused the same way), its row
+    and the observation's binding are unchanged, no review locks it and no
+    privacy narrowing waits (``ChildOpHeld``)."""
     from database import observation_sync_state as state
     from utils.cloud_sync_impl.disclosure import privacy_hold
     from utils.cloud_sync_impl.sync_commit import AUTOMATIC, review_lock
-    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
 
-    unit = state.photo_unit(cloud_id) if cloud_id else state.photo_unit(local_id=int(image_id))
+    observation_id, image_id = _safe_int(observation_id), _safe_int(image_id)
+    if observation_id <= 0 or image_id <= 0:
+        raise CloudImageBytesNotDesiredError(
+            f'cloud image bytes require observation_id and image_id (obs={observation_id} image={image_id})')
+    if not cloud_image_bytes_desired(observation_id, image_id):
+        raise CloudImageBytesNotDesiredError(f'cloud image bytes not desired: obs={observation_id} image={image_id}')
+    unit = state.photo_unit(cloud_id) if cloud_id else state.photo_unit(local_id=image_id)
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -518,7 +524,7 @@ def _require_byte_operation_allowed(observation_id: int, image_id: int, cloud_id
         reason = None
         if row is None or int(row[0] or 0) != int(observation_id) or not child_write_allowed(cursor, observation_id):
             reason = 'binding'
-        elif str(row[1] or '').strip() not in ('', str(cloud_id or '').strip()):
+        elif str(row[1] or '').strip() != str(cloud_id or '').strip():
             reason = 'binding'
         elif review_lock(cursor, int(observation_id), [unit], AUTOMATIC):
             reason = 'review'

@@ -90,3 +90,58 @@ def test_an_anchor_purpose_write_never_turns_a_disagreement_into_a_send(two_desk
     assert row["notes"] == "web notes", "the unreviewed disagreement is never overwritten"
     assert _value("SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?",
                   (obs_id, state.photo_unit(anchor["id"]))), "it is a review"
+
+
+# ── Finding 3: one check before every object ─────────────────────────────────
+
+
+def _uncheck(obs_id, image_id):
+    cloud_sync.set_image_cloud_selected(image_id, False)
+
+
+def _review(obs_id, image_id):
+    record_child_review(obs_id, [state.photo_unit(_row("images", image_id)["cloud_id"])], reasons=["test"])
+
+
+def _narrow(obs_id, image_id):
+    _execute("UPDATE observations SET sharing_scope = 'private' WHERE id = ?", (obs_id,))
+
+
+@pytest.mark.parametrize("change", [_uncheck, _review, _narrow])
+@pytest.mark.parametrize("stage", ["full", "thumb", "original"])
+def test_no_object_is_sent_after_the_photo_stopped_allowing_it(two_desktops, monkeypatch, tmp_path, stage, change):
+    cloud = ChildCloud()
+    obs_id = _observation()
+    _execute("UPDATE observations SET sharing_scope = 'public' WHERE id = ?", (obs_id,))
+    image_id = _image(obs_id, tmp_path)
+    if stage == "original":
+        monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
+        monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
+                            lambda img: {"source_path": img["filepath"], "source_kind": "filepath"})
+    changed_at: list[int] = []
+
+    def change_now():
+        if not changed_at:
+            changed_at.append(len(_puts(cloud)))
+            change(obs_id, image_id)
+
+    real_prepare, real_media = cloud_sync._prepare_cloud_image_upload_file, cloud.media
+
+    def prepare(path, *args, **kwargs):     # the encoding of the full object, or of the original
+        result = real_prepare(path, *args, **kwargs)
+        if stage == "full" or (stage == "original" and len(_puts(cloud)) == 2):
+            change_now()
+        return result
+
+    def media(method, url, **kwargs):
+        response = real_media(method, url, **kwargs)
+        if stage == "thumb" and method.upper() == "PUT":
+            change_now()
+        return response
+
+    monkeypatch.setattr(cloud_sync, "_prepare_cloud_image_upload_file", prepare)
+    monkeypatch.setattr(cloud, "media", media)
+    _try_push(cloud)
+
+    assert changed_at == [{"full": 0, "thumb": 1, "original": 2}[stage]], "the change landed during that stage"
+    assert len(_puts(cloud)) == changed_at[0], "nothing is sent after it"

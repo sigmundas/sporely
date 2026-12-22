@@ -108,9 +108,16 @@ def _init_db(tmp_path: Path) -> Path:
     return db_path
 
 
-def _write_image(path: Path, payload: bytes = b"webp") -> Path:
+def _write_image(path: Path, payload: bytes | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(payload)
+    if payload is not None:
+        path.write_bytes(payload)
+    else:
+        # (A real image: the byte check runs after the encoding, right
+        # before the object is sent.)
+        from PIL import Image
+
+        Image.new("RGB", (16, 16), (90, 60, 30)).save(path)
     return path
 
 
@@ -385,7 +392,8 @@ def test_checked_microscope_image_gate_passes(monkeypatch, tmp_path):
     fpath = tmp_path / "checked-micro.png"
     Image.new("RGB", (32, 32), (200, 100, 50)).save(fpath)
     _seed_image(
-        db_path, image_id=41, obs_id=500, filepath=str(fpath), image_type="microscope"
+        db_path, image_id=41, obs_id=500, filepath=str(fpath), image_type="microscope",
+        cloud_id="cloud-img-41", synced=True,
     )
     _set_storage_excluded(db_path, 500, [])
 
@@ -613,7 +621,7 @@ def test_original_upload_gate_allows_when_parent_desired(monkeypatch, tmp_path):
 
     fpath = tmp_path / "orig-desired.png"
     Image.new("RGB", (32, 32), (10, 20, 30)).save(fpath)
-    _seed_image(db_path, image_id=92, obs_id=500, filepath=str(fpath))
+    _seed_image(db_path, image_id=92, obs_id=500, filepath=str(fpath), cloud_id="cloud-img-92", synced=True)
     # No exclusion → desired.
 
     calls: list[tuple] = []

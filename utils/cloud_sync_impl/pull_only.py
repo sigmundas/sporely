@@ -16,7 +16,7 @@ _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     '_send_write',
     'push_observation', '_create_observation', '_recover_create', '_adopt_keyed_copy',
     'save_observation_rpc', 'settle_save_attempt_rpc', '_send_rpc_once', '_save_answer', 'push_image_metadata', 'push_measurement',
-    'upload_image_file', 'upload_original_image_file',
+    'upload_image_file', 'upload_original_image_file', '_photo_upload_worker',
     'set_image_storage_path',
     'set_image_original_storage_path',
     '_restore_missing_observation_media_keys',

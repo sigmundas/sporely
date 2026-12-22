@@ -1167,11 +1167,11 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _prepare_photo,
     _push_original,
     _record_original_skip,
-    _require_byte_operation_allowed,
     acknowledged_file,
     bytes_owed,
     file_generation,
     push_photo_bytes,
+    require_photo_bytes_allowed,
     same_generation,
     should_push_local_image_to_cloud,
 )
@@ -7319,6 +7319,18 @@ class SporelyCloudClient(
         rows = self._patch(path, {'storage_path': None}, write='photo.key_reservation', returning=True)
         return bool(rows)
 
+    def _photo_upload_worker(self, observation_id: int | None, image_id: int | None, cloud_image_id: str,
+                             recovery_authorized: bool) -> CloudflareMediaWorkerClient:
+        """The Worker client for the next object of one photo (full,
+        thumbnail or original): every such request takes it here, right
+        before it is sent, after the photo's byte check
+        (``image_push.require_photo_bytes_allowed``). A caller without the
+        photo's identity is refused; ``recovery_authorized=True`` (operator
+        recovery tools) is the only exception."""
+        if not recovery_authorized:
+            require_photo_bytes_allowed(observation_id, image_id, cloud_image_id)
+        return self._get_media_worker()
+
     def upload_image_file(
         self,
         local_path: str,
@@ -7336,31 +7348,6 @@ class SporelyCloudClient(
         path = Path(local_path)
         if not path.exists():
             return None
-
-        # Stage 1: byte-storage gate at the client boundary. Fails closed on
-        # missing identity — callers on the normal path MUST pass both
-        # ``observation_id`` and ``image_id`` so the gate can consult
-        # ``cloud_image_bytes_desired``. A caller that omits either identity
-        # kwarg is treated as a silent-bypass attempt and refused with the
-        # same error the desired-state check would raise. Recovery flows
-        # opt in explicitly via ``recovery_authorized=True`` and are the
-        # sole intentional exception; when authorized, missing ids are
-        # tolerated for auditability of the recovery adapter (which does
-        # pass ids in practice).
-        gate_obs = _safe_int(observation_id)
-        gate_image = _safe_int(image_id)
-        if not recovery_authorized:
-            if gate_obs <= 0 or gate_image <= 0:
-                raise CloudImageBytesNotDesiredError(
-                    "cloud image bytes require observation_id and image_id "
-                    "on the normal upload path; recovery_authorized=True is "
-                    f"the only intentional exception (obs={observation_id!r} "
-                    f"image={image_id!r})"
-                )
-            if not cloud_image_bytes_desired(gate_obs, gate_image):
-                raise CloudImageBytesNotDesiredError(
-                    f"cloud image bytes not desired: obs={gate_obs} image={gate_image}"
-                )
 
         storage_path = _normalize_cloud_media_key(
             storage_path or self._build_storage_path(obs_cloud_id, img_cloud_id, local_path)
@@ -7432,8 +7419,8 @@ class SporelyCloudClient(
                     'stored_bytes': stored_bytes,
                 })
 
+            worker = self._photo_upload_worker(observation_id, image_id, img_cloud_id, recovery_authorized)
             try:
-                worker = self._get_media_worker()
                 worker_base_url = str(getattr(worker, 'base_url', worker_base_url) or worker_base_url).strip().rstrip('/')
                 upload_response = worker.put_file(
                     prepared_path,
@@ -7527,7 +7514,7 @@ class SporelyCloudClient(
                     }
                     thumb_worker_base_url = media_worker_base_url()
                     thumb_prepared_suffix = Path(variant_path).suffix.lower() or '.webp'
-                    worker = self._get_media_worker()
+                    worker = self._photo_upload_worker(observation_id, image_id, img_cloud_id, recovery_authorized)
                     thumb_worker_base_url = str(getattr(worker, 'base_url', media_worker_base_url()) or media_worker_base_url()).strip().rstrip('/')
                     thumb_response = worker.put_bytes(
                         buffer.getvalue(),
@@ -7554,6 +7541,8 @@ class SporelyCloudClient(
                     confirmed_thumb_key = _normalize_cloud_media_key(str((thumb_response or {}).get('key') or variant_path))
                     if confirmed_thumb_key != _normalize_cloud_media_key(variant_path):
                         raise CloudSyncError('Worker thumbnail upload returned an unexpected storage key')
+            except (ChildOpHeld, CloudImageBytesNotDesiredError):
+                raise
             except Exception as e:
                 if is_image_too_large_for_plan_error(e):
                     raise CloudSyncError(
@@ -7589,26 +7578,6 @@ class SporelyCloudClient(
         path = Path(local_path)
         if not path.exists():
             return None
-
-        # Stage 1: byte-storage gate at the client boundary. Fails closed on
-        # missing identity — identical rules to ``upload_image_file``.
-        # Identity in ``upload_meta`` alone is diagnostic labelling and
-        # does not satisfy the identity requirement. Recovery flows opt in
-        # via ``recovery_authorized=True``.
-        gate_obs = _safe_int(observation_id)
-        gate_image = _safe_int(image_id)
-        if not recovery_authorized:
-            if gate_obs <= 0 or gate_image <= 0:
-                raise CloudImageBytesNotDesiredError(
-                    "cloud original bytes require observation_id and image_id "
-                    "on the normal upload path; recovery_authorized=True is "
-                    f"the only intentional exception (obs={observation_id!r} "
-                    f"image={image_id!r})"
-                )
-            if not cloud_image_bytes_desired(gate_obs, gate_image):
-                raise CloudImageBytesNotDesiredError(
-                    f"cloud original bytes not desired: obs={gate_obs} image={gate_image}"
-                )
 
         storage_path = _normalize_cloud_media_key(
             storage_path or self._build_original_storage_path(obs_cloud_id, img_cloud_id, local_path)
@@ -7677,8 +7646,8 @@ class SporelyCloudClient(
                 'source_kind': str(meta.get('source_kind') or '').strip(),
             }
 
+            worker = self._photo_upload_worker(observation_id, image_id, img_cloud_id, recovery_authorized)
             try:
-                worker = self._get_media_worker()
                 worker_base_url = str(getattr(worker, 'base_url', worker_base_url) or worker_base_url).strip().rstrip('/')
                 upload_response = worker.put_file(
                     prepared_path,
