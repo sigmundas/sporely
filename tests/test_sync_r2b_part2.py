@@ -1,0 +1,146 @@
+"""R2b part 2: a downloaded file is installed through a staged install that
+returns the generation it installed (V2), and that generation, never the
+file read afterwards, is the photo's acknowledgement (R2b round 1 item 5).
+
+The cloud is the shared PostgREST double of ``test_sync_key_child_identity``
+(option B). A mock transport: these tests prove the client flow, not live
+server behaviour.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from database import observation_sync_state as state
+from database.schema import get_connection
+from tests.test_sync_key_child_identity import (
+    _row,
+    two_desktops,  # noqa: F401  (fixture)
+)
+from tests.test_sync_r2a_part2 import _linked_full
+from tests.test_sync_r2c_records import _entries
+from utils import cloud_sync
+from utils.cloud_sync_impl import image_pull, image_push
+from utils.cloud_sync_impl.child_reconcile import reconcile_children
+from utils.cloud_sync_impl.sync_commit import record_child_review
+
+
+def _installs() -> list[tuple]:
+    conn = get_connection()
+    try:
+        return conn.execute("SELECT image_id, old_path, new_path FROM sync_pending_file_installs").fetchall()
+    finally:
+        conn.close()
+
+
+def _missing_photo(tmp_path, monkeypatch):
+    """A linked photo whose local file is gone; the storage double serves
+    the bytes it was uploaded from."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    old_path = _row("images", image_id)["filepath"]
+    served = tmp_path / "served_object"
+    shutil.copyfile(old_path, served)
+    Path(old_path).unlink()
+    monkeypatch.setattr(cloud_sync.SporelyCloudClient, "download_image_file",
+                        lambda self, key, target: shutil.copyfile(served, target))
+    return cloud, obs_id, image_id, obs_cloud_id, old_path
+
+
+def test_a_missing_file_is_installed_through_a_staged_install(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
+
+    ctx = reconcile_children(cloud.client(), obs_id, obs_cloud_id)
+
+    new_path = _row("images", image_id)["filepath"]
+    assert Path(new_path).exists()
+    assert ctx.media_outcomes[image_id] == "installed"
+    assert _installs() == [], "the install record ends with its commit"
+    installed = state.file_generation_now(new_path)
+    acknowledged = _entries(obs_id)[image_id]["image"]["filepath"]
+    assert acknowledged["sha256"] == installed["sha256"]
+
+
+def test_an_install_the_photo_was_reviewed_for_meanwhile_is_refused_and_both_files_kept(
+        two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
+    cloud_photo = str(_row("images", image_id)["cloud_id"])
+    real_download = image_pull._download_cloud_photo
+
+    def _download_then_review(*args, **kwargs):
+        path = real_download(*args, **kwargs)
+        record_child_review(obs_id, [state.photo_unit(cloud_photo)], reasons=["test"])
+        return path
+
+    monkeypatch.setattr(image_pull, "_download_cloud_photo", _download_then_review)
+
+    ctx = reconcile_children(cloud.client(), obs_id, obs_cloud_id)
+
+    assert _row("images", image_id)["filepath"] == old_path, "the row is never pointed at the download"
+    assert not Path(old_path).exists(), "nothing is written at the row's own path"
+    assert ctx.media_outcomes[image_id] == "wait"
+    assert any("not installed" in message for message in ctx.held)
+    assert _installs() == []
+    kept = [p for p in Path(old_path).parent.iterdir() if p.stem.startswith(Path(old_path).stem)]
+    assert kept, "the downloaded file is kept"
+
+
+def test_an_install_is_dropped_when_a_file_appeared_at_the_old_path(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
+    new_path = tmp_path / "staged.jpg"
+    new_path.write_bytes(b"downloaded")
+    conn = get_connection()
+    try:
+        install_id = state.stage_file_install(conn.cursor(), image_id=image_id, reason="materialize",
+                                              old_path=old_path, new_path=str(new_path))
+        conn.commit()
+        Path(old_path).write_bytes(b"restored by the user")
+        assert state.finish_file_install(conn.cursor(), install_id) is None
+        conn.commit()
+    finally:
+        conn.close()
+    assert _row("images", image_id)["filepath"] == old_path
+    assert new_path.exists() and Path(old_path).exists(), "both files kept"
+
+
+def test_startup_finishes_an_interrupted_install(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
+    new_path = tmp_path / "staged.jpg"
+    new_path.write_bytes(b"downloaded")
+    conn = get_connection()
+    try:
+        state.stage_file_install(conn.cursor(), image_id=image_id, reason="materialize", old_path=old_path,
+                                 new_path=str(new_path))
+        conn.commit()               # (the crash: the second commit never ran)
+        assert state.finish_pending_file_installs(conn.cursor()) == 1
+        conn.commit()
+    finally:
+        conn.close()
+    assert _row("images", image_id)["filepath"] == str(new_path)
+    assert _installs() == []
+
+
+def test_an_installed_file_replaced_before_its_acknowledgement_is_still_owed(two_desktops, tmp_path, monkeypatch):
+    """R2b round 1 item 5: the acknowledgement is the generation the install
+    returned; a file edited after the install is a change the next media
+    sync uploads."""
+    cloud, obs_id, image_id, obs_cloud_id, _old = _missing_photo(tmp_path, monkeypatch)
+    real_finish = image_pull._finish_downloaded_file
+
+    def _finish_then_edit(observation_id, local_image_id, path):
+        real_finish(observation_id, local_image_id, path)
+        with open(path, "ab") as handle:
+            handle.write(b"edited by an external editor")
+
+    monkeypatch.setattr(image_pull, "_finish_downloaded_file", _finish_then_edit)
+
+    reconcile_children(cloud.client(), obs_id, obs_cloud_id)
+
+    new_path = _row("images", image_id)["filepath"]
+    acknowledged = _entries(obs_id)[image_id]["image"]["filepath"]
+    assert acknowledged["sha256"] != state.file_generation_now(new_path)["sha256"]
+    img = dict(_row("images", image_id))
+    remote = cloud.rows("observation_images")[0]
+    owed, _generation = image_push.bytes_owed(cloud.client(), obs_id, img, remote, pending_unlinked=set())
+    assert owed == image_push.OWED_REPLACE
+

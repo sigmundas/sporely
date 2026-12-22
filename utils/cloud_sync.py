@@ -323,15 +323,12 @@ from database.observation_sync_state import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     CLOUD_IMAGE_STORAGE_EXCLUDED_SETTING_PREFIX,
     _CLOUD_IMAGE_STORAGE_INTENT_LEDGER_PREFIX,
-    _SETTING_CLOUD_IMAGE_FILE_SIG_PREFIX,
     _SETTING_CLOUD_IMAGE_PROMOTION_PENDING_PREFIX,
-    _clear_cloud_image_file_signature,
     _clear_local_cloud_media_signature,
     _CLOUD_LOCAL_MEDIA_RENDER_VERSION,
     _acknowledged_photo_file_signatures,
     _with_state_cursor,
     _clear_pending_image_promotion_key,
-    _cloud_image_file_signature_key,
     _cloud_image_promotion_pending_key,
     _cloud_image_storage_excluded_ids_key,
     _cloud_image_storage_intent_ledger_key,
@@ -339,11 +336,9 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _cloud_metadata_only_image_ids_key,
     _explicit_image_restore_source,
     _explicit_image_restore_source_key,
-    _load_cloud_image_file_signature,
     _load_local_cloud_media_signature,
     _load_pending_image_promotion_key,
     _set_cloud_image_metadata_only_state,
-    _store_cloud_image_file_signature,
     _store_local_cloud_media_signature,
     _store_pending_image_promotion_key,
     _with_observation_cursor,
@@ -1047,7 +1042,6 @@ from utils.cloud_sync_impl.mosaic_signature import (  # noqa: F401  (facade re-e
 from utils.cloud_sync_impl.image_files import (  # noqa: F401  (facade re-export)
     _build_worker_storage_path,
     _detected_image_extension,
-    _file_content_signature,
     _new_image_storage_suffix,
     _rename_to_detected_image_extension,
 )
@@ -1194,6 +1188,7 @@ from utils.cloud_sync_impl.sync_lock import (  # noqa: F401  (facade re-export)
     sync_lock_held,
 )
 from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
+    install_downloaded_photo,
     AUTOMATIC,
     CONVERGE,
     DELETE_INTENT,
@@ -3744,7 +3739,6 @@ def unlink_local_observation_from_cloud(local_id: int) -> dict:
         raise CloudSyncError(f'Local observation {local_id} not found')
 
     cloud_id = str(local_obs.get('cloud_id') or '').strip()
-    image_rows = list(ImageDB.get_images_for_observation(int(local_id)) or [])
 
     # One transaction (B2): a new link generation, and no link, intents,
     # reviews or baseline of the old binding, for the row and its children.
@@ -3776,13 +3770,6 @@ def unlink_local_observation_from_cloud(local_id: int) -> dict:
         conn.close()
 
     _clear_local_cloud_media_signature(int(local_id))
-    for image_row in image_rows:
-        image_id = _safe_int(image_row.get('id'))
-        cloud_image_id = str(image_row.get('cloud_id') or '').strip()
-        if image_id > 0:
-            _clear_cloud_image_file_signature(int(local_id), image_id)
-        if cloud_image_id:
-            _clear_cloud_image_file_signature(int(local_id), cloud_image_id)
     return {'local_id': int(local_id), 'cloud_id': cloud_id}
 
 

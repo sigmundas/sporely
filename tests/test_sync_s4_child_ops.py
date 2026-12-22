@@ -570,7 +570,7 @@ def test_materializing_never_applies_a_photo_with_an_unsettled_write(two_desktop
     cloud = VersionedCloud()
     obs_id, image_id, row = _lost_answer_then_newer_edit(tmp_path, cloud)
     restored = []
-    monkeypatch.setattr(image_pull, "restore_missing_photo_file", lambda *a, **k: restored.append(a) or True)
+    monkeypatch.setattr(image_pull, "restore_missing_photo_file", lambda *a, **k: restored.append(a) or {"path": "restored", "size": 1, "mtime_ns": 1})
     from pathlib import Path as _P
 
     _P(_row("images", image_id)["filepath"]).unlink()      # the repair path

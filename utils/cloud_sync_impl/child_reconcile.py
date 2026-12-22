@@ -531,7 +531,9 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
     unsent = (decision.action == SEND or decision.order == SEND) and not allowed
     installed = None
     if materialize and local_photo_file_missing(img, remote):
-        installed = restore_missing_photo_file(client, ctx.observation_id, img, remote)
+        installed = restore_missing_photo_file(client, ctx.observation_id, img, remote,
+                                               cloud_observation_id=ctx.obs_cloud_id,
+                                               link_generation=generation_seq)
         if installed:
             ctx.downloaded += 1
         else:
@@ -603,10 +605,15 @@ def _insert_cloud_photo_row(client, ctx: ChildPass, remote: dict, *, materialize
     binding = _child_pass_binding(ctx.observation_id)
     if binding is None:
         return
-    local_id = insert_cloud_photo(client, ctx.observation_id, remote)
+    installed: dict = {}
+    local_id = insert_cloud_photo(client, ctx.observation_id, remote, installed=installed)
     if not local_id:
         return
-    ctx.photo_outcome(local_id, PHOTO_INSTALLED)
+    from utils.cloud_sync_impl.media_signature import _path_stat_signature
+
+    # (A file-less anchor installs no file: its empty path is what it holds.)
+    ctx.photo_outcome(local_id, PHOTO_INSTALLED, file=installed.get('generation') or _path_stat_signature(
+        (ImageDB.get_image(local_id) or {}).get('filepath')))
     ctx.changed_local = True
     ctx.downloaded += 0 if _is_metadata_only_microscope_cloud_image(remote) else 1
     commit_child_apply(

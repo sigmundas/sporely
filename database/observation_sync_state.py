@@ -2572,3 +2572,94 @@ def child_write_allowed_for_image(cursor, image_id) -> bool:
         return True
     row = cursor.fetchone()
     return True if row is None or row[0] is None else child_write_allowed(cursor, row[0])
+
+
+# ── R2b: staged local file installs (V2) ────────────────────────────────────
+#
+# A downloaded file never replaces the row's working file in place: it is
+# written to a new path, the install is recorded with the old file's
+# generation (``stage_file_install``), and a second commit points the row at
+# the new path only while the old file still has that generation and the row
+# still names it (``finish_file_install``). Neither file is ever deleted.
+# An install a crash interrupted is finished at startup under the same
+# check, or dropped with both files kept.
+
+
+def file_generation_now(path) -> dict | None:
+    """``{'path', 'size', 'mtime_ns', 'sha256'}`` of a file, ``None`` when
+    it is missing."""
+    import hashlib
+    from pathlib import Path
+
+    text = str(path or "").strip()
+    if not text:
+        return None
+    try:
+        stat = Path(text).stat()
+        digest = hashlib.sha256()
+        with Path(text).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return {"path": text, "exists": True, "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns),
+            "sha256": digest.hexdigest()}
+
+
+def stage_file_install(cursor, *, image_id: int, reason: str, old_path: str, new_path: str) -> int:
+    """Record a pending install of ``new_path`` over the row's ``old_path``
+    with the old file's generation now (all ``NULL``: missing)."""
+    old = file_generation_now(old_path) or {}
+    cursor.execute(
+        "INSERT INTO sync_pending_file_installs (image_id, reason, old_path, old_size, old_mtime_ns, old_sha256, "
+        "new_path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (int(image_id), str(reason), str(old_path or ""), old.get("size"), old.get("mtime_ns"), old.get("sha256"),
+         str(new_path), _now()),
+    )
+    return int(cursor.lastrowid)
+
+
+def finish_file_install(cursor, install_id: int, *, allowed=None) -> dict | None:
+    """Point the row at the staged file, in the caller's transaction, only
+    while the row still names the old path, the old file still has the
+    generation recorded (still missing, when it was missing) and
+    ``allowed(cursor, image_row)`` (the sync's binding and review checks)
+    holds. Returns the installed file's generation; ``None`` when the
+    install was dropped (both files are kept). The record ends either way."""
+    record = cursor.execute(
+        "SELECT image_id, old_path, old_size, old_mtime_ns, old_sha256, new_path FROM sync_pending_file_installs "
+        "WHERE install_id = ?", (int(install_id),)).fetchone()
+    if record is None:
+        return None
+    cursor.execute("DELETE FROM sync_pending_file_installs WHERE install_id = ?", (int(install_id),))
+    image_id, old_path, old_size, old_mtime_ns, old_sha256, new_path = record
+    row = cursor.execute("SELECT id, observation_id, cloud_id, filepath FROM images WHERE id = ?",
+                         (int(image_id),)).fetchone()
+    if row is None or str(row[3] or "") != str(old_path or ""):
+        return None                 # deleted, or pointed elsewhere since it was staged
+    now = file_generation_now(old_path) if str(old_path or "").strip() else None
+    if old_size is None:
+        if now is not None:
+            return None             # a file appeared where none was: kept, not replaced
+    elif now is None or (now["size"], now["mtime_ns"], now["sha256"]) != (old_size, old_mtime_ns, old_sha256):
+        return None                 # the old file changed since it was staged: kept
+    installed = file_generation_now(new_path)
+    if installed is None:
+        return None
+    if allowed is not None and not allowed(cursor, {"id": row[0], "observation_id": row[1], "cloud_id": row[2]}):
+        return None
+    cursor.execute("UPDATE images SET filepath = ? WHERE id = ?", (str(new_path), int(image_id)))
+    return installed
+
+
+def finish_pending_file_installs(cursor) -> int:
+    """Startup: finish every install a crash interrupted, under the same
+    check (or drop it, both files kept). Returns the installs finished."""
+    if not _table_exists(cursor, "sync_pending_file_installs"):
+        return 0
+    finished = 0
+    for (install_id,) in cursor.execute(
+            "SELECT install_id FROM sync_pending_file_installs ORDER BY install_id").fetchall():
+        if finish_file_install(cursor, int(install_id)) is not None:
+            finished += 1
+    return finished

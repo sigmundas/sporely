@@ -187,7 +187,6 @@ def test_an_inserted_cloud_photo_resolves_calibration_uuid_to_local_calibration_
     monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: path)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
 
     desktop_id_calls = []
     captured = {}

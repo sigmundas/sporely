@@ -139,7 +139,7 @@ def test_create_local_from_remote_imports_measurements_from_cloud_anchored_image
         finally:
             conn.close()
 
-    def fake_insert_cloud_photo(client, local_id, remote_image):
+    def fake_insert_cloud_photo(client, local_id, remote_image, **_kwargs):
         call_order.append("images")
         _insert_image(
             db_path,

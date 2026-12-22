@@ -46,19 +46,6 @@ def _build_worker_storage_path(
     )
 
 
-def _file_content_signature(path: str | Path) -> str:
-    file_path = Path(path)
-    if not file_path.exists() or not file_path.is_file():
-        return ''
-    digest = hashlib.sha1()
-    with open(file_path, 'rb') as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _detected_image_extension(path: str | Path) -> str:
     try:
         with Image.open(path) as img:

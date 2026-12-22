@@ -23,7 +23,6 @@ from utils.cloud_sync_impl.common import (
 )
 
 
-_SETTING_CLOUD_IMAGE_FILE_SIG_PREFIX = "sporely_cloud_image_file_sig_"
 
 
 #: The local media signature's render version (a new one reads as a change
@@ -37,13 +36,6 @@ _CLOUD_LOCAL_MEDIA_RENDER_VERSION = "2"
 # non-NULL remote storage_path equal to the marker must be treated as
 # unconfirmed — bytes may never have reached storage.
 _SETTING_CLOUD_IMAGE_PROMOTION_PENDING_PREFIX = "sporely_cloud_image_promotion_pending_"
-
-
-def _cloud_image_file_signature_key(observation_id: int | str, image_id: int | str) -> str:
-    return (
-        f"{_SETTING_CLOUD_IMAGE_FILE_SIG_PREFIX}"
-        f"{str(observation_id or '').strip()}_{str(image_id or '').strip()}"
-    )
 
 
 def _cloud_metadata_only_image_ids_key(observation_id: int | str) -> str:
@@ -77,27 +69,6 @@ def _cloud_image_storage_excluded_ids_key(observation_id: int | str) -> str:
 
 def _cloud_image_storage_intent_ledger_key(observation_id: int | str) -> str:
     return f"{_CLOUD_IMAGE_STORAGE_INTENT_LEDGER_PREFIX}{str(observation_id or '').strip()}"
-
-
-def _load_cloud_image_file_signature(observation_id: int | str, image_id: int | str) -> str:
-    return str(
-        SettingsDB.get_setting(_cloud_image_file_signature_key(observation_id, image_id), '') or ''
-    ).strip()
-
-
-def _store_cloud_image_file_signature(
-    observation_id: int | str,
-    image_id: int | str,
-    signature: str,
-) -> None:
-    SettingsDB.set_setting(
-        _cloud_image_file_signature_key(observation_id, image_id),
-        str(signature or '').strip(),
-    )
-
-
-def _clear_cloud_image_file_signature(observation_id: int | str, image_id: int | str) -> None:
-    SettingsDB.set_setting(_cloud_image_file_signature_key(observation_id, image_id), '')
 
 
 def _load_pending_image_promotion_key(observation_id: int | str, image_id: int | str) -> str:

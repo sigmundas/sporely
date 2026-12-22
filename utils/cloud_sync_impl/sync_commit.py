@@ -1284,3 +1284,42 @@ def commit_resolution(rebase) -> CommitResult:
         raise
     finally:
         conn.close()
+
+
+def install_downloaded_photo(*, observation_id: int, cloud_observation_id: str, link_generation: int,
+                             image_id: int, cloud_photo_id: str, old_path: str, new_path: str) -> dict | None:
+    """Install a downloaded file as a linked photo's working file (V2): the
+    install is recorded with the old file's generation in one commit, and a
+    second commit points the row at the new file only while the old one is
+    unchanged, the row still names it, the observation is still bound to
+    the same cloud observation and link generation, the photo is still that
+    cloud photo's, and no review locks it. Returns the installed file's
+    generation; ``None`` when the install was dropped (both files kept)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        install_id = state.stage_file_install(conn.cursor(), image_id=int(image_id), reason='materialize',
+                                              old_path=str(old_path or ''), new_path=str(new_path))
+        conn.commit()
+    finally:
+        conn.close()
+
+    def allowed(cursor, row) -> bool:
+        bound = cursor.execute('SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?',
+                               (int(observation_id),)).fetchone()
+        if bound is None or (str(bound[0] or '').strip(), int(bound[1] or 0)) != (
+                str(cloud_observation_id or '').strip(), int(link_generation)):
+            return False
+        if int(row['observation_id'] or 0) != int(observation_id) \
+                or str(row['cloud_id'] or '').strip() != str(cloud_photo_id or '').strip():
+            return False
+        return not review_lock(cursor, int(observation_id), [state.photo_unit(cloud_photo_id)], AUTOMATIC)
+
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        installed = state.finish_file_install(conn.cursor(), install_id, allowed=allowed)
+        conn.commit()
+    finally:
+        conn.close()
+    return installed

@@ -34,7 +34,6 @@ from utils.cloud_sync_impl.exif import (
 )
 from utils.cloud_sync_impl.image_files import (
     _detected_image_extension,
-    _file_content_signature,
     _rename_to_detected_image_extension,
 )
 from utils.cloud_sync_impl.image_policy import (
@@ -60,7 +59,6 @@ from utils.cloud_sync_impl.progress import (
 from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at_to_local
 from utils.cloud_sync_impl.remote_reads import _group_remote_measurements_by_observation
 from utils.cloud_sync_impl.sample_source import _cloud_to_desktop_sample_source
-from utils.cloud_sync_impl.sync_state import _store_cloud_image_file_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
 
 
@@ -358,7 +356,8 @@ def _download_cloud_photo(client, local_observation_id: int, remote_image: dict,
     return download_path
 
 
-def insert_cloud_photo(client, local_observation_id: int, remote_image: dict) -> int | None:
+def insert_cloud_photo(client, local_observation_id: int, remote_image: dict, *,
+                       installed: dict | None = None) -> int | None:
     """Insert-local of one cloud photo with its bytes (the pull and Download
     from Cloud). Returns the new local id; ``None`` when nothing was
     inserted (no storage key, the object missing from storage, or a key
@@ -422,29 +421,42 @@ def insert_cloud_photo(client, local_observation_id: int, remote_image: dict) ->
         _update_image_columns_without_touching_observation(
             local_image_id, {'cloud_id': cloud_image_id, 'synced_at': datetime.now(timezone.utc).isoformat()},
         )
+        if isinstance(installed, dict):
+            # The file this insert installed (its acknowledgement), read
+            # before anything else of the sync can see the row.
+            from database.observation_sync_state import file_generation_now
+
+            installed['generation'] = file_generation_now((ImageDB.get_image(local_image_id) or {}).get('filepath'))
         _finish_downloaded_file(int(local_observation_id), local_image_id, download_path)
         return local_image_id
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def restore_missing_photo_file(client, local_observation_id: int, local_image: dict, remote_image: dict) -> bool:
-    """Download the object of a linked photo whose local file is missing.
-    Never over an existing file (V2: a working file is never overwritten in
-    place; replacements are R2b's staged installs), and never its metadata
-    (the row's own decision). ``False`` when the object is missing from
-    storage."""
+def restore_missing_photo_file(client, local_observation_id: int, local_image: dict, remote_image: dict,
+                               *, cloud_observation_id: str, link_generation: int) -> dict | None:
+    """Download the object of a linked photo whose local file is missing,
+    to a new path, and install it as the row's file through a staged
+    install (``sync_commit.install_downloaded_photo``, V2): the row is
+    pointed at it only while its old file is still missing, the row and its
+    binding are unchanged and no review locks it. Never its metadata (the
+    row's own decision). Returns the installed file's generation; ``None``
+    when the object is missing from storage. Raises ``ChildOpHeld`` when the
+    install was refused (the downloaded file is kept)."""
+    from utils.cloud_sync_impl.sync_commit import install_downloaded_photo
+    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
+
     existing = str(local_image.get('filepath') or '').strip()
-    if _resolve_existing_local_image_asset_path(existing) is not None:
-        return True
     image_id = _safe_int(local_image.get('id'))
     temp_dir = Path(tempfile.mkdtemp(prefix=f'sporely_cloud_image_{image_id}_'))
     try:
         download_path = _download_cloud_photo(client, int(local_observation_id), remote_image, temp_dir)
         if download_path is None:
-            return False
+            return None
         if existing:
-            target = Path(existing)
+            # Beside the old path, never at it: until the install commits,
+            # the row's own path is not written.
+            target = Path(existing).with_name(f'{Path(existing).stem}_restored{Path(existing).suffix}')
         else:
             observation = ObservationDB.get_observation(int(local_observation_id)) or {}
             folder = str(observation.get('folder_path') or '').strip()
@@ -459,9 +471,16 @@ def restore_missing_photo_file(client, local_observation_id: int, local_image: d
             counter += 1
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(download_path, target)
-        ImageDB.update_image(image_id, filepath=str(target), sync_owned=True)
+        installed = install_downloaded_photo(
+            observation_id=int(local_observation_id), cloud_observation_id=cloud_observation_id,
+            link_generation=int(link_generation), image_id=image_id,
+            cloud_photo_id=str(remote_image.get('id') or '').strip(), old_path=existing, new_path=str(target),
+        )
+        if installed is None:
+            raise ChildOpHeld(f'photo {image_id}: changed here while its file was downloaded; the download is '
+                              f'kept at {target} and not installed', reason='install', units=[])
         _finish_downloaded_file(int(local_observation_id), image_id, target)
-        return True
+        return installed
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -469,12 +488,6 @@ def restore_missing_photo_file(client, local_observation_id: int, local_image: d
 def _finish_downloaded_file(local_observation_id: int, image_id: int, path) -> None:
     try:
         _profile_generate_all_sizes(str(path), int(image_id))
-    except Exception:
-        pass
-    try:
-        file_sig = _file_content_signature(str(path))
-        if file_sig:
-            _store_cloud_image_file_signature(int(local_observation_id), int(image_id), file_sig)
     except Exception:
         pass
     _increment_sync_summary(_cloud_sync_current_summary(), 'remote_media_materializations')
