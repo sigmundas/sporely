@@ -87,6 +87,8 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     # R2c: "keep only on this device", one record per local row.
     "sync_kept_local_photos": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "sync_kept_local_measurements": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # R5: the user's measurement deletions still to be sent (a restore empties it).
+    "measurement_tombstones": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     # R2c: the acknowledged local media signature, one entry per photo.
     "sync_photo_media_signatures": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "portable_import_provenance": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

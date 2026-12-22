@@ -128,6 +128,11 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             conn.rollback()
             raise ChildOpHeld(f'{unit_key}: its removal was cancelled here; not sent', reason='cancelled',
                               units=[unit_key])
+        if op == 'delete' and state.queued_deletion_of(
+                state.queued_measurement_deletions(cursor, int(observation_id)), before) is None:
+            conn.rollback()
+            raise ChildOpHeld(f'{unit_key}: its deletion is not queued here; not sent', reason='cancelled',
+                              units=[unit_key])
         existing = state.load_child_op(cursor, kind, unit_key)
         if resend is not None:
             if existing is None or int(existing['op_id']) != int(resend.op_id):

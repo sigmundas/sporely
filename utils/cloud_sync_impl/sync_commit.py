@@ -689,6 +689,14 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
                                                (str(cloud_id),)).fetchone() is None
             cursor.execute('UPDATE image_tombstones SET delete_synced_at = COALESCE(delete_synced_at, ?) '
                            'WHERE deleted_cloud_id = ?', (datetime.now(timezone.utc).isoformat(), str(cloud_id)))
+        if op.op == 'delete':
+            # The deletion is done in the commit that consumes its record: its
+            # queue entry and the row's baseline go with it.
+            queued = state.queued_deletion_of(state.queued_measurement_deletions(cursor, op.observation_id), op.before)
+            if queued is not None:
+                state.end_measurement_deletion(cursor, queued['id'])
+            cursor.execute("DELETE FROM child_sync_baselines WHERE kind = 'measurement' AND cloud_id = ?",
+                           (str(cloud_id),))
         row = cursor.execute(
             'SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?', (int(op.observation_id),),
         ).fetchone()
@@ -1155,6 +1163,14 @@ def commit_resolution(rebase) -> CommitResult:
                     conn.rollback()
                     return CommitResult(False, 'child_download')
                 inserted[(child.kind, str(child.cloud_id))] = local_child
+            if child.deletion is not None:
+                shown_row = {'id': child.cloud_id or child.absent_cloud_id, 'sync_key': child.sync_key}
+                queued = state.queued_deletion_of(state.queued_measurement_deletions(cursor, obs_id), shown_row)
+                if child.deletion and queued is None:
+                    conn.rollback()
+                    return CommitResult(False, 'deletion_cancelled')
+                if queued is not None and not child.deletion:
+                    state.end_measurement_deletion(cursor, queued['id'])
             if child.absent_cloud_id and cursor.execute(
                     f'SELECT 1 FROM {table} WHERE cloud_id = ? LIMIT 1', (str(child.absent_cloud_id),)).fetchone():
                 # Downloaded since the comparison (R2c round 1 item 10): the
@@ -1187,7 +1203,7 @@ def commit_resolution(rebase) -> CommitResult:
         local_units = set(rebase.local_units)
         if rebase.statistics:
             text = _local_statistics(cursor, obs_id)
-            if text is None:
+            if text is None and not any(child.deletion for child in rebase.children):
                 # Nothing to recompute from: existing statistics are never
                 # cleared by a recompute.
                 conn.rollback()

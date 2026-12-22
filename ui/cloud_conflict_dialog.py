@@ -1314,6 +1314,8 @@ class CloudConflictDialog(QDialog):
                 'added_cloud': self.tr('Added only on Sporely Cloud'),
                 'baseline_unavailable': self.tr('Previous synchronized state is unavailable; current versions differ.'),
             }.get(comparison.get('change_origin'), self.tr('Current versions differ'))
+            if comparison.get('deleted_here'):
+                origin = self.tr('Deleted on this device and changed on Sporely Cloud')
             layout.addWidget(QLabel(origin, box))
             measurement_identity = str(local_id or cloud_id or '')
             if status == 'values_differ':
@@ -1338,9 +1340,11 @@ class CloudConflictDialog(QDialog):
                 layout.addWidget(self._choice_widget(
                     f'measurement:cloud:{measurement_identity}',
                     {'kind': 'measurement', 'side': 'cloud_only', 'identity': measurement_identity,
-                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
-                    [('download', self.tr('Download to this device')),
-                     ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
+                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True,
+                     'deleted_here': bool(comparison.get('deleted_here'))},
+                    ([('delete_cloud', self.tr('Delete in Sporely Cloud'))] if comparison.get('deleted_here') else [])
+                    + [('download', self.tr('Download to this device')),
+                       ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
                     box,
                 ))
             for presentation in comparison.get('presentation_differences') or []:
@@ -1529,7 +1533,7 @@ class CloudConflictDialog(QDialog):
                 elif side == 'local_only':
                     choice = 'upload'
                 elif side == 'cloud_only':
-                    choice = 'keep_cloud'
+                    choice = 'delete_cloud' if spec.get('deleted_here') else 'keep_cloud'
             elif preset == 'cloud':
                 if kind in {'field', 'image_metadata'} or side == 'matched':
                     choice = 'cloud'

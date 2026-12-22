@@ -257,6 +257,9 @@ def ensure_observation_sync_state_schema(cursor) -> dict[str, int]:
             _ensure_removal_intents(cursor, counts)
         with _savepoint(cursor, "r2c_photo_signatures"):
             _ensure_photo_signatures(cursor, counts)
+        with _savepoint(cursor, "r5_measurement_tombstones"):
+            for statement in _MEASUREMENT_TOMBSTONES_SQL:
+                cursor.execute(statement)
     return counts
 
 
@@ -1140,6 +1143,72 @@ def forget_photo_media_signatures(cursor, observation_id: int | None = None, ima
                            f"({','.join('?' for _ in ids)})", ids)
         return
     cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?", (int(observation_id),))
+
+
+# ── R5: the user's measurement deletions still to be sent (§10.6) ───────────
+
+_MEASUREMENT_TOMBSTONES_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS measurement_tombstones (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        observation_id         INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+        deleted_cloud_id       TEXT    UNIQUE,
+        sync_key               TEXT    UNIQUE,
+        deleted_image_cloud_id TEXT    NOT NULL,
+        intent                 TEXT    NOT NULL CHECK (intent IN ('local')),
+        deleted_at             TEXT    NOT NULL,
+        CHECK (deleted_cloud_id IS NOT NULL OR sync_key IS NOT NULL)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_measurement_tombstones_observation "
+    "ON measurement_tombstones(observation_id)",
+)
+
+
+def queue_measurement_deletions(cursor, measurement_ids) -> None:
+    """Queue the cloud deletion of these measurements, in the transaction in
+    which the user's own deletion removes them (called before it; nothing
+    else may call this: a missing row, a pull, an unlink or an import is no
+    deletion). Only a measurement of a linked observation, on a photo with a
+    cloud row, that is not kept only on this device. One without a link is
+    queued by its key: its create may have landed unanswered."""
+    kept = kept_local_ids(cursor, "measurement")
+    for measurement_id in measurement_ids:
+        row = cursor.execute(
+            "SELECT i.observation_id, NULLIF(TRIM(COALESCE(m.cloud_id, '')), ''), "
+            "NULLIF(TRIM(COALESCE(m.sync_key, '')), ''), i.cloud_id "
+            "FROM spore_measurements m JOIN images i ON i.id = m.image_id "
+            "JOIN observations o ON o.id = i.observation_id "
+            "WHERE m.id = ? AND TRIM(COALESCE(o.cloud_id, '')) <> '' AND TRIM(COALESCE(i.cloud_id, '')) <> ''",
+            (int(measurement_id),)).fetchone()
+        if row is None or int(measurement_id) in kept or not (row[1] or row[2]):
+            continue
+        cursor.execute(
+            "INSERT OR REPLACE INTO measurement_tombstones "
+            "(observation_id, deleted_cloud_id, sync_key, deleted_image_cloud_id, intent, deleted_at) "
+            "VALUES (?, ?, ?, ?, 'local', ?)", (int(row[0]), row[1], row[2], str(row[3]).strip(), _now()))
+
+
+def queued_measurement_deletions(cursor, observation_id: int) -> list[dict]:
+    """The observation's queued measurement deletions, oldest first."""
+    return [
+        {"id": int(row[0]), "cloud_id": row[1], "sync_key": row[2], "image_cloud_id": row[3]}
+        for row in cursor.execute(
+            "SELECT id, deleted_cloud_id, sync_key, deleted_image_cloud_id FROM measurement_tombstones "
+            "WHERE observation_id = ? AND intent = 'local' ORDER BY id", (int(observation_id),)).fetchall()
+    ]
+
+
+def queued_deletion_of(deletions: list[dict], cloud_row: dict) -> dict | None:
+    """The queued deletion that names this cloud measurement row, by its id
+    or (a create that was never answered) its key."""
+    cloud_id, key = str(cloud_row.get("id") or "").strip(), str(cloud_row.get("sync_key") or "").strip()
+    return next((entry for entry in deletions if entry["cloud_id"] == cloud_id
+                 or (not entry["cloud_id"] and key and entry["sync_key"] == key)), None)
+
+
+def end_measurement_deletion(cursor, deletion_id: int) -> None:
+    cursor.execute("DELETE FROM measurement_tombstones WHERE id = ?", (int(deletion_id),))
 
 
 def kept_local_entries(cursor) -> dict[str, list[dict]]:
@@ -2297,12 +2366,11 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     changed = max(0, cursor.rowcount or 0)
     if observation_id is None:
         _bump_binding_generation(cursor)
-    # Pending jobs stay (owed to the next link, which rebinds them); an
-    # outstanding child operation of the old binding can never be
-    # settled under another one.
+    # An outstanding child operation or a queued measurement deletion of the
+    # old binding can never be settled under another one.
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
                   "observation_sync_create_markers", "child_sync_baselines",
-                  "observation_sync_child_ops", "sync_photo_media_signatures"):
+                  "observation_sync_child_ops", "sync_photo_media_signatures", "measurement_tombstones"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:

@@ -28,6 +28,7 @@ from .observation_sync_state import (
     child_write_allowed,
     forget_cloud_binding,
     mark_child_pending,
+    queue_measurement_deletions,
     record_child_edits_for_images,
     record_child_edits_for_measurements,
     record_local_child_edit,
@@ -4776,11 +4777,14 @@ class MeasurementDB:
         conn = get_connection()
         try:
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM spore_measurements "
+            cursor.execute("BEGIN IMMEDIATE")
+            replaced = [row[0] for row in cursor.execute(
+                "SELECT id FROM spore_measurements "
                 "WHERE image_id = ? AND COALESCE(LOWER(measurement_type), '') = 'calibration'",
                 (image_id,),
-            )
+            ).fetchall()]
+            queue_measurement_deletions(cursor, replaced)
+            cursor.executemany("DELETE FROM spore_measurements WHERE id = ?", [(row_id,) for row_id in replaced])
             meas_id = MeasurementDB._insert_measurement(
                 cursor,
                 image_id,
@@ -5197,6 +5201,8 @@ class MeasurementDB:
                 observation_id = int(row[0]) if row and row[0] is not None else None
             except Exception:
                 observation_id = None
+            # The user's own deletion: its cloud copy goes with the next sync.
+            queue_measurement_deletions(cursor, [measurement_id])
             cursor.execute(
                 'DELETE FROM spore_annotations WHERE measurement_id = ?',
                 (measurement_id,)

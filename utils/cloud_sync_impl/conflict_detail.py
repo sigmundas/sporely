@@ -591,6 +591,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     cloud rows with their versions, the local row's revision, link and
     baseline revision read before them, the reviews read): Apply rebases
     onto exactly that, or refuses (``resolution.apply_resolution``)."""
+    from utils.cloud_sync_impl.tombstones import _queued_deletions
     from utils.cloud_sync_impl.sync_commit import read_guard
 
     guard = read_guard(int(local_id))
@@ -1220,9 +1221,22 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             identity_reasons=identity_reasons,
         ))
 
+    automatic_media_decisions: list[dict] = []
+    queued_deletions = _queued_deletions(int(local_id))
     for remote_measurement in remote_measurements:
         remote_measurement_id = str(remote_measurement.get('id') or '').strip()
         if remote_measurement_id in paired_remote_measurement_ids:
+            continue
+        deleted_here = observation_sync_state.queued_deletion_of(queued_deletions, remote_measurement) is not None
+        if deleted_here and not adoption_review and not set(reviews) & {
+                observation_sync_state.WHOLE_ROW_REVIEW, 'measurements',
+                observation_sync_state.measurement_unit(remote_measurement_id)}:
+            # Deleted on this device and not under review: the next sync
+            # deletes it in the cloud.
+            automatic_media_decisions.append({
+                'kind': 'measurement', 'side': 'cloud_only', 'action': 'delete_automatic',
+                'local_id': None, 'cloud_id': remote_measurement_id,
+            })
             continue
         if any(
             pair.get('cloud_id') == remote_measurement_id
@@ -1230,12 +1244,12 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if pair.get('status') == 'identity_conflict'
         ):
             continue
-        measurement_pairs.append(_measurement_review_pair(
+        measurement_pairs.append({**_measurement_review_pair(
             None,
             remote_measurement,
             status='cloud_only',
             pairing='unpaired',
-        ))
+        ), 'deleted_here': deleted_here})
 
     measurement_differences = [
         pair for pair in measurement_pairs if pair.get('status') != 'same'
@@ -1438,7 +1452,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             or pair.get('status') in {'identity_conflict', 'possible_match'}
         )
 
-    automatic_media_decisions: list[dict] = []
     kept_image_pairs: list[dict] = []
     children_reviewed = adoption_review or observation_sync_state.covers_children(reviews)
     for pair in image_pairs:
@@ -1748,7 +1761,8 @@ def choice_specs(detail: dict) -> list[dict]:
             m_identity = str(comparison.get('local_id') or comparison.get('cloud_id') or '')
             specs.append({'kind': 'measurement', 'side': side, 'identity': m_identity,
                           'key': f'measurement:{m_identity}',
-                          'local_id': comparison.get('local_id'), 'cloud_id': comparison.get('cloud_id')})
+                          'local_id': comparison.get('local_id'), 'cloud_id': comparison.get('cloud_id'),
+                          'deleted_here': bool(comparison.get('deleted_here'))})
     return specs
 
 

@@ -169,8 +169,9 @@ _UNVERSIONED_CHILD_COLUMNS = {
 
 
 def _sends_versioned(op: ChildOp) -> bool:
-    """Whether the write sends a column D6 versions."""
-    return any(key not in _UNVERSIONED_CHILD_COLUMNS[op.kind] for key in (op.sent or {}))
+    """Whether the write sends a column D6 versions (a deletion is the whole
+    row's)."""
+    return op.op == 'delete' or any(key not in _UNVERSIONED_CHILD_COLUMNS[op.kind] for key in (op.sent or {}))
 
 
 def _pin_unmoved(op: ChildOp, current: dict) -> bool:
@@ -180,6 +181,8 @@ def _pin_unmoved(op: ChildOp, current: dict) -> bool:
     version)."""
     if current.get('row_version') != op.expected_row_version:
         return False
+    if op.op == 'delete':
+        return True                 # the row is still there, unchanged
     fields = compare.PHOTO_FIELDS if op.kind == 'photo' else compare.MEASUREMENT_FIELDS
     return any(
         key not in _UNVERSIONED_CHILD_COLUMNS[op.kind] and key in current
@@ -286,6 +289,12 @@ def _acknowledge(op: ChildOp, row: dict, *, cloud_id: str, local_id: int | None,
     )
 
 
+def _acknowledge_deletion(op: ChildOp, cloud_id: str) -> dict:
+    """The row is gone: its record, its queued deletion and its baseline end."""
+    acknowledge_child_op(op, baseline=None, row_version=None, cloud_id=cloud_id, local_id=None)
+    return {}
+
+
 def _review_and_hold(op: ChildOp, reason: str, message: str):
     """End the operation and review the row, in one commit, whatever the
     authority (a resolution's write the cloud reverted is decided again)."""
@@ -295,6 +304,8 @@ def _review_and_hold(op: ChildOp, reason: str, message: str):
 
 def _send(client, op: ChildOp, cloud_id: str):
     try:
+        if op.op == 'delete':
+            return client._delete(_row_path(client, op, cloud_id), op=op)
         return client._patch(_row_path(client, op, cloud_id), dict(op.sent), op=op, returning=True)
     except WriteNoAnswerError:
         raise                       # outstanding: the next sync settles it from the record
@@ -314,6 +325,8 @@ def _send(client, op: ChildOp, cloud_id: str):
 def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote_row: dict, baseline_of,
              previous_baseline: dict | None = None) -> dict:
     returned = _returned_row(_send(client, op, cloud_id), remote_row, op.sent)
+    if returned is not None and op.op == 'delete':
+        return _acknowledge_deletion(op, cloud_id)
     if returned is not None:
         _acknowledge(op, returned, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline)
@@ -323,11 +336,13 @@ def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote
     # until the new read decides (a crash in between leaves it for the next
     # sync).
     current = _read_row(client, op.kind, cloud_id)
+    if current is None and op.op == 'delete':
+        return _acknowledge_deletion(op, cloud_id)      # gone: this deletion or another's
     if current is None:
         abandon_child_op(op)
         raise ChildOpHeld(f'{op.unit_key}: the cloud row is gone; not written', reason='stale',
                           units=[op.unit_key])
-    if _sent_landed(op.kind, op.sent, op.before, current):
+    if op.op != 'delete' and _sent_landed(op.kind, op.sent, op.before, current):
         # The row holds what this write sends and nothing else moved (an
         # earlier delivery landed, or the row already held it).
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
@@ -375,9 +390,12 @@ def settle_outstanding(client, kind: str, unit_key: str, *, local_id: int | None
     read_started = datetime.now(timezone.utc)
     current = _read_row(client, kind, cloud_id)
     if current is None:
-        abandon_child_op(op)
+        if op.op == 'delete':
+            _acknowledge_deletion(op, cloud_id)
+        else:
+            abandon_child_op(op)
         return None
-    if _sent_landed(kind, op.sent, op.before, current):
+    if op.op != 'delete' and _sent_landed(kind, op.sent, op.before, current):
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
                      previous_baseline=previous_baseline)
         return current
@@ -789,7 +807,7 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
         raise ChildOpHeld(f'{unit}: its observation is not linked here; not removed', reason='binding',
                           units=[unit])
     precondition, expected = _precondition(current, unit)
-    changed = _changed_since_acknowledged(observation_id, cloud_id, current)
+    changed = _changed_since_acknowledged(observation_id, 'photo', cloud_id, current)
     if changed:
         # The cloud changed the photo since this desktop last acknowledged
         # it (the version the local deletion was decided against): both
@@ -810,14 +828,14 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     return TOMBSTONE_SENT
 
 
-def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dict) -> bool | None:
-    """Whether the cloud photo moved since this desktop last acknowledged it:
+def _changed_since_acknowledged(observation_id: int, kind: str, cloud_id: str, current: dict) -> bool | None:
+    """Whether the cloud row moved since this desktop last acknowledged it:
     its acknowledged ``row_version`` when the baseline has one, else its
     content against the baseline. ``None``: no baseline (no evidence either
     way)."""
     conn = get_connection()
     try:
-        row = state.child_baseline_row(conn.cursor(), int(observation_id), 'photo', str(cloud_id))
+        row = state.child_baseline_row(conn.cursor(), int(observation_id), kind, str(cloud_id))
         conn.commit()
     finally:
         conn.close()
@@ -826,7 +844,37 @@ def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dic
     snapshot, version = row[0], row[1]
     if isinstance(version, int) and not isinstance(version, bool):
         return version != current.get('row_version')
-    return not _content_unchanged('photo', dict(snapshot or {}), current)
+    return not _content_unchanged(kind, dict(snapshot or {}), current)
+
+
+def send_measurement_deletion(client, observation_id: int, obs_cloud_id: str, deletion: dict, remote: dict) -> None:
+    """Delete one measurement the user deleted here from the cloud (its
+    queued record, ``measurement_tombstones``): one DELETE pinned to the
+    version and the photo of ``remote``, the row as this pass read it, as a
+    child operation of the observation (its reviews and the privacy hold
+    apply); the queue entry ends in the acknowledging commit. A row that
+    changed in the cloud since this desktop acknowledged it, or sits on
+    another photo than when it was deleted, is reviewed, never deleted
+    unseen. Without a baseline (a create that was never answered here) only
+    a row still at its first version is known to be unchanged. Raises
+    :class:`ChildOpHeld` when it waits."""
+    cloud_id = str(remote.get('id') or '').strip()
+    unit = state.measurement_unit(cloud_id)
+    precondition, expected = _precondition(remote, unit)
+    changed = _changed_since_acknowledged(observation_id, 'measurement', cloud_id, remote)
+    if changed is None:
+        changed = expected != 1
+    if changed or str(remote.get('image_id') or '').strip() != deletion['image_cloud_id']:
+        record_child_review(observation_id, [unit], reasons=['measurement_deleted_here_changed_in_cloud'])
+        raise ChildOpHeld(f'{unit}: deleted here and changed in the cloud since the last sync; review',
+                          reason='review', units=[unit])
+    op = child_writer.authorize_child(
+        observation_id=observation_id, cloud_observation_id=obs_cloud_id,
+        link_generation=_link_generation(observation_id), kind='measurement', unit_key=unit, op='delete',
+        authority=AUTOMATIC, account=client.user_id, expected_row_version=expected, sent={},
+        before=dict(remote), precondition=precondition,
+    )
+    _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=remote, baseline_of=measurement_baseline_of)
 
 
 def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: str) -> list[str]:

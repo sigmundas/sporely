@@ -411,6 +411,7 @@ from utils.cloud_sync_impl.child_reconcile import (  # noqa: F401  (facade re-ex
     reconcile_child_measurements,
     reconcile_child_photos,
     reconcile_children,
+    send_queued_measurement_deletions,
 )
 from utils.cloud_sync_impl.capabilities import (  # noqa: F401  (facade re-export)
     METADATA_PURPOSE_OWNER_SYNC,
@@ -426,6 +427,7 @@ from utils.cloud_sync_impl.remote_reads import (  # noqa: F401  (facade re-expor
 from utils.cloud_sync_impl.tombstones import (  # noqa: F401  (facade re-export)
     _local_tombstoned_cloud_image_ids,
     _local_tombstoned_local_image_ids,
+    _queued_deletions,
     _record_remote_image_tombstones,
     _tombstoned_cloud_image_warning,
 )
@@ -1278,6 +1280,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     push_linked_measurement,
     restore_photo_row,
     settle_create,
+    _acknowledge_deletion,
     _send,
     PHOTO_CONTENT_FIELDS,
     PHOTO_FILL_ONLY_FIELDS,
@@ -1287,6 +1290,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _pin_unmoved,
     IN_FLIGHT_BOUND,
     _in_flight_bound_passed,
+    send_measurement_deletion,
     send_photo_tombstone,
     push_observation_photo_removals,
     TOMBSTONE_SENT,
@@ -4857,8 +4861,8 @@ def finalize_sync_candidates(
             continue                # converged, or one-sided work the ordinary sync does
         automatic = detail.get('automatic_decisions') or {}
         if _copies_identical(detail, False, bool(automatic.get('fields') or automatic.get('media'))) \
-                and not _photo_removal_queued(local_id, cloud_id):
-            # (A queued photo removal is never converged away: its review is
+                and not _child_removal_queued(local_id, cloud_id):
+            # (A queued removal is never converged away: its review is
             # the user's to decide, R2c round 1 item 2.)
             try:
                 apply_resolution(local_id, {'items': [], 'baseline': detail.get('plan_baseline')}, converge=True)
@@ -5304,6 +5308,19 @@ def sign_out_cloud_session() -> CloudSignOutResult:
     ``clear_credentials`` itself stays local-only for the account-reset path.
     """
     return revoke_cloud_sign_out_session(begin_cloud_sign_out())
+
+
+def _answered_rows(resp) -> list[dict]:
+    """The rows a write reports. Only a decoded list proves which rows
+    matched; an unreadable answer proves nothing (the write may have
+    landed)."""
+    try:
+        rows = resp.json()
+    except Exception as exc:
+        raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from exc
+    if not isinstance(rows, list):
+        raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE)
+    return rows
 
 
 class SporelyCloudClient(
@@ -6486,27 +6503,22 @@ class SporelyCloudClient(
         )
         if not resp.ok:
             self._raise_write_rejection(f'PATCH {path}', resp)
-        if not returning:
-            return None
-        # Only a decoded list proves which rows matched; an unreadable answer
-        # proves nothing (the PATCH may have landed).
-        try:
-            rows = resp.json()
-        except Exception as exc:
-            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE) from exc
-        if not isinstance(rows, list):
-            raise WriteNoAnswerError(_CLOUD_TEMPORARILY_UNAVAILABLE_MESSAGE)
-        return rows
+        return _answered_rows(resp) if returning else None
 
-    def _delete(self, path: str, *, write: str | None = None) -> None:
+    def _delete(self, path: str, *, write: str | None = None, op=None) -> list[dict] | None:
+        """DELETE under a ticket of ``write`` (or of the child operation
+        ``op``, which gets the rows deleted: none when its precondition
+        matched nothing)."""
         self._check_upload_refusal()
-        if write is None:
+        if write is None and op is None:
             raise WriteTicketError(f'DELETE {path}: a write names its write path')
         resp = self._send_write(
-            write, 'DELETE', f'{SUPABASE_URL}/rest/v1/{path}', headers={'Prefer': 'return=minimal'},
+            write, 'DELETE', f'{SUPABASE_URL}/rest/v1/{path}',
+            headers={'Prefer': 'return=minimal' if op is None else 'return=representation'}, op=op,
         )
         if not resp.ok:
             self._raise_write_rejection(f'DELETE {path}', resp)
+        return None if op is None else _answered_rows(resp)
 
     def _storage_remove(self, storage_paths: list[str]) -> None:
         cleaned = []
@@ -8068,10 +8080,6 @@ class SporelyCloudClient(
             _increment_sync_summary(summary, 'measurements_skipped_noop')
         return local_cloud_id
 
-    def delete_cloud_measurements_for_image(self, cloud_image_id: str) -> None:
-        """Delete all cloud spore_measurements rows for one image."""
-        self._delete(f'spore_measurements?image_id=eq.{cloud_image_id}&user_id=eq.{self.user_id}', write='measurement.delete_for_photo')
-
     def delete_cloud_observation(self, obs_cloud_id: str) -> None:
         """Delete one cloud observation and its associated cloud image rows/files."""
         cloud_id = str(obs_cloud_id or '').strip()
@@ -8954,10 +8962,13 @@ def _report_save_outcome(errors: list[str], obs: dict, cloud_id, outcome) -> Non
     print(f"[cloud_sync] obs {local_id}: save pending ({outcome.status}: {outcome.detail})", flush=True)
 
 
-def _photo_removal_queued(local_id: int, cloud_id: str | None) -> bool:
-    """Whether a photo removal of this observation is still queued here."""
+def _child_removal_queued(local_id: int, cloud_id: str | None) -> bool:
+    """Whether a photo removal or measurement deletion of this observation
+    is still queued here."""
     conn = get_connection()
     try:
+        if observation_sync_state.queued_measurement_deletions(conn.cursor(), int(local_id)):
+            return True
         return conn.execute(
             'SELECT 1 FROM image_tombstones WHERE delete_synced_at IS NULL AND (local_observation_id = ? '
             'OR (? <> \'\' AND deleted_observation_cloud_id = ?)) LIMIT 1',
@@ -9145,6 +9156,7 @@ def _push_all_once(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'image_tombstones'"
         ).fetchone() else ''
     )
+    queued_removals += " OR id IN (SELECT observation_id FROM measurement_tombstones)"
     cursor.execute(
         f"SELECT * FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty'{owed_jobs}{queued_removals} "
         f"ORDER BY date DESC"
@@ -9670,6 +9682,9 @@ def _push_all_once(
                 # The media this push sends, read before its child and byte
                 # work: each photo is acknowledged from it (R2b).
                 child_pass.media_before = _local_cloud_media_signature(local_obs_id)
+            if child_pass is not None:
+                # Before the jobs, and in every sync mode (as a photo removal).
+                send_queued_measurement_deletions(client, child_pass)
             if not sync_images:
                 # R2a: every linked photo's decision comes from the child
                 # reconciler, one row at a time; a push without media sends

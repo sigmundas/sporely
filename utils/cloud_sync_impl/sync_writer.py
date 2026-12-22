@@ -55,8 +55,6 @@ LEGACY_PATHS: dict[str, str] = {
     # Photo rows.
     'photo.storage_keys': 'W17: set a photo row storage_path / original_storage_path',
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
-    # Measurement rows.
-    'measurement.delete_for_photo': 'W16: delete the measurements of a photo',
     # Derived rows and media.
     'mosaic.row': 'W13: spore_measurement_mosaics and tiles rows',
     'summary.row': 'W15: observation_spore_summaries rows (spore_summary_sync)',
@@ -90,7 +88,6 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
-    'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),
     'summary.row': (frozenset({'POST', 'PATCH', 'DELETE'}), r'rest/v1/observation_spore_summaries'),
@@ -288,6 +285,7 @@ _CHILD_OP_RULES = {
     ('photo', 'attach_bytes'): ('PATCH', 'observation_images'),
     ('photo', 'tombstone'): ('PATCH', 'observation_images'),
     ('measurement', 'patch'): ('PATCH', 'spore_measurements'),
+    ('measurement', 'delete'): ('DELETE', 'spore_measurements'),
 }
 
 
@@ -361,7 +359,7 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
         raise WriteTicketError(f'child operation {op.op_id}: the request does not name row {op.unit_key}')
     if op.precondition and op.precondition not in query.split('&'):
         raise WriteTicketError(f'child operation {op.op_id}: the request lacks its precondition')
-    if json_body != op.sent:
+    if json_body != (None if op.op == 'delete' else op.sent):
         raise WriteTicketError(f'child operation {op.op_id}: the body differs from the recorded fields')
     conn = get_connection()
     try:
@@ -375,7 +373,7 @@ def child_op_ticket(op: ChildOp, *, account: str, method: str, url: str, json_bo
     persisted = ChildOp.from_record(record)
     if persisted.account != str(account or '').strip():
         raise WriteTicketError(f'child operation {op.op_id}: recorded for another account')
-    if json_body != persisted.sent or persisted.precondition != op.precondition \
+    if op.sent != persisted.sent or persisted.precondition != op.precondition \
             or (persisted.precondition and persisted.precondition not in query.split('&')):
         raise WriteTicketError(f'child operation {op.op_id}: the request differs from the persisted authorization')
     account = str(account or '').strip()

@@ -241,6 +241,11 @@ class ChildCloud:
         if method == "DELETE":
             matched = self._match(table, filters)
             self.tables[table] = [r for r in self.tables[table] if r not in matched]
+            if table == "spore_measurements":       # (its mosaic tile cascades)
+                gone = {str(r["id"]) for r in matched}
+                self.derived[_TILES] = [t for t in self.derived[_TILES] if str(t["measurement_id"]) not in gone]
+            if "return=representation" in str(headers.get("Prefer") or ""):
+                return _FakeResponse(200, copy.deepcopy(matched))
             return _FakeResponse(204)
         return _error(405, "PGRST000", "unsupported")
 

@@ -100,6 +100,8 @@ def preset_plan(detail: dict, preset: str) -> dict:
         side = spec.get('side')
         if spec['kind'] in {'field', 'image_metadata'} or side == 'matched':
             choice = side_choice
+        elif spec.get('deleted_here') and preset == 'keep_local':
+            choice = 'delete_cloud'         # this device's side of it is its deletion
         else:
             choice = local_only if side == 'local_only' else cloud_only
         items.append({**spec, 'choice': choice})
@@ -140,6 +142,10 @@ class ChildRebase:
     unlink_cloud_id: str | None = None
     #: A cloud-only row kept in the cloud: still on no local row at Apply.
     absent_cloud_id: str | None = None
+    #: A cloud measurement the user deleted here: ``True`` deletes the shown
+    #: row in the cloud (its queued deletion stays), ``False`` cancels the
+    #: deletion (the row is kept or downloaded).
+    deletion: bool | None = None
 
 
 @dataclass
@@ -441,6 +447,11 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                 if child_kind == 'photo' and item_cloud in photos:
                     cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
                 withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
+            elif choice == 'delete_cloud' and child_kind == 'measurement' and item_cloud in measurements:
+                row = measurements[item_cloud]
+                children.append(ChildRebase('measurement', (state.measurement_unit(item_cloud),), item_cloud, None,
+                                            measurement_snapshot_element(row), _version(row), pending=True,
+                                            deletion=True))
             elif choice == 'keep_cloud' and item_cloud:
                 children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
                                             absent_cloud_id=item_cloud))
@@ -462,6 +473,12 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                 children.append(ChildRebase('measurement', (state.measurement_unit(cloud_meas_id),), cloud_meas_id,
                                             _safe_int(match.get('id')), measurement_snapshot_element(row),
                                             _version(row)))
+
+    for child in children:
+        if child.kind == 'measurement' and child.deletion is None and child.local_id is None:
+            # Kept or downloaded: a queued deletion of it (perhaps by its key) ends.
+            child.deletion = False
+            child.sync_key = (measurements.get(str(child.cloud_id or child.absent_cloud_id)) or {}).get('sync_key')
 
     asymmetry = _build_accepted_asymmetry_from_plan(
         keep_items, local_images=local_images, remote_images=list(photos.values()),

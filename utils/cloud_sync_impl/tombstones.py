@@ -1,4 +1,4 @@
-"""Local image tombstones (their queue is sent per observation by ``reconcile_child.push_observation_photo_removals``).
+"""Local image tombstones and queued measurement deletions (the photos' queue is sent per observation by ``reconcile_child.push_observation_photo_removals``).
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S3 of the cloud-sync extraction.
@@ -13,6 +13,7 @@ from database.models import (
     get_image_tombstones_by_deleted_cloud_id,
     get_image_tombstones_by_local_image_id,
 )
+from database import observation_sync_state as state
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.common import (
@@ -35,6 +36,17 @@ def _local_tombstoned_cloud_image_ids(cloud_image_ids: list[str] | tuple[str, ..
 def _local_tombstoned_local_image_ids(local_image_ids: list[int] | tuple[int, ...] | set[int] | None = None) -> set[int]:
     tombstones = get_image_tombstones_by_local_image_id(local_image_ids)
     return set(tombstones.keys())
+
+
+def _queued_deletions(observation_id: int) -> list[dict]:
+    """The measurement deletions the user made here, not sent yet."""
+    conn = get_connection()
+    try:
+        deletions = state.queued_measurement_deletions(conn.cursor(), int(observation_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return deletions
 
 
 def _record_remote_image_tombstones(

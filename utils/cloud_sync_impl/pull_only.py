@@ -22,7 +22,6 @@ _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     'reserve_image_storage_path_for_promotion',
     'release_image_storage_path_reservation',
     'delete_cloud_observation',
-    'delete_cloud_measurements_for_image',
     'push_calibration_reference_image', 'push_calibration_metadata',
     'sync_reference_work', 'sync_reference_taxon_treatment',
     'sync_reference_measurement_set', 'sync_observation_reference_use',

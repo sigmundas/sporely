@@ -129,6 +129,8 @@ def widening_hold(cursor, observation_id: int) -> str | None:
         removal = None
     if removal:
         return 'a queued photo removal'
+    if state.queued_measurement_deletions(cursor, observation_id):
+        return 'a queued measurement deletion'
     if _unwanted_promotions(cursor, observation_id):
         return 'the bytes of an unchecked photo, not removed yet'
     return None

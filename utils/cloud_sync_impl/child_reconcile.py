@@ -32,7 +32,9 @@ the local row, the cloud row and the row's own acknowledged baseline
 * ``insert-local`` — a cloud row without a local row (pull, Download from
   Cloud);
 * ``tombstone`` — a queued removal of one of this observation's photos
-  (push; ``reconcile_child.send_photo_tombstone``).
+  (push; ``reconcile_child.send_photo_tombstone``);
+* ``delete`` — a measurement the user deleted here
+  (push; :func:`send_queued_measurement_deletions`).
 
 Every row reports its own outcome: a held or reviewed row never stops the
 others. A row with an outstanding operation is settled from its record by
@@ -683,7 +685,7 @@ def reconcile_child_measurements(client, ctx: ChildPass, *, send: bool = False, 
     """Every measurement of the observation's photos, one decision each.
     ``send``: a push (linked rows are sent, local-only ones created).
     ``insert``: cloud-only rows are inserted under their local photo."""
-    from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
+    from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids, _queued_deletions
 
     binding = _child_pass_binding(ctx.observation_id)
     if binding is None:
@@ -746,14 +748,65 @@ def reconcile_child_measurements(client, ctx: ChildPass, *, send: bool = False, 
                 ctx.fail(f'measurement {meas.get("id")} not created: {type(exc).__name__}: {exc}')
                 ctx.photo_outcome(meas.get('image_id'), PHOTO_WAIT)
     if insert:
+        deletions = _queued_deletions(ctx.observation_id)
         for cloud_id, remote in ctx.measurements.items():
-            if cloud_id in linked:
-                continue
+            if cloud_id in linked or state.queued_deletion_of(deletions, remote):
+                continue            # (deleted here, not sent yet: never brought back)
             try:
                 _insert_cloud_measurement(ctx, remote, binding, tombstoned=tombstoned, materialize=materialize)
             except Exception as exc:
                 _raise_if_fatal_child_error(exc)
                 ctx.fail(f'cloud measurement {cloud_id} not imported: {type(exc).__name__}: {exc}')
+
+
+def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
+    """Send the measurement deletions the user made here (a push, with or
+    without media), one row at a time from the pass's read: a deleted row
+    leaves the pass. One the observation no longer holds (deleted, never
+    created, or moved away with its photo) ends without a write; one whose
+    create is still unanswered waits for it."""
+    from utils.cloud_sync_impl.reconcile_child import send_measurement_deletion
+    from utils.cloud_sync_impl.tombstones import _queued_deletions
+
+    for deletion in _queued_deletions(ctx.observation_id):
+        remote = next((row for row in ctx.measurements.values() if state.queued_deletion_of([deletion], row)), None)
+        name = f'deleted measurement (cloud {(remote or {}).get("id") or deletion["cloud_id"] or "row unknown"})'
+        if remote is None:
+            conn = get_connection()
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                cursor = conn.cursor()
+                waiting = [op for op in state.observation_child_ops(cursor, ctx.observation_id)
+                           if op and op['op'] == 'create' and op['sync_key'] == deletion['sync_key']]
+                if not waiting:
+                    # Gone on both sides: its baseline and review go too.
+                    state.end_measurement_deletion(cursor, deletion['id'])
+                    cursor.execute("DELETE FROM child_sync_baselines WHERE kind = 'measurement' AND cloud_id = ?",
+                                   (deletion['cloud_id'],))
+                    cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                                   (ctx.observation_id, state.measurement_unit(deletion['cloud_id'])
+                                    if deletion['cloud_id'] else ''))
+                    state.refresh_sync_status(cursor, ctx.observation_id)
+                conn.commit()
+            finally:
+                conn.close()
+            if waiting:
+                ctx.hold(f'{name}: its upload got no answer yet; deleted when it is known')
+            continue
+        cloud_id = str(remote['id']).strip()
+        _outstanding, locked, _baseline = _child_row_state(
+            'measurement', ctx.observation_id, state.measurement_unit(cloud_id), cloud_id)
+        if locked:
+            ctx.hold(f'{name} is under review')
+            continue
+        try:
+            send_measurement_deletion(client, ctx.observation_id, ctx.obs_cloud_id, deletion, remote)
+            del ctx.measurements[cloud_id]
+        except ChildOpHeld as exc:
+            ctx.hold(str(exc))
+        except Exception as exc:
+            _raise_if_fatal_child_error(exc)
+            ctx.fail(f'{name} not deleted in the cloud: {type(exc).__name__}: {exc}')
 
 
 def _measured_on_microscope(meas: dict) -> bool:
