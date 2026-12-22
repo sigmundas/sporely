@@ -209,6 +209,7 @@ from utils.cloud_sync import (
     SYNC_MIGRATION_MISSING_MESSAGE,
     AccountMismatchError,
     SyncBusyError,
+    exclusive_sync,
     CloudSyncError,
     SporelyCloudClient,
     cloud_observation_uses_privacy_slot,
@@ -12388,9 +12389,19 @@ class ObservationsTab(QWidget):
         if prepared is None:
             return None
         obs_data, ai_state, confirmed_precision = prepared
-        return self.create_observation_from_prepared(
-            obs_data, ai_state, image_results, cloud_row=row_data, confirmed_precision=confirmed_precision,
-        )
+        # Written under the sync lock: a pull may have imported the row since.
+        try:
+            with exclusive_sync():
+                if not self.cloud_row_on_this_desktop(row_data):
+                    return self.create_observation_from_prepared(
+                        obs_data, ai_state, image_results, cloud_row=row_data, confirmed_precision=confirmed_precision,
+                    )
+        except SyncBusyError:
+            self.set_status_message(self.tr("Sporely Cloud sync already running..."), level="warning")
+            return None
+        self.refresh_observations()
+        self.set_status_message(self.tr("Sporely Cloud already up to date."), level="info")
+        return None
 
     def create_new_observation(self, initial_image_paths: list[str] | None = None):
         """Ny observasjon: Bilder › Files and SD card for a not-yet-saved observation.

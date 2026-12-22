@@ -102,7 +102,7 @@ def test_apply_is_refused_with_a_clear_status_during_a_long_sync(monkeypatch):
 
 def test_a_second_app_instance_on_the_same_profile_is_excluded(tmp_path):
     """The file lock excludes another process (a second app instance)."""
-    lock_path = f"{schema.get_database_path()}.sync-lock"
+    lock_path = sync_lock._lock_path()
     script = textwrap.dedent(f"""
         import os, sys
         handle = open({lock_path!r}, 'a+b')
@@ -181,3 +181,57 @@ def test_the_repair_tool_never_migrates_a_profile(tmp_path, monkeypatch, capsys)
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'observation_sync_meta'").fetchone()
     finally:
         conn.close()
+
+
+def test_every_path_of_one_database_names_one_lock_file(tmp_path, monkeypatch):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "real")
+    paths = set()
+    for folder in ("real", "alias"):
+        monkeypatch.setattr(schema, "get_database_path", lambda folder=folder: tmp_path / folder / "mushrooms.db")
+        paths.add(sync_lock._lock_path())
+    assert len(paths) == 1
+
+
+def test_the_database_folder_is_not_switched_during_a_sync(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from ui.database_settings_dialog import DatabaseSettingsDialog
+
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: told.append(args[-1]))
+    schema.init_database()
+    settings = schema.SETTINGS_PATH
+    before = settings.read_bytes() if settings.exists() else None
+    dialog = DatabaseSettingsDialog()
+    qtbot.addWidget(dialog)
+    dialog.db_path_input.setText(str(tmp_path / "other"))
+    with _Holder():
+        dialog._save_settings()
+    assert told and dialog.db_path_input.text() != str(tmp_path / "other")
+    assert not (tmp_path / "other").exists()
+    assert (settings.read_bytes() if settings.exists() else None) == before
+
+
+def test_an_import_to_this_computer_waits_for_no_sync_and_never_duplicates(monkeypatch):
+    from ui.observations_tab import ObservationsTab
+
+    class Tab:
+        on_desktop, created, status = [False, True], [], []
+        cloud_row_on_this_desktop = lambda self, row: self.on_desktop.pop(0)  # noqa: E731
+        _cloud_image_import_results = lambda self, row: []  # noqa: E731
+        _cloud_observation_draft_data = lambda self, row: {}  # noqa: E731
+        _load_cloud_observation_ai_state = lambda self, row, images: None  # noqa: E731
+        prepare_new_observation = lambda self, *a, **k: ({}, None, None)  # noqa: E731
+        create_observation_from_prepared = lambda self, *a, **k: self.created.append(1)  # noqa: E731
+        refresh_observations = lambda self: None  # noqa: E731
+        tr = lambda self, text: text  # noqa: E731
+        set_status_message = lambda self, text, **k: self.status.append(text)  # noqa: E731
+
+    tab = Tab()
+    # A pull imported the row while the form was prepared.
+    assert ObservationsTab.import_cloud_observation(tab, {"raw": {}}) is None and tab.created == []
+    tab.on_desktop = [False, False]
+    with _Holder():
+        assert ObservationsTab.import_cloud_observation(tab, {"raw": {}}) is None
+    assert tab.created == [] and "already running" in tab.status[-1]

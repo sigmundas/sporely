@@ -1,5 +1,6 @@
 """Database settings dialog."""
 
+import contextlib
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QEvent, QT_TRANSLATE_NOOP, Signal
@@ -354,8 +355,21 @@ class DatabaseSettingsDialog(QDialog):
         self.microscopeTagsChanged.emit()
 
     def _save_settings(self):
+        """Save the folders. Never during a sync: it would go on in the other
+        database."""
         if self._loading_settings:
             return
+        from utils.cloud_sync import SyncBusyError, exclusive_sync
+
+        try:
+            with exclusive_sync(migrated=False) if get_database_path().exists() else contextlib.nullcontext():
+                self._save_folders()
+        except SyncBusyError:
+            self._load_settings()
+            QMessageBox.information(self, self.tr("Database Folder"), self.tr(
+                "Sporely Cloud is syncing. Change the folders when it has finished."))
+
+    def _save_folders(self):
         db_folder = self.db_path_input.text().strip()
         images_dir = self.images_dir_input.text().strip()
         previous_db = get_database_path()

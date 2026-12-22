@@ -2,7 +2,8 @@
 
 Every sync entry point (push, pull, Download from Cloud, the conflict
 dialog's Apply, media materialization, the mosaic backfill, "Upload
-again") runs inside :func:`exclusive_sync`. Two locks, taken in order:
+again", "Import to this computer") and the switch to another database folder
+run inside :func:`exclusive_sync`. Two locks, taken in order:
 
 - a process-wide lock owned by one thread at a time, re-entrant for that
   thread (``resolve_conflict`` applies, then pushes; a push may call the
@@ -49,7 +50,8 @@ class SyncBusyError(CloudSyncError):
 def _lock_path() -> str:
     from database.schema import get_database_path
 
-    return f'{get_database_path()}.sync-lock'
+    # (One file for one database, whatever path or link names it.)
+    return f'{os.path.realpath(get_database_path())}.sync-lock'
 
 
 def _try_file_lock(handle) -> bool:
@@ -102,9 +104,10 @@ def sync_lock_held() -> bool:
 
 
 @contextlib.contextmanager
-def exclusive_sync(*, wait: float = 0.0):
+def exclusive_sync(*, wait: float = 0.0, migrated: bool = True):
     """Hold the sync lock for the block; ``wait`` seconds at most (0: refuse
-    at once). Re-entrant for the thread that holds it."""
+    at once). Re-entrant for the thread that holds it. ``migrated=False``:
+    for the switch to another database, which reads no sync state."""
     depth = getattr(_held, 'depth', 0)
     if depth:
         _held.depth = depth + 1
@@ -113,7 +116,6 @@ def exclusive_sync(*, wait: float = 0.0):
         finally:
             _held.depth -= 1
         return
-    _require_migrated()
     deadline = time.monotonic() + max(0.0, float(wait))
     acquired = _process_lock.acquire(timeout=float(wait)) if wait > 0 else _process_lock.acquire(blocking=False)
     if not acquired:
@@ -127,6 +129,9 @@ def exclusive_sync(*, wait: float = 0.0):
             if time.monotonic() >= deadline:
                 raise SyncBusyError()
             time.sleep(0.2)
+        # (After the wait: the database may have been switched meanwhile.)
+        if migrated:
+            _require_migrated()
     except BaseException:
         if handle is not None:
             handle.close()
