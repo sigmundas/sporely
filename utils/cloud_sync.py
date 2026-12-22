@@ -10,6 +10,7 @@ identities (see "Per-record sync keys" in ``docs/supabase-sync-contract.md``).
 from __future__ import annotations
 
 import base64
+import copy
 import dataclasses
 import functools
 import logging
@@ -7326,15 +7327,24 @@ class SporelyCloudClient(
 
     def _photo_upload_worker(self, observation_id: int | None, image_id: int | None, cloud_image_id: str,
                              recovery_authorized: bool) -> CloudflareMediaWorkerClient:
-        """The Worker client for the next object of one photo (full,
-        thumbnail or original): every such request takes it here, right
-        before it is sent, after the photo's byte check
-        (``image_push.require_photo_bytes_allowed``). A caller without the
-        photo's identity is refused; ``recovery_authorized=True`` (operator
-        recovery tools) is the only exception."""
-        if not recovery_authorized:
+        """The Worker client for the objects of one photo (full, thumbnail
+        or original): each of its write requests runs the photo's byte check
+        (``image_push.require_photo_bytes_allowed``) as its last step before
+        it is sent (``before_write``). A caller without the photo's identity
+        is refused; ``recovery_authorized=True`` (operator recovery tools)
+        is the only exception."""
+        worker = self._get_media_worker()
+        if recovery_authorized:
+            return worker
+        worker, refused = copy.copy(worker), getattr(worker, 'before_write', None)
+
+        def before_write():
+            if callable(refused):
+                refused()
             require_photo_bytes_allowed(observation_id, image_id, cloud_image_id)
-        return self._get_media_worker()
+
+        worker.before_write = before_write
+        return worker
 
     def upload_image_file(
         self,
@@ -7453,6 +7463,8 @@ class SporelyCloudClient(
                 if not confirmed_key:
                     raise CloudSyncError('Worker upload did not return a storage key')
                 storage_path = confirmed_key
+            except (ChildOpHeld, CloudImageBytesNotDesiredError):
+                raise
             except Exception as exc:
                 if is_image_too_large_for_plan_error(exc):
                     raise CloudSyncError(
@@ -7680,6 +7692,8 @@ class SporelyCloudClient(
                 if not confirmed_key:
                     raise CloudSyncError('Worker upload did not return a storage key')
                 storage_path = confirmed_key
+            except (ChildOpHeld, CloudImageBytesNotDesiredError):
+                raise
             except Exception as exc:
                 if is_image_too_large_for_plan_error(exc):
                     raise CloudSyncError(

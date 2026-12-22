@@ -470,3 +470,22 @@ def test_the_removal_sender_never_cancels_the_removal_a_move_queued(two_desktops
     monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor", moved_meanwhile)
     push_observation_photo_removals(cloud.client(), obs_id, str(anchor["observation_id"]))
     assert _value("SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ?", (str(anchor["id"]),))
+
+
+def test_the_byte_check_runs_after_the_file_was_hashed(two_desktops, tmp_path, monkeypatch):
+    """Finding 6: the last step before the request is sent."""
+    from utils.cloud_sync_impl import sync_writer
+
+    cloud = ChildCloud()
+    obs_id = _observation()
+    image_id = _image(obs_id, tmp_path)
+    real_digest = sync_writer.file_digest
+
+    def digest(path):
+        if "sporely_cloud_upload_" in str(path):
+            _uncheck(obs_id, image_id)
+        return real_digest(path)
+
+    monkeypatch.setattr(sync_writer, "file_digest", digest)
+    _try_push(cloud)
+    assert _puts(cloud) == []
