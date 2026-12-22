@@ -46,6 +46,7 @@ from utils.cloud_sync_impl.progress import _cloud_sync_current_summary, _increme
 from utils.cloud_sync_impl.sync_state import (
     _clear_pending_image_promotion_key,
     _cloud_metadata_only_image_ids,
+    _load_pending_image_promotion_key,
     _set_cloud_image_metadata_only_state,
     _store_pending_image_promotion_key,
 )
@@ -102,17 +103,17 @@ def _rollback_anchor_promotion(
     local_image_id: int,
     cloud_image_id: str,
     reserved_key: str,
-) -> None:
-    """Failure path of the anchor promotion: restore the clean anchor.
+) -> bool:
+    """End an anchor promotion that did not complete (it failed, or its
+    bytes are no longer wanted): restore the clean anchor.
 
-    Removes any partial derivative/thumb objects, then releases the
-    reservation — restoring ``storage_path`` to NULL only when the row
-    still carries the key reserved by this attempt. The existing
-    metadata-anchor row itself is never deleted. All steps are
-    best-effort: the caller re-raises the original upload error either
-    way, and when the release cannot be confirmed the pending marker is
-    kept so the next sync treats the lingering non-NULL storage_path as
-    unconfirmed bytes instead of trusting it.
+    Removes the full and thumb objects, then releases the reservation —
+    restoring ``storage_path`` to NULL only when the row still carries the
+    key reserved by this attempt. The metadata-anchor row itself is never
+    deleted. When a step cannot be confirmed (``False``) the reservation and
+    the pending marker stay, the one trail to objects that may still be
+    stored: the next sync resumes the upload onto that key, or removes it
+    when the bytes are not wanted.
     """
     try:
         client._storage_remove([
@@ -120,12 +121,11 @@ def _rollback_anchor_promotion(
             media_variant_key(reserved_key, 'thumb'),
         ])
     except Exception as exc:
-        # Orphaned partials are overwritten by the retry (which reuses the
-        # reserved key), so a failed delete only costs temporary storage.
         print(
-            f'[cloud_sync] anchor promotion rollback: partial object cleanup '
-            f'failed for {reserved_key}: {exc}'
+            f'[cloud_sync] anchor promotion rollback: object cleanup failed for '
+            f'{reserved_key}: {exc}; keeping its reservation for the next sync'
         )
+        return False
     try:
         released = client.release_image_storage_path_reservation(
             cloud_image_id, reserved_key,
@@ -137,14 +137,33 @@ def _rollback_anchor_promotion(
             f'the pending marker so the retry re-uploads instead of '
             f'trusting the reserved storage_path'
         )
-        return
+        return False
     if not released:
         print(
             f'[cloud_sync] anchor promotion rollback: cloud image '
             f'{cloud_image_id} no longer carries the reserved key '
             f'{reserved_key}; leaving remote state untouched'
         )
+    _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
     _clear_pending_image_promotion_key(observation_id, local_image_id)
+    return True
+
+
+def release_unwanted_promotion(client: 'SporelyCloudClient', observation_id: int, local_image_id: int,
+                               remote_row: dict) -> bool:
+    """Remove the objects of a promotion that never completed when the
+    photo's cloud bytes are no longer wanted (unchecked after a failed
+    upload), and demote its row to the file-less anchor, whether or not
+    measurements still need that row. Returns whether the row was demoted;
+    raises ``CloudSyncError`` when the removal is not confirmed."""
+    reserved = _load_pending_image_promotion_key(observation_id, local_image_id)
+    if not reserved or reserved != _normalize_cloud_media_key(remote_row.get('storage_path')) \
+            or cloud_image_bytes_desired(observation_id, local_image_id):
+        return False
+    if not _rollback_anchor_promotion(client, observation_id, local_image_id, str(remote_row.get('id')), reserved):
+        raise CloudSyncError(f'image {local_image_id}: its unwanted cloud bytes were not removed; tried again '
+                             f'by the next sync')
+    return True
 
 
 # Column subset that is safe to send on a metadata-only microscope image

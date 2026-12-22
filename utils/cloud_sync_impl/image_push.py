@@ -463,8 +463,6 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 raise CloudSyncError(f'image {local_image_id}: its local file is missing; nothing uploaded')
             storage_path = _normalize_cloud_media_key(key or storage_path)
             uploaded = True
-            if promotion_key:
-                _clear_pending_image_promotion_key(obs_id, local_image_id)
         if adopted is None:
             if remote and remote.get('original_filename'):
                 img['original_filename'] = str(remote.get('original_filename') or '').strip()
@@ -474,6 +472,10 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
         _commit_photo_link(obs_id, local_image_id, img_cloud_id)
         if storage_path:
             _set_cloud_image_metadata_only_state(obs_id, local_image_id, False)
+        if promotion_key:
+            # Cleared last: until this device counts the photo as uploaded,
+            # its key names bytes that unchecking it must still remove.
+            _clear_pending_image_promotion_key(obs_id, local_image_id)
         if adopted is not None:
             if not storage_path:
                 # Its bytes are an ordinary linked-row change for the next

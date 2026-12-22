@@ -145,3 +145,68 @@ def test_no_object_is_sent_after_the_photo_stopped_allowing_it(two_desktops, mon
 
     assert changed_at == [{"full": 0, "thumb": 1, "original": 2}[stage]], "the change landed during that stage"
     assert len(_puts(cloud)) == changed_at[0], "nothing is sent after it"
+
+
+# ── Finding 4: unwanted bytes of an unfinished promotion are removed ─────────
+
+
+def _failed_thumbnail(tmp_path, monkeypatch):
+    """An anchor promoted, its full object stored, its thumbnail timed out."""
+    cloud, obs_id, image_id, measurement_id, anchor = _anchor_only(tmp_path)
+    cloud_sync.set_image_cloud_selected(image_id, True)
+    real_media = cloud.media
+
+    def media(method, url, **kwargs):
+        if method.upper() == "PUT" and "thumb_" in url:
+            raise requests.Timeout("the thumbnail timed out")
+        return real_media(method, url, **kwargs)
+
+    monkeypatch.setattr(cloud, "media", media)
+    _try_push(cloud)
+    monkeypatch.setattr(cloud, "media", real_media)
+    [row] = cloud.rows("observation_images")
+    assert row["storage_path"] and set(cloud.objects) == {row["storage_path"]}, "the full object is stored"
+    return cloud, obs_id, image_id, measurement_id, anchor
+
+
+@pytest.mark.parametrize("media_push", [True, False])
+def test_unchecking_an_anchor_whose_thumbnail_failed_removes_its_bytes(
+        two_desktops, tmp_path, monkeypatch, media_push):
+    cloud, obs_id, image_id, measurement_id, anchor = _failed_thumbnail(tmp_path, monkeypatch)
+
+    cloud_sync.set_image_cloud_selected(image_id, False)
+    assert _push(cloud.client(), images=media_push)["errors"] == []
+
+    [row] = cloud.rows("observation_images")
+    assert cloud.objects == {}, "no byte of the photo stays in the cloud"
+    assert (row["id"], row["storage_path"], row.get("deleted_at")) == (anchor["id"], None, None), \
+        "the row its measurements need stays, without a file"
+    assert _row("spore_measurements", measurement_id)["cloud_id"]
+    assert image_id in cloud_sync._cloud_metadata_only_image_ids(obs_id)
+    assert not cloud_sync._load_pending_image_promotion_key(obs_id, image_id)
+
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert cloud.media_requests == [], "nothing more to remove or send"
+
+
+def test_a_failed_removal_of_unwanted_bytes_is_tried_again(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, _m, _anchor = _failed_thumbnail(tmp_path, monkeypatch)
+    cloud_sync.set_image_cloud_selected(image_id, False)
+    real_media = cloud.media
+
+    def media(method, url, **kwargs):
+        if method.upper() == "DELETE":
+            raise requests.ConnectionError("offline")
+        return real_media(method, url, **kwargs)
+
+    monkeypatch.setattr(cloud, "media", media)
+    _try_push(cloud)
+    monkeypatch.setattr(cloud, "media", real_media)
+    [row] = cloud.rows("observation_images")
+    assert row["storage_path"], "the row keeps naming the object that is still stored"
+    assert _row("observations", obs_id)["sync_status"] != "synced"
+
+    assert _push(cloud.client())["errors"] == []
+    assert cloud.objects == {}
+    assert cloud.rows("observation_images")[0]["storage_path"] is None

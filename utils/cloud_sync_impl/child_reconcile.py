@@ -442,6 +442,7 @@ def _photo_send_allowed(img: dict, send: str, owed: str | None) -> bool:
 
 def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, binding: tuple[int, int], *,
                             send: str, materialize: bool) -> None:
+    from utils.cloud_sync_impl.anchors import release_unwanted_promotion
     from utils.cloud_sync_impl.image_payloads import _remote_image_payload
     from utils.cloud_sync_impl.image_pull import (
         _adopt_remote_ingest_method,
@@ -471,6 +472,8 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         ctx.hold(f'photo {local_id} (cloud {cloud_id}) is under review')
         ctx.wait_photo(local_id)        # (nor are its bytes sent: the review decides)
         return
+    if send != CHILD_SEND_NONE and release_unwanted_promotion(client, ctx.observation_id, local_id, remote):
+        remote = ctx.photos[cloud_id] = {**remote, 'storage_path': None}
     # The photo's bytes are decided with its row (a media push only).
     owed, generation = (bytes_owed(client, ctx.observation_id, img, remote, pending_unlinked=set())
                         if send == CHILD_SEND_ALL else (None, None))

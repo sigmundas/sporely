@@ -1015,6 +1015,7 @@ from utils.cloud_sync_impl.anchors import (  # noqa: F401  (facade re-export)
     _remote_image_row_matches_anchor_payload,
     _reserve_anchor_promotion_key,
     _rollback_anchor_promotion,
+    release_unwanted_promotion,
     retire_unneeded_owner_sync_parent,
 )
 from utils.cloud_sync_impl.exif import (  # noqa: F401  (facade re-export)

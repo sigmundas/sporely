@@ -30,6 +30,7 @@ from utils.cloud_sync_impl.sync_state import (
     _cloud_image_storage_excluded_ids_key,
     _cloud_image_storage_intent_ledger_key,
     _cloud_metadata_only_image_ids,
+    _load_pending_image_promotion_key,
     mark_observation_media_dirty,
     remember_explicit_image_restore_source,
 )
@@ -541,6 +542,10 @@ def set_image_cloud_selected(image_id: int, selected: bool) -> dict | None:
     elif selected and previous_state == CLOUD_IMAGE_STATE_METADATA_ONLY:
         mark_observation_media_dirty(observation_id)
         action = "upload_queued"
+    elif not selected and _load_pending_image_promotion_key(observation_id, image_id):
+        # An upload that never completed may have stored bytes: the next
+        # push removes them (``anchors.release_unwanted_promotion``).
+        mark_observation_media_dirty(observation_id)
 
     # Stage 1: keep the cloud-storage-desired excluded set aligned with the
     # checkbox. Only mutate when the observation is known; a checkbox without
