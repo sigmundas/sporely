@@ -159,7 +159,7 @@ sync_all()
        -> per dirty observation:
             _analyze_observation_push_conflicts()  (preflight.py)
             client.push_observation()              (L15120)
-            _push_images_for_observation()         (image_push.py: desired-state init, identity repair, uploads)
+            reconcile_child_photos(send=all)       (child_reconcile.py: intent init, anchor rows, each photo's row and byte operation, image_push.py)
             measurement (measurements.py) / summary push
             _store_remote_snapshot() then _stamp_observation_synced()
   -> child-change probe                       # (updated_at,id) keyset over
@@ -244,15 +244,17 @@ Runs inside observation push/pull, not as a separate top-level mode:
 
 Inside `push_all` / `pull_all`:
 
-- Push: `_push_images_for_observation` (`utils/cloud_sync_impl/image_push.py`; desired-state init → identity repair
-  → tombstone-safe candidate filtering → `upload_image_file` /
-  `upload_original_image_file` → `push_image_metadata`).
-- Push fast-path gate (in `push_all`, `sync_images=True` only): storage-intent
-  init + `_pending_cloud_pushable_image_ids` (`utils/cloud_sync_impl/pending_images.py`) decide *upload completeness*,
-  which is separate from render-signature equality and vetoes the
-  `image_render_unchanged` / tombstone-only / metadata-only image-prep
-  branches. See "Image-prep fast paths require upload completeness" in
-  `docs/supabase-sync-contract.md`.
+- Push (media push, `sync_images=True`): the child reconciler
+  (`child_reconcile.reconcile_child_photos(send=CHILD_SEND_ALL)`) seeds the
+  storage intent, decides the anchor rows, then each photo's row and bytes:
+  `image_push.bytes_owed` (create / attach / replace / original, from the
+  photo's acknowledged file generation and `_pending_cloud_pushable_image_ids`)
+  and `image_push.push_photo_bytes` (the UI's per-photo preparation →
+  create or key reservation → `upload_image_file` → `push_image_metadata` →
+  link → original). The preflight's per-photo file check
+  (`pending_images.mark_observations_with_replaced_photo_files`) revisits a
+  file replaced outside the app. See "Each photo's bytes are its own
+  operation (R2b)" in `docs/supabase-sync-contract.md`.
 - Pull/materialize: bulk metadata via `pull_bulk_image_metadata` (L15865),
   byte download via `download_image_file` (L16127), local application /
   materialization helpers in `utils/cloud_sync_impl/image_pull.py`; the
@@ -702,9 +704,9 @@ work failed.**
 2. `resolve_conflict_plan` (the executor `finalize_sync_candidates` uses)
    stores the snapshot **before** stamping synced. Inverting this can seal a
    conflict without a baseline.
-3. The desired-state initializer runs at the top of
-   `_push_images_for_observation`, after tombstone push, before candidate
-   filtering — moving it later can let an uninitialized observation upload
+3. The desired-state initializer runs at the start of a media push's photo
+   pass (`reconcile_child_photos`), before the anchor rows and every byte
+   decision — moving it later can let an uninitialized observation upload
    its full microscope set.
 4. `pull_all` derives `pull_only` from the client's `is_pull_only` marker
    (L22280) — new call sites must not construct raw clients for
@@ -835,7 +837,7 @@ High-value safety tests by invariant (not an exhaustive listing):
 | Shared-reference policy | `tests/test_cloud_sync_auth_refresh.py::test_cloud_client_retries_429_using_retry_after_without_losing_request`; `tests/test_curated_reference_forks.py::test_shared_catalogue_uses_approved_default_and_maximum_page_size`; cross-repository policy assertions in `tests/test_stage6l_cross_repository_contract.py` |
 | Cloud deletion safety | `test_image_tombstones.py` (soft-delete ordering, hard-delete + tombstone ordering); `test_cloud_conflict_plan_execution.py::test_no_media_deletion_api_reachable_from_plan` |
 | Fast path / no-op contract | `tests/test_cloud_sync_fast_path.py` |
-| Upload completeness vs render signature | `tests/test_cloud_sync_upload_completeness.py` (fast-path veto, intent-init ordering, non-pushable rows, cache-row identity repair without bytes, `sync_images=False` isolation); `tests/test_cloud_media_measurement_mosaic_chain.py` (image → measurement → mosaic convergence, and byte selection independent of measurement/mosaic participation) |
+| Upload completeness vs render signature | `tests/test_cloud_sync_upload_completeness.py` (pending photos prepared and uploaded, intent-init ordering, non-pushable rows, cache rows never prepared, `sync_images=False` isolation); `tests/test_sync_r2b_part2.py` (staged installs, installed generation, replaced-file revisit); `tests/test_cloud_media_measurement_mosaic_chain.py` (image → measurement → mosaic convergence, and byte selection independent of measurement/mosaic participation) |
 | Measurements | `tests/test_cloud_measurement_sync_v1.py` |
 | Calibrations | `tests/test_cloud_calibration_sync.py` |
 | Media recovery / audit | `tests/test_cloud_media_audit.py`, `tests/test_cloud_original_sync_recovery.py`, `tests/test_cloud_media_pull_retry.py` |
@@ -931,7 +933,7 @@ The `desktop_id` reverse lookups (`_find_cloud_observation`,
 `_find_cloud_image`) and write-backs (`set_desktop_id`,
 `set_image_desktop_id`, `set_measurement_desktop_id`) are removed. Stage S6 moved the local pull-side anchor insert
 `_ensure_local_metadata_only_microscope_anchor` with image pull, and the
-promotion call sites (`_push_images_for_observation`) with image push.
+promotion call sites with image push (`push_photo_bytes`, R2b).
 
 ### Stage S6 owners: images, measurements and derived products
 
@@ -940,12 +942,12 @@ promotion call sites (`_push_images_for_observation`) with image push.
 | `common.py` [0] (extended) | Pure helpers | `_normalize_slug`, `_join_select_columns`, `_CLOUD_SYNC_IN_BATCH_SIZE`, `_format_size` |
 | `exif.py` [0] | Observation EXIF injection into a downloaded field image, per row before install | `_inject_obs_exif_into_field_image`, `_load_obs_exif_fallback` |
 | `mosaic_signature.py` [0] | Local spore-mosaic signature (local inputs only; never upload completeness) | `_local_spore_mosaic_signature`, `_current_local_mosaic_signature`, `_local_mosaic_signature_is_current`, `_load_`/`_store_`/`_clear_local_mosaic_signature` |
-| `image_files.py` [1] | Local image file helpers and new Worker keys | `_file_content_signature`, `_detected_image_extension`, `_rename_to_detected_image_extension`, `_build_worker_storage_path`, `_new_image_storage_suffix` |
+| `image_files.py` [1] | Local image file helpers and new Worker keys | `_detected_image_extension`, `_rename_to_detected_image_extension`, `_build_worker_storage_path`, `_new_image_storage_suffix` |
 | `status_messages.py` [1] | Per-observation status text | `_format_cloud_sync_observation_status`, `_observation_sync_species_label` |
-| `pending_images.py` [3] | Pending-image decisions and the pending-image repair scan | `explain_pending_cloud_image_decision`, `PENDING_REASON_*`, `_pending_cloud_pushable_image_ids`, `_mark_cloud_observations_dirty_for_pending_local_images`, `_CLOUD_PENDING_IMAGE_REPAIR_VERSION`, `_cloud_pending_image_repair_scan_due` |
+| `pending_images.py` [3] | Pending-image decisions and the pending-image repair scan | `explain_pending_cloud_image_decision`, `PENDING_REASON_*`, `_pending_cloud_pushable_image_ids`, `_mark_cloud_observations_dirty_for_pending_local_images`, `mark_observations_with_replaced_photo_files` (R2b), `_CLOUD_PENDING_IMAGE_REPAIR_VERSION`, `_cloud_pending_image_repair_scan_due` |
 | `original_recovery.py` [5] | Full-resolution original recovery and its recovery cache | `recover_full_original_for_image`, `_original_recovery_cache_path`, `_find_remote_original_for_local_image` |
 | `image_pull.py` [8] | Applying and importing remote images, the local pull-side anchor insert, the mosaic signature carry-forward, materialization state | `_apply_remote_images_to_local`, `_import_remote_images`, `_sync_existing_remote_image_to_local`, `_apply_remote_image_metadata_only_to_local`, `_ensure_local_metadata_only_microscope_anchor`, `_promote_temp_imported_image_if_needed`, `_remote_images_missing_locally`, `_carry_forward_local_mosaic_signature`, `cloud_media_materialization_state_for_observation` |
-| `image_push.py` [8] | Image push for one observation and its helpers | `_push_images_for_observation`, `should_push_local_image_to_cloud`, `_associate_persisted_cloud_images`, `_push_linked_photos_without_new_bytes`, `CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY` |
+| `image_push.py` [8] | One photo's byte decision and byte operation (R2b), photo payload helpers | `bytes_owed`, `push_photo_bytes`, `file_generation`, `same_generation`, `acknowledged_file`, `should_push_local_image_to_cloud`, `_prepared_item_remote_payload` |
 | `photo_decision.py` [5] (redesign S4) | The one decision per linked photo (none, send, apply, review) and the local photo projection | `classify_photo`, `PhotoDecision`, `_local_image_snapshot_payload`, `_image_calibration_uuid` |
 | `child_writer.py` [7] (redesign S4) | The writer's authorization of one child write: binding, review lock, privacy hold, the persisted operation record | `authorize_child` |
 | `reconcile_child.py` [8] (redesign S4) | Per-row child reconciliation: the version-conditional PATCH, its acknowledgement, the lost-answer settle, the cloud-only apply before the post-push baseline | `push_linked_photo`, `send_child_patch`, `settle_child_ops`, `settle_outstanding`, `reconcile_cloud_photos` |

@@ -1560,7 +1560,7 @@ removal whose local image survived).
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: approved 2026-12-20 (§11.7); R1, R4, R2a, R2c and R2b part 1 done (R2c owner decisions recorded in §11.7 item 10); R2b part 2 open (§11.8). The
+Status: approved 2026-12-20 (§11.7); R1, R4, R2a, R2c and R2b (parts 1 and 2) done (R2c owner decisions recorded in §11.7 item 10; §11.8); R3 next. The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -1987,6 +1987,16 @@ S4c, S5 and S6 are replaced and will not be implemented.
   enforced rebaseline, for example a server generation value that a
   restore rotates and the desktop checks, not only the documented limit of
   R0 risk (3).
+
+11. (2026-12-22, R2b round 1 item 11.) **A child whose cloud row moved to
+    another observation while this device keeps the old copy: show a
+    review.** The kept copy's `sync_key` stays immutable (never a second
+    identity). A review is recorded under the destination observation and
+    left pending; the owner resolves it in the dialog. Implemented only
+    after R2b part 2 is verified, as its own commit with tests, and only
+    if it fits the existing review and dialog structures without a new
+    SQLite schema, with choices that actually resolve it (never stranded);
+    otherwise proposed in §11.8, or mapped to R5.
 
 ### 11.8 Stage records
 
@@ -2716,7 +2726,7 @@ per-photo byte operation is part 2.
   argument: the photo's byte operation must produce its own outcome and
   file generation.
 
-**R2b part 2 (proposed, not started).** Bytes as the photo's operation:
+**R2b part 2 (as proposed before it was implemented; record below).** Bytes as the photo's operation:
 - the byte upload (key reservation, derivatives, original, attach) as one
   per-photo operation record (`observation_sync_child_ops`, ops `create` /
   `attach_bytes`, the reserved key and staged digest in `sent`), authorized
@@ -2741,3 +2751,150 @@ per-photo byte operation is part 2.
 No SQLite schema change is expected (the operation and install tables
 exist); if one is needed it comes to the owner first.
 
+**R2b part 2 (2026-12-22, done; commits `00554a7`, `6f5e38b`, `3f4a139`,
+`98400be` (challenge round 1 fixes), the round 2 regression fix and the
+docs commit after them).**
+- *Each photo's bytes are its own operation in the child reconciler.* A
+  media push (`reconcile_child_photos(send=CHILD_SEND_ALL)`) seeds the
+  storage intent, decides the anchor rows, then each photo's row and bytes:
+  `image_push.bytes_owed` returns create (the pending-upload rule selects an
+  unlinked photo), attach (a row without a key, or a promotion whose
+  reserved key never got its bytes, resumed), replace (the file is not the
+  generation acknowledged here; no acknowledgement is no match) or original
+  (the row names no original), with the file generation it read (path,
+  size, `mtime_ns`, sha256); `image_push.push_photo_bytes` prepares that one
+  photo (the UI's per-photo `prepare_cloud_sync_image_upload`), creates the
+  row or reserves the key, uploads, confirms (version-pinned) and links,
+  then sends the original. Its outcome `sent`, with the generation the
+  decision read, is the photo's acknowledgement; a failure or hold is that
+  photo's (`ctx.fail`/`ctx.hold`, `wait`).
+- *Anchors as rows* (`child_reconcile._reconcile_anchor_rows`, also before
+  the measurement repair and in the mosaic backfill): created or linked per
+  row; a linked anchor's `metadata_purpose` by that row's ordinary pinned
+  PATCH (review lock and privacy hold apply); an owner-sync parent retired
+  from the inventory's measurements (no REST read, R2a part 2 round 1 item
+  17); a row linked here without a write to an existing byte-backed row is
+  never written (legacy recovery).
+- *Staged installs* (V2): a missing file is downloaded to a new path, never
+  at the row's own path, recorded with the old generation, and the row
+  pointed at it in a second commit only while the old file is unchanged, the
+  row and binding are the same and no review locks it
+  (`sync_commit.install_downloaded_photo`); a file that reappears during the
+  download is kept; startup drops an interrupted install, both files kept
+  (`drop_interrupted_file_installs`, in `init_database`: the record holds no
+  binding or review to check the switch against).
+  The install, and a pull's insert, return the generation they installed.
+- *Replaced files revisited:* a media sync's preflight stats every linked,
+  acknowledged photo and marks the observation's child work pending when a
+  file moved (`pending_images.mark_observations_with_replaced_photo_files`).
+- *Codex R2b round-1 items resolved:* 5 (the install returns its
+  generation, which is acknowledged), 7 (no `synced_at` stand-in; the
+  prepared-file digest settings are gone), 8 (the per-photo file check), 9
+  (a failed original is the photo's failure and stays owed while the row
+  names none). Item 11 waits for the owner (not implemented).
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero, the
+  contract's "removed" list aside): the observation-wide body of
+  `_push_images_for_observation`, `_ensure_metadata_anchors_for_public_spore_observation`,
+  `_ensure_metadata_only_microscope_images_for_observation`,
+  `_observation_has_owner_sync_candidates`, `_retire_unneeded_owner_sync_parent`
+  (now the per-row `retire_unneeded_owner_sync_parent`), `_ensure_child_pass_anchors`,
+  `CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY`, `decided_photo_ids`, the fast-path
+  flags `image_render_unchanged` / `tombstone_cleanup_only` /
+  `metadata_only_image_sync` with `_local_media_prep_diagnostics`,
+  `_local_media_signatures_match_ignoring_tombstoned_images` and their field
+  sets, `_local_image_source_bytes_unchanged`, `_stored_local_media_signature_image_stats`,
+  `_select_remote_image_identity_candidate`, `_outstanding_child_units`,
+  `PHOTO_PENDING`, the prepared-file digest family
+  (`_load_`/`_store_`/`_clear_cloud_image_file_signature`,
+  `_file_content_signature`), the UI's `_collect_cloud_sync_image_rows`,
+  `_prepare_cloud_sync_image_uploads_threadsafe`,
+  `prepare_cloud_sync_image_uploads` and `_cloud_sync_prepare_skip_ids`, and
+  the legacy write paths `photo.anchor_metadata` and `photo.upload_rollback`.
+- *Measured* (`git diff --numstat 5219144 3f4a139 -- utils database`):
+  +926 −1806, net −880.
+- *Behaviour changes.* A created photo is linked as soon as its row exists;
+  a failed upload keeps the row and its key, the photo stays linked with
+  its file owed (the web shows a row without bytes until the next media
+  sync uploads). A linked photo never acknowledged here is
+  uploaded once to its row's key. With original sync on, a visited photo
+  whose row names no original sends it. Per-image "Checking/Uploading cloud
+  image n/m" progress and the `images_skipped_already_synced` counter are
+  gone (one "Uploading cloud image <id>" line per upload). A too-large
+  original's warning is logged, not reported. No SQLite schema change.
+- *Deviation from the proposal.* The upload is not wrapped in a new
+  `attach_bytes` operation record authorized before the reservation: the
+  create (POST with the reserved key) and the confirmation PATCH keep their
+  own operation records, and the Worker upload between them is covered by
+  the create marker and sync-key adoption. A record spanning the upload
+  would need settlement rules for an authorized-but-unsent unversioned write
+  (today that settles as uncertain and holds the photo); not added.
+
+- *Codex challenge (gpt-6.2-astra), round 1 on `3f4a139`:* 16 findings (10
+  high), verified. Fixed in `98400be` with regression tests where practical:
+  1 (binding, review and privacy read again before the create/reservation
+  and before the object), 3 (photo and anchor links conditional on the
+  unlinked photo of that observation), 4 and 16 (a created photo is linked
+  as soon as its row exists; an adopted own row sends its original), 5 (an
+  original that returns no key is a failure), 7 and 8 (a reappearing file
+  is kept; startup drops an interrupted install), 11 (the pending-image scan
+  keeps file receipts; a re-stored entry keeps its digest), 12 (bytes that
+  went are the photo's receipt while a held measurement waits), 13 (one
+  source file for decision and preparation), 15 (an anchor's purpose write
+  updates the pass's row). Not fixed: 2 (legacy recovery provenance is not
+  persisted: needs a schema column, owner), 6 (rollback of another
+  desktop's completed object: multi-device, pre-existing), 9 (a swap during
+  preparation), 10 (automatic anchor retirement races a remote
+  measurement: needs a server predicate, pre-existing), 14 (linked photos
+  with no receipt are not scanned).
+- *Round 2 on `98400be`:* 17 findings (12 high), verified by reading the
+  code; two were regressions of the round-1 fixes and are fixed with tests
+  (1: a receipt from before the photo had a cloud row vouched for the new
+  row's missing object; the link commit of a create forgets it. 15: the
+  first byte receipt of a waiting photo acknowledged its unsent
+  measurements; it now carries the file only). Not fixed (the two-round
+  limit): 2 (an anchor purpose write before classification can create the
+  missing baseline that turns a review into a send), 3 (the checks are not
+  repeated inside the uploader before each Worker request; the
+  original-only branch has none), 4 (an unchecked promoted anchor whose
+  thumbnail failed keeps its object), 5 (an already linked anchor's
+  validation can relink a photo moved after the read), 6 and 7 (legacy
+  provenance; object pairs of two desktops on one key), 8 (an original key
+  reserved before a crash counts as uploaded), 9 (the path switch commits
+  before its receipt; an installed derivative keeps `local_canonical`), 10
+  (one snapshot for upload and receipt), 11 (the create's acknowledgement
+  does not install the photo link before the cover request), 12 (retirement
+  race), 13 (a pull skips a photo whose object is not uploaded yet), 14
+  (receipts persisted only at the end of the observation), 16 (one source
+  resolver for preparation, acknowledgement and scan), 17 (the reappearing
+  file check runs before the write lock).
+- *What the rounds say about the design.* (a) **The byte operation needs
+  a durable record of its own**: findings 1, 8, 9, 11, 14 (round 2) and 2
+  (both rounds) are all "the receipt or provenance lives in memory or in a
+  separate commit from the effect". A per-photo byte record (reserved key,
+  staged digest, state, provenance; the proposal's `attach_bytes` record
+  spanning the upload, with settlement rules for an authorized-but-unsent
+  unversioned write) committed with the link/install would close them; it
+  is the deviation above, and it may need schema (legacy provenance does).
+  (b) **Authorization must sit at the Worker boundary**, not before the
+  pass (round 2 item 3): the uploader should receive the expected binding
+  and recheck selection, review and privacy before each request. (c)
+  Multi-device object pairs on one key (round 1 item 6, round 2 item 7)
+  and automatic retirement need server help (D6-style object generations,
+  a server predicate for "no measurements"). Owner decision needed on
+  whether (a) is done before R3 (it touches V1/V2 and likely schema).
+- *Owner decision 11 (show a review), not implemented; mapped to R5.* What
+  it needs: the pull meets a cloud photo or measurement whose `sync_key`
+  the kept source copy holds (`classify_remote_sync_key` → linked/held) and
+  records a review on the destination observation's cloud unit
+  (`photo:<cloud id>`, reason `key_held_by_kept_copy`) instead of the skip
+  note. The dialog's cloud-only row today offers "Download" and "Keep in
+  the cloud"; "Download" would insert a second local row with the same
+  `sync_key`, which the key rule refuses, so that choice would strand the
+  review. Choices that resolve it without a second identity: "Keep in the
+  cloud" (exists: the destination never downloads it, the kept copy stays
+  here) and a new "Move this device's copy here" (relink the kept copy to
+  the cloud row in the destination observation: a move of the local row
+  plus a link installation, with its baseline from the shown row). The
+  second is new dialog behaviour and a new rebase kind, so per the owner's
+  condition it is proposed here, not built. No schema change is expected
+  (review reasons and units exist).
