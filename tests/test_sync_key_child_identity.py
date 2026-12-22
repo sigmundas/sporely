@@ -572,19 +572,18 @@ def test_kill_after_the_child_insert_adopts_it_on_retry(two_desktops, monkeypatc
     assert len(cloud.rows(table)) == 1
     writes_before = len(cloud.writes(table))
 
-    # A fresh client, as after a restart: the retry repeats the same create.
+    # A fresh client, as after a restart: the row's operation record links it
+    # to the row that carries its key, without a second create.
     _fault(monkeypatch, None)
     result, summary = _push_summary(cloud.client())
 
     assert result["errors"] == []
     [row] = cloud.rows(table)
     assert str(_row(local_table, local_id)["cloud_id"]) == str(row["id"])
-    retry_writes = cloud.writes(table)[writes_before:]
-    assert retry_writes[0]["method"] == "POST"
+    assert cloud.writes(table)[writes_before:] == []
     assert row["sync_key"] == _row(local_table, local_id)["sync_key"]
     assert summary[f"{cloud_sync.CHILD_TABLES[table].summary_prefix}_adopted"] == 1
     if table == "observation_images":
-        assert [w["method"] for w in retry_writes] == ["POST"], "adoption never PATCHes"
         assert cloud.photo_objects() == {
             row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb"),
         }, "the adopted image's bytes went to its reserved key: one object"
@@ -592,7 +591,6 @@ def test_kill_after_the_child_insert_adopts_it_on_retry(two_desktops, monkeypatc
         assert parent["image_key"] == row["storage_path"], "the crash lost the cover; the retry restores it"
         assert parent["thumb_key"] == cloud_sync.media_variant_key(row["storage_path"], "thumb")
     else:
-        assert [w["method"] for w in retry_writes] == ["POST"], "adoption never PATCHes"
         assert str(row["image_id"]) == str(cloud.rows("observation_images")[0]["id"])
 
 

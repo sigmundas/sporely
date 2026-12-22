@@ -737,6 +737,10 @@ def _install_created_link(cursor, op, cloud_id: str) -> bool:
     columns = {row[1] for row in cursor.execute(f'PRAGMA table_info({table})').fetchall()}
     if 'legacy_recovery_pending' in columns:
         cursor.execute(f'UPDATE {table} SET legacy_recovery_pending = 0 WHERE id = ?', (int(op.local_id),))
+    if op.kind == 'photo':
+        # A receipt from before the photo had a cloud row never vouches for
+        # that row's object.
+        state.forget_photo_media_signatures(cursor, image_ids=[int(op.local_id)])
     return True
 
 

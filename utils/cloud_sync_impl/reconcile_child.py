@@ -42,6 +42,7 @@ from utils.cloud_sync_impl.calibrations import _local_calibration_id_for_image
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.errors import CloudUploadRefusedError, CloudWriteRejectedError
 from utils.cloud_sync_impl.image_payloads import _remote_image_payload
+from utils.cloud_sync_impl.progress import _cloud_sync_current_summary, _increment_sync_summary
 from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (the decision this module acts on)
     REVIEW,
     SEND,
@@ -514,9 +515,10 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> tuple[li
 def settle_create(client, record: dict) -> str | None:
     """Settle an outstanding child create from its record and its key
     (redesign §2 "uncertain outcome"): never sent (``authorized``): it
-    ends; a row carrying its ``sync_key``: it ends, and the next push links
-    that row by its key (``create_child_row``: the unique key adopts it,
-    judged against the local row); no such row: uncertain, held and
+    ends; a row carrying its ``sync_key``: it landed, so the local row is
+    linked to it in the commit that ends the record, and its baseline is what
+    was sent: an edit made here or in the cloud since is that side's change,
+    never a difference without a baseline; no such row: uncertain, held and
     reported (returns the message), never sent again automatically."""
     from utils.cloud_sync_impl.child_identity import read_child_rows
 
@@ -529,8 +531,16 @@ def settle_create(client, record: dict) -> str | None:
         abandon_child_op(op)
         return None
     table = 'observation_images' if op.kind == 'photo' else 'spore_measurements'
-    if read_child_rows(client, table, f'sync_key=eq.{op.sync_key}', limit=2):
-        abandon_child_op(op)
+    rows = read_child_rows(client, table, f'sync_key=eq.{op.sync_key}', limit=2)
+    if rows:
+        row = rows[0]
+        version = row.get('row_version')
+        acknowledge_child_op(
+            op, baseline=baseline_of_kind(op.kind)({**row, **op.sent, 'id': row.get('id')}),
+            row_version=version if isinstance(version, int) and _content_unchanged(op.kind, op.sent, row) else None,
+            cloud_id=str(row.get('id')), local_id=op.local_id, link=True)
+        _increment_sync_summary(_cloud_sync_current_summary(),
+                                'images_adopted' if op.kind == 'photo' else 'measurements_adopted')
         return None
     if record.get('state') != 'uncertain':
         hold_child_op_uncertain(op)
