@@ -1560,7 +1560,7 @@ removal whose local image survived).
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: approved 2026-12-20 (§11.7); R1, R4, R2a and R2c done (R2c to its review limit, owner decisions open, §11.8). The
+Status: approved 2026-12-20 (§11.7); R1, R4, R2a, R2c and R2b part 1 done (R2c owner decisions recorded in §11.7 item 10); R2b part 2 open (§11.8). The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -2627,3 +2627,117 @@ decisions of 2026-12-22 (§11.7 item 9): one sync lock and per-row records
   (drop R2c's self-healing creation). (3) Re-uploading a linked child whose
   cloud row moved to another observation: a new `sync_key` (an identity
   fork, against the immutability rule) or keep-only.
+
+**R2c owner decisions implemented (2026-12-22; commits `897006e`, `988946d`,
+`507a99a`, `0a3f6f7`, `cf63736`).** §11.7 item 10.
+- (1) Removals of unknown origin are never sent: the conversion completes
+  every pending `observed`/`unknown` record; the sender completes one met
+  later without a write. Deleted: the evidence rules
+  (`_acknowledged_row_version`, the `photo_removal_intent_unknown` review)
+  and the R2a reclassification undo (`_R2A_RECLASSIFIED_MARKER`).
+- (2) One migration entry point: the `_self_healing` decorator (47 uses),
+  the `backfill`/`convert` parameters and `load_save_attempt`'s first-use
+  conversion are deleted; `exclusive_sync` refuses a database without the
+  three R2c markers (`SyncMigrationMissingError`, its own translated status
+  line). `image_tombstones` is created with its intent column. R2c round 2
+  items 5 (first-use reads; the `forget_cloud_binding` retry) and 10
+  (first-use signatures overwritten) disappear with it. Hand-built test
+  schemas now run the startup migration (`migrate_sync_state`).
+- (3) "Upload" for a linked child whose cloud row moved away is recorded as
+  kept only on this device (its stale link ends).
+- R2c round 2 items fixed: 7 (`mtime_ns` kept in the preparation
+  comparison), 12 (a measurement kept only in the cloud is no recompute
+  source).
+- *Measured* (`git diff --shortstat c136e33 cf63736 -- utils database`):
+  +127 −191, net −64.
+
+**R2b part 1 (2026-12-22, done; commits `c32cf0d`, the round-1 fixes and the
+docs commit after them).** R2b was split (AGENTS.md "propose stages"): the
+per-photo byte operation is part 2.
+- *Media acknowledgement from each photo's own outcome*
+  (`ChildPass.media_outcomes`, `media_signature.acknowledge_photo_media`,
+  `child_reconcile.acknowledge_child_media`): `sent`, `installed`,
+  `metadata`, `pending`, `wait` (final). The reconciler records each linked
+  photo's decision (an unsent local change waits; a media push's changed
+  bytes are left `pending` for the byte upload, which reports `sent` or
+  `wait` per photo); inserted and restored files are `installed`; a held,
+  reviewed, failed or unsent measurement makes its photo wait; an unlinked
+  photo with no bytes to send is `sent`. The entry stored: metadata as it is
+  now only while the observation's revision and link are unchanged since
+  the pass read them (checked again in the writing transaction), else as
+  read before; the file read before the upload (`sent`), acknowledged
+  earlier (`metadata`) or installed. An observation's assembled signature
+  holds only the photos it still has.
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero):
+  `_refresh_local_cloud_media_signature` (push, pull, create-local,
+  materializer), `_files_changed_since`, `waiting_photo_ids`,
+  `media_signature_acknowledged` and its edit-sequence forget,
+  `pre_pass_media_signature`, the store's `skip` list,
+  `_backfill_missing_exif_on_cloud_images` with `_exif_file_signature`,
+  `_load_exif_backfill_state`, `_save_exif_backfill_state`,
+  `_SETTING_CLOUD_EXIF_BACKFILL_STATE` (a downloaded photo's EXIF is patched
+  per row before install), `_normalize_cloud_pulled_image_order`,
+  `_cloud_pulled_image_order_key` (a pulled photo keeps the cloud's
+  position).
+- *Behaviour changes.* A push without media, or a pull, acknowledges a
+  photo's metadata only with a file acknowledged earlier: a photo never
+  acknowledged here stays unacknowledged until a media push (no dirty loop:
+  the pull reads no local media change without an acknowledgement).
+  Already-downloaded field photos without EXIF are no longer rewritten. A
+  pulled photo may share a gallery position with a local one (no reorder,
+  no position the next push would send as the user's).
+- *Codex challenge (gpt-6.2-astra), round 1 on `c32cf0d` (range
+  `c136e33..c32cf0d`):* 13 findings (11 high), verified. Fixed with
+  regression tests: 1 (every removal delivery's authorization requires a
+  `local` record), 2 (an `unknown` record of a photo still held here is
+  dropped, at conversion and by the sender, so the photo reads as uploaded,
+  not deleted), 3 (the completion is conditional: a removal the user made
+  meanwhile stays queued), 4 (`tools/sync_b2_repair.py --apply` refuses an
+  unmigrated profile: one entry point), 6 (a linked microscope photo is not
+  "no bytes" by its type), 10 (an acknowledgement is bound to the cloud id
+  and link generation), 13 (no separately allocated gallery position).
+  Mapped to R2b part 2 (pre-existing byte-pass behaviour the per-photo byte
+  operation replaces): 5 (an installed file replaced before the
+  acknowledgement: the install must return the generation it installed), 7
+  (a missing prepared-file digest lets `synced_at` stand in for a content
+  match), 8 (an external file replacement on a clean observation is never
+  visited), 9 (a failed full-resolution original has no own outcome). For
+  the owner: 11 (decision (3)'s consequence: the kept source copy holds the
+  `sync_key`, so the moved row cannot be imported under its destination on
+  this device; it needs a destination identity review or a second identity
+  for the kept copy). Mapped to R5: 12 (the database path can change between
+  the migration check and the lock; same as R2c round 1 item 4).
+- No second round: round 1 confirmed that the remaining risks sit in the
+  byte pass that part 2 replaces, not in the acknowledgement rule.
+- *What the round says about the design.* The acknowledgement rule held;
+  every finding about it is an input it trusts from the byte pass (a
+  `synced_at` standing in for a digest, an install without its generation,
+  a preparation failure without a photo outcome). That is part 2's
+  argument: the photo's byte operation must produce its own outcome and
+  file generation.
+
+**R2b part 2 (proposed, not started).** Bytes as the photo's operation:
+- the byte upload (key reservation, derivatives, original, attach) as one
+  per-photo operation record (`observation_sync_child_ops`, ops `create` /
+  `attach_bytes`, the reserved key and staged digest in `sent`), authorized
+  before any reservation, its outcome and file generation (size,
+  `mtime_ns`, sha256) the acknowledgement; the original upload with its own
+  outcome;
+- the reconciler calls it per photo, so the observation-wide preparation
+  callback becomes per photo (a UI change in `ui/observations_tab.py`) and
+  the skip lists `decided_photo_ids`/`decided_image_ids` and
+  `CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY` go;
+- staged replacement installs through `sync_pending_file_installs` (V2),
+  returning the installed generation; startup completion;
+- anchors as rows of the reconciler (`_ensure_metadata_anchors_for_public_spore_observation`
+  and the retirement pass go; anchor failures are row outcomes);
+- the push's observation-wide fast-path flags (`image_render_unchanged`,
+  `tombstone_cleanup_only`, `metadata_only_image_sync`) replaced by the
+  per-photo byte decision; an externally replaced file is found by its
+  generation on a media sync;
+- deletion targets: the observation-wide body of
+  `_push_images_for_observation`, `photo.anchor_metadata`,
+  `photo.upload_rollback`.
+No SQLite schema change is expected (the operation and install tables
+exist); if one is needed it comes to the owner first.
+

@@ -210,8 +210,7 @@ sync_all(pull_only=True)
 Both push phases are skipped entirely; the pull implementation is shared
 with normal sync (no parallel engine). `pull_all` honours the wrapper's
 `is_pull_only` marker even if the caller forgot `pull_only=True` (L22280),
-and source-gates its own write paths (e.g. EXIF backfill PATCH skipped at
-L22288). See section D for the write-boundary rule.
+and source-gates its own write paths. See section D for the write-boundary rule.
 
 Both modes attach a `reference_sync` result object containing separate
 `pushed`, `pulled`, `errors`, `retryable_errors`, `terminal_errors`,
@@ -396,7 +395,6 @@ Every path that can change cloud state funnels through methods on
 | `push_measurement` (PATCH L16021/L16056) | `spore_measurements` | measurement push |
 | `push_calibration_reference_image` (PATCH L15071) | calibration row | calibration push |
 | profile/avatar PATCH (~L14435/L14634) | profile | profile settings |
-| EXIF backfill (`_backfill_missing_exif_on_cloud_images` in `utils/cloud_sync_impl/exif.py`, called from `pull_all`) | image EXIF fields | **pull-side write** — explicitly skipped when `pull_only` |
 
 ### PostgREST POST (`_post`, L14747)
 
@@ -431,8 +429,8 @@ for lifecycle cleanup.
 
 - **push_all / push_calibrations**: all writers above except hard deletes
   of observations (those require an explicit deletion flow).
-- **pull_all (normal)**: EXIF backfill PATCH only (plus identity
-  write-backs when repair runs during pull-side reconciliation).
+- **pull_all (normal)**: identity write-backs only, when repair runs
+  during pull-side reconciliation.
 - **pull_all (pull_only)**: **none.**
 - **Recovery / conflict-resolution flows**: writes only through the same
   canonical methods, after explicit user action.
@@ -457,8 +455,7 @@ write_attempts == []
   client and bypass the wrapper; the allowlist closes that class of leak.
 
 **The wrapper is defense in depth, not control flow.** Normal pull-only
-code must gate its own writes at the source (as the EXIF backfill does at
-L22288) and never routinely reach the wrapper. A non-empty
+code must gate its own writes at the source and never routinely reach the wrapper. A non-empty
 `blocked_write_attempts` in a Download-from-Cloud result indicates a new
 pull-side write path that needs a source-level gate — it is a bug report,
 not a success. When adding any new writer method to `SporelyCloudClient`,
@@ -893,7 +890,7 @@ and nothing pure imports them.
 | `image_payloads.py` [2] | Remote image compare payload (stateless; not pure via `sample_source`) | `_remote_image_payload`, `_deleted_remote_image_identity_keys` |
 | `identity_state.py` [2] | Applying a remote taxonomy identity locally | `_installed_taxon_concept`, `_local_identity_columns_for_remote_claim`, `_apply_remote_identity_to_local` |
 | `baseline.py` [4] | Snapshot codec, load/store/clear, storing the remote snapshot | `_CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION`, `_cloud_observation_snapshot`, `_parse_cloud_observation_snapshot`, `_load_`/`_store_`/`_clear_cloud_observation_snapshot`, `_local_observation_id_by_cloud_id`, `_store_remote_snapshot` |
-| `media_signature.py` [4] | Observation local media signature | `_local_cloud_media_signature`, `_local_media_signatures_match`, `_store_local_media_signature_if_equivalent`, `_refresh_local_cloud_media_signature` |
+| `media_signature.py` [4] | Observation local media signature | `_local_cloud_media_signature`, `_local_media_signatures_match`, `_store_local_media_signature_if_equivalent`, `acknowledge_photo_media` (per-photo outcome acknowledgement, R2b) |
 | `location_precision.py` [5] | Location-precision confirmation, guard and legacy repair | `record_confirmed_location_precision`, `consume_confirmed_location_precision`, `_guard_local_location_precision`, `repair_legacy_location_precision` |
 | `preflight.py` [6] | Observation push preflight | `_analyze_observation_push_conflicts`, `_local_has_real_changes_since_snapshot`, `_observation_push_diff_fields`, `_load_local_measurement_lookup` |
 | `calibrations.py` [7] | Calibration sync | `push_calibrations`, `pull_calibrations`, `list_calibration_conflicts`, `repair_calibrations_local_wins`, `_reconcile_local_image_calibration_links` |
@@ -941,7 +938,7 @@ promotion call sites (`_push_images_for_observation`) with image push.
 | Owner | Responsibility | Main symbols |
 |---|---|---|
 | `common.py` [0] (extended) | Pure helpers | `_normalize_slug`, `_join_select_columns`, `_CLOUD_SYNC_IN_BATCH_SIZE`, `_format_size` |
-| `exif.py` [0] | Observation EXIF injection into pulled field images; EXIF backfill | `_inject_obs_exif_into_field_image`, `_load_obs_exif_fallback`, `_backfill_missing_exif_on_cloud_images` |
+| `exif.py` [0] | Observation EXIF injection into a downloaded field image, per row before install | `_inject_obs_exif_into_field_image`, `_load_obs_exif_fallback` |
 | `mosaic_signature.py` [0] | Local spore-mosaic signature (local inputs only; never upload completeness) | `_local_spore_mosaic_signature`, `_current_local_mosaic_signature`, `_local_mosaic_signature_is_current`, `_load_`/`_store_`/`_clear_local_mosaic_signature` |
 | `image_files.py` [1] | Local image file helpers and new Worker keys | `_file_content_signature`, `_detected_image_extension`, `_rename_to_detected_image_extension`, `_build_worker_storage_path`, `_new_image_storage_suffix` |
 | `status_messages.py` [1] | Per-observation status text | `_format_cloud_sync_observation_status`, `_observation_sync_species_label` |
