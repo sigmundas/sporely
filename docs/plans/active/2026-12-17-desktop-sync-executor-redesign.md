@@ -3330,8 +3330,23 @@ decisions §11.7 item 14; schema §10.6.
   files changed on both sides after a lost create keep both and upload neither;
   a missing photo owes the jobs again until its review ends (reads only); a
   refused move leaves an unused storage choice; a legacy
-  `reference_database_path` is not moved beside an existing database. No third
-  round (the agreed limit): the round-2 fixes are covered by tests only.
+  `reference_database_path` is not moved beside an existing database.
+  Round 3, on `a5a8a35` only: 12 findings, 10 called blockers; all 10
+  reproduced and fixed with tests. (5–9) Create recovery has one rule: a row
+  carrying the key is linked; its baseline is what was sent when the row is
+  this create's (the values sent, or the storage key the create reserved),
+  else none, so a restored backup's earlier upload is reviewed; a file is
+  never sent over another cloud object, also when it was unreadable at that
+  moment, and later edits go. (7, 10) A photo removed in the cloud is no longer
+  a conflict of a push: the preflight never saw the removed row, and opened a
+  collective `images` review that no dialog could show (any photo, not only a
+  recovered one). (10) The dialog and the writers share one rule for what a
+  review holds. (1) A widening asks this sync's read, not the removal record,
+  whether a queued deletion's photo is live. (2, 4) The published statistics
+  text is read in one statement when it is built. (3) The folders cannot be
+  changed while publishing. (12) Opening another database refreshes the
+  measurement categories. Limit (11): a deletion under a photo purged in the
+  cloud stays queued, sends nothing and holds no widening. No further round.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
@@ -3339,7 +3354,8 @@ decisions §11.7 item 14; schema §10.6.
   database opens it, never overwrites it, and never copies the tags into it.
   The status labels of the review cards are translated.
 - *Verification.* Full suite (`pytest -n auto tests database`, screenshot tests
-  excluded): 11 115 passed, 63 skipped, 6 xfailed. `tests/test_sync_r5_*.py`; the review renderer's
+  excluded): 11 135 passed, 63 skipped, 6 xfailed (one facade re-export was
+  missing in that run; added, its tests and the sync tests run again). `tests/test_sync_r5_*.py`; the review renderer's
   `conflict.moved-photo*` scenarios, opened and inspected. In-memory doubles
   only: no live Supabase or Worker; the measurement `DELETE` under RLS was not
   run on the isolated stack.
