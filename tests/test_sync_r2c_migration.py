@@ -298,3 +298,24 @@ def test_the_signature_table_enforces_its_observation(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM sync_photo_media_signatures").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("profile", [_c46_profile, _r2a_profile], ids=["c46cee9", "r2a"])
+def test_the_job_outputs_table_comes_empty_and_keeps_every_row(tmp_path, profile):
+    """R3: an upgraded database has no verified output, so every measured
+    linked observation owes its jobs; nothing else moves."""
+    path = profile(tmp_path)
+    conn = _connect(path)
+    before = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+              for t in ("observations", "images", "spore_measurements")}
+    conn.close()
+
+    _migrate(path)
+
+    conn = _connect(path)
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM observation_sync_job_outputs").fetchone()[0] == 0
+    assert {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in before} == before
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'observation_sync_pending_jobs'").fetchone()
+    conn.close()

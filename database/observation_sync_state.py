@@ -2466,6 +2466,18 @@ def note_cloud_row(observation_id, row) -> None:
         holder.setdefault("cloud_rows", {})[int(observation_id)] = dict(row)
 
 
+def note_children_read(observation_id, complete: bool) -> None:
+    """Whether this sync's last read of the observation's photos and
+    measurements was complete (a widening needs one)."""
+    holder = _CHILD_WRITE_GUARD.get()
+    if holder is not None:
+        holder.setdefault("children_read", {})[int(observation_id)] = bool(complete)
+
+
+def children_read(observation_id) -> bool:
+    return bool((_CHILD_WRITE_GUARD.get() or {}).get("children_read", {}).get(int(observation_id)))
+
+
 def noted_cloud_row(observation_id) -> dict | None:
     """The observation's cloud row as this sync last read it, or ``None``."""
     return (_CHILD_WRITE_GUARD.get() or {}).get("cloud_rows", {}).get(int(observation_id))

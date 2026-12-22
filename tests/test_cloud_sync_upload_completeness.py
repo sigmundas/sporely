@@ -313,6 +313,9 @@ class _StubClient:
                 return {"id": str(row.get("id") or ""), "deleted_at": None}
         return None
 
+    def _get_paginated(self, path, **_kwargs):
+        return []
+
     def _get(self, path):
         return []
 

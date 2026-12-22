@@ -613,6 +613,8 @@ class _ChainHarness:
         monkeypatch.setattr(
             cloud_spore_mosaic, "sources_from_measurement_rows", recording_sources
         )
+        # (This stand-in stores no summary rows.)
+        monkeypatch.setattr(cloud_sync, "sync_observation_spore_summaries", lambda *a, **k: {"status": "synced"})
 
     def _prepare_image_cb(self, obs, image_row, progress_cb=None):
         """Stand in for the desktop's per-photo WebP preparation step (the

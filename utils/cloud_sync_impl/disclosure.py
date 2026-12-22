@@ -18,6 +18,9 @@ from utils.cloud_sync_impl.push_payloads import _observation_push_payload
 
 
 _VISIBILITY_RANK = {'private': 0, 'friends': 1, 'public': 2}
+_SPORE_DATA_RANK = {'private': 0, 'friends': 1, 'public': 2}
+_LABELS = {'visibility': 'the audience', 'location_public': 'Public GPS',
+           'spore_data_visibility': 'spore-data visibility'}
 
 
 def _cloud_visibility(value) -> str | None:
@@ -25,14 +28,22 @@ def _cloud_visibility(value) -> str | None:
     return text if text in _VISIBILITY_RANK else None
 
 
-def _narrowing_target(local: dict, remote: dict) -> tuple[str | None, str | None]:
-    """``(target, observed)``: the local audience when it is strictly
-    narrower than the cloud audience read, else ``(None, observed)``."""
-    target = _cloud_visibility(_observation_push_payload(local, local=True).get('visibility'))
-    observed = _cloud_visibility(remote.get('visibility'))
-    if target is None or observed is None or _VISIBILITY_RANK[target] >= _VISIBILITY_RANK[observed]:
-        return None, observed
-    return target, observed
+def narrowing_changes(local: dict, remote: dict) -> dict:
+    """The disclosure settings locally strictly narrower than the cloud's
+    ``remote`` value, with the local value (V8: the audience, Public GPS and
+    the spore-data visibility are each a narrowing)."""
+    mine = _observation_push_payload(local, local=True)
+    cloud = _observation_push_payload(remote, local=False)
+    changes: dict = {}
+    target, observed = _cloud_visibility(mine.get('visibility')), _cloud_visibility(remote.get('visibility'))
+    if target is not None and observed is not None and _VISIBILITY_RANK[target] < _VISIBILITY_RANK[observed]:
+        changes['visibility'] = target
+    if cloud.get('location_public') is True and mine.get('location_public') is False:
+        changes['location_public'] = False
+    if _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) < \
+            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
+        changes['spore_data_visibility'] = mine.get('spore_data_visibility')
+    return changes
 
 
 def privacy_hold(cursor, observation_id: int) -> str | None:
@@ -53,25 +64,8 @@ def privacy_hold(cursor, observation_id: int) -> str | None:
     remote = state.noted_cloud_row(observation_id)
     if remote is None:
         return 'a read of the cloud observation'
-    narrower = narrowing_fields(local, remote)
+    narrower = [_LABELS[name] for name in narrowing_changes(local, remote)]
     return f'a narrowing of {", ".join(narrower)} to reach the cloud' if narrower else None
-
-
-_SPORE_DATA_RANK = {'private': 0, 'friends': 1, 'public': 2}
-
-
-def narrowing_fields(local: dict, remote: dict) -> list[str]:
-    """The disclosure settings locally strictly narrower than the cloud's
-    ``remote`` value (V8: each is a narrowing as the audience is)."""
-    mine = _observation_push_payload(local, local=True)
-    cloud = _observation_push_payload(remote, local=False)
-    fields = ['the audience'] if _narrowing_target(local, remote)[0] is not None else []
-    if cloud.get('location_public') is True and mine.get('location_public') is False:
-        fields.append('Public GPS')
-    if _SPORE_DATA_RANK.get(mine.get('spore_data_visibility'), 2) < \
-            _SPORE_DATA_RANK.get(cloud.get('spore_data_visibility'), 2):
-        fields.append('spore-data visibility')
-    return fields
 
 
 # ── Widening (V8: privacy first, widening last) ──────────────────────────────
@@ -104,7 +98,8 @@ def widening_fields(local: dict, remote: dict, *, local_row: bool = True) -> lis
 
 def widening_hold(cursor, observation_id: int) -> str | None:
     """Why a save that widens this observation's disclosure must wait
-    (``None``: it may go): a job without a verified output for the inputs the
+    (``None``: it may go): no complete read of its photos and measurements by
+    this sync, a job without a verified output for the inputs the
     observation will have after the save (its local rows and disclosure,
     which the job compared with the cloud's), an outstanding child write, a
     queued photo removal, or the stored bytes of an unchecked photo. The rest
@@ -112,6 +107,8 @@ def widening_hold(cursor, observation_id: int) -> str | None:
     from utils.cloud_sync_impl.job_inputs import owed_jobs
 
     observation_id = int(observation_id)
+    if not state.children_read(observation_id):
+        return 'its photos and measurements could not be read'
     jobs = owed_jobs(cursor, observation_id)
     if jobs:
         return f'the {" and the ".join(job.replace("_", " ") for job in jobs)} not up to date in the cloud'

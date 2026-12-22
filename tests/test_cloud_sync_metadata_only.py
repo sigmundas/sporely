@@ -444,6 +444,9 @@ class _StubClient:
     # pipeline, so treat every request as a no-op that yields "no existing
     # remote rows" — the helper then decides there is nothing to reconcile
     # and the observation-level `result["errors"]` stays clean.
+    def _get_paginated(self, path, **_kwargs):
+        return []
+
     def _get(self, path):
         return []
 

@@ -95,6 +95,7 @@ class ChildCloud:
         self.fail_derived = None
         self.fail_media = None
         self.objects: dict[str, int] = {}
+        self.object_bytes: dict[str, bytes] = {}
         self.requests: list[dict] = []
         self.media_requests: list[tuple[str, str]] = []
         self.inject_post_error: dict[str, _FakeResponse] = {}
@@ -180,12 +181,18 @@ class ChildCloud:
             data = kwargs.get("data")
             body = data.read() if hasattr(data, "read") else bytes(data or b"")
             self.objects[key] = len(body)
+            self.object_bytes[key] = body
             if timeout == "after":
                 raise requests.Timeout("media upload answer lost after the bytes landed")
             return _FakeResponse(200, {"key": key})
         if method.upper() == "DELETE":
             self.objects.pop(key, None)
             return _FakeResponse(200, {"deleted": True})
+        if method.upper() == "GET" and key in self.objects and "/spore_mosaic" in key:
+            # (The owner's read of a stored atlas; photos keep answering 404.)
+            answer = _FakeResponse(200)
+            answer.content = self.object_bytes.get(key, b"")
+            return answer
         return _FakeResponse(404, {"error": "not found"})
 
     # ── PostgREST emulation ────────────────────────────────────────────

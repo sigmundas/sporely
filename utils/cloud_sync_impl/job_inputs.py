@@ -48,8 +48,6 @@ class JobInputs:
         return mosaic_measurements(self.rows) if self.spores_public else []
 
     def owed(self) -> list[str]:
-        if not self.rows and not self.recorded and not self.mosaic_evidence:
-            return []                   # nothing was ever published from here
         return [job for job, digest in self.digests.items() if not self._acknowledged(job, digest)]
 
     def _acknowledged(self, job: str, digest: str) -> bool:

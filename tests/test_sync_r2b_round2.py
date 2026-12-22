@@ -443,6 +443,7 @@ def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_deskt
 
     def hold():
         conn = get_connection()
+        state.note_children_read(obs_id, True)      # (a push read them first)
         try:
             return widening_hold(conn.cursor(), obs_id)
         finally:

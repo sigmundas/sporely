@@ -159,7 +159,7 @@ def _run_summary(client, run: JobRun, source_app_version) -> str:
         result = sync_observation_spore_summaries(
             client, local_observation_id=run.inputs.observation_id, remote_observation_id=run.inputs.cloud_id,
             user_id=client.user_id, source_app_version=source_app_version,
-            load_measurements=lambda _observation_id: run.rows,
+            load_measurements=lambda _observation_id: run.rows, before_write=run.begin,
         )
         if result.get('status') != SUMMARY_SYNCED:
             return str(result.get('status'))
@@ -188,13 +188,12 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
     photo_keys: frozenset[str] = frozenset()
     if not reason:
         try:
-            inventory = read_child_inventory(client, inputs.cloud_id)
-            state.note_cloud_row(inputs.observation_id, inventory.get('observation'))
+            inventory = read_child_inventory(client, inputs.cloud_id, inputs.observation_id)
             rows, photo_keys = _public_rows(inputs, inventory), _photo_keys(inventory)
         except (ChildInventoryRefusedError, JobHeld) as exc:
             reason = str(exc)
     for job in owed:
-        why = reason
+        why, failed = reason, False
         if not why:
             run = JobRun(inputs=inputs, rows=rows, begin=lambda job=job: _begin(inputs, job, str(client.user_id)),
                          photo_keys=photo_keys, status_cb=status_cb)
@@ -205,6 +204,7 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
                 else:
                     run.begin()
                     why = _run_summary(client, run, source_app_version)
+                failed = bool(why)
                 if not why and not _acknowledge_job(inputs, job, str(client.user_id), tiles=run.tiles):
                     why = 'its inputs changed meanwhile'
             except JobHeld as exc:
@@ -212,8 +212,9 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
             except Exception as exc:
                 if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                     raise
-                why = str(exc) or type(exc).__name__
-                errors.append(f'obs {observation_id}: {job} job failed: {why}')
+                why, failed = str(exc) or type(exc).__name__, True
+        if failed:
+            errors.append(f'obs {observation_id}: the {job.replace("_", " ")} could not be updated: {why}')
         if why:
             outcome['owed'].append(job)
             outcome['reasons'][job] = why
@@ -224,8 +225,8 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
 
 
 def refresh_cover_keys(client, ctx) -> None:
-    """Point the observation's cover keys at its first photo with a file:
-    when it has none, or they name another of its photos (a reorder, a
+    """Point the observation's cover keys at its first photo with a file (none
+    left: at nothing): when it has none, or they name another of its photos (a reorder, a
     removal or a crash before the last cover write). A cover that names no
     photo of the observation, or only half a pair, is another client's and
     stays. One PATCH, conditional on the keys read. ``ctx``: the media push's
@@ -235,14 +236,15 @@ def refresh_cover_keys(client, ctx) -> None:
 
     observation, photos = ctx.observation, list(ctx.photos.values())
     if ctx.cover_inputs_sent:
-        inventory = read_child_inventory(client, ctx.obs_cloud_id)
+        inventory = read_child_inventory(client, ctx.obs_cloud_id, ctx.observation_id)
         observation, photos = inventory.get('observation') or {}, inventory.get('images') or []
     keys = {str(row.get('id')): _normalize_cloud_media_key(row.get('storage_path')) for row in photos}
-    with_file = [row for row in photos if keys[str(row.get('id'))] and not str(row.get('deleted_at') or '').strip()]
-    if not with_file or not {'image_key', 'thumb_key'} <= set(observation):
+    if not {'image_key', 'thumb_key'} <= set(observation):
         return
-    first = keys[str(min(with_file, key=lambda row: (int(row.get('sort_order') or 0), int(row.get('id') or 0)))['id'])]
-    wanted = {'image_key': first, 'thumb_key': media_variant_key(first, 'thumb')}
+    with_file = [row for row in photos if keys[str(row.get('id'))] and not str(row.get('deleted_at') or '').strip()]
+    first = min(with_file, key=lambda row: (int(row.get('sort_order') or 0), int(row.get('id') or 0)), default=None)
+    first = keys[str(first['id'])] if first is not None else None
+    wanted = {'image_key': first, 'thumb_key': media_variant_key(first, 'thumb') if first else None}
     current = {column: observation.get(column) for column in wanted}
     if current == wanted or not (current['image_key'] in keys.values() or not any(current.values())):
         return

@@ -380,6 +380,25 @@ def send_queued_removals(client) -> list[str]:
     return warnings
 
 
+def jobs_done(client, observation_id: int, **_kwargs) -> dict:
+    """``run_jobs`` for a double that stores no mosaic or summary rows: the
+    outputs owed for the current inputs count as verified."""
+    from database import observation_sync_state as state
+    from utils import cloud_sync
+
+    conn = cloud_sync.get_connection()
+    try:
+        cursor = conn.cursor()
+        inputs = cloud_sync.load_job_inputs(cursor, int(observation_id))
+        for job, digest in (inputs.digests if inputs is not None else {}).items():
+            state.record_job_output(cursor, int(observation_id), job, account="test", cloud_id=inputs.cloud_id,
+                                    link_generation=inputs.link_generation, input_digest=digest)
+        conn.commit()
+    finally:
+        conn.close()
+    return {}
+
+
 def migrate_sync_state(connection) -> None:
     """Run the startup migration's sync-state part on a hand-built test
     schema (the app's only entry point, ``init_database``; a sync refuses a

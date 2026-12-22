@@ -482,6 +482,25 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
     return scan_completed
 
 
+def photo_file_replaced(img: dict, acknowledged: dict) -> bool:
+    """Whether the photo's file here is no longer the generation acknowledged
+    (path, size or modification time moved) and its cloud bytes are wanted. A
+    recovery copy or a missing file is the download's, never an upload."""
+    if str(img.get('source_role') or '').strip().lower() == 'cloud_recovery_cache' \
+            or str(img.get('file_purpose') or '').strip().lower() == 'cache':
+        return False
+    path = str(img.get('filepath') or '').strip()
+    try:
+        stat = Path(path).stat() if path else None
+    except OSError:
+        stat = None
+    if stat is None:
+        return False
+    current = {'path': str(img.get('filepath')), 'size': int(stat.st_size), 'mtime_ns': int(stat.st_mtime_ns)}
+    return any(acknowledged.get(key) != value for key, value in current.items()) \
+        and cloud_image_bytes_desired(int(img['observation_id']), int(img['id']), {'id': img['id']})
+
+
 def mark_observations_with_replaced_photo_files() -> list[int]:
     """A media sync's per-photo file check (R2b round 1 item 8): every
     linked photo whose file is no longer the generation acknowledged here
@@ -513,24 +532,13 @@ def mark_observations_with_replaced_photo_files() -> list[int]:
     for image_id, observation_id, filepath, role, purpose, entry_text in rows:
         if int(observation_id) in replaced:
             continue
-        if str(role or '').strip().lower() == 'cloud_recovery_cache' or str(purpose or '').strip().lower() == 'cache':
-            continue
         try:
             acknowledged = ((json.loads(str(entry_text)) or {}).get('image') or {}).get('filepath') or {}
         except ValueError:
             acknowledged = {}
-        try:
-            stat = Path(str(filepath or '')).stat() if str(filepath or '').strip() else None
-        except OSError:
-            stat = None
-        if stat is None:
-            continue                # a missing file is the download's, not an upload
-        current = {'path': str(filepath), 'size': int(stat.st_size), 'mtime_ns': int(stat.st_mtime_ns)}
-        if all(acknowledged.get(key) == current.get(key) for key in ('path', 'size', 'mtime_ns')):
-            continue
-        if not cloud_image_bytes_desired(int(observation_id), int(image_id), {'id': image_id}):
-            continue
-        replaced.add(int(observation_id))
+        if photo_file_replaced({'id': image_id, 'observation_id': observation_id, 'filepath': filepath,
+                                'source_role': role, 'file_purpose': purpose}, acknowledged):
+            replaced.add(int(observation_id))
     if replaced:
         conn = get_connection()
         try:

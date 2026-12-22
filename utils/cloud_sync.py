@@ -781,6 +781,8 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _NARROWING_LANDED,
     WIDENING_HELD,
     _widening_held,
+    _widening_reason,
+    _unsent_child_change,
     attempt_widens,
     NarrowingOutcome,
     SCOPE_VISIBILITY_ONLY,
@@ -813,7 +815,7 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _json_value,
     _local_row,
     _moved_units,
-    _narrowing_intent_marker,
+    _authorized_narrowing,
     _narrowing_done_for,
     _narrowing_stop,
     _send_visibility_only,
@@ -1059,6 +1061,7 @@ from utils.cloud_sync_impl.pending_images import (  # noqa: F401  (facade re-exp
     _measurement_counts_for_observation_images,
     _pending_cloud_pushable_image_ids,
     mark_observations_with_replaced_photo_files,
+    photo_file_replaced,
     _record_cloud_pending_image_repair_scan_complete,
     explain_pending_cloud_image_decision,
     PENDING_REASON_ALREADY_SYNCED,
@@ -1161,7 +1164,7 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _prepared_item_remote_payload,
     _commit_photo_link,
     _confirm_original,
-    _original_is_stored,
+    _object_is_stored,
     _original_owed,
     _prepare_photo,
     _push_original,
@@ -1237,8 +1240,8 @@ from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (facade re-export)
     _SPORE_DATA_RANK,
     _VISIBILITY_RANK,
     _cloud_visibility,
-    narrowing_fields,
-    _narrowing_target,
+    _LABELS,
+    narrowing_changes,
     _unwanted_promotions,
     privacy_hold,
 )
@@ -1337,6 +1340,9 @@ from utils.cloud_sync_impl.measurements import (  # noqa: F401  (facade re-expor
 from utils.cloud_sync_impl.spore_mosaic import (  # noqa: F401  (facade re-export)
     MOSAIC_DONE,
     MOSAIC_STATUS_FAIL_VERIFY,
+    MOSAIC_STATUS_FAIL_SOURCE_UNREADABLE,
+    _TRY_AGAIN,
+    _blank_without_a_tile,
     MOSAIC_STATUS_KEPT,
     MOSAIC_STATUS_NONE,
     MOSAIC_STATUS_NOT_RENDERABLE,
@@ -9575,10 +9581,12 @@ def _push_all_once(
                     _advance_progress(progress_state, 1)
                     continue
                 # Privacy first, widening last (V8): one save per sync, before
-                # the children, except one that only widens the disclosure,
-                # which goes after them and the jobs.
-                save_last = bool(widening_fields(push_payload, remote)
-                                 and not narrowing_fields(push_payload, remote))
+                # the children, except one whose only disclosure changes are
+                # this device's widenings, which goes after them and the jobs
+                # (the cloud's own changes are applied before any job runs).
+                widening = set(widening_fields(push_payload, remote))
+                save_last = bool(widening) and not narrowing_changes(push_payload, remote) and widening <= set(
+                    (field_changes or {}).get('local_only_fields') or ())
 
                 def _save(remote=remote, field_changes=field_changes, baseline_obs=identity_baseline_obs):
                     return _save_linked_fields(client, guard, obs, push_payload, remote, field_changes, errors,

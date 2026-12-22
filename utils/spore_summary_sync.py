@@ -383,8 +383,11 @@ def sync_observation_spore_summaries(
     user_id: str,
     source_app_version: str | None = None,
     computed_at: datetime | None = None,
+    before_write: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """Compute and sync summary rows for one observation.
+
+    ``before_write`` runs before each write and may raise to stop.
 
     Returns a status dict:
 
@@ -490,12 +493,14 @@ def sync_observation_spore_summaries(
                         diff = _first_material_field_diff(existing_row, payload)
                         if diff is not None:
                             _log_patch_diagnostic(payload, diff)
+                    before_write()
                     client._patch(
                         f"{_SUMMARY_TABLE}?id=eq.{existing_row['id']}",
                         payload, write='summary.row',
                     )
                     result["updated"] += 1
             else:
+                before_write()
                 client._post(_SUMMARY_TABLE, payload, write='summary.row')
                 result["inserted"] += 1
         except Exception as exc:
@@ -515,6 +520,7 @@ def sync_observation_spore_summaries(
         if stale_id is None:
             continue
         try:
+            before_write()
             client._delete(f"{_SUMMARY_TABLE}?id=eq.{stale_id}", write='summary.row')
             result["deleted"] += 1
         except Exception as exc:

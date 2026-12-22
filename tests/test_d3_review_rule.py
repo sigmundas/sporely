@@ -548,7 +548,7 @@ def test_r9_16_a_refused_narrowing_is_pending_not_a_crash(two_desktops):
     remote = client.get_observation(obs_cloud_id)
 
     outcome = observation_save_push._send_visibility_only(
-        client, guard, _row("observations", obs_id), remote, "private", "intent:test")
+        client, guard, _row("observations", obs_id), remote, {"visibility": "private"}, "intent:test")
 
     assert outcome.status == "pending"
 

@@ -165,9 +165,8 @@ def begin_child_pass(client, observation_id: int, obs_cloud_id: str, inventory: 
     (read here when not given). Raises ``ChildInventoryRefusedError`` when
     the server refuses the read: no child row of it is decided."""
     if inventory is None:
-        inventory = read_child_inventory(client, obs_cloud_id)
+        inventory = read_child_inventory(client, obs_cloud_id, observation_id)
     binding = _child_pass_binding(int(observation_id))
-    state.note_cloud_row(observation_id, inventory.get('observation'))
     return ChildPass(
         observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id or '').strip(),
         edit_seq_before=binding[1] if binding else None,
@@ -727,7 +726,7 @@ def reconcile_child_measurements(client, ctx: ChildPass, *, send: bool = False, 
             # again, so a new row is only ever created under a photo the
             # cloud observation holds now (never one moved elsewhere).
             ctx.photos = {str(row.get('id') or '').strip(): dict(row)
-                          for row in read_child_inventory(client, ctx.obs_cloud_id).get('images') or []
+                          for row in read_child_inventory(client, ctx.obs_cloud_id, ctx.observation_id).get('images') or []
                           if str((row or {}).get('id') or '').strip()}
             live_photos = ctx.live_photo_ids
         for meas in creates:

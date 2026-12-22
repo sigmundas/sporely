@@ -21,8 +21,10 @@ A failed read raises before anything is deleted.
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 
 from database.schema import get_images_dir
@@ -33,6 +35,7 @@ from utils.cloud_sync_impl.errors import (
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
 )
+from utils.cloud_sync_impl.image_push import _object_is_stored
 from utils.cloud_sync_impl.job_inputs import JobRun, mosaic_measurements
 from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 
@@ -95,6 +98,11 @@ MOSAIC_STATUS_SKIP_NO_USABLE_SOURCES = 'skip_no_usable_sources'
 MOSAIC_STATUS_FAIL_BUILD = 'fail_build'
 
 
+#: A source file is here but cannot be read: tried again, never taken for a
+#: missing one.
+MOSAIC_STATUS_FAIL_SOURCE_UNREADABLE = 'fail_source_unreadable'
+
+
 MOSAIC_STATUS_FAIL_UPLOAD = 'fail_upload'
 
 
@@ -153,6 +161,10 @@ def _classify_mosaic_build_skips(
     return MOSAIC_STATUS_SKIP_NO_USABLE_SOURCES
 
 
+#: Why nothing was rendered, where the same inputs may render next time.
+_TRY_AGAIN = frozenset({MOSAIC_STATUS_FAIL_BUILD, MOSAIC_STATUS_SKIP_RENDER_FAILURE})
+
+
 @dataclass
 class ServedMosaic:
     """One atlas row as read, with its tiles by cloud measurement id."""
@@ -192,22 +204,40 @@ def _served_mosaics(client, obs_cloud_id: str) -> list[ServedMosaic]:
     return sorted(served, key=lambda mosaic: (mosaic.version, int(mosaic.id)), reverse=True)
 
 
-def _shows_only(mosaic: ServedMosaic, wanted: set[str], shown: int | None) -> bool:
-    """Whether every spore of the atlas is proven to be in ``wanted``. A
-    tile row goes with its measurement while the pixels stay, so the tiles
-    must also be all of the atlas's: as many as this desktop recorded
-    (``shown``), or, for an atlas of an older build, a grid without a gap."""
+def _shows_only(client, mosaic: ServedMosaic, wanted: set[str], shown: int | None, *, interrupted: bool) -> bool:
+    """Whether the atlas is stored and every spore in it is proven to be in
+    ``wanted``. A tile row goes with its measurement while the pixels stay,
+    so the tiles must also be all of the atlas's: as many as this desktop
+    recorded when it verified it (``shown``), or, for an atlas of an older
+    build, every cell without a tile is blank in the atlas itself.
+    ``interrupted``: an earlier run stopped while it changed what is served,
+    so the row may name an object already deleted."""
     if not mosaic.tiles or not set(mosaic.tiles) <= wanted:
         return False
-    if shown is not None:
-        return len(mosaic.tiles) == shown
-    tiles = list(mosaic.tiles.values())
-    width, height = int(tiles[0].get('w_px') or 0), int(tiles[0].get('h_px') or 0)
-    if width <= 0 or height <= 0:
+    if (interrupted or shown is None) and not _object_is_stored(client, mosaic.key):
         return False
-    columns = int(mosaic.row.get('width_px') or 0) // width
-    cells = {int(tile['y_px']) // height * columns + int(tile['x_px']) // width for tile in tiles}
-    return cells == set(range(len(tiles)))
+    return len(mosaic.tiles) == shown if shown is not None else _blank_without_a_tile(client, mosaic)
+
+
+def _blank_without_a_tile(client, mosaic: ServedMosaic) -> bool:
+    """Whether every cell of the stored atlas that no tile names is empty
+    background (a removed spore's pixels are not)."""
+    from PIL import Image
+
+    tiles = list(mosaic.tiles.values())
+    width, height = int(tiles[0]['w_px']), int(tiles[0]['h_px'])
+    named = {(int(tile['x_px']), int(tile['y_px'])) for tile in tiles}
+    with tempfile.TemporaryDirectory() as folder:
+        path = client._get_media_worker().download_to_file(mosaic.key, Path(folder) / 'atlas.webp')
+        with Image.open(path) as image:
+            atlas = image.convert('RGB')
+    for y in range(0, atlas.height, height):
+        for x in range(0, atlas.width, width):
+            # (Lossy encoding bleeds a few pixels over a cell's edge.)
+            cell = atlas.crop((x + 16, y + 16, x + width - 16, y + height - 16))
+            if (x, y) not in named and max(high for _low, high in cell.getextrema()) > 48:
+                return False
+    return True
 
 
 def _remove_mosaic_object(client, obs_cloud_id: str, key: str, named: set[str] | frozenset[str]) -> None:
@@ -247,24 +277,30 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
     for measurement_id, reason in skipped:
         print(f'[cloud_sync]   Mosaic source skip m={measurement_id}: {reason}', flush=True)
     renderable = {str(source.cloud_measurement_id).strip() for source in sources}
+    # What this desktop last verified: the digest (none while a run changes
+    # what is served) and the number of tiles (none from an older build).
     signature, _, count = inputs.mosaic_evidence.partition(':')
     shown = int(count) if count.isdigit() else None
 
     served = _served_mosaics(client, inputs.cloud_id)
-    keep = next((mosaic for mosaic in served if _shows_only(mosaic, wanted, shown)), None)
-    unchanged = (keep is not None and keep.version == MOSAIC_PIPELINE_VERSION
-                 and signature == inputs.digests['mosaic'] and set(keep.tiles) == renderable)
+    matching = next((mosaic for mosaic in served if mosaic.version == MOSAIC_PIPELINE_VERSION and mosaic.tiles
+                     and signature == inputs.digests['mosaic'] and set(mosaic.tiles) == renderable), None)
+    unchanged = matching is not None
+    keep = matching or next((mosaic for mosaic in served if _shows_only(
+        client, mosaic, wanted, shown, interrupted=bool(inputs.mosaic_evidence) and not signature)), None)
     for position, mosaic in enumerate(served):
         if mosaic is not keep:
             _retire(client, run, mosaic, [other for other in [*served[position + 1:], keep]
                                           if other is not None and other is not mosaic])
+    if any(str(reason).startswith('open failed') for _measurement_id, reason in skipped):
+        return MOSAIC_STATUS_FAIL_SOURCE_UNREADABLE
     if unchanged:
         status, expected = MOSAIC_STATUS_SKIP_UNCHANGED, keep
     elif not rows:
         status, expected = MOSAIC_STATUS_NONE, None
     else:
         status, expected = _rebuild(client, run, sources, keep, lost=set(keep.tiles) - renderable if keep else set())
-        if status.startswith('fail_'):
+        if status not in MOSAIC_DONE:
             return status
     after = _served_mosaics(client, inputs.cloud_id)
     if [(mosaic.id, mosaic.key, set(mosaic.tiles)) for mosaic in after] != (
@@ -284,7 +320,7 @@ def _rebuild(client, run: JobRun, sources: list, keep: ServedMosaic | None, *, l
         return not_renderable
     manifest, code = _render(run, sources)
     if manifest is None:
-        return not_renderable if code.startswith('skip_') else (code, None)
+        return (code, None) if code in _TRY_AGAIN else not_renderable
     status, stored = _store(client, run, manifest, keep)
     if stored is not None and keep is not None and stored.id != keep.id:
         _retire(client, run, keep, [stored])
@@ -428,8 +464,12 @@ def _same_tiles(current: ServedMosaic, tiles: list[dict]) -> bool:
 def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[str, ServedMosaic | None]:
     """Store the rendered atlas over the served one (``keep``) when that is
     this pipeline version's, or in a new row; ``(status, the atlas
-    stored)``, ``None`` when it was not. A replaced row's old object goes only
-    after the new one is served."""
+    stored)``, ``None`` when it was not.
+
+    A replaced atlas's old object goes after the new object is stored and
+    before the row names it: until then the row still says which object to
+    delete, so a stop in between never leaves an atlas that was served and
+    that nothing names."""
     from utils.cloud_spore_mosaic import MOSAIC_PIPELINE_VERSION, build_storage_key, compute_content_digest
 
     current = keep if keep is not None and keep.version == MOSAIC_PIPELINE_VERSION else None
@@ -502,7 +542,10 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
         return _failed('upload', exc, MOSAIC_STATUS_FAIL_UPLOAD)
 
     _status(run, "Saving spore mosaic metadata…")
+    run.begin()                         # (so can the upload)
     if current is not None:
+        if current.key != storage_key:
+            _remove_mosaic_object(client, obs_cloud_id, current.key, run.photo_keys)
         try:
             client._patch(f'spore_measurement_mosaics?id=eq.{mosaic_id}',
                           {**payload, 'updated_at': datetime.now(timezone.utc).isoformat()}, write='mosaic.row')
@@ -510,12 +553,9 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
             return _failed('row update', exc, MOSAIC_STATUS_FAIL_MOSAIC_UPSERT)
     try:
         # A measurement has one tile whatever atlas it is on (the table's key):
-        # this atlas's old tiles go, and an older version's of these spores.
-        client._delete(f'spore_measurement_mosaic_tiles?mosaic_id=eq.{mosaic_id}', write='mosaic.row')
-        ids = [str(tile['measurement_id']) for tile in tiles]
-        for start in range(0, len(ids), 200):
-            client._delete(f'spore_measurement_mosaic_tiles?measurement_id=in.({",".join(ids[start:start + 200])})',
-                           write='mosaic.row')
+        # the served atlas's tiles go before these are inserted.
+        if keep is not None:
+            client._delete(f'spore_measurement_mosaic_tiles?mosaic_id=eq.{keep.id}', write='mosaic.row')
     except Exception as exc:
         return _failed('tile cleanup', exc, MOSAIC_STATUS_FAIL_TILE_CLEANUP)
     try:
@@ -525,8 +565,6 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
         return _failed('tile insert', exc, MOSAIC_STATUS_FAIL_TILE_INSERT)
     stored = ServedMosaic({'id': mosaic_id, 'version': payload['version'], 'storage_key': storage_key},
                           {str(tile['measurement_id']): tile for tile in tiles})
-    if current is not None:
-        _remove_mosaic_object(client, obs_cloud_id, current.key, run.photo_keys | {storage_key})
     print(f'[cloud_sync] Mosaic done obs {observation_id}: tiles={len(tiles)} '
           f'size={manifest.width_px}x{manifest.height_px} bytes={len(manifest.image_bytes)} '
           f'storage_key={storage_key}', flush=True)
