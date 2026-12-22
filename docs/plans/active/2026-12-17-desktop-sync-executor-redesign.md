@@ -3347,6 +3347,19 @@ decisions §11.7 item 14; schema §10.6.
   changed while publishing. (12) Opening another database refreshes the
   measurement categories. Limit (11): a deletion under a photo purged in the
   cloud stays queued, sends nothing and holds no widening. No further round.
+- *Wire check (2026-12-22, `96870c0`, isolated stack at `20261218120000` with
+  the real Worker source on a local runtime; no reset).* 46 scenarios, 42
+  passed. Three failures were one blocker, fixed after it: a measured
+  microscope photo removed on the web failed the anchor step at every sync
+  after a desktop edit (`_reconcile_anchor_rows` now leaves a removed photo to
+  its own decision); the affected scenarios pass on the rerun. The fourth is a
+  known limit: a photo deleted here after its create's answer was lost, before
+  the next sync, leaves its cloud row without bytes. Other limits: the
+  statistics text still counts the spores of a photo removed on the web (the
+  desktop keeps its copy); after a server-side photo move the old mosaic stays
+  until the choice or that observation's next edit. Release condition 5 is met
+  by it (owner `DELETE` of a measurement and of a mosaic, tiles cascade, Worker
+  read and delete by the owner only).
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
@@ -3356,10 +3369,8 @@ decisions §11.7 item 14; schema §10.6.
 - *Verification.* Full suite (`pytest -n auto tests database`, screenshot tests
   excluded): 11 135 passed, 63 skipped, 6 xfailed (one facade re-export was
   missing in that run; added, its tests and the sync tests run again). `tests/test_sync_r5_*.py`; the review renderer's
-  `conflict.moved-photo*` scenarios, opened and inspected. In-memory doubles
-  only: no live Supabase or Worker; the measurement `DELETE` under RLS was not
-  run on the isolated stack.
+  `conflict.moved-photo*` scenarios, opened and inspected. The unit suite uses
+  in-memory doubles; the wire check above is the run against a real server.
 - *Remaining release conditions* (§11.4): R0 in production; the owner's profile
   migrated on a copy first; the manual check with a real account, now with a
-  deleted measurement; the isolated-stack checks of condition 5, now with a
-  `DELETE` of `spore_measurements` as its owner.
+  deleted measurement.

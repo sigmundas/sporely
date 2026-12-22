@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from database.models import ImageDB
+from database.models import ImageDB, ObservationDB
 from tests.test_cloud_sync_interleavings import _pull
 from tests.test_sync_key_child_identity import (
     _error,
@@ -142,6 +142,25 @@ def test_a_photo_removed_on_the_web_is_no_conflict(two_desktops, tmp_path, lost,
         _pull(cloud.client())
     assert stored["deleted_at"] and len(cloud.tables["observation_images"]) == 1 and _uploads(cloud) == []
     assert _row("images", local_id)["filepath"]
+
+
+def test_a_measured_microscope_photo_removed_on_the_web_never_blocks_a_later_edit(two_desktops, tmp_path):
+    """Its anchor row is not ensured again: nothing fails, nothing is sent
+    for it and the observation settles (the wire check, 2026-12-22)."""
+    cloud, obs_id = VersionedCloud(), _observation()
+    image_id = _image(obs_id, tmp_path, image_type="microscope", name="m.jpg")
+    _measurement(image_id)
+    assert _push(cloud.client())["errors"] == []
+    [row] = cloud.rows("observation_images")
+    stored = _web(cloud, row, deleted_at="2026-12-22T00:00:00+00:00")
+    ObservationDB.update_observation(obs_id, notes="edited after the web removal")
+    cloud.media_requests.clear()
+    for _ in range(2):
+        assert _push(cloud.client())["errors"] == [] and _reviews(obs_id) == {}
+        assert _row("observations", obs_id)["sync_status"] == "synced"
+        _pull(cloud.client())
+    assert stored["deleted_at"] and len(cloud.tables["observation_images"]) == 1 and _uploads(cloud) == []
+    assert _row("images", image_id)["filepath"] and str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
 @pytest.mark.parametrize("change", [{"sort_order": 4}, {"notes": "web"}])

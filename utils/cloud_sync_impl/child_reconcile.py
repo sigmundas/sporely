@@ -852,7 +852,10 @@ def _reconcile_anchor_rows(client, ctx: ChildPass) -> None:
     ensured: set[str] = set()
     for row in rows:
         local_id = _safe_int(row.get('id'))
-        if local_id in kept and not str(row.get('cloud_id') or '').strip():
+        linked_id = str(row.get('cloud_id') or '').strip()
+        if linked_id in ctx.photos and linked_id not in ctx.live_photo_ids:
+            continue                # removed in the cloud: the photo's own decision, not an anchor's
+        if local_id in kept and not linked_id:
             continue                # kept only on this device: no cloud row, not even an anchor
         try:
             cloud_id = _ensure_metadata_only_microscope_image_for_public_spores(
@@ -861,7 +864,7 @@ def _reconcile_anchor_rows(client, ctx: ChildPass) -> None:
                     client, ctx, local_id, remote, purpose))
             if cloud_id:
                 ensured.add(str(cloud_id))
-                if not str(row.get('cloud_id') or '').strip():
+                if not linked_id:
                     ctx.linked_without_write.add(local_id)
             else:
                 retire_unneeded_owner_sync_parent(client, ctx.observation_id, row, remote_rows,

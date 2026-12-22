@@ -1265,19 +1265,16 @@ def test_a_linked_anchor_deleted_in_the_cloud_is_never_resurrected(two_desktops,
     ObservationDB.update_observation(obs_id, notes="edited after the web delete")
 
     cloud.requests.clear()
-    # The anchor step itself refuses, whoever reaches it first ...
-    # (R2b: anchors are rows of the child pass, each failure that photo's.)
+    # The anchor step leaves the photo to its own decision (the removal) ...
     from utils.cloud_sync_impl import child_reconcile
 
     client = cloud.client()
     ctx = child_reconcile.begin_child_pass(client, obs_id, str(_row("observations", obs_id)["cloud_id"]))
     child_reconcile._reconcile_anchor_rows(client, ctx)
-    assert len(ctx.failed) == 1
-    assert any("never resurrected" in failure for failure in ctx.failed)
-    assert ctx.media_outcomes.get(image_id) == "wait"
-    # ... and a full push holds the observation for review.
-    result = _push(client)
-    assert result["errors"]
+    assert ctx.failed == [] and ctx.media_outcomes.get(image_id) is None
+    # ... and a full push settles: the observation is never stuck on it.
+    assert _push(client)["errors"] == []
+    assert _row("observations", obs_id)["sync_status"] == "synced"
 
     assert cloud.rows("observation_images") == deleted
     assert not [w for w in cloud.writes("observation_images", "PATCH")
