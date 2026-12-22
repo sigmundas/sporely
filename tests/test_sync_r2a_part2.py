@@ -260,36 +260,6 @@ def _insert_tombstone(cloud_image_id: str, **values) -> None:
         conn.close()
 
 
-def test_an_older_builds_observed_cloud_removals_are_reclassified_once(two_desktops, tmp_path):
-    """Round-2 item 7: an older build wrote a removal it only observed in the
-    cloud as pending; this build marks those synced once (never sends them
-    as this device's removal) and leaves the user's own removals queued."""
-    from database.models import reclassify_observed_remote_removals
-
-    _insert_tombstone("observed", deleted_storage_path="user/obs/a.jpg", filepath="/photos/a.jpg")
-    _insert_tombstone("moved", deleted_storage_path="/photos/b.jpg", filepath="/photos/b.jpg")
-    _insert_tombstone("deleted-here", deleted_storage_path="user/obs/c.jpg", local_image_id=7)
-    _insert_tombstone("cloud-copy", deleted_storage_path=None)
-    retained = _image(_observation(), tmp_path, image_type="field", name="retained.jpg")
-    conn = get_connection()
-    try:
-        conn.execute("UPDATE images SET cloud_id = 'cloud-copy' WHERE id = ?", (retained,))
-        conn.commit()
-    finally:
-        conn.close()
-    _insert_tombstone("observed-fileless", deleted_storage_path=None)
-
-    assert reclassify_observed_remote_removals() == 2
-    assert _tombstone("observed")["delete_synced_at"] == "2026-05-02 10:00:00"
-    assert _tombstone("observed-fileless")["delete_synced_at"], \
-        "nothing proves a file-less record was decided here (challenge item 3)"
-    assert all(_tombstone(cid)["delete_synced_at"] is None for cid in ("moved", "deleted-here", "cloud-copy"))
-
-    _insert_tombstone("observed-later", deleted_storage_path="user/obs/d.jpg")
-    assert reclassify_observed_remote_removals() == 0, "once per database"
-    assert _tombstone("observed-later")["delete_synced_at"] is None
-
-
 def test_a_fresh_local_deletion_over_a_synced_record_is_sent(two_desktops, tmp_path):
     """Round-2 item 7: deleting a photo again here, over an earlier synced
     (or observed) record of its cloud row, is a new pending removal."""

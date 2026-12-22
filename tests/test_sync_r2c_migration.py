@@ -137,3 +137,124 @@ def test_the_keep_tables_enforce_their_rows(tmp_path):
             "measurement 211 belongs to photo 21"
     finally:
         conn.close()
+
+
+# ── (b) whose intent a queued photo removal carries ─────────────────────────
+
+_C46_TOMBSTONES_DDL = """
+    CREATE TABLE image_tombstones (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        deleted_cloud_id TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        delete_synced_at TEXT,
+        deleted_storage_path TEXT,
+        deleted_observation_cloud_id TEXT,
+        local_observation_id INTEGER,
+        local_image_id INTEGER,
+        image_type TEXT,
+        filepath TEXT,
+        original_filepath TEXT
+    )
+"""
+
+#: Records as the ``c46cee9`` writers leave them (all pending: that build
+#: recorded an observed cloud removal as pending too).
+_C46_RECORDS = [
+    # deleted_cloud_id, storage path, local_image_id, filepath, synced
+    ("deleted-here", "/photos/a.jpg", 7, "/photos/a.jpg", None),
+    ("moved", "/photos/b.jpg", None, "/photos/b.jpg", None),
+    ("moved-windows", "C:\\photos\\b2.jpg", None, None, None),
+    ("observed", "user-1/901/c.webp", None, "/photos/c.jpg", None),
+    ("cloud-copy", None, None, "/photos/d.jpg", None),          # its local image keeps the cloud id
+    ("moved-fileless", None, None, None, None),                  # round 2 item 2, first case
+    ("observed-fileless-survivor", None, None, None, None),      # round 2 item 2, second case
+    ("observed-done", "user-1/901/e.webp", None, None, "2026-05-03 00:00:00"),
+]
+
+
+def _with_tombstones(path, *, r2a_reclassified=False):
+    conn = _connect(path)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'image_tombstones'").fetchone():
+        conn.execute(_C46_TOMBSTONES_DDL)
+    for cloud_id, storage, local_image, filepath, synced in _C46_RECORDS:
+        conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, delete_synced_at, "
+                     "deleted_storage_path, local_image_id, filepath) VALUES (?, '2026-05-02 10:00:00', ?, ?, ?, ?)",
+                     (cloud_id, synced, storage, local_image, filepath))
+    if r2a_reclassified:
+        # The R2a build's reclassification completed the path-less records no
+        # local image held, at their own removal time.
+        conn.execute("UPDATE image_tombstones SET delete_synced_at = deleted_at WHERE deleted_cloud_id IN "
+                     "('observed', 'moved-fileless', 'observed-fileless-survivor')")
+        conn.execute("INSERT INTO observation_sync_meta (key, value) VALUES "
+                     "('r2a_observed_removals_reclassified', '{}')")
+    conn.commit()
+    conn.close()
+
+
+def _intents(path):
+    return {cloud_id: (intent, synced) for cloud_id, intent, synced in _rows(
+        path, "SELECT deleted_cloud_id, intent, delete_synced_at FROM image_tombstones")}
+
+
+_EXPECTED_INTENTS = {
+    "deleted-here": ("local", None), "moved": ("local", None), "moved-windows": ("local", None),
+    "observed": ("observed", "2026-05-02 10:00:00"),
+    "cloud-copy": ("unknown", None), "moved-fileless": ("unknown", None),
+    "observed-fileless-survivor": ("unknown", None),
+    "observed-done": ("observed", "2026-05-03 00:00:00"),
+}
+
+
+def test_a_c46cee9_removal_queue_gets_each_records_intent(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _with_tombstones(path)
+
+    counts = _migrate(path)
+
+    assert _intents(path) == _EXPECTED_INTENTS
+    assert counts["removals_observed_completed"] == 1 and counts["removals_intent_unknown"] == 3
+
+
+def test_an_r2a_reclassification_guess_is_pending_again_as_unknown(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    conn.execute(_C46_TOMBSTONES_DDL)
+    conn.execute("DELETE FROM observation_sync_meta WHERE key = ?", (state.R2C_REMOVAL_INTENT_MARKER,))
+    conn.commit()
+    conn.close()
+    _with_tombstones(path, r2a_reclassified=True)
+
+    _migrate(path)
+
+    assert _intents(path) == _EXPECTED_INTENTS
+    assert not _rows(path, "SELECT 1 FROM observation_sync_meta WHERE key = 'r2a_observed_removals_reclassified'")
+
+
+def test_the_intent_column_enforces_its_values(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _with_tombstones(path)
+    _migrate(path)
+    conn = _connect(path)
+    try:
+        conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at) VALUES ('new', 'x')")
+        assert conn.execute("SELECT intent FROM image_tombstones WHERE deleted_cloud_id = 'new'").fetchone() == \
+            ("unknown",), "a row an older build writes has an unknown intent"
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, intent) "
+                         "VALUES ('bad', 'x', 'guess')")
+    finally:
+        conn.close()
+
+
+def test_the_removal_conversion_runs_once(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _with_tombstones(path)
+    _migrate(path)
+    conn = _connect(path)
+    conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, deleted_storage_path) "
+                 "VALUES ('later', 'x', 'user-1/901/f.webp')")
+    conn.commit()
+    conn.close()
+    _migrate(path)
+    assert _intents(path)["later"] == ("unknown", None), "converted once; later rows carry their writer's intent"

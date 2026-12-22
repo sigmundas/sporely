@@ -757,7 +757,9 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     already removed) and ``TOMBSTONE_MOVED`` when the photo now belongs to
     another observation (no longer this removal's). A row the cloud changed
     since this desktop last acknowledged it is reviewed, never removed
-    unseen. Raises :class:`ChildOpHeld` when it waits."""
+    unseen. A record whose intent is unknown (an older build's, §10.5 (b))
+    is sent only when the row has a baseline the current row still equals;
+    otherwise it is reviewed. Raises :class:`ChildOpHeld` when it waits."""
     from utils.cloud_sync_impl.observation_delete import pending_observation_delete_ids
 
     cloud_id = str(tombstone.get('deleted_cloud_id') or '').strip()
@@ -788,12 +790,20 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
         raise ChildOpHeld(f'{unit}: its observation is not linked here; not removed', reason='binding',
                           units=[unit])
     precondition, expected = _precondition(current, unit)
-    if _changed_since_acknowledged(observation_id, cloud_id, current):
+    changed = _changed_since_acknowledged(observation_id, cloud_id, current)
+    if changed:
         # The cloud changed the photo since this desktop last acknowledged
         # it (the version the local deletion was decided against): both
         # sides changed it, so the user decides.
         record_child_review(observation_id, [unit], reasons=['photo_removed_here_changed_in_cloud'])
         raise ChildOpHeld(f'{unit}: removed here and changed in the cloud since the last sync; review',
+                          reason='review', units=[unit])
+    if changed is None and str(tombstone.get('intent') or 'unknown') != 'local':
+        # An older build's record that may be a removal it only observed:
+        # with no acknowledged row to show the user's removal is still the
+        # last word (a restore elsewhere since), the user decides.
+        record_child_review(observation_id, [unit], reasons=['photo_removal_intent_unknown'])
+        raise ChildOpHeld(f'{unit}: an older removal record whose origin is unknown; review',
                           reason='review', units=[unit])
     deleted_at = str(tombstone.get('deleted_at') or '').strip() or datetime.now(timezone.utc).isoformat()
     op = child_writer.authorize_child(
@@ -808,10 +818,11 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     return TOMBSTONE_SENT
 
 
-def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dict) -> bool:
+def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dict) -> bool | None:
     """Whether the cloud photo moved since this desktop last acknowledged it:
     its acknowledged ``row_version`` when the baseline has one, else its
-    content against the baseline. No baseline: no evidence of a change."""
+    content against the baseline. ``None``: no baseline (no evidence either
+    way)."""
     conn = get_connection()
     try:
         row = state.child_baseline_row(conn.cursor(), int(observation_id), 'photo', str(cloud_id))
@@ -819,7 +830,7 @@ def _changed_since_acknowledged(observation_id: int, cloud_id: str, current: dic
     finally:
         conn.close()
     if not row:
-        return False
+        return None
     snapshot, version = row[0], row[1]
     if isinstance(version, int) and not isinstance(version, bool):
         return version != current.get('row_version')

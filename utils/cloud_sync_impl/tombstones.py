@@ -149,6 +149,7 @@ def _record_remote_image_tombstones(
                 # Observed in the cloud, not decided here: nothing to send
                 # (a later restore elsewhere is never removed again by it).
                 delete_synced_at=deleted_at,
+                intent="observed",
                 deleted_storage_path=_normalize_cloud_media_key(remote_image.get("storage_path")) or None,
                 deleted_observation_cloud_id=(
                     str(cloud_observation_id or remote_image.get("observation_id") or "").strip() or None

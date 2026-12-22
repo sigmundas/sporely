@@ -66,7 +66,6 @@ from database.models import (
     list_pending_image_tombstones,
     mark_image_tombstone_synced,
     reconcile_legacy_publish_exclusion_tombstones,
-    reclassify_observed_remote_removals,
     derive_image_cloud_state,
 )
 from database.reverse_location_lookup import normalize_country_code
@@ -9353,12 +9352,6 @@ def _push_all_once(
     # merely because an external-publish checkbox was unchecked. (The queued
     # removals themselves are sent per observation, below: R2a.)
     repaired = reconcile_legacy_publish_exclusion_tombstones()
-    # Once: removals an older build recorded as pending when it only observed
-    # them in the cloud are marked synced, so they are never sent as this
-    # device's removal (R2a part 2).
-    reclassified = reclassify_observed_remote_removals()
-    if reclassified:
-        print(f"[cloud_sync] Marked {reclassified} cloud-observed photo removals of an older build as synced")
     if int(repaired.get("pending") or 0) or int(repaired.get("synced") or 0):
         print("[cloud_sync] Reconciled legacy external-publish tombstones: "
               f"{int(repaired.get('pending') or 0)} pending, {int(repaired.get('synced') or 0)} previously synced")

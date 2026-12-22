@@ -110,3 +110,82 @@ def test_deleting_the_row_deletes_its_keep_record(two_desktops, tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM sync_kept_local_photos").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+# ── (b) whose intent a queued photo removal carries ─────────────────────────
+
+from tests.test_sync_r2a_part2 import _insert_tombstone, _reviews, _tombstone  # noqa: E402
+
+
+def _second_photo(cloud, obs_id, tmp_path):
+    photo = _image(obs_id, tmp_path, image_type="field", name="second.jpg")
+    assert _push(cloud.client())["errors"] == []
+    return photo, str(_row("images", photo)["cloud_id"])
+
+
+def _sql(statement, *params):
+    conn = get_connection()
+    try:
+        conn.execute(statement, params)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _cloud_photo(cloud, cloud_image_id):
+    return next(row for row in cloud.rows("observation_images") if str(row["id"]) == cloud_image_id)
+
+
+def test_new_records_carry_their_writers_intent(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+
+    ImageDB.delete_image(photo)
+
+    assert _tombstone(cloud_image_id)["intent"] == "local"
+
+
+def test_an_older_builds_removal_of_a_moved_fileless_photo_is_sent(two_desktops, tmp_path):
+    """Round 2 item 2, first case: the R2a reclassification marked this
+    real removal done; with an unknown intent it is sent, because the row
+    still equals its acknowledged baseline."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    target = _observation(genus="Russula", species="emetica")
+    _sql("UPDATE images SET cloud_id = NULL, observation_id = ? WHERE id = ?", target, photo)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    assert _tombstone(cloud_image_id)["intent"] == "unknown"
+
+    _push(cloud.client())
+
+    assert _cloud_photo(cloud, cloud_image_id)["deleted_at"]
+    assert _tombstone(cloud_image_id)["delete_synced_at"]
+
+
+def test_an_older_builds_record_of_a_row_restored_since_is_reviewed_never_sent(two_desktops, tmp_path):
+    """Round 2 item 2, second case: an observed removal whose local image
+    survived looks like a cloud-copy removal; with no acknowledged row to
+    show it is still the user's last word, it is reviewed."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _sql("DELETE FROM child_sync_baselines WHERE kind = 'photo' AND cloud_id = ?", cloud_image_id)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+
+    _push(cloud.client())
+
+    assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"], "never removed unseen"
+    assert f"photo:{cloud_image_id}" in _reviews(obs_id)
+    assert _tombstone(cloud_image_id)["delete_synced_at"] is None
+
+
+def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_write(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    cloud.edit_elsewhere("observation_images", int(cloud_image_id), deleted_at="2026-05-02T10:00:00+00:00")
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert not cloud.writes("observation_images"), "nothing to remove: never a no-op write"
+    assert _tombstone(cloud_image_id)["delete_synced_at"]

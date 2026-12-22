@@ -289,6 +289,8 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     if has_observations:
         with _savepoint(cursor, "r2c_kept_local"):
             _ensure_kept_local(cursor, counts)
+        with _savepoint(cursor, "r2c_removal_intents"):
+            _ensure_removal_intents(cursor, counts)
     return counts
 
 
@@ -964,6 +966,65 @@ def _ensure_kept_local(cursor, counts: dict) -> None:
 def _unlinked_row(cursor, table: str, local_id: int) -> bool:
     link = "TRIM(COALESCE(cloud_id, '')) = ''" if "cloud_id" in _columns(cursor, table) else "1"
     return cursor.execute(f"SELECT 1 FROM {table} WHERE id = ? AND {link}", (int(local_id),)).fetchone() is not None
+
+
+# ── R2c: whose intent a queued photo removal carries (§10.5 (b)) ───────────
+
+R2C_REMOVAL_INTENT_MARKER = "r2c_removal_intents"
+REMOVAL_INTENTS = ("local", "observed", "unknown")
+#: The marker of the R2a branch's one-time reclassification (replaced by the
+#: conversion below; read only to undo its guesses).
+_R2A_RECLASSIFIED_MARKER = "r2a_observed_removals_reclassified"
+#: A ``deleted_storage_path`` that is a local file path (a local deletion and
+#: a move store the file path; only the observed-removal writer stores a cloud
+#: storage key).
+_LOCAL_PATH_SQL = (
+    "(deleted_storage_path = COALESCE(filepath, '') OR deleted_storage_path = COALESCE(original_filepath, '') "
+    "OR deleted_storage_path LIKE '/%' OR deleted_storage_path LIKE '\\%' OR deleted_storage_path LIKE '_:%')"
+)
+
+
+def _ensure_removal_intents(cursor, counts: dict) -> None:
+    """The ``intent`` column of the photo-removal queue and, once, every
+    existing record's intent from its shape (an older build wrote none):
+    a local image id or a local file path: ``local``; a cloud storage key:
+    ``observed`` (completed if pending); no path at all: ``unknown`` (a
+    cloud-copy removal, a file-less moved photo and an observed removal of a
+    row without a storage key look alike; sent only on evidence,
+    ``reconcile_child.send_photo_tombstone``). A record the R2a branch's
+    reclassification completed by guessing (completed at its own removal
+    time, no path, no local image id) is pending again as ``unknown``."""
+    if not _table_exists(cursor, "image_tombstones"):
+        return
+    if "intent" not in _columns(cursor, "image_tombstones"):
+        cursor.execute("ALTER TABLE image_tombstones ADD COLUMN intent TEXT NOT NULL DEFAULT 'unknown' "
+                       "CHECK (intent IN ('local', 'observed', 'unknown'))")
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (R2C_REMOVAL_INTENT_MARKER,)).fetchone():
+        return
+    reopened = 0
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (_R2A_RECLASSIFIED_MARKER,)).fetchone():
+        cursor.execute(
+            "UPDATE image_tombstones SET delete_synced_at = NULL WHERE local_image_id IS NULL "
+            "AND TRIM(COALESCE(deleted_storage_path, '')) = '' AND delete_synced_at IS NOT NULL "
+            "AND delete_synced_at = deleted_at")
+        reopened = max(0, cursor.rowcount or 0)
+        cursor.execute("DELETE FROM observation_sync_meta WHERE key = ?", (_R2A_RECLASSIFIED_MARKER,))
+    cursor.execute(
+        "UPDATE image_tombstones SET intent = CASE "
+        "WHEN local_image_id IS NOT NULL THEN 'local' "
+        "WHEN TRIM(COALESCE(deleted_storage_path, '')) = '' THEN 'unknown' "
+        f"WHEN {_LOCAL_PATH_SQL} THEN 'local' "
+        "ELSE 'observed' END")
+    cursor.execute("UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) "
+                   "WHERE intent = 'observed' AND delete_synced_at IS NULL", (_now(),))
+    completed = max(0, cursor.rowcount or 0)
+    tally = {intent: int(cursor.execute("SELECT COUNT(*) FROM image_tombstones WHERE intent = ?",
+                                        (intent,)).fetchone()[0]) for intent in REMOVAL_INTENTS}
+    counts["removals_observed_completed"] = completed
+    counts["removals_intent_unknown"] = tally["unknown"]
+    cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+                   (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed,
+                                                            "reopened": reopened})))
 
 
 @_self_healing

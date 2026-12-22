@@ -319,7 +319,6 @@ def send_queued_removals(client) -> list[str]:
     from utils import cloud_sync
 
     cloud_sync.reconcile_legacy_publish_exclusion_tombstones()
-    cloud_sync.reclassify_observed_remote_removals()
     conn = cloud_sync.get_connection()
     try:
         rows = conn.execute(
