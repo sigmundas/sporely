@@ -385,6 +385,8 @@ from utils.cloud_sync_impl.child_reconcile import (  # noqa: F401  (facade re-ex
     CHILD_SEND_NONE,
     ChildPass,
     _child_pass_binding,
+    _no_bytes_to_send,
+    acknowledge_child_media,
     _child_row_state,
     _child_row_version,
     _ensure_child_pass_anchors,
@@ -716,7 +718,6 @@ from utils.cloud_sync_impl.location_precision import (  # noqa: F401  (facade re
 )
 from utils.cloud_sync_impl.media_signature import (  # noqa: F401  (facade re-export)
     _LEGACY_MEASUREMENT_SIGNATURE_IDENTITY_KEY,
-    _files_changed_since,
     _measurement_signature_content,
     _measurement_signature_entry,
     _LOCAL_MEDIA_SIGNATURE_OPTIONAL_IMAGE_KEYS,
@@ -726,7 +727,13 @@ from utils.cloud_sync_impl.media_signature import (  # noqa: F401  (facade re-ex
     _normalized_local_media_signature_payload,
     _parsed_local_media_signature,
     _path_stat_signature,
-    _refresh_local_cloud_media_signature,
+    PHOTO_INSTALLED,
+    PHOTO_METADATA,
+    PHOTO_PENDING,
+    PHOTO_SENT,
+    PHOTO_WAIT,
+    _FILE_KEYS,
+    acknowledge_photo_media,
     _store_local_media_signature_if_equivalent,
 )
 from utils.cloud_sync_impl.preflight import (  # noqa: F401  (facade re-export)
@@ -1014,19 +1021,14 @@ from utils.cloud_sync_impl.anchors import (  # noqa: F401  (facade re-export)
     _rollback_anchor_promotion,
 )
 from utils.cloud_sync_impl.exif import (  # noqa: F401  (facade re-export)
-    _backfill_missing_exif_on_cloud_images,
     _exif_datetime_from_text,
-    _exif_file_signature,
     _inject_obs_exif_into_field_image,
-    _load_exif_backfill_state,
     _CLOUD_HELD_CAPTURED_AT,
     _captured_at_is_pull_injected,
     _load_obs_exif_fallback,
     _local_wall_clock_text,
     _pull_injected_captured_at_key,
     _record_pull_injected_captured_at,
-    _save_exif_backfill_state,
-    _SETTING_CLOUD_EXIF_BACKFILL_STATE,
 )
 from utils.cloud_sync_impl.mosaic_signature import (  # noqa: F401  (facade re-export)
     _canonical_signature_value,
@@ -1100,11 +1102,10 @@ from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
     _adopt_remote_ingest_method,
     _cloud_image_captured_at_to_local,
     _cloud_missing_image_warning,
-    _cloud_pulled_image_order_key,
     _ensure_local_metadata_only_microscope_anchor,
     _is_missing_cloud_image_error,
     _load_local_image_lookup,
-    _normalize_cloud_pulled_image_order,
+    _free_sort_order,
     _profile_generate_all_sizes,
     _promote_temp_imported_image_if_needed,
     _remote_ai_crop_box,
@@ -9938,18 +9939,14 @@ def _push_all_once(
             # below the `if not sync_images ...` guard.)
 
             images_synced = True
-            # Set when this push acknowledged the local media signature; it
-            # is acknowledged again after the post-push baseline.
-            media_signature_acknowledged = False
             child_adoption_conflicts: list[ChildAdoptionConflictError] = []
             if child_pass is None and cloud_id:
                 # Created or linked by this push: its one child read now.
                 child_pass = begin_child_pass(client, local_obs_id, str(cloud_id))
-            # The media this push works from, read before its child and byte
-            # work: a photo whose file changed by the end is not acknowledged
-            # (§10.5 (c), R2a part 2 round 2 item 4).
-            pre_pass_media_signature = (_local_cloud_media_signature(local_obs_id)
-                                        if local_obs_id > 0 and sync_images else None)
+            if sync_images and local_obs_id > 0 and child_pass is not None:
+                # The media this push sends, read before its child and byte
+                # work: each photo is acknowledged from it (R2b).
+                child_pass.media_before = _local_cloud_media_signature(local_obs_id)
             if not sync_images:
                 # R2a: every linked photo's decision comes from the child
                 # reconciler, one row at a time; a push without media sends
@@ -10124,6 +10121,7 @@ def _push_all_once(
                         adoption_conflicts=child_adoption_conflicts,
                         remote_rows=list(child_pass.photos.values()),
                         decided_image_ids=child_pass.decided_photo_ids,
+                        photo_outcome=child_pass.photo_outcome,
                     )
                 if local_obs_id > 0:
                     if not images_synced:
@@ -10166,22 +10164,8 @@ def _push_all_once(
                     # Each held, reviewed or failed row keeps the observation
                     # pending; every other row went (S4b 2.20).
                     work_failed.append('children')
-                if images_synced and (sync_images or not _safe_int(obs.get('sync_child_pending'))):
-                    # A push without media acknowledges the media signature
-                    # only when no child edit is waiting (S4, B2): a waiting
-                    # edit must still read as a change to a media push.
-                    try:
-                        # Per photo; a photo held, reviewed or failed keeps its
-                        # previous entry.
-                        _refresh_local_cloud_media_signature(
-                            local_obs_id, before=pre_pass_media_signature,
-                            skip=child_pass.waiting_photo_ids if child_pass is not None else ())
-                        media_signature_acknowledged = True
-                    except Exception as sig_exc:
-                        if is_cloud_auth_error(sig_exc) or is_cloud_temporary_unavailable_error(sig_exc):
-                            raise
-                        print(f"[cloud_sync] Could not refresh local media signature for obs "
-                              f"{local_obs_id}: {sig_exc}", flush=True)
+                # Each photo's media from its own outcome (R2b).
+                acknowledge_child_media(child_pass)
 
             # Jobs (S4b, redesign §2 "pending job", §3.3 step 7): the owed
             # public spore mosaic and structured spore summaries run here,
@@ -10251,11 +10235,6 @@ def _push_all_once(
                         f"({result.reason}); left pending",
                         flush=True,
                     )
-                    if result.reason == 'edit_seq' and media_signature_acknowledged:
-                        # The signature acknowledged above may include a child
-                        # edit made during this push: forget it, so the next
-                        # media sync compares the images again.
-                        _clear_local_cloud_media_signature(local_obs_id)
                 final_results.append(result)
                 return result
 
@@ -10754,22 +10733,7 @@ def pull_all(
     _emit_progress(progress_cb, "Preparing cloud observations…", progress_state)
 
     _emit_progress(progress_cb, "Checking local metadata cache…", progress_state)
-    exif_start = _cloud_sync_perf_counter()
-    # EXIF backfill PATCHes cloud rows to fill missing camera metadata; it is a
-    # pull-side cloud write and must not run in Download-from-Cloud mode.
-    exif_counts = {} if pull_only else (_backfill_missing_exif_on_cloud_images() or {})
-    exif_elapsed = _cloud_sync_perf_counter() - exif_start
-    print(
-        f"[cloud_sync] pull preflight: exif backfill complete "
-        f"scanned={exif_counts.get('scanned', 0)} "
-        f"skipped_cached={exif_counts.get('skipped_cached', 0)} "
-        f"opened={exif_counts.get('opened', 0)} "
-        f"updated={exif_counts.get('updated', 0)} "
-        f"duration={exif_elapsed * 1000:.0f}ms",
-        flush=True,
-    )
-
-    # EXIF backfill step complete.
+    # (The EXIF of a downloaded photo is patched per row, before install.)
     _advance_progress(progress_state, 1)
 
     remote_obs = list(remote_obs or client.list_remote_observations())
@@ -10986,7 +10950,6 @@ def pull_all(
                     client=client,
                     materialize_remote_images=materialize_remote_images,
                 )
-                _refresh_local_cloud_media_signature(local_id)
                 pulled += 1
                 imported_local_ids.append(int(local_id))
             elif _adoption_review_open(int(local_obs['id'])):
@@ -11279,14 +11242,10 @@ def pull_all(
                         pull_settle = False
                     if child_pass.changed_local and not remote_changed:
                         pulled += 1
-                    if (child_pass.changed_local or remote_changed) and not local_media_changed \
-                            and not child_pass.media_missing:
-                        # Media this pull took from the cloud is acknowledged,
-                        # so the next push does not read it as a local change.
-                        # B2 (S4): a local media change waits for a sync that
-                        # sends media; its signature is never acknowledged by
-                        # a pull.
-                        _refresh_local_cloud_media_signature(local_id)
+                    # Each photo's media from its own outcome (R2b): what this
+                    # pull applied or installed; a local media change waits
+                    # for a sync that sends media.
+                    acknowledge_child_media(child_pass)
                 # Cloud media still missing locally: pull work, retried by the
                 # next pull (its synced time is cleared), never push work.
                 pull_media_retry = bool(materialize_remote_images and child_pass.media_missing)
@@ -11561,11 +11520,7 @@ def materialize_cloud_media_for_observation(
     _emit_progress(progress_cb, _format_cloud_sync_observation_status(
         local_obs, 'Materializing cloud media…'), {'done': 0, 'total': 1})
     try:
-        stored_signature = _load_local_cloud_media_signature(local_id)
-        current_signature = _local_cloud_media_signature(local_id)
-        # A local media change not sent yet is never acknowledged here.
-        local_media_changed = bool(stored_signature and current_signature
-                                   and not _local_media_signatures_match(stored_signature, current_signature))
+        # (Each photo's media is acknowledged from its own outcome inside.)
         children = reconcile_children(client, local_id, cloud_id, materialize=True)
     except ChildInventoryRefusedError as exc:
         summary['status'] = 'error'
@@ -11588,13 +11543,6 @@ def materialize_cloud_media_for_observation(
     summary['errors'].extend(children.failed)
     summary['errors'].extend(f'obs {local_id}: could not materialize cloud image {cloud_image_id}'
                              for cloud_image_id in missing)
-    try:
-        if not local_media_changed:
-            _refresh_local_cloud_media_signature(local_id)
-    except Exception as exc:
-        if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-            raise
-        summary['warnings'].append(f'obs {local_id}: could not refresh local media signature: {exc}')
     summary['status'] = 'partial' if summary['failed'] or summary['errors'] else 'ok'
     return summary
 

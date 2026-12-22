@@ -479,8 +479,8 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: stored_signature)
     monkeypatch.setattr(
         cloud_sync,
-        "_refresh_local_cloud_media_signature",
-        lambda observation_id, **_kwargs: refresh_calls.append(int(observation_id)) or stored_signature,
+        "acknowledge_child_media",
+        lambda child_pass: refresh_calls.append(int(child_pass.observation_id)) or 0,
     )
 
     return SimpleNamespace(
@@ -730,8 +730,8 @@ def _setup_push_all_tombstone_cleanup_case(
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: stored_signature)
     monkeypatch.setattr(
         cloud_sync,
-        "_refresh_local_cloud_media_signature",
-        lambda observation_id, **_kwargs: refresh_calls.append(int(observation_id)) or stored_signature,
+        "acknowledge_child_media",
+        lambda child_pass: refresh_calls.append(int(child_pass.observation_id)) or 0,
     )
 
     return SimpleNamespace(
@@ -1835,7 +1835,6 @@ def test_create_local_from_remote_preserves_interesting_comment(
     monkeypatch.setattr(cloud_sync.ObservationDB, "create_observation", fake_create_observation)
     monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
     monkeypatch.setattr(cloud_sync.SporelyCloudClient, "from_stored_credentials", staticmethod(lambda: None))
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
 
     remote = {
         "id": "cloud-obs-1",
@@ -2205,7 +2204,6 @@ def test_push_all_marks_image_upload_plan_limit_retryable_and_keeps_observation_
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_store_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
 
@@ -2295,7 +2293,6 @@ def test_push_all_keeps_optional_original_upload_failure_out_of_top_level_errors
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_store_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
@@ -3482,11 +3479,6 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
     assert "images" not in snapshot
     assert "measurements" not in snapshot
 
-    monkeypatch.setattr(
-        cloud_sync,
-        "_backfill_missing_exif_on_cloud_images",
-        lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
-    )
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *args: [])
 
     cloud_sync.pull_all(
@@ -3592,12 +3584,10 @@ def test_pull_all_existing_observation_records_remote_deleted_rows(monkeypatch, 
         finally:
             conn.close()
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: "")
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda observation_id: "")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
@@ -3909,12 +3899,10 @@ def test_pull_all_ignores_cloud_tombstone_even_when_local_media_changed(monkeypa
         def set_desktop_id(self, *args, **kwargs):
             pass
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: json.dumps(baseline_snapshot))
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: "old-signature")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda observation_id: "new-signature")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
@@ -4031,12 +4019,10 @@ def test_pull_all_records_unmatched_cloud_tombstone_without_conflict(monkeypatch
         def set_desktop_id(self, *args, **kwargs):
             pass
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: json.dumps(baseline_snapshot))
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda observation_id: "")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])

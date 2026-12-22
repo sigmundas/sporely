@@ -514,7 +514,6 @@ def test_pull_all_applies_cloud_only_ai_crop_without_conflict(monkeypatch, tmp_p
 
     client = _StubClient(baseline_remote_obs, [updated_remote_image])
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
     seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
@@ -612,7 +611,6 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
     client = _StubClient(remote_obs, [remote_image])
 
@@ -693,7 +691,6 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
     seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda ids: set())

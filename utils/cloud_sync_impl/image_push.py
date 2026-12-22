@@ -394,6 +394,7 @@ def _push_images_for_observation(
     *,
     remote_rows: list[dict] | None = None,
     decided_image_ids: set[int] | frozenset[int] = frozenset(),
+    photo_outcome=None,
 ) -> bool:
     """Push selected observation images for one observation.
 
@@ -407,8 +408,14 @@ def _push_images_for_observation(
     ``remote_rows``: the observation's cloud photos from its one inventory
     read (read here when not given). ``decided_image_ids``: linked photos the child
     reconciler decided (``child_reconcile.reconcile_photos``: their bytes
-    did not change); this byte pass never visits them.
+    did not change); this byte pass never visits them. ``photo_outcome(local
+    id, outcome)``: told what each photo's upload came to (``sent`` or
+    ``wait``), the only source of its media acknowledgement (R2b).
     """
+    def _outcome(local_id, ok: bool) -> None:
+        if callable(photo_outcome) and _safe_int(local_id) > 0:
+            photo_outcome(_safe_int(local_id), 'sent' if ok else 'wait')
+
     warnings: list[str] = []
     if remote_rows is None:
         from utils.cloud_sync_impl.capabilities import read_child_inventory
@@ -623,6 +630,7 @@ def _push_images_for_observation(
                 # An unsettled write of this photo holds it, bytes included.
                 held_photos.append(f'Image {local_image_id}: an earlier write of cloud image '
                                    f'{local_cloud_id} is unsettled; held')
+                _outcome(local_image_id, False)
                 continue
             pending_promotion_key = (
                 _load_pending_image_promotion_key(obs.get('id'), local_image_id)
@@ -737,6 +745,7 @@ def _push_images_for_observation(
                         f'[cloud_sync] Observation {obs["id"]}: skipped already synced cloud image '
                         f'{local_image_id or item_index} (storage_path={storage_path})'
                     )
+                    _outcome(local_image_id, True)
                     continue
 
                 if not file_matches:
@@ -1036,6 +1045,7 @@ def _push_images_for_observation(
                         mark_observation_child_pending(_safe_int(obs.get('id')))
                     # The adoption step never writes the row: no original
                     # upload binding either.
+                    _outcome(local_image_id, not adopted_without_bytes)
                     continue
 
                 original_upload_source = resolve_full_original_upload_source(img)
@@ -1173,7 +1183,9 @@ def _push_images_for_observation(
                                         f'[cloud_sync] Observation {obs["id"]}: original upload source for image {img.get("id")} '
                                         f'was {source_kind}'
                                     )
+                _outcome(local_image_id, True)
             except CloudSyncError as e:
+                _outcome(local_image_id, False)
                 if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
                     raise
                 if is_image_too_large_for_plan_error(e):

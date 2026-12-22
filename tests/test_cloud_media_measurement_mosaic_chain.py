@@ -610,11 +610,6 @@ class _ChainHarness:
             lambda observation_id: baseline_signature,
         )
         monkeypatch.setattr(
-            cloud_sync,
-            "_refresh_local_cloud_media_signature",
-            lambda observation_id: baseline_signature,
-        )
-        monkeypatch.setattr(
             cloud_sync, "push_observation_photo_removals", lambda *a, **k: []
         )
 

@@ -403,7 +403,6 @@ def sync_profile(tmp_path, monkeypatch, *, name: str = "desktop", artifact=None,
                         lambda _client, *, pull_only=False: reference_cloud_sync.ReferenceSyncResult())
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *a, **k: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     return db_path
 
 

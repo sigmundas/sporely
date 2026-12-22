@@ -408,7 +408,6 @@ def _int_common_patches(monkeypatch, db_path: Path) -> None:
     monkeypatch.setattr(cloud_sync, '_load_cloud_observation_snapshot', lambda cloud_id: '')
     monkeypatch.setattr(cloud_sync, '_load_local_cloud_media_signature', lambda obs_id: '')
     monkeypatch.setattr(cloud_sync, '_store_remote_snapshot', lambda *a, **kw: None)
-    monkeypatch.setattr(cloud_sync, '_refresh_local_cloud_media_signature', lambda obs_id: None)
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', lambda *a, **kw: None)
 
 

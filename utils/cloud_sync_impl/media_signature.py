@@ -163,36 +163,85 @@ def _store_local_media_signature_if_equivalent(
         _store_local_cloud_media_signature(observation_id, current_text)
 
 
-def _refresh_local_cloud_media_signature(observation_id: int | str, *, before: str | None = None,
-                                        skip=()) -> str:
-    """Acknowledge the observation's photos as they are now (§10.5 (c)),
-    except the ``skip`` ids and, given the signature read ``before`` their
-    work, every photo whose file changed since (replaced while its bytes
-    were prepared: it reads as a change next time). Those keep their
-    previous entry."""
-    signature = _local_cloud_media_signature(observation_id)
-    if str(signature or '').strip():
-        changed = _files_changed_since(before, signature)
-        _store_local_cloud_media_signature(observation_id, signature, skip={*skip, *changed})
-        if changed:
-            # Their bytes are owed to the next media sync (R2c round 1 item 7).
-            mark_observation_child_pending(int(observation_id))
-    return signature
+#: What one photo's own work this sync came to (``acknowledge_photo_media``):
+#: ``sent``      its bytes and metadata went (or it has none to send): its file
+#:               as read *before* the work (a file replaced meanwhile reads as
+#:               a change next time);
+#: ``installed`` this sync put its file in place from the cloud;
+#: ``metadata``  only its metadata was decided (applied, unchanged or sent): with
+#:               the file it was last acknowledged with (a local file change
+#:               waits for its upload);
+#: ``pending``   its bytes are another operation's this sync (the byte upload);
+#: ``wait``      held, reviewed, failed or left unsent: nothing is acknowledged.
+#: ``wait`` is final for the sync.
+PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA, PHOTO_PENDING, PHOTO_WAIT = (
+    'sent', 'installed', 'metadata', 'pending', 'wait')
+_FILE_KEYS = ('filepath', 'original_filepath')
 
 
-def _files_changed_since(before: str | None, now: str) -> set[int]:
-    """The photo ids whose file signature differs between two signatures."""
-    if not str(before or '').strip():
-        return set()
-    files = {}
-    for image in _parsed_local_media_signature(before).get('images') or []:
-        if isinstance(image, dict):
-            files[_safe_int(image.get('id'))] = (image.get('filepath'), image.get('original_filepath'))
-    return {
-        _safe_int(image.get('id')) for image in _parsed_local_media_signature(now).get('images') or []
-        if isinstance(image, dict) and _safe_int(image.get('id')) in files
-        and files[_safe_int(image.get('id'))] != (image.get('filepath'), image.get('original_filepath'))
-    }
+def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before: str | None,
+                            edit_seq: int | None = None) -> int:
+    """Acknowledge each photo's media entry from its own outcome this sync
+    (redesign §11.4 R2b), never from the observation's state at the end of a
+    pass. ``outcomes``: local photo id -> ``PHOTO_*``. ``before``: the
+    observation's media signature read before the work; ``edit_seq``: its
+    local revision read then. The metadata acknowledged is the photo's as it
+    is now (cloud values this sync applied included) only while no local
+    edit was made since (the revision is unchanged, checked again in the
+    writing transaction); otherwise as read before. The file is the one read
+    before the work (``sent``), the one acknowledged earlier (``metadata``)
+    or the one installed (``installed``). Returns the entries stored. A
+    ``sent`` photo whose file changed meanwhile owes the next media sync (R2c
+    round 1 item 7)."""
+    from database import observation_sync_state as state
+    from utils.cloud_sync_impl.sync_state import _with_state_cursor
+
+    obs_id = _safe_int(observation_id)
+    wanted = {int(k): v for k, v in (outcomes or {}).items()
+              if v in (PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA) and _safe_int(k) > 0}
+    if obs_id <= 0 or not wanted:
+        return 0
+
+    def _revision(cursor):
+        row = cursor.execute('SELECT sync_edit_seq FROM observations WHERE id = ?', (obs_id,)).fetchone()
+        return int(row[0] or 0) if row else None
+
+    revision = _with_state_cursor(False, _revision)
+    earlier = state._signature_entries(before) if str(before or '').strip() else {}
+    current = state._signature_entries(_local_cloud_media_signature(obs_id))
+    replaced = False
+
+    def write(cursor):
+        nonlocal replaced
+        cursor.execute('BEGIN IMMEDIATE')
+        fresh = edit_seq is not None and revision == int(edit_seq) and _revision(cursor) == revision
+        stored = 0
+        for image_id, outcome in sorted(wanted.items()):
+            now = current.get(image_id)
+            entry = now if fresh else earlier.get(image_id)
+            if entry is None:
+                continue            # nothing read proves what was sent or installed
+            if outcome == PHOTO_SENT:
+                files = ((earlier.get(image_id) or {}).get('image')) if image_id in earlier else None
+            elif outcome == PHOTO_METADATA:
+                files = (state.photo_media_entry(cursor, image_id) or {}).get('image')
+            else:
+                files = (now or {}).get('image')
+            if not isinstance(files, dict):
+                continue            # no file read before, acknowledged earlier or installed
+            files = {key: files.get(key) for key in _FILE_KEYS}
+            if outcome == PHOTO_SENT and any(files[key] != ((now or {}).get('image') or {}).get(key)
+                                             for key in _FILE_KEYS):
+                replaced = True
+            state.store_photo_media_entry(cursor, obs_id, image_id,
+                                          {**entry, 'image': {**dict(entry.get('image') or {}), **files}})
+            stored += 1
+        return stored
+
+    stored = _with_state_cursor(True, write)
+    if replaced:
+        mark_observation_child_pending(obs_id)
+    return int(stored or 0)
 
 
 def _path_stat_signature(path_value: str | None) -> dict:

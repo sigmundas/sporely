@@ -14,7 +14,7 @@ Issue 2 — per-image prepare gating:
 
 from __future__ import annotations
 
-from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
+from tests.sync_state_helpers import acknowledge_current_media, migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -288,7 +288,7 @@ def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypat
 
     # Stamp the local media signature so the prepass can tell the linked
     # images' source bytes are unchanged.
-    cloud_sync._refresh_local_cloud_media_signature(481)
+    acknowledge_current_media(481)
 
     class _StubClient:
         get_observation_child_inventory = inventory_from_reads
@@ -399,7 +399,7 @@ def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeyp
     finally:
         conn.close()
 
-    cloud_sync._refresh_local_cloud_media_signature(91)
+    acknowledge_current_media(91)
 
     # Simulate the user editing the file: rewrite bytes AND bump mtime.
     image_path.write_bytes(b"edited-larger-payload")

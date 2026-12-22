@@ -26,7 +26,7 @@ The fixes verified here:
 
 from __future__ import annotations
 
-from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
+from tests.sync_state_helpers import acknowledge_current_media, migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 
@@ -40,7 +40,6 @@ from utils.cloud_sync import (
     _local_cloud_media_signature,
     _load_local_cloud_media_signature,
     _observation_push_payload,
-    _refresh_local_cloud_media_signature,
     _remaining_local_changes_after_remote_merge,
     PUSH_PAYLOAD_COLUMNS,
 )
@@ -243,7 +242,7 @@ def test_signature_refresh_makes_current_and_stored_match(tmp_path, monkeypatch)
 
     # The fix applied inside push_all: refresh the stored signature after a
     # successful metadata-only push.
-    _refresh_local_cloud_media_signature(368)
+    acknowledge_current_media(368)
 
     stored_after = _load_local_cloud_media_signature(368)
     current_after = _local_cloud_media_signature(368)
@@ -400,14 +399,12 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     ).fetchone()
     assert row["sync_status"] == "synced"
 
-    # And the stored signature now matches current DB state so the next pull
-    # won't see any drift to re-dirty the observation.
-    stored_after = _load_local_cloud_media_signature(777)
-    current_after = _local_cloud_media_signature(777)
-    assert _local_media_signatures_match(stored_after, current_after), (
-        "Metadata-only push must refresh the stored media signature to break "
-        "the dirty loop for observations whose local signature has drifted"
-    )
+    # R2b: a push without media acknowledges a photo's metadata only with a
+    # file acknowledged earlier (nothing here proves which file the cloud
+    # holds): the photo stays unacknowledged, which the next pull does not
+    # read as a local media change (no dirty loop), and the next media push
+    # compares it.
+    assert _load_local_cloud_media_signature(777) == ""
 
 
 def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkeypatch, capsys):

@@ -491,7 +491,6 @@ def _stub_snapshot_and_signature(
         return None
 
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _store)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
 
 def _track_push_calls(monkeypatch):
@@ -1177,7 +1176,6 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", stub_load_snapshot)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
     calls = _track_push_calls(monkeypatch)
 

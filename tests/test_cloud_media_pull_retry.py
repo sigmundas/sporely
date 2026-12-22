@@ -413,7 +413,6 @@ def test_pull_all_reconciles_missing_local_cloud_media_from_partial_snapshot(
         finally:
             conn.close()
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
@@ -608,7 +607,6 @@ def test_pull_all_defers_remote_media_without_acknowledging_child_snapshot(
         finally:
             conn.close()
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", fake_generate_all_sizes)
@@ -822,7 +820,6 @@ def test_pull_all_materializes_remote_images_without_direct_r2_secrets(
         finally:
             conn.close()
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: generate_calls.append((args, kwargs)))
@@ -973,7 +970,6 @@ def test_materialize_cloud_media_for_observation_uses_public_or_worker_download_
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
 
     result = cloud_sync.materialize_cloud_media_for_observation(client, 1)
 

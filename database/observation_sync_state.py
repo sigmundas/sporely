@@ -1069,21 +1069,18 @@ def _signature_entries(signature: str) -> dict[int, dict]:
     return result
 
 
-def store_photo_media_signatures(cursor, observation_id: int, signature: str, *, skip=(),
+def store_photo_media_signatures(cursor, observation_id: int, signature: str, *,
                                  replace: bool = True) -> int:
-    """Acknowledge the photos of ``signature`` (an observation's media
-    signature payload) under ``observation_id``, one entry per photo, except
-    the ``skip`` ids (held, reviewed or failed: they keep their previous
-    entry). An entry of this observation's for a photo the payload no longer
-    holds goes. ``replace=False``: a photo's entry under another observation
-    is kept unless the photo belongs to this one now (the conversion).
-    Returns the entries stored."""
-    skip_ids = {int(value) for value in skip or ()}
+    """Acknowledge every photo of ``signature`` (an observation's media
+    signature payload) under ``observation_id``, one entry per photo: only
+    when the signature is equivalent to what is acknowledged (a normalization)
+    and by the conversion. An entry of this observation's for a photo the
+    payload no longer holds goes. ``replace=False``: a photo's entry under
+    another observation is kept unless the photo belongs to this one now (the
+    conversion). Returns the entries stored."""
     entries = _signature_entries(signature)
     stored = 0
     for image_id, entry in entries.items():
-        if image_id in skip_ids:
-            continue
         if not replace:
             holder = cursor.execute("SELECT observation_id FROM sync_photo_media_signatures WHERE image_id = ?",
                                     (image_id,)).fetchone()
@@ -1094,18 +1091,38 @@ def store_photo_media_signatures(cursor, observation_id: int, signature: str, *,
         cursor.execute("INSERT OR REPLACE INTO sync_photo_media_signatures (image_id, observation_id, entry, "
                        "stored_at) VALUES (?, ?, ?, ?)", (image_id, int(observation_id), _value_text(entry), _now()))
         stored += 1
-    kept = sorted(set(entries) | skip_ids)
+    kept = sorted(entries)
     cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?"
                    + (f" AND image_id NOT IN ({','.join('?' for _ in kept)})" if kept else ""),
                    (int(observation_id), *kept))
     return stored
 
 
+def store_photo_media_entry(cursor, observation_id: int, image_id: int, entry: dict) -> None:
+    """Acknowledge one photo's media entry under ``observation_id`` (the
+    outcome of that photo's own work, R2b), and drop this observation's
+    entries of photos it no longer holds."""
+    cursor.execute("INSERT OR REPLACE INTO sync_photo_media_signatures (image_id, observation_id, entry, stored_at) "
+                   "VALUES (?, ?, ?, ?)", (int(image_id), int(observation_id), _value_text(entry), _now()))
+    cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ? AND image_id NOT IN "
+                   "(SELECT id FROM images WHERE observation_id = ?)", (int(observation_id), int(observation_id)))
+
+
+def photo_media_entry(cursor, image_id: int) -> dict | None:
+    """The photo's acknowledged entry, wherever it was acknowledged."""
+    row = cursor.execute("SELECT entry FROM sync_photo_media_signatures WHERE image_id = ?",
+                         (int(image_id),)).fetchone()
+    return json.loads(str(row[0])) if row else None
+
+
 def photo_media_signature_entries(cursor, observation_id: int) -> list[dict]:
-    """The entries acknowledged under ``observation_id``, by photo id."""
+    """The entries acknowledged under ``observation_id`` of the photos it
+    holds now, by photo id (a removed or moved photo's entry is no longer
+    the observation's: its removal is its own operation)."""
     return [json.loads(str(text)) for (text,) in cursor.execute(
-        "SELECT entry FROM sync_photo_media_signatures WHERE observation_id = ? ORDER BY image_id",
-        (int(observation_id),)).fetchall()]
+        "SELECT s.entry FROM sync_photo_media_signatures s WHERE s.observation_id = ? AND EXISTS "
+        "(SELECT 1 FROM images i WHERE i.id = s.image_id AND i.observation_id = s.observation_id) "
+        "ORDER BY s.image_id", (int(observation_id),)).fetchall()]
 
 
 def photo_media_signature_files(cursor, image_ids) -> dict[int, dict]:

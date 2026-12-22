@@ -341,3 +341,15 @@ def migrate_sync_state(connection) -> None:
     from database import observation_sync_state as state
 
     state.ensure_observation_sync_state_schema(connection.cursor())
+
+
+def acknowledge_current_media(observation_id: int) -> str:
+    """Test setup: acknowledge every photo of the observation as it is now
+    (what a completed media sync leaves). Production acknowledges each photo
+    from its own operation's outcome (R2b, ``acknowledge_photo_media``)."""
+    from utils.cloud_sync_impl.media_signature import _local_cloud_media_signature
+    from utils.cloud_sync_impl.sync_state import _store_local_cloud_media_signature
+
+    signature = _local_cloud_media_signature(int(observation_id))
+    _store_local_cloud_media_signature(int(observation_id), signature)
+    return signature

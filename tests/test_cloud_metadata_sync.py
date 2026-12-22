@@ -260,9 +260,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     # D3: the acknowledgement stores the baseline itself (not stubbed).
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
@@ -417,7 +415,6 @@ def test_sync_all_ends_progress_on_neutral_finalizing_message(monkeypatch, tmp_p
     )
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     pass
@@ -462,7 +459,6 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     db_path = tmp_path / "sporely.db"
     sqlite3.connect(db_path).close()
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
     monkeypatch.setattr(cloud_sync, "_load_local_observation_lookup", lambda: ({}, {}))
     monkeypatch.setattr(
         cloud_sync, "_find_local_observation_for_remote_cached",
@@ -472,7 +468,6 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     pass
     monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **k: 1)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
 
@@ -533,7 +528,6 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
     )
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     pass
@@ -702,9 +696,7 @@ def test_pull_all_keeps_conflict_fields_local_and_reports_review_needed(monkeypa
     )
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
@@ -773,9 +765,7 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     _insert_observation(db_path, cloud_id="cloud-obs-1")
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")

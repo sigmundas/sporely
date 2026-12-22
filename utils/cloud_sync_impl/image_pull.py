@@ -130,72 +130,22 @@ def _adopt_remote_ingest_method(
     )
 
 
-def _cloud_pulled_image_order_key(image_row: dict) -> tuple[int, int, str, int]:
-    image_type = str(image_row.get('image_type') or '').strip().lower()
-    if image_type == 'field':
-        type_rank = 0
-    elif image_type == 'microscope':
-        type_rank = 1
-    else:
-        type_rank = 2
-    sort_order = _safe_int(image_row.get('sort_order'))
-    sort_rank = sort_order if sort_order is not None else 10**9
-    created_at = str(image_row.get('created_at') or '').strip()
-    image_id = _safe_int(image_row.get('id')) or 0
-    return (type_rank, sort_rank, created_at, image_id)
-
-
-def _normalize_cloud_pulled_image_order(local_id: int) -> None:
-    try:
-        obs_id = int(local_id)
-    except (TypeError, ValueError):
-        return
-    if obs_id <= 0:
-        return
-
-    image_rows = [dict(row or {}) for row in ImageDB.get_images_for_observation(obs_id) or []]
-    if len(image_rows) < 2:
-        return
-
-    # Only normalize the mixed cloud-pulled cases. Local manual galleries keep
-    # their existing order unless we have imported cloud recovery cache rows.
-    has_cloud_cache_row = any(
-        str(row.get('source_role') or '').strip().lower() == 'cloud_recovery_cache'
-        for row in image_rows
-    )
-    if not has_cloud_cache_row:
-        return
-
-    image_types = {str(row.get('image_type') or '').strip().lower() for row in image_rows}
-    if 'field' not in image_types or 'microscope' not in image_types:
-        return
-
-    ordered_rows = sorted(image_rows, key=_cloud_pulled_image_order_key)
-    ordered_ids = [_safe_int(row.get('id')) for row in ordered_rows]
-    ordered_ids = [image_id for image_id in ordered_ids if image_id is not None]
-    current_ids = [_safe_int(row.get('id')) for row in image_rows]
-    current_ids = [image_id for image_id in current_ids if image_id is not None]
-    if ordered_ids == current_ids:
-        return
-    from database.observation_sync_state import observation_child_ops
-
+def _free_sort_order(local_observation_id: int, wanted) -> int:
+    """The gallery position an inserted cloud photo takes: the cloud's when
+    no local photo holds it, else the first one after every local photo (a
+    pull never reorders the photos already here)."""
     conn = get_connection()
     try:
-        held = {str(record['unit_key']) for record in observation_child_ops(conn.cursor(), int(obs_id)) if record}
+        taken = {int(row[0]) for row in conn.execute(
+            'SELECT sort_order FROM images WHERE observation_id = ? AND sort_order IS NOT NULL',
+            (int(local_observation_id),)).fetchall()}
         conn.commit()
     finally:
         conn.close()
-    if held:
-        current_order = {_safe_int(row.get('id')): row.get('sort_order') for row in image_rows}
-        for index, row in enumerate(ordered_rows):
-            if f"photo:{str(row.get('cloud_id') or '').strip()}" in held \
-                    and current_order.get(_safe_int(row.get('id'))) != index:
-                # A photo with an unsettled write keeps its position until a
-                # sync settles it (its order may be what that write sent).
-                return
-
-    for index, image_id in enumerate(ordered_ids):
-        _update_image_columns_without_touching_observation(int(image_id), {'sort_order': index})
+    position = _safe_int(wanted) if wanted is not None else None
+    if position is not None and position >= 0 and position not in taken:
+        return position
+    return max(taken, default=-1) + 1
 
 
 def _remote_ai_crop_box(image_row: dict | None) -> tuple[float, float, float, float] | None:
@@ -366,7 +316,7 @@ def _ensure_local_metadata_only_microscope_anchor(
         sample_type=remote_row.get('sample_type'),
         sample_source=_cloud_to_desktop_sample_source(remote_row.get('sample_source')),
         contrast=remote_row.get('contrast'),
-        sort_order=remote_row.get('sort_order'),
+        sort_order=_free_sort_order(int(local_observation_id), remote_row.get('sort_order')),
         crop_mode=remote_row.get('crop_mode'),
         gps_source=remote_row.get('gps_source'),
         resample_scale_factor=remote_row.get('resample_scale_factor'),
@@ -463,7 +413,7 @@ def insert_cloud_photo(client, local_observation_id: int, remote_image: dict) ->
             sample_source=_cloud_to_desktop_sample_source(remote_image.get('sample_source')),
             contrast=remote_image.get('contrast'),
             crop_mode=remote_image.get('crop_mode'),
-            sort_order=remote_image.get('sort_order'),
+            sort_order=_free_sort_order(int(local_observation_id), remote_image.get('sort_order')),
             gps_source=remote_image.get('gps_source'),
             resample_scale_factor=remote_image.get('resample_scale_factor'),
             calibration_id=_local_calibration_id_for_image(remote_image),

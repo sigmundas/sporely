@@ -405,7 +405,6 @@ def _isolated_pull_helpers(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *a, **k: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *a, **k: "")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *a, **k: None)
@@ -755,7 +754,6 @@ def test_download_from_cloud_does_not_push_pending_tombstones(tmp_path, monkeypa
     # Skip pull_calibrations to keep the run focused; it's already read-only.
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
     # Stop the exif backfill from being reachable even in cache-hit form.
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
 
     result = cloud_sync.sync_all(wrapper, pull_only=True)
 
@@ -862,7 +860,6 @@ def test_sync_all_pull_only_records_zero_cloud_writes(tmp_path, monkeypatch, _is
 
     monkeypatch.setattr(cloud_sync, "ensure_database_linked_to_cloud_user", lambda c: "user-123")
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
     # push_calibrations and push_all must not be invoked at all in pull_only;
     # blow up loudly if they are.
     def _explode(*a, **k):

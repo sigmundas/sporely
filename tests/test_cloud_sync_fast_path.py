@@ -179,11 +179,6 @@ def _default_monkeypatches(monkeypatch, db_path):
         lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []},
     )
     monkeypatch.setattr(
-        cloud_sync,
-        "_backfill_missing_exif_on_cloud_images",
-        lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
-    )
-    monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
     monkeypatch.setattr(

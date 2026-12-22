@@ -582,31 +582,6 @@ def test_materializing_never_applies_a_photo_with_an_unsettled_write(two_desktop
     assert any("unsettled" in w for w in summary["warnings"])
 
 
-def test_order_normalization_never_moves_a_photo_with_an_unsettled_write(two_desktops, tmp_path):
-    from utils.cloud_sync_impl import image_pull
-
-    obs_id = _observation()
-    field = _image(obs_id, tmp_path, image_type="field", name="f.jpg")
-    micro = _image(obs_id, tmp_path, image_type="microscope", name="m.jpg")
-    conn = get_connection()
-    try:
-        conn.execute("UPDATE images SET sort_order = 0, cloud_id = 'c-micro', source_role = 'cloud_recovery_cache' "
-                     "WHERE id = ?", (micro,))
-        conn.execute("UPDATE images SET sort_order = 1, cloud_id = 'c-field' WHERE id = ?", (field,))
-        conn.execute("UPDATE observations SET cloud_id = 'c-obs' WHERE id = ?", (obs_id,))
-        conn.commit()
-        state.insert_child_op(conn.cursor(), observation_id=obs_id, kind="photo", unit_key="photo:c-micro",
-                              op="patch", authority="automatic", link_generation=0, account=USER_ID, expected_row_version=1,
-                              sent={"fields": {"sort_order": 0}}, before={})
-        conn.commit()
-    finally:
-        conn.close()
-
-    image_pull._normalize_cloud_pulled_image_order(obs_id)
-
-    assert _row("images", micro)["sort_order"] == 0, "held until its write is settled"
-
-
 def test_an_observation_baseline_write_never_touches_a_child_baseline(two_desktops, tmp_path):
     """R2a: child rows are baselined one row at a time; an observation
     baseline, whatever child arrays its document carries, leaves them."""

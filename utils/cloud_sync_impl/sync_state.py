@@ -196,14 +196,14 @@ def _load_local_cloud_media_signature(observation_id: int | str) -> str:
     return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
-def _store_local_cloud_media_signature(observation_id: int | str, signature: str, *, skip=()) -> None:
-    """Acknowledge the observation's photos as ``signature`` shows them,
-    except the ``skip`` ids (they keep their previous entry)."""
+def _store_local_cloud_media_signature(observation_id: int | str, signature: str) -> None:
+    """Store the observation's photos as ``signature`` shows them (only a
+    signature equivalent to the acknowledged one: a normalization)."""
     obs_id = _safe_int(observation_id)
     if obs_id <= 0 or not str(signature or '').strip():
         return
     _with_state_cursor(True, lambda cursor: observation_sync_state.store_photo_media_signatures(
-        cursor, obs_id, str(signature), skip=skip))
+        cursor, obs_id, str(signature)))
 
 
 def _clear_local_cloud_media_signature(observation_id: int | str) -> None:

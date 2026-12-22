@@ -137,7 +137,7 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
                                          or True))
     monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
                         lambda _id, value, **_k: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature",
+    monkeypatch.setattr(cloud_sync, "acknowledge_child_media",
                         lambda *a: refresh_calls.append('refreshed'))
     _patch_commit(monkeypatch, lambda *a: stamp_calls.append(tuple(a)))
 
@@ -882,8 +882,6 @@ class _GateEnv:
         monkeypatch.setattr(cloud_sync, "_push_images_for_observation",
                             lambda *a, **k: env._push_images(a, k))
         _patch_commit(monkeypatch, lambda *a: env.calls['stamp'].append(tuple(a)))
-        monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature",
-                            lambda *a: None)
         monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
                             _committing(lambda *a, **k: env._store_snapshot(a, k)))
         monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id",

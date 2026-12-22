@@ -157,7 +157,8 @@ def test_create_local_from_remote_imports_measurements_from_cloud_anchored_image
     _patch_test_db_connections(monkeypatch, db_path)
     monkeypatch.setattr(cloud_sync.ObservationDB, "create_observation", fake_create_observation)
     monkeypatch.setattr(cloud_sync, "insert_cloud_photo", fake_insert_cloud_photo)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
+    # (The minimal schema has no media signature columns.)
+    monkeypatch.setattr(cloud_sync, "acknowledge_child_media", lambda *a, **k: 0)
 
     remote = {
         "id": "cloud-obs-1",
