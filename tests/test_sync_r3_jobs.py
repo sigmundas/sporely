@@ -556,6 +556,47 @@ def test_a_stop_while_the_atlas_is_replaced_never_leaves_an_unnamed_one(two_desk
     assert [key for key in cloud.objects if "/spore_mosaic" in key] == [mosaic["storage_key"]]
 
 
+def test_an_atlas_switched_without_its_tiles_is_not_proven_by_the_old_ones(two_desktops, tmp_path):
+    """The row names the new atlas (A and B), the tiles are still the old
+    one's (A); then B is removed and A's file is not here."""
+    from pathlib import Path
+
+    cloud = VersionedCloud()
+    obs_id, image_id, _measurements = _measured(tmp_path, cloud, count=1)
+    other = _image(obs_id, tmp_path, image_type="microscope", name="b.jpg")
+    _measurement(other, length=15.0)
+    cloud.fail_derived = lambda method, table, filters: _error(
+        400, "57014", "canceling statement") if method == "DELETE" and table == _TILES else None
+    _push(cloud.client())
+    cloud.fail_derived = None
+    [switched] = [dict(m) for m in _mosaics(cloud, obs_id)]
+    assert len(_tile_ids(cloud, switched)) == 1
+    ImageDB.delete_image(other)
+    Path(_row("images", image_id)["filepath"]).rename(tmp_path / "elsewhere.jpg")
+
+    _push(cloud.client())
+
+    assert switched["storage_key"] not in cloud.objects and _mosaics(cloud, obs_id) == []
+
+
+def test_a_photo_that_does_not_decode_never_replaces_the_atlas_by_a_lesser_one(two_desktops, tmp_path):
+    from pathlib import Path
+
+    from PIL import Image
+
+    cloud = VersionedCloud()
+    obs_id, _image_id, other, _measurements, _removed = _two_photos(tmp_path, cloud)
+    [shown] = [dict(m) for m in _mosaics(cloud, obs_id)]
+    path = Path(_row("images", other)["filepath"])
+    Image.effect_noise((640, 480), 90).convert("RGB").save(path, format="JPEG", quality=95)
+    path.write_bytes(path.read_bytes()[:20000])         # its header opens, its pixels do not
+
+    outcome = _run_jobs(cloud, obs_id)
+
+    assert outcome["reasons"].get("mosaic") == "fail_build", outcome
+    assert _mosaics(cloud, obs_id) == [shown] and shown["storage_key"] in cloud.objects
+
+
 def test_a_retirement_that_stopped_after_the_object_is_not_taken_for_a_served_atlas(two_desktops, tmp_path):
     """The spore data was made private, the object deleted, the row not; then
     it is public again with the same spores."""
@@ -624,7 +665,7 @@ def test_summaries_an_older_build_left_go_with_the_last_measurement(two_desktops
     _execute("UPDATE observations SET mosaic_signature = NULL WHERE id = ?", (obs_id,))
     _execute("DELETE FROM observation_sync_job_outputs")
     _execute("DELETE FROM spore_measurements")
-    _desktop_edit(obs_id, notes="the deletion touched it")
+    _desktop_edit(obs_id, notes="the deletion touched it")     # (a clean one was cleaned by the released build)
     assert cloud.derived[_SUMMARIES]
 
     _push(cloud.client(), images=False)
@@ -947,6 +988,41 @@ def test_a_waiting_widening_is_not_delivered_when_the_children_cannot_be_read(tw
     assert _cloud_obs(cloud, obs_id)["visibility"] == "private"
 
 
+@pytest.mark.parametrize("images", [True, False], ids=["sync", "refresh"])
+def test_publishing_never_shows_a_removed_photo_as_the_cover(two_desktops, tmp_path, images):
+    cloud = VersionedCloud()
+    obs_id = _observation(sharing_scope="private")
+    image_id = _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == [] and _cloud_obs(cloud, obs_id)["image_key"]
+    ImageDB.delete_image(image_id)
+    _desktop_edit(obs_id, sharing_scope="public")
+
+    _push(cloud.client(), images=images)
+
+    row = _cloud_obs(cloud, obs_id)
+    assert (row["visibility"], row["image_key"], row["thumb_key"]) == ("public", None, None)
+
+
+def test_a_file_never_acknowledged_here_holds_a_widening_until_a_media_sync(two_desktops, tmp_path):
+    """The upload was interrupted before its receipt; the file is replaced."""
+    from PIL import Image
+
+    cloud = VersionedCloud()
+    obs_id = _observation(sharing_scope="private")
+    image_id = _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    _execute("DELETE FROM sync_photo_media_signatures")
+    Image.new("RGB", (64, 48), (1, 2, 3)).save(_row("images", image_id)["filepath"], format="JPEG")
+    _desktop_edit(obs_id, sharing_scope="public")
+
+    _push(cloud.client(), images=False)
+    assert _cloud_obs(cloud, obs_id)["visibility"] == "private"
+    _clear(cloud)
+    assert _push(cloud.client())["errors"] == []
+    assert _cloud_obs(cloud, obs_id)["visibility"] == "public"
+    assert [m for m in cloud.media_requests if m[0] == "PUT"], "the replacement went first"
+
+
 # ── The privacy hold compares with the cloud row as read ─────────────────────
 
 
@@ -993,6 +1069,45 @@ def test_every_narrowing_reaches_the_cloud_past_an_unrelated_review(two_desktops
         column: "public" if column == "spore_data_visibility" else True})
     _push(cloud.client())
     assert _cloud_obs(cloud, obs_id)[column] in ("public", True), "the same edit is not sent again"
+
+
+def test_an_edit_whose_narrowing_ended_is_never_sent_again_beside_another(two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, _image_id, _measurements = _measured(tmp_path, cloud, sharing_scope="public", notes="old",
+                                                 location_public=1)
+    row_id = int(_cloud_id(obs_id))
+    cloud.edit_elsewhere("observations", row_id, notes="web")
+    _desktop_edit(obs_id, notes="desktop", location_public=0)
+    _push(cloud.client())
+    _desktop_edit(obs_id, spore_data_visibility="private")
+    _push(cloud.client())
+    row = _cloud_obs(cloud, obs_id)
+    assert (row["location_public"], row["spore_data_visibility"]) == (False, "private")
+
+    cloud.edit_elsewhere("observations", row_id, location_public=True)       # the phone's own later choice
+    _push(cloud.client())
+    _push(cloud.client())
+    assert _cloud_obs(cloud, obs_id)["location_public"] is True
+
+
+def test_a_narrowing_read_with_the_children_stops_the_mosaic(two_desktops, tmp_path, monkeypatch):
+    """The phone narrows the spore data while this push uploads a photo."""
+    from tests.test_sync_s4b_measurements import _edit_measurement
+
+    cloud = VersionedCloud()
+    obs_id, _image_id, [first, _second] = _measured(tmp_path, cloud)
+    _edit_measurement(first, length_um=14.0, p1_x=9.0)
+    real = cloud_sync.run_jobs
+
+    def after_the_phone(client, observation_id, **kwargs):
+        cloud.edit_elsewhere("observations", int(_cloud_id(obs_id)), spore_data_visibility="private")
+        return real(client, observation_id, **kwargs)
+
+    monkeypatch.setattr(cloud_sync, "run_jobs", after_the_phone)
+    _clear(cloud)
+    _push(cloud.client())
+    assert not [m for m in _mosaic_media(cloud) if m[0] == "PUT"]
+    assert "mosaic" in _owed(obs_id)
 
 
 def test_a_narrowing_made_on_the_phone_is_applied_before_the_jobs(two_desktops, tmp_path):
@@ -1066,7 +1181,7 @@ def test_the_recorded_output_names_its_binding(two_desktops, tmp_path):
     assert set(outputs) == {"mosaic", "spore_summary"}
     assert {o["account"] for o in outputs.values()} == {USER_ID}
     assert {o["cloud_id"] for o in outputs.values()} == {_cloud_id(obs_id)}
-    assert json.dumps(outputs) and _row("observations", obs_id)["mosaic_signature"].endswith(":2")
+    assert json.dumps(outputs) and _row("observations", obs_id)["mosaic_signature"].partition(":")[2] == f"2:{_mosaics(cloud, obs_id)[0]['storage_key']}"
 
 
 def test_a_pulled_measurement_owes_the_jobs(two_desktops, tmp_path):

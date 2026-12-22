@@ -204,25 +204,29 @@ def _served_mosaics(client, obs_cloud_id: str) -> list[ServedMosaic]:
     return sorted(served, key=lambda mosaic: (mosaic.version, int(mosaic.id)), reverse=True)
 
 
-def _shows_only(client, mosaic: ServedMosaic, wanted: set[str], shown: int | None, *, interrupted: bool) -> bool:
+def _shows_only(client, mosaic: ServedMosaic, wanted: set[str], shown: tuple[int, str] | None, *,
+                interrupted: bool) -> bool:
     """Whether the atlas is stored and every spore in it is proven to be in
     ``wanted``. A tile row goes with its measurement while the pixels stay,
     so the tiles must also be all of the atlas's: as many as this desktop
-    recorded when it verified it (``shown``), or, for an atlas of an older
-    build, every cell without a tile is blank in the atlas itself.
+    recorded when it verified that object (``shown``), or, for any other
+    atlas, every cell without a tile is blank in the atlas itself.
     ``interrupted``: an earlier run stopped while it changed what is served,
     so the row may name an object already deleted."""
     if not mosaic.tiles or not set(mosaic.tiles) <= wanted:
         return False
-    if (interrupted or shown is None) and not _object_is_stored(client, mosaic.key):
+    recorded = shown is not None and shown[1] == mosaic.key
+    if (interrupted or not recorded) and not _object_is_stored(client, mosaic.key):
         return False
-    return len(mosaic.tiles) == shown if shown is not None else _blank_without_a_tile(client, mosaic)
+    return len(mosaic.tiles) == shown[0] if recorded else _blank_without_a_tile(client, mosaic)
 
 
 def _blank_without_a_tile(client, mosaic: ServedMosaic) -> bool:
     """Whether every cell of the stored atlas that no tile names is empty
     background (a removed spore's pixels are not)."""
     from PIL import Image
+
+    from utils.cloud_spore_mosaic import DEFAULT_BACKGROUND_RGB
 
     tiles = list(mosaic.tiles.values())
     width, height = int(tiles[0]['w_px']), int(tiles[0]['h_px'])
@@ -235,7 +239,9 @@ def _blank_without_a_tile(client, mosaic: ServedMosaic) -> bool:
         for x in range(0, atlas.width, width):
             # (Lossy encoding bleeds a few pixels over a cell's edge.)
             cell = atlas.crop((x + 16, y + 16, x + width - 16, y + height - 16))
-            if (x, y) not in named and max(high for _low, high in cell.getextrema()) > 48:
+            if (x, y) not in named and any(
+                    abs(low - empty) > 10 or abs(high - empty) > 10
+                    for (low, high), empty in zip(cell.getextrema(), DEFAULT_BACKGROUND_RGB)):
                 return False
     return True
 
@@ -278,13 +284,15 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
         print(f'[cloud_sync]   Mosaic source skip m={measurement_id}: {reason}', flush=True)
     renderable = {str(source.cloud_measurement_id).strip() for source in sources}
     # What this desktop last verified: the digest (none while a run changes
-    # what is served) and the number of tiles (none from an older build).
-    signature, _, count = inputs.mosaic_evidence.partition(':')
-    shown = int(count) if count.isdigit() else None
+    # what is served), the number of tiles and the object (none from an older
+    # build).
+    signature, count, key = [*inputs.mosaic_evidence.split(':', 2), '', ''][:3]
+    shown = (int(count), key) if count.isdigit() else None
 
     served = _served_mosaics(client, inputs.cloud_id)
     matching = next((mosaic for mosaic in served if mosaic.version == MOSAIC_PIPELINE_VERSION and mosaic.tiles
-                     and signature == inputs.digests['mosaic'] and set(mosaic.tiles) == renderable), None)
+                     and signature == inputs.digests['mosaic'] and set(mosaic.tiles) == renderable
+                     and len(rows) == len(inputs.mosaic_rows())), None)
     unchanged = matching is not None
     keep = matching or next((mosaic for mosaic in served if _shows_only(
         client, mosaic, wanted, shown, interrupted=bool(inputs.mosaic_evidence) and not signature)), None)
@@ -306,7 +314,7 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
     if [(mosaic.id, mosaic.key, set(mosaic.tiles)) for mosaic in after] != (
             [(expected.id, expected.key, set(expected.tiles))] if expected is not None else []):
         return MOSAIC_STATUS_FAIL_VERIFY
-    run.tiles = len(expected.tiles) if expected is not None else 0
+    run.served = f'{len(expected.tiles)}:{expected.key}' if expected is not None else ''
     return status
 
 
@@ -376,6 +384,8 @@ def _render(run: JobRun, sources: list) -> tuple[object | None, str]:
         )
         return None, code
 
+    if any(str(reason).startswith(('open failed', 'render failed')) for _mid, reason in manifest.skipped):
+        return None, MOSAIC_STATUS_FAIL_BUILD       # a spore it should show did not render: never a lesser atlas
     for mid, reason in manifest.skipped:
         print(f'[cloud_sync]   Mosaic tile skip m={mid}: {reason}', flush=True)
 
@@ -514,6 +524,7 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
             return MOSAIC_STATUS_FAIL_NO_MOSAIC_ID, None
 
     _status(run, "Uploading spore mosaic…")
+    run.begin()
     try:
         client._get_media_worker().put_bytes(
             manifest.image_bytes, storage_key, content_type=manifest.content_type,
@@ -546,6 +557,7 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
     if current is not None:
         if current.key != storage_key:
             _remove_mosaic_object(client, obs_cloud_id, current.key, run.photo_keys)
+            run.begin()
         try:
             client._patch(f'spore_measurement_mosaics?id=eq.{mosaic_id}',
                           {**payload, 'updated_at': datetime.now(timezone.utc).isoformat()}, write='mosaic.row')
@@ -558,6 +570,7 @@ def _store(client, run: JobRun, manifest, keep: ServedMosaic | None) -> tuple[st
             client._delete(f'spore_measurement_mosaic_tiles?mosaic_id=eq.{keep.id}', write='mosaic.row')
     except Exception as exc:
         return _failed('tile cleanup', exc, MOSAIC_STATUS_FAIL_TILE_CLEANUP)
+    run.begin()
     try:
         client._post('spore_measurement_mosaic_tiles', [{**tile, 'mosaic_id': mosaic_id} for tile in tiles],
                      write='mosaic.row')

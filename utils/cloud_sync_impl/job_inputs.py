@@ -68,7 +68,7 @@ class JobRun:
     begin: Callable[[], None]           # raises JobHeld; called before each change of what is served
     photo_keys: frozenset[str] = frozenset()    # storage keys the observation's photos name
     status_cb: Callable[[str], None] | None = None
-    tiles: int = 0                      # the tiles of the mosaic served afterwards
+    served: str = ''                    # the mosaic served afterwards: ``<tiles>:<storage key>``
 
 
 def public_measurement_rows(cursor, observation_id: int) -> list[dict]:

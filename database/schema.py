@@ -2105,7 +2105,7 @@ def init_database(
         "ALTER TABLE observations ADD COLUMN location_precision TEXT DEFAULT 'exact'",
         "ALTER TABLE observations ADD COLUMN spore_data_visibility TEXT DEFAULT 'public'",
         # Local-only, never synced: what the served public spore mosaic was made
-        # from, ``<input digest>:<tiles>`` (an older build stored the digest
+        # from, ``<input digest>:<tiles>:<key>`` (an older build stored the digest
         # alone); ``observation_sync_state.store_mosaic_evidence``.
         "ALTER TABLE observations ADD COLUMN mosaic_signature TEXT",
         "ALTER TABLE images ADD COLUMN cloud_id TEXT",

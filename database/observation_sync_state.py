@@ -1308,9 +1308,10 @@ def record_job_output(cursor, observation_id: int, job: str, *, account: str, cl
 
 
 def store_mosaic_evidence(cursor, observation_id: int, evidence: str) -> None:
-    """``observations.mosaic_signature``: the digest and tile count of the
-    mosaic served, ``<digest>:<tiles>`` (an older build stored the digest
-    alone); the digest is empty while a run changes what is served."""
+    """``observations.mosaic_signature``: the digest, tile count and storage
+    key of the mosaic served, ``<digest>:<tiles>:<key>`` (an older build
+    stored the digest alone); the digest is empty while a run changes what
+    is served."""
     cursor.execute("UPDATE observations SET mosaic_signature = ? WHERE id = ?",
                    (str(evidence) or None, int(observation_id)))
 

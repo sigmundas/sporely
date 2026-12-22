@@ -816,7 +816,8 @@ from utils.cloud_sync_impl.observation_save_push import (  # noqa: F401,E402  (f
     _local_row,
     _moved_units,
     _authorized_narrowing,
-    _narrowing_done_for,
+    _ended_narrowings,
+    _ended_markers,
     _narrowing_stop,
     _send_visibility_only,
     _now,
@@ -1227,6 +1228,7 @@ from utils.cloud_sync_impl.jobs import (  # noqa: F401  (facade re-export)
     _begin,
     _photo_keys,
     _public_rows,
+    _require_own_disclosure,
     _run_summary,
     _same_inputs,
     jobs_held,
@@ -9001,14 +9003,14 @@ def _narrow_visibility_under_review(client, guard: SyncGuard, local: dict, remot
 
 
 def _save_linked_fields(client, guard: SyncGuard, obs: dict, local: dict, remote: dict, field_changes: dict | None,
-                        errors: list[str], *, baseline_obs: dict | None, withhold_identity: bool):
+                        errors: list[str], *, baseline_obs: dict | None, withhold_identity: bool, may_widen: bool):
     """The one ``save_observation`` of a linked observation in a push (D3:
     version-checked, with a persisted attempt; its acknowledged row is the
     baseline), with its report. Returns ``(outcome, whether the owner's save
     pause held a narrowing)``."""
     cloud_id = str(guard.cloud_id or '')
     outcome = save_linked_observation(client, guard, local, remote, field_changes, baseline_obs=baseline_obs,
-                                      withhold_identity=withhold_identity)
+                                      withhold_identity=withhold_identity, may_widen=may_widen)
     if outcome.settled:
         return outcome, False
     _report_save_outcome(errors, obs, cloud_id, outcome)
@@ -9590,7 +9592,8 @@ def _push_all_once(
 
                 def _save(remote=remote, field_changes=field_changes, baseline_obs=identity_baseline_obs):
                     return _save_linked_fields(client, guard, obs, push_payload, remote, field_changes, errors,
-                                               baseline_obs=baseline_obs, withhold_identity=identity_review_pending)
+                                               baseline_obs=baseline_obs, withhold_identity=identity_review_pending,
+                                               may_widen=save_last)
                 if not save_last:
                     save_outcome, paused = _save()
                     save_paused = save_paused or paused
@@ -9728,8 +9731,9 @@ def _push_all_once(
                 )
                 if len(errors) > errors_before_jobs:
                     work_failed.append('jobs')
-                if sync_images and child_pass.settled:
-                    refresh_cover_keys(client, child_pass)
+                # (In every sync mode: a removed photo is no cover, before a
+                # widening goes.)
+                refresh_cover_keys(client, child_pass)
             if save_last:
                 save_outcome, paused = _save()
                 save_paused = save_paused or paused

@@ -1053,10 +1053,11 @@ def _unsent_child_change(cursor, observation_id: int) -> str | None:
         base = state.child_baseline_row(cursor, observation_id, 'photo', str(img['cloud_id']).strip())
         if base is not None and classify_photo(img, base[0], base[0]).action != PHOTO_NONE:
             return f'a change of photo {img["id"]} that is not sent yet'
-        if img['id'] in files and photo_file_replaced(img, files[img['id']]):
-            return f'the replaced file of photo {img["id"]}, not sent yet'
+        if photo_file_replaced(img, files.get(img['id']) or {}):
+            return f'the file of photo {img["id"]}, not sent yet'
     for meas in rows("SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m JOIN images i "
-                     "ON i.id = m.image_id WHERE i.observation_id = ? AND TRIM(COALESCE(m.cloud_id, '')) <> ''"):
+                     "ON i.id = m.image_id WHERE i.observation_id = ? AND TRIM(COALESCE(m.cloud_id, '')) <> '' "
+                     "AND NOT EXISTS (SELECT 1 FROM image_tombstones t WHERE t.deleted_cloud_id = i.cloud_id)"):
         base = state.child_baseline_row(cursor, observation_id, 'measurement', str(meas['cloud_id']).strip())
         if base is not None and classify_measurement(
                 meas, base[0], base[0], cloud_image_id=str(meas.get('image_cloud_id') or '').strip(),
@@ -1132,7 +1133,7 @@ def handle_answer(client, observation_id: int, attempt: dict, answer, *, local: 
         # delivery of this id would conflict too): reclassify.
         if attempt.get('scope') == SCOPE_VISIBILITY_ONLY:
             # A narrowing stops (D0 §8), in the transaction that ends it.
-            review, reasons = _narrowing_stop(attempt, _cloud_visibility((answer.row or {}).get('visibility')))
+            review, reasons = _narrowing_stop({**attempt, 'observation_id': observation_id}, _cloud_visibility((answer.row or {}).get('visibility')))
             discard_save_attempt(observation_id, mutation_id, review=review, review_reasons=reasons)
             return SaveOutcome('pending', 'conflict', answer, acknowledged_row=answer.row)
         discard_save_attempt(observation_id, mutation_id)
@@ -1188,7 +1189,7 @@ def _handle_error(observation_id: int, attempt: dict, error: Exception) -> SaveO
         return SaveOutcome('pending', 'settle_first', error=error)
     if attempt.get('scope') == SCOPE_VISIBILITY_ONLY and hint == wire.PRIVACY_QUOTA:
         # A quota refusal stops a narrowing (D0 §8), atomically.
-        review, reasons = _narrowing_stop(attempt, _cloud_visibility((attempt.get('remote') or {}).get('visibility')))
+        review, reasons = _narrowing_stop({**attempt, 'observation_id': observation_id}, _cloud_visibility((attempt.get('remote') or {}).get('visibility')))
         discard_save_attempt(observation_id, mutation_id, review=review, review_reasons=reasons)
         return SaveOutcome('failed', hint, error=error)
     discard_save_attempt(observation_id, mutation_id)
@@ -1371,9 +1372,10 @@ def resolve_outstanding(client, observation_id: int, attempt: dict) -> SaveOutco
         return SaveOutcome('pending', 'phase_two_in_flight')
     if attempt.get('state') == STATE_WAITING and not expired and _carried_units_unchanged(attempt, local) \
             and int(attempt.get('deliveries') or 0) < MAX_DELIVERIES \
-            and not sends_reviewed_unit(observation_id, attempt):
+            and not sends_reviewed_unit(observation_id, attempt) and not attempt_widens(attempt):
         # (A unit put under review since is never resent automatically: the
-        # attempt is settled instead, the review rule.)
+        # attempt is settled instead, the review rule. Nor is a widening: it
+        # is decided again and goes last in its sync, V8.)
         answer = _dispatch(client, observation_id, attempt)
         return handle_answer(client, observation_id, attempt, answer, local=local)
     return settle(client, observation_id, attempt, local=local)
@@ -1549,7 +1551,8 @@ def _open_review(observation_id: int, units: set[str], reasons) -> None:
 
 
 def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict, field_changes: dict | None, *,
-                            baseline_obs: dict | None, withhold_identity: bool = False) -> SaveOutcome:
+                            baseline_obs: dict | None, withhold_identity: bool = False,
+                            may_widen: bool = True) -> SaveOutcome:
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
@@ -1565,7 +1568,8 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     transaction that records it (and at each delivery) while
     ``disclosure.widening_hold`` names a reason (V8); it is then classified
     again without the widening units, which keep their intents for a later
-    sync, and the outcome's ``held_widening`` says why.
+    sync, and the outcome's ``held_widening`` says why. ``may_widen=False``:
+    this save goes before the children and the jobs; a widening never does.
     """
     from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
     from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
@@ -1602,6 +1606,8 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     chosen = _resolution_intents(observation_id, 'chosen')
     outcome = SaveOutcome('pending', 'not sent')
     held_widening: str | None = None
+    if not may_widen and widening_fields(guarded, remote):
+        held_widening = 'it goes last, after what this sync sent first'
     for _round in range(4):
         if field_changes is None:
             changes = _analyze_observation_field_changes(guarded, remote, remote)
@@ -1652,6 +1658,7 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
             return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
                                classified_row=dict(remote))
+        widening: set[str | None] = set()
         if held_widening:
             widening = {field_unit(name) for name in widening_fields(guarded, remote)} - {None}
             classification = Classification(
@@ -1665,7 +1672,8 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             held_widening = _widening_held(observation_id) or 'its inputs changed meanwhile'
             print(f'[cloud_sync] obs {observation_id}: widening held ({held_widening})', flush=True)
             continue
-        outcome.held_widening = held_widening
+        outcome.held_widening = held_widening if held_widening and any(
+            classification.decisions.get(unit) == DECISION_WITHHELD for unit in widening) else None
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
             continue
@@ -1920,25 +1928,28 @@ SCOPE_VISIBILITY_ONLY = 'visibility_only'
 #: is terminal for that edit; neither holds or releases a child write.
 NARROWING_STOPPED, _NARROWING_LANDED = 'privacy_narrowing_stopped', 'privacy_narrowing_saved'
 _VISIBILITY_UNIT = 'visibility'
-def _authorized_narrowing(observation_id: int, changes: dict) -> tuple[dict, str]:
+def _authorized_narrowing(observation_id: int, changes: dict) -> tuple[dict, str, bool]:
     """``changes`` a recorded user edit authorizes (D0 §8: a value difference
-    alone never does), and the edits they carry (``intent:<ids>``): a stopped
-    narrowing is never restarted for the same edits."""
+    alone never does) and that has not ended yet (saved or stopped: either
+    is terminal for the edit), the edits they carry (``intent:<id>+<id>``),
+    and whether one was left out because it ended."""
     conn = get_connection()
     try:
-        intents = {str(unit): int(intent_id) for unit, intent_id in conn.execute(
+        intents = {str(unit): f'intent:{int(intent_id)}' for unit, intent_id in conn.execute(
             "SELECT unit, intent_id FROM observation_sync_intents WHERE observation_id = ?", (int(observation_id),))}
         conn.commit()
     finally:
         conn.close()
     unit_of = {name: state.unit_for_column('sharing_scope' if name == 'visibility' else name) for name in changes}
-    allowed = {name: value for name, value in changes.items() if unit_of[name] in intents}
-    return allowed, 'intent:' + '+'.join(str(value) for value in sorted({intents[unit_of[name]] for name in allowed}))
+    authorized = {name: intents[unit_of[name]] for name in changes if unit_of[name] in intents}
+    ended = _ended_narrowings(observation_id)
+    going = {name: marker for name, marker in authorized.items() if marker not in ended}
+    marker = 'intent:' + '+'.join(sorted({value.removeprefix('intent:') for value in going.values()}))
+    return {name: changes[name] for name in going}, marker, len(going) < len(authorized)
 
 
-def _narrowing_done_for(observation_id: int, marker: str) -> bool:
-    """Whether this visibility edit already ended its narrowing: saved, or
-    stopped (D0 §8). Either is terminal for the edit."""
+def _ended_narrowings(observation_id: int) -> set[str]:
+    """The edits (``intent:<id>``) whose narrowing ended, saved or stopped."""
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -1948,14 +1959,22 @@ def _narrowing_done_for(observation_id: int, marker: str) -> bool:
         conn.commit()
     finally:
         conn.close()
+    ended: set[str] = set()
     for (reasons,) in rows:
         try:
-            values = json.loads(reasons) if reasons else []
+            values = {str(value) for value in json.loads(reasons or '[]')}
         except (TypeError, ValueError):
-            values = []
-        if marker in values and ({NARROWING_STOPPED, _NARROWING_LANDED} & set(values)):
-            return True
-    return False
+            continue
+        if {NARROWING_STOPPED, _NARROWING_LANDED} & values:
+            ended |= {value for value in values if value.startswith('intent:')}
+    return ended
+
+
+def _ended_markers(attempt: dict) -> list[str]:
+    """What a narrowing's end records: each edit it carried, beside the ones
+    that ended before."""
+    carried = str(attempt.get('narrowing_marker') or 'intent:none').removeprefix('intent:').split('+')
+    return sorted({f'intent:{value}' for value in carried} | _ended_narrowings(int(attempt['observation_id'])))
 
 
 def _visibility_review_unit() -> str:
@@ -1966,7 +1985,7 @@ def _narrowing_stop(attempt: dict, audience: str | None) -> tuple[set[str], list
     """The review a stopped narrowing leaves: the visibility unit, with the
     edit it carried and the audience found."""
     return {_visibility_review_unit()}, [
-        NARROWING_STOPPED, str(attempt.get('narrowing_marker') or 'intent:none'),
+        NARROWING_STOPPED, *_ended_markers(attempt),
         f'cloud_audience:{audience or "unknown"}',
     ]
 
@@ -1985,7 +2004,7 @@ def _acknowledge_visibility_only(current_guard: SyncGuard, attempt: dict) -> boo
     result = commit_sync_result(
         guard, hold=True, acknowledge_attempt=str(attempt['mutation_id']),
         review={_visibility_review_unit()},
-        review_reasons=[_NARROWING_LANDED, str(attempt.get('narrowing_marker') or 'intent:none')],
+        review_reasons=[_NARROWING_LANDED, *_ended_markers({**attempt, 'observation_id': guard.observation_id})],
     )
     return bool(result.committed)
 
@@ -2039,13 +2058,11 @@ def save_visibility_narrowing(client, guard: SyncGuard, local: dict, remote: dic
     """
     observation_id = int(guard.observation_id)
     observed = _cloud_visibility(remote.get('visibility'))
-    changes, marker = _authorized_narrowing(observation_id, narrowing_changes(local, remote))
+    changes, marker, ended = _authorized_narrowing(observation_id, narrowing_changes(local, remote))
     if not changes:
-        return None
+        return NarrowingOutcome('stopped', 'ended_earlier', observed) if ended else None
     if remote.get('row_version') is None or remote.get('id') is None:
         return NarrowingOutcome('failed', 'no_row_version', observed)
-    if _narrowing_done_for(observation_id, marker):
-        return NarrowingOutcome('stopped', 'ended_earlier', observed)
     if save_pause_until() is not None:
         return NarrowingOutcome('pending', 'save_budget_paused', observed)
     outcome = _send_visibility_only(client, guard, local, remote, changes, marker)

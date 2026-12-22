@@ -97,7 +97,7 @@ def _same_inputs(inputs: JobInputs, current: JobInputs | None, job: str) -> bool
         == (inputs.cloud_id, inputs.link_generation, inputs.digests[job]))
 
 
-def _acknowledge_job(inputs: JobInputs, job: str, account: str, *, tiles: int = 0) -> bool:
+def _acknowledge_job(inputs: JobInputs, job: str, account: str, *, served: str = '') -> bool:
     """Record the job's verified output, when its inputs are still current."""
     conn = get_connection()
     try:
@@ -112,7 +112,7 @@ def _acknowledge_job(inputs: JobInputs, job: str, account: str, *, tiles: int = 
             # What the served atlas shows, for a later run (its tiles go with
             # their measurements, the pixels do not).
             state.store_mosaic_evidence(cursor, inputs.observation_id,
-                                        f'{inputs.digests[job]}:{tiles}' if tiles else '')
+                                        f'{inputs.digests[job]}:{served}' if served else '')
         conn.commit()
         return True
     finally:
@@ -136,6 +136,23 @@ def _public_rows(inputs: JobInputs, inventory: dict) -> list[dict]:
             raise JobHeld(f'measurement {row["id"]} differs from its cloud row (not synced yet)')
         rows.append(row)
     return rows
+
+
+def _require_own_disclosure(inputs: JobInputs, cloud: dict) -> None:
+    """The spores are public here and not in the cloud only by this device's
+    own pending edit; otherwise another client narrowed them, and the jobs
+    wait until that is applied here."""
+    if not inputs.spores_public or str(cloud.get('spore_data_visibility') or 'public') == 'public':
+        return
+    conn = get_connection()
+    try:
+        edited = conn.execute("SELECT 1 FROM observation_sync_intents WHERE observation_id = ? AND unit = ?", (
+            inputs.observation_id, state.unit_for_column('spore_data_visibility'))).fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if not edited:
+        raise JobHeld('the spore data was made less public elsewhere; applied here first')
 
 
 def _photo_keys(inventory: dict) -> frozenset[str]:
@@ -189,6 +206,7 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
     if not reason:
         try:
             inventory = read_child_inventory(client, inputs.cloud_id, inputs.observation_id)
+            _require_own_disclosure(inputs, inventory.get('observation') or {})
             rows, photo_keys = _public_rows(inputs, inventory), _photo_keys(inventory)
         except (ChildInventoryRefusedError, JobHeld) as exc:
             reason = str(exc)
@@ -205,7 +223,7 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
                     run.begin()
                     why = _run_summary(client, run, source_app_version)
                 failed = bool(why)
-                if not why and not _acknowledge_job(inputs, job, str(client.user_id), tiles=run.tiles):
+                if not why and not _acknowledge_job(inputs, job, str(client.user_id), served=run.served):
                     why = 'its inputs changed meanwhile'
             except JobHeld as exc:
                 why = str(exc)
@@ -246,16 +264,10 @@ def refresh_cover_keys(client, ctx) -> None:
     first = keys[str(first['id'])] if first is not None else None
     wanted = {'image_key': first, 'thumb_key': media_variant_key(first, 'thumb') if first else None}
     current = {column: observation.get(column) for column in wanted}
-    if current == wanted or not (current['image_key'] in keys.values() or not any(current.values())):
+    own_pair = current['image_key'] in keys.values() and current['thumb_key'] == media_variant_key(
+        current['image_key'], 'thumb')
+    if current == wanted or not (own_pair or not any(current.values())):
         return
-    conn = get_connection()
-    try:
-        held = jobs_held(conn.cursor(), ctx.observation_id)
-        conn.commit()
-    finally:
-        conn.close()
-    if held:
-        return                          # compared again by the next media push of the row
     as_read = ''.join(f'&{column}=is.null' if value is None else f'&{column}=eq.{quote(str(value), safe="")}'
                       for column, value in current.items())
     client._patch(f'observations?id=eq.{ctx.obs_cloud_id}&user_id=eq.{client.user_id}{as_read}', wanted,
