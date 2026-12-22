@@ -716,9 +716,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
                 self, img, obs_cloud_id, storage_path, **kw
             )
 
-        # `_set_observation_media_keys` is invoked inside push_image_metadata;
-        # keep the test fake compatible.
-        _observation_supports_media_keys = lambda self: False
         _cloud_image_storage_key_cache: dict = {}
 
     client = _RecordingClient()
@@ -1010,7 +1007,6 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
             upload_calls.append(str(local_path))
             return kwargs.get("storage_path") or "user/upload.webp"
 
-        _observation_supports_media_keys = lambda self: False
         _cloud_image_storage_key_cache: dict = {}
 
     client = _RecordingClient()

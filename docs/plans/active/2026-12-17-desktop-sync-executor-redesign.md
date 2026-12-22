@@ -3137,8 +3137,8 @@ decisions §11.7 item 13.
   `diagnose_public_spore_mosaic_gates`, `_remote_mosaic_row_exists`,
   `_load_spore_mosaic_eligible_rows`, the `_load_`/`_store_`/`_clear_`/
   `_current_local_mosaic_signature` family, `load_measurements_with_context`,
-  `_set_observation_media_keys`, `_restore_missing_observation_media_keys`
-  and the write path `observation.cover_keys_restore`. (`_audience_narrowing_landed`
+  `_set_observation_media_keys`, `_restore_missing_observation_media_keys`,
+  `_observation_supports_media_keys` and the write path `observation.cover_keys_restore`. (`_audience_narrowing_landed`
   and the `observation_sync_narrowing` table did not exist any more.)
 - *Codex challenge* (gpt-6.2-astra, high), round 1 on `549568e`: 15
   findings, 13 called blockers; verified by reading the code. Fixed with
@@ -3162,7 +3162,7 @@ decisions §11.7 item 13.
   every measured observation (reads only when its mosaic matches). A legacy
   recovered photo's observation can get its missing cover. The manual mosaic
   backfill command is gone.
-- *Measured* (`git diff --numstat 7d4ffd6 -- utils database`): +1209 −2512, net −1303.
+- *Measured* (`git diff --numstat 7d4ffd6 -- utils database`): +1209 −2515, net −1306.
 - *Verification.* `tests/test_sync_r3_jobs.py`, `tests/test_sync_s4_migration.py`,
   `tests/test_sync_r2c_migration.py`; databases built by the `c46cee9` and the
   `7d4ffd6` code migrated once and again with foreign keys on (ad hoc, fake

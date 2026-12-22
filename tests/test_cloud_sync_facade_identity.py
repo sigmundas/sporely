@@ -102,7 +102,6 @@ UNCLASSIFIED_AT_EXTRACTION_BASE = frozenset({
     "_observation_images_support_original_storage_path",
     "_observation_images_support_storage_exif_safe",
     "_observation_select_columns",
-    "_observation_supports_media_keys",
     "_read_observation_rows",
     "_request_with_refresh",
     "_resolve_existing_image_for_push",

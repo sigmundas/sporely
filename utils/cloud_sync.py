@@ -5720,9 +5720,6 @@ class SporelyCloudClient(
             (('_sync_key_column_unsupported', _MISSING_SYNC_KEY_COLUMN_PATTERN),),
         )
 
-    def _observation_supports_media_keys(self) -> bool:
-        return self._has_column('observations', 'image_key') or self._has_column('observations', 'thumb_key')
-
     def _observation_images_support_ai_crop(self) -> bool:
         return self._has_column('observation_images', 'ai_crop_x1') or self._has_column('observation_images', 'ai_crop_source_w')
 
