@@ -363,7 +363,7 @@ def test_a_child_review_follows_its_rows_link(tmp_path):
                                            "measurement:8111": ids["measurement:local:111"]}
     cursor.execute("UPDATE images SET cloud_id = NULL WHERE id = 11")
     assert state.review_ids(cursor, 1)["photo:local:11"] == ids["photo:local:11"]
-    assert state.child_writes_reviewed(cursor, 1), "a per-row review holds the children"
+    assert state.covers_children(state.review_units(cursor, 1)), "a per-row review holds the children"
     conn.close()
 
 

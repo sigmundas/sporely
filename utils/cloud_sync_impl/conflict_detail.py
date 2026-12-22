@@ -539,19 +539,6 @@ def _held_copy(held: dict) -> dict:
     }
 
 
-def _adoption_link_under_review(observation_id: int) -> bool:
-    """Whether an adoption link's review is still open (its resolution was
-    interrupted before its acknowledgement)."""
-    from database import observation_sync_state as sync_state
-    from database.schema import get_connection
-
-    conn = get_connection()
-    try:
-        return sync_state.adoption_review_open(conn.cursor(), int(observation_id))
-    finally:
-        conn.close()
-
-
 def _surface_automatically_held_units(
     local_obs: dict,
     remote_obs: dict | None,
@@ -782,7 +769,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         local_obs, remote_obs, snapshot.get('observation') or None,
         field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
     )
-    adoption_review = not str(local_obs.get('cloud_id') or '').strip() or _adoption_link_under_review(int(local_id))
+    adoption_review = not str(local_obs.get('cloud_id') or '').strip()
     # The reviews this comparison shows, read once, with their ids (S3):
     # Apply decides only these, so a review re-recorded after this read
     # stays open.

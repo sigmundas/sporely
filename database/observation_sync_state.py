@@ -1673,22 +1673,6 @@ def _kept_narrowing_reasons(cursor, observation_id: int, unit: str, reasons) -> 
     return new + kept
 
 
-#: The reason of the review an adoption link leaves until the user's
-#: resolution of it is acknowledged.
-ADOPTION_LINK_REASON = "adoption_link"
-
-
-def adoption_review_open(cursor, observation_id: int) -> bool:
-    """Whether a resolution linked this row to its keyed copy and its
-    acknowledgement has not ended the review yet: no automatic path (the
-    gate's plan, preflight, the pull's apply, the push) touches the row."""
-    cursor.execute(
-        "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? AND reasons LIKE ?",
-        (int(observation_id), f"%{ADOPTION_LINK_REASON}%"),
-    )
-    return cursor.fetchone() is not None
-
-
 def record_review(cursor, observation_id: int, units, *, reasons=None, unread: bool = False) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
     whole row. A unit already under review keeps its review id while its
@@ -1714,20 +1698,14 @@ def record_review(cursor, observation_id: int, units, *, reasons=None, unread: b
             )
             continue
         old_read, old_reasons = int(row[0] or 0), row[1]
-        if ADOPTION_LINK_REASON in str(old_reasons or ""):
-            # An adoption link's review stays unread, with its reason, until
-            # the resolution's acknowledgement deletes it: no other reader
-            # marks it read or replaces its reason.
-            new_read, new_reasons = old_read, old_reasons
-        else:
-            # An unread review stays unread (only a resolution ends it).
-            new_read = old_read if old_read == 0 else (0 if unread else 1)
-            new_reasons = reasons_text if reasons_text is not None else old_reasons
-            if reasons and not _without_narrowing(list(reasons)):
-                # Only a narrowing receipt: recorded beside the review's
-                # reasons, on the same review (V8).
-                new_reasons = _value_text(_without_narrowing(old_reasons or "[]")
-                                          + _narrowing_only(reasons_text))
+        # An unread review stays unread (only a resolution ends it).
+        new_read = old_read if old_read == 0 else (0 if unread else 1)
+        new_reasons = reasons_text if reasons_text is not None else old_reasons
+        if reasons and not _without_narrowing(list(reasons)):
+            # Only a narrowing receipt: recorded beside the review's
+            # reasons, on the same review (V8).
+            new_reasons = _value_text(_without_narrowing(old_reasons or "[]")
+                                      + _narrowing_only(reasons_text))
         if new_read == old_read and _without_narrowing(new_reasons) == _without_narrowing(old_reasons):
             # Unchanged, or only a narrowing outcome recorded on it: the same
             # review (a narrowing leaves review ids unchanged, V8).
@@ -1958,13 +1936,6 @@ CHILD_REVIEW_SQL = ("(r.unit IN ('*', 'images', 'measurements') "
 def covers_children(units) -> bool:
     """Whether any of these review units holds a child row."""
     return any(str(unit) in CHILD_REVIEW_UNITS or is_child_unit(unit) for unit in (units or ()))
-
-
-def child_writes_reviewed(cursor, observation_id: int) -> bool:
-    """Whether an open review holds this observation's children: no
-    automatic path uploads, patches, deletes or applies any of them."""
-    return covers_children(review_units(cursor, int(observation_id))) \
-        or adoption_review_open(cursor, int(observation_id))
 
 
 def _review_unit_name(unit) -> str:

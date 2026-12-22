@@ -291,8 +291,7 @@ def commit_sync_result(
                 if not keep_create_marker:
                     _hand_over_create(cursor, obs_id, cloud_id, generation, create_attempt)
                 if not isinstance(review, _Unset) and review:
-                    # The link's review never depends on the read (an
-                    # adoption link's unread review comes with the link).
+                    # The link's review never depends on the read.
                     state.record_review(cursor, obs_id, review, reasons=review_reasons, unread=review_unread)
             state.hold_for_sync(cursor, obs_id)
             conn.commit()
@@ -631,8 +630,8 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
     """The open reviews that lock any of ``unit_keys`` against ``authority``
     (V3), read on the caller's transaction. A per-row review locks its row;
     ``*`` locks every unit; a collective child review locks every child of
-    its kind; an adoption review locks the whole row. A ``DeleteIntent`` (an
-    account-bound tombstone of a deleted observation) is locked by nothing.
+    its kind. A ``DeleteIntent`` (an account-bound tombstone of a deleted
+    observation) is locked by nothing.
     A resolution writes nothing to the cloud (R4: it rebases locally,
     ``commit_resolution``), so every writer here is locked alike."""
     if authority == DELETE_INTENT:
@@ -647,9 +646,6 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
         for stored in reviews:
             if stored == unit or stored in collective:
                 locking.add(stored)
-    if state.adoption_review_open(cursor, int(observation_id)):
-        # (An adoption review holds the whole row until its resolution.)
-        locking.update(reviews)
     return locking
 
 
@@ -1198,14 +1194,13 @@ def commit_resolution(rebase) -> CommitResult:
         generation = int(rebase.link_generation)
         if rebase.install_link:
             cursor.execute('UPDATE observations SET cloud_id = ? WHERE id = ?', (rebase.cloud_id, obs_id))
-        adoption = state.adoption_review_open(cursor, obs_id)
         if rebase.end_reviews:
             ending = sorted(rebase.end_reviews)
             cursor.execute(
                 'DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit IN ('
                 + ','.join('?' for _ in ending) + ')', (obs_id, *ending),
             )
-        if rebase.install_link or (adoption and not state.adoption_review_open(cursor, obs_id)):
+        if rebase.install_link:
             # The keyed copy is the create's own row: its marker ends.
             state.delete_create_marker(cursor, obs_id)
         inserted: dict[tuple[str, str], int] = {}

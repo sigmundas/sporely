@@ -1439,7 +1439,6 @@ from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-ex
     _observation_display_name,
     _MEASUREMENT_PRESENTATION_FIELDS,
     _surface_automatically_held_units,
-    _adoption_link_under_review,
     _add_secondary_field_rows,
     _review_read_states,
     _review_states_and_ids,
@@ -2963,23 +2962,6 @@ def _keep_dependent_baseline_at_same_version(snapshot_remote: dict, stored_snaps
         'red_list_category', 'red_list_categories_json', 'country_code', 'region_id',
     ) if name in stored}
     return {**dict(snapshot_remote), **kept} if kept else snapshot_remote
-
-
-def _adoption_review_open(local_id: int) -> bool:
-    """An adoption review no automatic path may touch: the row is unlinked
-    beside its keyed copy under review, or a resolution linked it and its
-    acknowledgement has not ended the review (only the user's resolution in
-    the dialog ends it)."""
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        if observation_sync_state.adoption_review_open(cursor, int(local_id)):
-            return True
-        row = cursor.execute("SELECT cloud_id FROM observations WHERE id = ?", (int(local_id),)).fetchone()
-        unlinked = row is not None and not str(row[0] or '').strip()
-        return bool(unlinked and observation_sync_state.review_units(cursor, int(local_id)))
-    finally:
-        conn.close()
 
 
 def _review_ids_of(local_id: int) -> dict[str, int]:
@@ -9312,15 +9294,6 @@ def _push_all_once(
                     _report_save_outcome(errors, obs, cloud_id, resolved)
                     _advance_progress(progress_state, 1)
                     continue
-            if cloud_id and _adoption_review_open(int(obs['id'])):
-                # A resolution linked it to its keyed copy and did not finish:
-                # nothing is sent or applied until the user's resolution ends
-                # the review.
-                errors.append(_format_review_needed_error(
-                    int(obs['id']), cloud_id, ['push_blocked', 'adoption review'],
-                ))
-                _advance_progress(progress_state, 1)
-                continue
             push_payload = dict(obs)
             field_changes = None
             if cloud_id and stored_snapshot and remote:
@@ -10286,11 +10259,6 @@ def pull_all(
                 )
                 pulled += 1
                 imported_local_ids.append(int(local_id))
-            elif _adoption_review_open(int(local_obs['id'])):
-                # A resolution linked it to its keyed copy and did not finish:
-                # no cloud value is applied and no baseline stored until the
-                # user's resolution ends the review.
-                pass
             else:
                 local_id = int(local_obs['id'])
                 # No client writes an identity onto an existing cloud row.
