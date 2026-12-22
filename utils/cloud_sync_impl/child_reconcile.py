@@ -698,12 +698,6 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
     if photo is None or parent_cloud not in ctx.live_photo_ids or parent_cloud in tombstoned \
             or not _is_spore_measurement_source_image(photo):
         return                      # its photo is not (or no longer) a measurement source here
-    parent_local = _local_photo_id_for_cloud(ctx.observation_id, parent_cloud)
-    if parent_local is None:
-        ctx.media_missing = True    # its photo is not on this device yet
-        ctx.note(f'skipped cloud measurement {remote.get("id")} because cloud image {parent_cloud} '
-                 f'has not been materialized locally')
-        return
     unit = state.measurement_unit(cloud_id)
     conn = get_connection()
     try:
@@ -714,6 +708,14 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
     finally:
         conn.close()
     if holder is not None or kept_in_cloud:
+        # Already here, or kept only in the cloud: never a download retry for
+        # its photo (R2a part 2 round 2 item 13).
+        return
+    parent_local = _local_photo_id_for_cloud(ctx.observation_id, parent_cloud)
+    if parent_local is None:
+        ctx.media_missing = True    # its photo is not on this device yet
+        ctx.note(f'skipped cloud measurement {remote.get("id")} because cloud image {parent_cloud} '
+                 f'has not been materialized locally')
         return
     key_outcome, key_holder = classify_remote_sync_key('spore_measurements', remote)
     if key_outcome != KEY_FREE:

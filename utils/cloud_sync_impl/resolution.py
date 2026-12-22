@@ -135,6 +135,9 @@ class ChildRebase:
     #: Keys checked for reviews and operations but not decided (a parent
     #: photo linked only for its measurement).
     guard_keys: tuple[str, ...] = ()
+    #: A linked local row whose cloud row the comparison did not show (gone
+    #: from the cloud observation): the decision for it ends that link.
+    unlink_cloud_id: str | None = None
 
 
 @dataclass
@@ -410,8 +413,15 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         elif kind in {'image', 'measurement'}:
             child_kind = 'photo' if kind == 'image' else 'measurement'
             if choice in {'upload', 'keep_local'} and item_local:
-                children.append(ChildRebase(child_kind, (f'{child_kind}:local:{item_local}',),
-                                            local_id=item_local, pending=choice == 'upload'))
+                # A linked row offered as this device's only (its cloud row is
+                # gone from the cloud observation) is reviewed under its cloud
+                # key: the decision covers that review and ends the stale link
+                # (R2a part 2 round 1 item 10).
+                stale = _linked_cloud_id(child_kind, item_local, local_images, local_measurements)
+                children.append(ChildRebase(child_kind, (f'{child_kind}:local:{item_local}',)
+                                            + ((f'{child_kind}:{stale}',) if stale else ()),
+                                            local_id=item_local, pending=choice == 'upload',
+                                            unlink_cloud_id=stale))
                 if choice == 'upload':
                     withdrawn.setdefault(f'local_only_{kind}s', set()).add(item_local)
             elif choice == 'download' and item_cloud:
@@ -528,6 +538,12 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         kept_local=tuple(kept_local),
         withdraw_kept=tuple(withdraw_kept),
     )
+
+
+def _linked_cloud_id(kind: str, local_id: int, local_images: list[dict], local_measurements: list[dict]) -> str | None:
+    rows = local_images if kind == 'photo' else local_measurements
+    row = next((r for r in rows if _safe_int(r.get('id')) == int(local_id)), None)
+    return str((row or {}).get('cloud_id') or '').strip() or None
 
 
 def _precision_confirmation(local_id: int, plan: dict) -> dict:

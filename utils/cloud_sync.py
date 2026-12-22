@@ -1375,6 +1375,7 @@ from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
     _local_image_for_cloud_photo,
     _link_parent_photo,
     _locally_changed_units,
+    _linked_cloud_id,
     _restated_dependency_value,
     _measurement_local_columns,
     _observation_baseline_text,
@@ -9460,7 +9461,18 @@ def _push_all_once(
                 # R2a: one coherent read of the children; every child
                 # decision of this push comes from it (a refused read stops
                 # this observation, never a fallback to separate reads).
-                child_pass = begin_child_pass(client, int(obs['id']), cloud_id)
+                try:
+                    child_pass = begin_child_pass(client, int(obs['id']), cloud_id)
+                except ChildInventoryRefusedError as exc:
+                    # Only the observation's own privacy narrowing still goes,
+                    # alone (V8; R2a part 2 round 1 item 2); everything else
+                    # of it waits for a read the server serves.
+                    errors.append(f"obs {obs['id']}: {exc}")
+                    if load_outstanding_save_attempt(int(obs['id'])) is None:
+                        _narrow_visibility_under_review(client, guard, obs, remote_lookup.get(cloud_id), errors,
+                                                        held='the rest of the observation')
+                    _advance_progress(progress_state, 1)
+                    continue
             stored_snapshot = _load_cloud_observation_snapshot(cloud_id) if cloud_id else ''
             # The stored sync baseline, independent of whether the cloud has
             # diverged from it. Needed even on the no-cloud-change fast path:
@@ -11273,6 +11285,15 @@ def pull_all(
             # stays pending), or the account was reset during the pull: the
             # row is read again by the next sync.
             print(f"[cloud_sync] pull skipped: {e}", flush=True)
+        except ChildInventoryRefusedError as e:
+            # Its children were not read: its synced time is cleared, so the
+            # next pull reads it again however far the child-change cursor
+            # advances (R2a part 2 round 2 item 12).
+            errors.append(f"cloud {remote.get('id')}: {e}")
+            if local_obs is not None:
+                retry_guard = read_guard(int(local_obs['id']))
+                if retry_guard is not None:
+                    commit_sync_result(retry_guard, retry_remote_media=True)
         except Exception as e:
             if is_cloud_auth_error(e) or is_cloud_temporary_unavailable_error(e):
                 raise

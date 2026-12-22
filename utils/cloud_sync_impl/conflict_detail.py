@@ -1376,7 +1376,13 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if pair.get('status') in {'local_only', 'cloud_only', 'possible_match', 'identity_conflict'}
     ]
 
-    measurement_data_available = bool(local_measurements or remote_measurements)
+    # A recompute is offered only when spore measurements exist on either side
+    # (non-spore measurements give no statistics, and an Apply requesting a
+    # recompute without a source is refused whole: R2a part 2 round 2 item 11).
+    # (The spore types are ``MeasurementDB.statistics_from_measurements``'s.)
+    measurement_data_available = any(
+        m.get('measurement_type') in (None, '', 'manual', 'spore', 'spores') and m.get('length_um') is not None
+        for m in [*local_measurements, *remote_measurements])
     derived_statistics_rows = [
         row for row in field_rows if row.get('field') == 'spore_statistics'
     ]

@@ -1164,6 +1164,14 @@ def commit_resolution(rebase) -> CommitResult:
                     conn.rollback()
                     return CommitResult(False, 'child_download')
                 inserted[(child.kind, str(child.cloud_id))] = local_child
+            if child.unlink_cloud_id and child.local_id:
+                cursor.execute(f'UPDATE {table} SET cloud_id = NULL WHERE id = ? AND cloud_id = ?',
+                               (int(child.local_id), str(child.unlink_cloud_id)))
+                if cursor.rowcount != 1:
+                    conn.rollback()
+                    return CommitResult(False, 'child_link')
+                cursor.execute('DELETE FROM child_sync_baselines WHERE kind = ? AND cloud_id = ?',
+                               (child.kind, str(child.unlink_cloud_id)))
             if child.link and child.local_id:
                 cursor.execute(
                     f"UPDATE {table} SET cloud_id = ? WHERE id = ? AND TRIM(COALESCE(cloud_id, '')) = '' "

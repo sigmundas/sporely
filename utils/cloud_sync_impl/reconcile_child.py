@@ -484,6 +484,13 @@ def settle_child_ops(client, observation_id: int, obs_cloud_id: str) -> list[str
                                baseline_of=baseline_of_kind(record['kind']), previous_baseline=previous)
         except ChildOpHeld as exc:
             held.append(f'obs {observation_id}: {exc}')
+        except WriteNoAnswerError as exc:
+            # A resend got no answer either: its record stays for the next
+            # sync, and this observation's other records wait with it (R2a
+            # part 2 round 2 item 9); other observations go on.
+            held.append(f'obs {observation_id}: {record["unit_key"]} got no answer again; settled by the next sync '
+                        f'({exc})')
+            break
     return held
 
 
