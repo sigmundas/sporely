@@ -1,8 +1,7 @@
 """Image and observation push identity, mixed into ``SporelyCloudClient``;
 the client class stays in the facade.
 
-Owns local image ``cloud_id`` repair (``_reconcile_local_image_cloud_id``)
-and the client methods that decide which existing cloud row an observation or
+Owns the client methods that decide which existing cloud row an observation or
 image push targets. Only the verified local ``cloud_id`` is a push target;
 ``desktop_id`` is never looked up (portable imports mint fresh keys, so their
 ``portable_cloud_identity_pending`` flag no longer gates anything and stays
@@ -14,65 +13,10 @@ in Stage S5 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import sqlite3
-from datetime import datetime, timezone
-
-from database.observation_sync_state import child_write_allowed_for_image
-from database.schema import get_connection
-
 from utils.cloud_sync_impl.errors import (
     ImageIdentityConflictError,
     ObservationIdentityConflictError,
 )
-
-
-def _reconcile_local_image_cloud_id(
-    local_image_id: int | str,
-    cloud_image_id: str,
-    *,
-    mark_synced: bool = False,
-) -> bool:
-    """Persist ``cloud_image_id`` onto the local images row.
-
-    Returns ``True`` when the row was updated because its ``cloud_id`` was
-    missing or stale. This makes metadata-only associations of an existing
-    remote cloud image persistent: previously-synced local rows whose
-    ``cloud_id`` was lost get re-linked instead of being re-dirtied on every
-    sync. No image bytes are uploaded here — only the local link is restored.
-    """
-    try:
-        image_id = int(local_image_id)
-    except Exception:
-        image_id = 0
-    cloud_image_id = str(cloud_image_id or '').strip()
-    if image_id <= 0 or not cloud_image_id:
-        return False
-    conn = get_connection()
-    try:
-        conn.execute('BEGIN IMMEDIATE')
-        if not child_write_allowed_for_image(conn.cursor(), image_id):
-            conn.rollback()
-            return False      # the observation moved since the sync read it (B2)
-        row = conn.execute('SELECT cloud_id FROM images WHERE id = ?', (image_id,)).fetchone()
-        if row is None:
-            return False
-        existing = str((row['cloud_id'] if isinstance(row, sqlite3.Row) else row[0]) or '').strip()
-        if existing == cloud_image_id:
-            return False
-        if mark_synced:
-            conn.execute(
-                'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
-                (cloud_image_id, datetime.now(timezone.utc).isoformat(), image_id),
-            )
-        else:
-            conn.execute(
-                'UPDATE images SET cloud_id = ? WHERE id = ?',
-                (cloud_image_id, image_id),
-            )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
 
 
 class CloudSyncPushIdentityMixin:

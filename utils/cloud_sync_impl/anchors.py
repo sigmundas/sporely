@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from database.models import ImageDB, get_image_tombstones_by_local_image_id
+from database.models import ImageDB
 from database.schema import get_connection
 from utils.r2_storage import media_variant_key
 
@@ -35,7 +35,6 @@ from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     CloudSyncError,
 )
-from utils.cloud_sync_impl.image_identity import _reconcile_local_image_cloud_id
 from utils.cloud_sync_impl.image_policy import (
     cloud_image_bytes_desired,
     microscope_image_requires_owner_sync_anchor,
@@ -231,23 +230,20 @@ def _metadata_only_microscope_image_payload(
     return payload
 
 
-def _cancel_microscope_anchor_tombstones(
-    local_image_id: int,
-    *cloud_image_ids: str,
-) -> None:
-    tombstones = get_image_tombstones_by_local_image_id([local_image_id])
-    ids = {
-        str(value or '').strip()
-        for value in cloud_image_ids
-        if str(value or '').strip()
-    }
-    local_tombstone = tombstones.get(int(local_image_id))
-    if local_tombstone:
-        local_cloud_id = str(local_tombstone.get('deleted_cloud_id') or '').strip()
-        if local_cloud_id:
-            ids.add(local_cloud_id)
-    for cloud_image_id in ids:
-        ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+def _cancel_microscope_anchor_tombstones(observation_id: int, local_image_id: int, cloud_image_id: str) -> None:
+    """Forget the queued removal of an anchor row that is needed, only while
+    the photo is still linked to that row in that observation (one
+    statement: a photo moved since the read queued the removal of its old
+    row, which stays)."""
+    conn = get_connection()
+    try:
+        conn.execute(
+            'DELETE FROM image_tombstones WHERE deleted_cloud_id = ? AND EXISTS '
+            '(SELECT 1 FROM images WHERE id = ? AND observation_id = ? AND cloud_id = ?)',
+            (str(cloud_image_id), int(local_image_id), int(observation_id), str(cloud_image_id)))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _remote_image_row_matches_anchor_payload(
@@ -477,12 +473,9 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
             if write_purpose is None:
                 raise CloudSyncError(f'image {local_image_id}: its anchor purpose is owed and no row writer was given')
             write_purpose(remote_row, desired_purpose)
-        _cancel_microscope_anchor_tombstones(
-            local_image_id, existing_local_cloud_id, remote_cloud_id,
-        )
-        _reconcile_local_image_cloud_id(
-            local_image_id, remote_cloud_id, mark_synced=True,
-        )
+        # (Already linked: validated, never linked again. A photo moved since
+        # the read keeps its cleared link and the removal of its old row.)
+        _cancel_microscope_anchor_tombstones(obs_local_id, local_image_id, remote_cloud_id)
         _set_cloud_image_metadata_only_state(
             obs_local_id,
             local_image_id,
@@ -537,10 +530,8 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
 
     if adopted is not None:
         _increment_sync_summary(_cloud_sync_current_summary(), 'images_adopted')
-    _cancel_microscope_anchor_tombstones(
-        local_image_id, existing_local_cloud_id, cloud_image_id,
-    )
     _commit_anchor_link(obs_local_id, local_image_id, cloud_image_id)
+    _cancel_microscope_anchor_tombstones(obs_local_id, local_image_id, cloud_image_id)
     _set_cloud_image_metadata_only_state(obs_local_id, local_image_id, not adopted_storage_path)
     print(
         f'[cloud_sync] Mosaic image metadata: linked '

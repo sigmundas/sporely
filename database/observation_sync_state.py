@@ -2588,15 +2588,6 @@ def child_write_allowed(cursor, observation_id) -> bool:
     )
 
 
-def child_write_allowed_for_image(cursor, image_id) -> bool:
-    try:
-        cursor.execute("SELECT observation_id FROM images WHERE id = ?", (int(image_id),))
-    except (sqlite3.OperationalError, TypeError, ValueError):
-        return True
-    row = cursor.fetchone()
-    return True if row is None or row[0] is None else child_write_allowed(cursor, row[0])
-
-
 # ── R2b: staged local file installs (V2) ────────────────────────────────────
 #
 # A downloaded file never replaces the row's working file in place: it is

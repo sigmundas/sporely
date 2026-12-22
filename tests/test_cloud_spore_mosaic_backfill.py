@@ -65,6 +65,7 @@ def _init_backfill_db(tmp_path: Path) -> Path:
             ai_crop_is_custom INTEGER,
             sync_key TEXT
         );
+        CREATE TABLE image_tombstones (deleted_cloud_id TEXT, local_image_id INTEGER, delete_synced_at TEXT);
         CREATE TABLE spore_measurements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             image_id INTEGER,

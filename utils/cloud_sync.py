@@ -908,7 +908,6 @@ from utils.cloud_sync_impl.observation_save import (  # noqa: F401,E402  (facade
     wire_id,
 )
 from utils.cloud_sync_impl.image_identity import (  # noqa: F401  (facade re-export)
-    _reconcile_local_image_cloud_id,
     CloudSyncPushIdentityMixin,
 )
 from utils.cloud_sync_impl.fault_injection import (  # noqa: F401  (facade re-export)

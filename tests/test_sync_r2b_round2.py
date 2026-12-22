@@ -210,3 +210,27 @@ def test_a_failed_removal_of_unwanted_bytes_is_tried_again(two_desktops, tmp_pat
     assert _push(cloud.client())["errors"] == []
     assert cloud.objects == {}
     assert cloud.rows("observation_images")[0]["storage_path"] is None
+
+
+# ── Finding 5: a linked anchor is validated, never linked again ──────────────
+
+
+def test_a_linked_anchor_moved_after_the_read_is_not_linked_back(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, _m, anchor = _anchor_only(tmp_path)
+    target_id = _observation()
+    real_payload = anchors._metadata_only_microscope_image_payload
+
+    def move_then_payload(client, obs_cloud_id, row):
+        if _row("images", image_id)["observation_id"] == obs_id:
+            assert ImageDB.move_images_to_observation([image_id], obs_id, target_id) == 1
+        return real_payload(client, obs_cloud_id, row)
+
+    monkeypatch.setattr(anchors, "_metadata_only_microscope_image_payload", move_then_payload)
+    anchors._ensure_metadata_only_microscope_image_for_public_spores(
+        cloud.client(), obs_id, str(anchor["observation_id"]), _row("images", image_id),
+        remote_images=cloud.rows("observation_images"))
+
+    moved = _row("images", image_id)
+    assert (moved["observation_id"], moved["cloud_id"]) == (target_id, None), "the old row is never linked again"
+    assert _value("SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL",
+                  (str(anchor["id"]),)), "the removal of the old row stays queued"

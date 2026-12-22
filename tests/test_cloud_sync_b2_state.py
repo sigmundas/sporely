@@ -723,7 +723,5 @@ def test_a_sync_child_write_is_skipped_once_the_observation_moved(two_desktops, 
         ImageDB.update_image(image_id, notes="from cloud", sync_owned=True)
         assert _row("images", image_id)["notes"] == "user edit"
         cloud_sync.unlink_local_observation_from_cloud(obs_id)
-        assert not cloud_sync._reconcile_local_image_cloud_id(image_id, "c-img")
-        assert _row("images", image_id)["cloud_id"] is None, "no link for the old binding"
     finally:
         state.reset_child_write_guard(token)
