@@ -315,7 +315,7 @@ ordinary sync after the dialog. The narrowing under review is
 | Anchor promotion (metadata-only → byte-backed) | `SporelyCloudClient.reserve_image_storage_path_for_promotion` / `release_image_storage_path_reservation` (+ local pending marker `sporely_cloud_image_promotion_pending_<obs>_<img>`) | Canonical owner of promoting a linked metadata-only anchor to a byte-backed row on its existing `cloud_id`. Reserve via owner-scoped conditional PATCH `storage_path=is.null`; release via `storage_path=eq.<exact key>`. Rollback on upload failure removes partial R2 objects and releases the key | Callers PATCHing `storage_path` unconditionally or creating a new row for the same anchor | Local pending marker is written BEFORE the reservation PATCH. A non-NULL `storage_path` combined with a live marker is UNCONFIRMED and never trusted as proof of bytes. Both writers are `PullOnlyCloudClient`-blocked |
 | Checkbox lifecycle | `set_image_cloud_selected` (`utils/cloud_sync_impl/image_policy.py`) | Uncheck queues tombstone + excludes; recheck cancels tombstone / triggers explicit restore | UI writing settings keys directly | Shares lifecycle with context-menu removal |
 | Tombstone processing | `push_photo_tombstones` / `send_photo_tombstone` (`utils/cloud_sync_impl/reconcile_child.py`, R2a: per-row child operations pinned to `row_version` and the parent), `_record_remote_image_tombstones` (`utils/cloud_sync_impl/tombstones.py`), `_cancel_microscope_anchor_tombstones` (`utils/cloud_sync_impl/anchors.py`), `_local_tombstoned_cloud_image_ids` (`utils/cloud_sync_impl/tombstones.py`) | Push explicit deletions; record remote deletions locally; cancel anchor tombstones | Ad-hoc `deleted_at` PATCHes outside a child operation | Flushed **before** pruning in `push_all` so an uncheck this session deletes this session |
-| Image identity repair | `_reconcile_local_image_cloud_id` (`utils/cloud_sync_impl/image_identity.py`) (contract name: `_associate_persisted_cloud_images` path) | Persist a verified `cloud_id` onto the local row (a lost link is recovered by `sync_key` adoption or the one-time legacy recovery, never by a `desktop_id` match) | Upload paths inventing new rows | Checkbox-independent (contract rule 12). Ambiguous match → warn and skip, never auto-pick |
+| Image identity repair | `create_child_row` / `adopt_child_by_sync_key` (`utils/cloud_sync_impl/child_identity.py`) | A lost link is recovered by `sync_key` adoption or the one-time legacy recovery, never by a `desktop_id` match; a linked row is validated, never linked again | Upload paths inventing new rows; rewriting an existing `cloud_id` | Checkbox-independent (contract rule 12). Ambiguous match → warn and skip, never auto-pick |
 | Image metadata push | `SporelyCloudClient.push_image_metadata` (L15176) | PATCH-or-POST one `observation_images` row | Raw `_patch`/`_post` | Understands metadata-only semantics (`storage_path IS NULL AND image_type='microscope'`, see L15209) |
 | Original upload | `upload_original_image_file` (L15566) + `utils/original_sync_policy.py` | Companion original bytes, policy-gated | — | Parent image must be desired |
 | Remote image application / materialization | `_apply_remote_image_metadata_only_to_local`, `_ensure_local_metadata_only_microscope_anchor`, `_sync_existing_remote_image_to_local` (`utils/cloud_sync_impl/image_pull.py`) | Apply remote rows locally; download bytes into recovery cache | Direct `ImageDB` writes from pull loops | Downloaded copy only replaces local file when local is not larger (L10502); larger local original kept as-is |
@@ -374,9 +374,9 @@ ordinary sync after the dialog. The narrowing under review is
    cloud rows. `observations.portable_cloud_identity_pending` is still set on
    import but gates nothing; the column stays until the deferred cleanup.
 
-The same principle governs image identity (`_reconcile_local_image_cloud_id`,
-L5585), but the two resolvers are deliberately separate functions — image
-rows and observation rows have different recovery semantics.
+The same principle governs image identity (`_resolve_existing_image_for_push`),
+but the two resolvers are deliberately separate functions — image rows and
+observation rows have different recovery semantics.
 
 ---
 
@@ -486,8 +486,8 @@ added to the allowlist only as an explicit, reviewed choice.
   `_store_snapshot_then_commit`); `_store_cloud_observation_snapshot` and
   `_clear_cloud_observation_snapshot` are seeding helpers for tests and the
   repair script only.
-- Identity: `_reconcile_local_image_cloud_id` (`utils/cloud_sync_impl/image_identity.py`) sets a local
-  `cloud_id`; `unlink_local_observation_from_cloud` (L7322) clears
+- Identity: `_commit_photo_link` (`utils/cloud_sync_impl/image_push.py`) and
+  `_commit_anchor_link` (`utils/cloud_sync_impl/anchors.py`) set an unlinked photo's `cloud_id`; `unlink_local_observation_from_cloud` (L7322) clears
   observation-level linkage (explicit user action).
 - Desired-state bookkeeping: excluded-set updates via
   `set_image_cloud_selected` (`utils/cloud_sync_impl/image_policy.py`),
@@ -915,8 +915,8 @@ through `sync_writer.send_once` (redesign S2).
 
 | Owner | Responsibility | Main symbols |
 |---|---|---|
-| `image_identity.py` [2] | Local image `cloud_id` repair and observation/image push identity resolution mixed into the client | `_reconcile_local_image_cloud_id`, `CloudSyncPushIdentityMixin` (`_resolve_existing_observation_for_push`, `_resolve_existing_image_for_push`) |
-| `anchors.py` [7] | Remote side of metadata-only microscope anchors: ensure, owner-sync parents (gated by `_owner_sync_parents_supported`), retirement, anchor tombstone cancellation, and the anchor promotion reserve/rollback helpers | `_ensure_metadata_anchors_for_public_spore_observation`, `_ensure_metadata_only_microscope_images_for_observation`, `_ensure_metadata_only_microscope_image_for_public_spores`, `_observation_has_owner_sync_candidates`, `_retire_unneeded_owner_sync_parent`, `_cancel_microscope_anchor_tombstones`, `_remote_image_row_matches_anchor_payload`, `_metadata_only_microscope_image_payload`, `_METADATA_ONLY_IMG_FIELDS`, `_reserve_anchor_promotion_key`, `_rollback_anchor_promotion` |
+| `image_identity.py` [2] | Observation/image push identity resolution mixed into the client | `CloudSyncPushIdentityMixin` (`_resolve_existing_observation_for_push`, `_resolve_existing_image_for_push`) |
+| `anchors.py` [7] | Remote side of metadata-only microscope anchors: ensure, owner-sync parents (gated by `_owner_sync_parents_supported`), retirement, anchor tombstone cancellation, and the anchor promotion reserve/rollback/release helpers | `_ensure_metadata_anchors_for_public_spore_observation`, `_ensure_metadata_only_microscope_images_for_observation`, `_ensure_metadata_only_microscope_image_for_public_spores`, `_observation_has_owner_sync_candidates`, `_retire_unneeded_owner_sync_parent`, `_cancel_microscope_anchor_tombstones`, `_remote_image_row_matches_anchor_payload`, `_metadata_only_microscope_image_payload`, `_METADATA_ONLY_IMG_FIELDS`, `_reserve_anchor_promotion_key`, `_rollback_anchor_promotion`, `release_unwanted_promotion` |
 
 ### Per-record sync key owners
 

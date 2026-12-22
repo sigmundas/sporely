@@ -1806,6 +1806,104 @@ more than §4 estimated and are kept.
   a web re-widening after it lands reads as a cloud change (applied, or a
   review that holds child writes).
 
+**R3: owner decision 5, how older public mosaics are retired (worked out
+2026-12-22; read from `sporely-web` `origin/main` `3a1cdd8`, not from
+production).**
+
+*What is served today.* `spore_measurement_mosaics` has one row per
+(observation, version), where the version is the desktop's
+`MOSAIC_PIPELINE_VERSION` (now 4). A rebuild at the same version rewrites
+that row, rotates its content-addressed key and deletes the old object
+(`spore_mosaic.py`). Three things are never retired:
+- (a) rows and objects of earlier pipeline versions. The projections choose
+  the latest (`version DESC, id DESC`), except
+  `get_observation_spore_mosaic`, which takes the latest `updated_at`; the
+  Worker's `/mm/<id>` authorizes any row by its id
+  (`media_authorize_mosaic_delivery`);
+- (b) the **current** row when the last public measurement goes, or the
+  spore data stops being public: the job stays owed for ever
+  (`jobs._delivered_mosaic_exists`), which also holds a widening;
+- (c) tiles of measurements that left the mosaic but still exist. The
+  public points join tiles by measurement only, whatever mosaic they name
+  (`private.public_observation_spore_point_rows`), so such a point can show
+  a rectangle of another atlas.
+
+The committed Worker configuration stores media in the legacy bucket
+(`MEDIA_STORAGE_MODE = "legacy"`), and `get_public_observation` still
+returns the raw `https://media.sporely.no/<storage_key>` URL, which passes
+no authorization. Only deleting the object ends that.
+
+| | (i) the desktop deletes rows and objects | (ii) a server rule serves only the current version |
+|---|---|---|
+| sporely-py | the mosaic job ends by reading every mosaic row of the observation. Other versions: delete the object, then the row (its tiles cascade). No inputs, or spore data not public: the same for every row. Tiles of the kept mosaic for measurements no longer in it are deleted. A second read verifies, then the job is acknowledged | nothing for (a). (b) and (c) still need the desktop, or a further server rule that decides "no public measurement left" |
+| sporely-web | nothing | one migration replacing `media_authorize_mosaic_delivery` (deny `superseded`, sketch below), `get_observation_spore_mosaic` (`ORDER BY version DESC, id DESC`) and the tile join of `private.public_observation_spore_point_rows` (tiles of the latest mosaic only), with their pgTAP tests. No Worker code: `/mm/` already asks the function |
+| permissions, RLS | none new: the owner `DELETE` policies on both tables exist and are used by the job's tile rewrite and failed-reservation cleanup; the Worker's `DELETE /upload/<key>` accepts the caller's own prefix and keeps the quota ledger. The sync-client, sync-brake and banned-writer triggers cover `DELETE` | no grant or policy change; three `SECURITY DEFINER` / `STABLE` functions are replaced, so grants and `search_path` must be restated |
+| failure modes | object deleted, row not (crash, timeout): the row keeps the key, the job stays owed and the next sync repeats it (a deleted object is a 404, taken as done); until then an old version, or an emptied observation, answers 404. Row first would leave an object no row names: not done. Offline: nothing changes until the next media sync. A copy cached by a browser or CDN outlives the deletion (keys are served `immutable`; whether the custom domain caches them is not verified) | the old object stays stored, counted in the quota, and readable at its raw URL. A new row becomes "current" at its reservation, before its object is stored, so the old mosaic is hidden while the new one is missing if the upload fails |
+| old web, Android | the latest mosaic as before; none left: no mosaic, which they already handle (most observations have none) | the same for (a); unchanged for (b) |
+| old desktop (`c46cee9`, v1.0.1) | unchanged signature and no remote row: rebuilds its own version. Only a second desktop would do this | unaffected; its row is ignored while a newer version exists |
+| work | about +80 lines in `spore_mosaic.py` / `jobs.py`, less the `_delivered_mosaic_exists` special case, and tests against the PostgREST and Worker doubles; one check on the isolated stack that the row delete cascades under RLS | one migration (three functions restated, about 250 lines), pgTAP, preflight and a production runbook, and most of (i) for (b) and (c) |
+| production migration | **no** | **yes** |
+
+Sketch of the rule in (ii), after `invalid_storage_namespace`:
+
+```sql
+IF EXISTS (SELECT 1 FROM public.spore_measurement_mosaics n
+            WHERE n.observation_id = r.observation_id
+              AND (n.version, n.id) > (r.version, r.id)) THEN
+  allowed := false; storage_key := NULL; cache_class := 'deny'; reason := 'superseded';
+  RETURN NEXT; RETURN;
+END IF;   -- (r also selects m.observation_id and m.version)
+```
+
+**Recommendation: (i).** It is the only one that removes the bytes, it
+covers the emptied and narrowed observation (b), which (ii) cannot, and it
+needs no production migration. (ii) adds nothing for one desktop once (i)
+runs; it can follow as hardening if a second desktop user appears.
+
+*Measurements kept only on this device* (decision 8 (a)). The mosaic already
+leaves them out: its eligible rows need a cloud id
+(`_load_spore_mosaic_eligible_rows`), and a kept row has none (a link ends
+the mark). The structured summaries do not: `load_measurements_with_context`
+reads every local microscope measurement. R3 filters the kept ids
+(`state.kept_local_ids`) and the measurements of kept photos there, and the
+summary digest is taken over the filtered rows.
+
+*Other decisions and changes R3 needs.*
+1. **SQLite** (inside decision 6, which approved changing the unreleased S4
+   tables; listed for confirmation). `observation_sync_pending_jobs` becomes
+   the verified-output record; a job is owed when the row is missing or its
+   digest differs from the current inputs':
+
+   ```sql
+   DROP TABLE IF EXISTS observation_sync_pending_jobs;
+   CREATE TABLE IF NOT EXISTS observation_sync_job_outputs (
+       observation_id  INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+       job             TEXT    NOT NULL CHECK (job IN ('mosaic', 'spore_summary')),
+       account         TEXT    NOT NULL,
+       cloud_id        TEXT    NOT NULL,
+       link_generation INTEGER NOT NULL,
+       input_digest    TEXT    NOT NULL,
+       acknowledged_at TEXT    NOT NULL,
+       PRIMARY KEY (observation_id, job)
+   );
+   ```
+
+   Cover keys need no record: the inventory holds the observation's keys and
+   the photo rows, so "owed" is a comparison. The archive inventory and
+   portable-export lists change name with it. No Postgres change.
+2. **Spore data narrowed to friends or private: delete the mosaic?**
+   Recommended yes: the desktop never builds one for a non-public
+   observation, and the raw URL ignores the visibility. Consequence: friends
+   no longer see the last public mosaic; widening builds it again.
+3. **A stale mosaic that cannot be rebuilt here** (a source photo's file is
+   missing on this device). Recommended: keep it while every measurement it
+   shows is still a public input; otherwise delete it.
+4. **First run after the upgrade.** No acknowledgement exists, so every
+   measured linked observation owes both jobs. Recommended: accept a served
+   mosaic when the stored local signature still matches and its row and
+   tiles are exactly the current inputs (reads only); rebuild only the rest,
+   so the first sync does not re-render and re-upload everything.
+
 #### Keep, revert or rewrite
 
 - **Keep** S0–S3 and the S4a core (`compare.py`, `sync_writer.py`, review ids
@@ -1997,6 +2095,17 @@ S4c, S5 and S6 are replaced and will not be implemented.
     if it fits the existing review and dialog structures without a new
     SQLite schema, with choices that actually resolve it (never stranded);
     otherwise proposed in §11.8, or mapped to R5.
+
+12. (2026-12-22, after R2b part 2.) (a) **Release bar**: a finding blocks the
+    desktop release only if one desktop plus the web app or phone can
+    trigger it **and** it loses data, exposes something private, or leaves
+    sync stuck. Everything else is recorded as a known limit. (The owner is
+    the only desktop-sync user.) (b) **No durable per-photo byte record or
+    upload journal**: the deviation in the R2b part 2 record stands. (c) The
+    review of a photo moved in the cloud (item 11) gets a **"Move this
+    device's copy here"** choice, built in R5. (d) The round 2 findings 2,
+    3, 4, 5 and 8 are fixed now, without a SQLite schema change (§11.8, R2b
+    part 3).
 
 ### 11.8 Stage records
 
@@ -2882,6 +2991,7 @@ docs commit after them).**
   and automatic retirement need server help (D6-style object generations,
   a server predicate for "no measurements"). Owner decision needed on
   whether (a) is done before R3 (it touches V1/V2 and likely schema).
+  (Answered 2026-12-22, §11.7 item 12: no byte record; (b) is fixed in part 3.)
 - *Owner decision 11 (show a review), not implemented; mapped to R5.* What
   it needs: the pull meets a cloud photo or measurement whose `sync_key`
   the kept source copy holds (`classify_remote_sync_key` → linked/held) and
@@ -2898,3 +3008,103 @@ docs commit after them).**
   second is new dialog behaviour and a new rebase kind, so per the owner's
   condition it is proposed here, not built. No schema change is expected
   (review reasons and units exist).
+
+**R2b part 3 (2026-12-22; round 2 findings, triage; commits `d8a9131`,
+`b243f91`, `e2a86e1`, `dfdaa0f`, `2055975`, `dcf9084`, `e487665`, the
+review fixes and the docs commit after them).** Owner decisions §11.7 item 12.
+- *2, a write establishes no baseline* (`reconcile_child._acknowledged_baseline`):
+  the fallback that took the row as read as the first baseline is deleted.
+  It covers every unclassified write (an anchor's purpose, a restore, a
+  settled lost answer), not only the purpose PATCH.
+- *3, one byte check* (`image_push.require_photo_bytes_allowed`): selection,
+  row and binding, review lock and privacy hold, read as the last step of
+  every object's request, after its bytes are hashed
+  (`SporelyCloudClient._photo_upload_worker`, the only way the uploaders get
+  the Worker client, sets its `before_write`), and before a row create, a key
+  reservation or an original's key. The two copies of the selection check in
+  the uploaders and three in `image_push` are gone.
+- *4, unwanted bytes of an unfinished promotion* (`anchors.release_unwanted_promotion`):
+  the promotion marker now lives until this device counts the photo as
+  uploaded; while it names the row's key and the bytes are not wanted, a
+  push (with or without media) deletes both objects and demotes the row to
+  the file-less anchor. An unconfirmed deletion keeps the reservation and
+  the marker, and the photo fails and is tried again. Unchecking such a
+  photo marks its observation pending.
+- *5, a linked anchor is never linked again*: the relink and
+  `_reconcile_local_image_cloud_id` (no other caller) are deleted; the
+  removal of an anchor row is cancelled in one statement, only while the
+  photo is still linked to that row in that observation.
+- *8, a bound original key is still owed*: the Worker compares the upload
+  key with the row (`verifyImageRowMatchesUpload`), so attaching after the
+  PUT is refused by the server. The key is recorded locally as unconfirmed
+  before it is bound (`settings`, like the promotion marker; no schema
+  change) and cleared when the PUT is confirmed; the original stays owed
+  while the row names that key. A key that is already bound is looked up in
+  storage first (`probe_object_status`): a stored original is confirmed,
+  never written over. Releasing a key is conditional on it.
+- *Two blockers found by the triage, fixed*: 9 (an installed download
+  commits its file receipt with the path switch; before, a held measurement
+  was enough for the next media sync to upload the downloaded copy over the
+  cloud's object) and 13 (a pull that finds a row without its object clears
+  the observation's synced time and looks again).
+- *Behaviour changes.* Unchecking is honoured between the full object and
+  the thumbnail. A photo whose object is permanently missing from storage is
+  asked for by every pull (one inventory read and one request per sync for
+  that observation).
+- *Codex review* (gpt-6.2-astra, high; the diff `18e569e..e487665` and the
+  release bar): 9 findings, 8 called blockers; verified. Fixed, each with a
+  regression test except 2: 1 (a retried original could overwrite a stored
+  one with a lesser local copy: a regression of the item 8 fix), 3 (a
+  widening waits for the unwanted bytes of an unchecked photo:
+  `disclosure._unwanted_promotions`), 4 (an interrupted original of a
+  settled observation was never visited again), 7 (the Worker's real 404,
+  `media_not_found`, was not recognized as a missing object, so item 13's
+  retry never ran against it), 9 (a push stamped the synced time a pull had
+  cleared for its retry). Fixed although only milliseconds wide, because the
+  fix is small: 5 (the removal sender's own cancellation raced a move), 6
+  (the check now runs after the hash). 2 is a limit (a release that matched
+  no row was recorded as a demotion), fixed in one line. Rejected as a
+  blocker: 8 (retry for a *linked* photo whose object is missing): a linked
+  photo was downloaded or uploaded here, so its object is not on its way
+  from the phone; a permanently missing one would be asked for at every pull.
+- *Measured* (`git diff --numstat 18e569e -- utils database`): +274 −224, net 50.
+- *Verification.* `tests/test_sync_r2b_round2.py` (24 cases; the tests of
+  items 2, 3, 4, 5, 8, 9 and 13 fail on `18e569e`). Full suite (`pytest -n
+  auto tests database`, screenshot tests excluded): 11 001 passed, 60 skipped, 6 xfailed. Fakes and
+  in-memory doubles only; no live Supabase or Worker.
+
+*Triage of every open item against the release bar (§11.7 item 12).*
+"Unsure" marks reachability that was reasoned from the code, not reproduced.
+
+| Item (stage, round, number) | Verdict | Reason |
+|---|---|---|
+| R4 1.1, S4b 1.5 / 2.13: the privacy hold reads the local baseline, so a web re-widening after a landed narrowing is not seen before a child write | **blocker, R3** | one desktop and web; a photo or measurement can be written to an observation that is public again |
+| S4b 1.19, 2.14, 2.17, 1.17: a stale mosaic is served; a widening is released, or held for ever, on it | **blocker, R3** | one desktop; shows removed spores publicly, or leaves the widening stuck (decision 5 above) |
+| R2a part 1, 13: structured summaries aggregate measurements kept only on this device | **blocker, R3** | one desktop; publishes what the user kept local |
+| S4a round 3: cover keys after a lost reorder | limit until R3 | a wrong cover thumbnail of the user's own photos; R3 makes it a job |
+| Unchecking a measured microscope photo whose upload **finished** keeps its bytes (second half of round 2 item 4; `push_observation_photo_removals` cancels the removal) | **blocker, larger; owner** | one desktop; the unchecked photo stays readable in the cloud. Pre-existing in the released desktop and recorded in sporely-web's media-key-retirement plan (Stage 1, option b: `release_observation_image_bytes`). Needs that stage, whose plan wants the Worker's Stage 0b first |
+| §11.7 item 11, R2b part 1 item 11: a photo moved in the cloud while a kept copy holds its key | **blocker, R5** | one desktop and web; the moved photo never appears in its new observation here, with only a skip note |
+| R2a part 2 1.12: create recovery after a restart and a later edit | **blocker, R5; unsure** | one desktop; the landed row no longer matches the edited photo and becomes an adoption conflict. Reported; whether the dialog always ends it is not proven |
+| R0 challenge: logical restore resets every `row_version` | limit for release; a condition of any restore | needs an operator restore of production; do not restore without a desktop rebaseline (R5) |
+| R2c 1.5: "Import to this computer" runs outside the sync lock | limit; unsure | one desktop, but the worst case found is an import refused or repeated, both sides kept; R5 |
+| R2c 1.4, R2b part 1 item 12: the database folder changed during a sync | limit | needs the user to switch folders mid-sync; R5 |
+| R2c 2.11: a symlinked database path gets a second lock file | limit | needs two app instances through two paths |
+| R2c 2.3: an object replaced without a version change | limit | web and phone write a new key for a new file; needs a second desktop |
+| R2c 2.4: an old build's cloud-copy removal classified observed | limit | nothing is deleted; the user can uncheck again |
+| R2c 2.6: an ordinary outstanding save resent while a narrowing waits | limit; unsure | the resent save carries the audience it was authorized with, no wider than the cloud's |
+| R2c 2.9: a push stamps `synced_at` over a refused pull's retry | limit; unsure | the refusals (`too_large`, `foreign_child`) stop the push's read too; the next child change is read again |
+| R2c: the Windows branch of the lock is not run on Windows | release check | not a finding; run the app twice on Windows before a Windows release |
+| R2a part 2 2.6: legacy measurement recovery races a photo move | limit | keyless legacy rows and a move in the same second |
+| Stage review 8: a linked photo whose local file and cloud object are both missing is not looked for again | limit | its object was stored before the link; Download from Cloud asks again |
+| R2a part 1 2.11, 2.13: upload facts over a key that moved back; a 401 re-dispatch after 15 minutes | limit | needs another writer on the same key; seconds against 15 minutes |
+| R2b part 2 1.2 / 2.6: legacy recovery provenance is not persisted | limit; unsure | only a row without a `sync_key` written by another database; the worst case replaces that row's object with this desktop's copy of the same photo |
+| 1.6 / 2.7: two desktops on one storage key | limit | two desktops |
+| 1.9 / 2.10: a file swapped during its preparation | limit | the file must change and change back within one preparation |
+| 1.10 / 2.12: automatic anchor retirement races a remote measurement | limit | web and phone create no measurements (`sporely-web` `src/` only counts them); two desktops |
+| 1.14: linked photos never acknowledged here are not scanned for replaced files | limit | the file stays local and goes with the photo's next change |
+| 2.1, 2.15 | fixed in part 2 | |
+| 2.9: the installed file's `source_role` stays `local_canonical` | limit | its receipt is fixed above; with original sync on, the downloaded copy can be stored as the original of a photo that has none |
+| 2.11: a photo deleted here between its create and its link | limit | one desktop, about one request wide; no bytes were sent yet. A file-less row stays in the cloud and can be removed on the web |
+| 2.14: receipts persisted at the end of the observation | limit | repeats uploads after a failure; nothing is lost |
+| 2.16: a photo with only `original_filepath` | limit; unsure | may upload again on each media sync; no profile with such a row is known |
+| 2.17: the reappearing-file check runs before the write lock | limit | milliseconds, and both files are kept |

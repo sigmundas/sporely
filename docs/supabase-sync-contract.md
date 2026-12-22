@@ -867,6 +867,7 @@ Local SQLite is authoritative:
 - `settings["sporely_cloud_image_storage_excluded_ids_<obs>"]` — the per-observation set of local image ids the user has excluded from Sporely Cloud image storage.
 - `settings["sporely_cloud_image_storage_intent_ids_<obs>"]` — the per-observation storage-intent ledger. Only membership in this ledger proves an explicit decision (excluded or desired) exists for that image. Absence from the excluded set alone proves nothing — it may mean "explicitly desired" or "never decided." The observation-level init sentinel is retired; late-imported microscope frames must not inherit a stale "already initialized" flag.
 - `settings["sporely_cloud_image_promotion_pending_<obs>_<img>"]` — a local pending marker written *before* the anchor-promotion reservation PATCH. Its presence together with a non-NULL remote `storage_path` marks the Worker key as UNCONFIRMED (reserved but not yet proven to hold bytes) and must not be trusted as proof of bytes.
+- `settings["sporely_cloud_image_original_pending_<obs>_<img>"]` — the same for a full-resolution original: the key written locally *before* it is bound to `original_storage_path`, cleared when the upload is confirmed. The Worker accepts an original only at the key its row names, so the key is on the row before the object is stored; while the two are equal the original is still owed. Before it is sent again its key is looked up in storage: a stored original is confirmed, never written over.
 
 The canonical byte-storage predicate is `cloud_image_bytes_desired(observation_id, image_id)`:
 
@@ -881,11 +882,12 @@ Defaults for an image with no ledger decision yet (seeded by `_ensure_cloud_imag
 A linked metadata-only anchor (valid `cloud_id`, remote `storage_path` NULL) whose bytes become desired is promoted on its existing row rather than by creating a new row:
 
 - The Worker media key is reserved via an owner-scoped conditional PATCH with filter `storage_path=is.null` — writing a candidate key only when the remote row is still NULL. The write is guarded by the local pending marker written *before* the PATCH.
-- On successful reservation the upload proceeds; on confirmed upload the marker is cleared.
-- On upload failure the partial R2 objects are removed and the key is released via a second owner-scoped conditional PATCH with filter `storage_path=eq.<exact reserved key>`, so a competing writer's key is never clobbered.
+- On successful reservation the upload proceeds; the marker is cleared last, once the upload is confirmed and the photo is recorded as byte-backed here.
+- A promotion with a live marker whose bytes are no longer wanted (the photo was unchecked) is undone by the next push, with or without media: both objects are removed and the row is demoted to the file-less anchor, whether or not measurements still need the row (`anchors.release_unwanted_promotion`).
+- On upload failure the R2 objects are removed; only when that is confirmed is the key released (otherwise the reservation and the marker stay for the next sync) via a second owner-scoped conditional PATCH with filter `storage_path=eq.<exact reserved key>`, so a competing writer's key is never clobbered.
 - A non-NULL `storage_path` combined with a live promotion-pending marker means UNCONFIRMED and must not be treated as bytes present. Once the marker is cleared, `storage_path` is authoritative again.
 
-`SporelyCloudClient.upload_image_file` and `SporelyCloudClient.upload_original_image_file` refuse to send bytes when the predicate returns `False`, raising `CloudImageBytesNotDesiredError`. Operator recovery tools opt in by passing `recovery_authorized=True` (the app's own incident recovery tool was deleted in the redesign's S2).
+Every photo object (full, thumbnail, original) is sent through `SporelyCloudClient._photo_upload_worker`, which runs the one byte check as the last step of the request, after the bytes are hashed (`image_push.require_photo_bytes_allowed`): the predicate (`CloudImageBytesNotDesiredError` when it returns `False`), the photo's row and binding, its review lock and the privacy hold (`ChildOpHeld`). Operator recovery tools opt in by passing `recovery_authorized=True` (the app's own incident recovery tool was deleted in the redesign's S2).
 
 ## Ownership boundary
 
@@ -2091,9 +2093,9 @@ the UI prepares only that photo's upload file
 (`prepare_cloud_sync_image_upload(observation, image_row, progress_cb)`),
 then its row is created (sync-key create) or its key reserved, its object
 uploaded, its row confirmed (version-pinned) and linked, and its original
-sent. The binding, the photo's row, its review lock and the privacy hold
-are read again before the create or reservation and before the object is
-sent. A created photo is linked as soon as its row exists (only while it is
+sent. Whether its bytes are still wanted, the binding, the photo's row, its
+review lock and the privacy hold are read again before the create or a key
+reservation (the original's included) and before every object. A created photo is linked as soon as its row exists (only while it is
 still the unlinked photo of that observation): a failed upload keeps the
 row and its key and leaves the photo linked with its file unacknowledged,
 so the next media sync uploads to that key, and an unchecked photo's
@@ -2101,8 +2103,9 @@ removal is the ordinary linked-row removal. A definite failure of an anchor
 promotion releases the reservation. Bytes that went are the photo's file
 receipt even while a held measurement keeps the photo waiting (never the
 same bytes again); an original upload that returns no key is a failure. The original is
-owed while the photo's cloud row names none: a failed original is the
-photo's failure, and every later visit sends it again. A held, reviewed or
+owed while the photo's cloud row names none, or names a key whose upload
+was never confirmed here: a failed or interrupted original is the photo's
+failure, and every later visit sends it again. A held, reviewed or
 failed photo never stops the others; each reports its own outcome.
 
 Anchors are rows of the same reconciler (`child_reconcile._reconcile_anchor_rows`,
@@ -2111,9 +2114,19 @@ measurements): a measured microscope photo whose bytes stay here gets its
 file-less row created (sync-key create) or linked, a linked anchor's
 `metadata_purpose` is kept current by that row's ordinary version-pinned
 PATCH (review lock and privacy hold included; the `photo.anchor_metadata`
-write path is gone), and an owner-sync parent nothing needs is queued for
+write path is gone; no acknowledged PATCH gives a row its first baseline,
+only a classified read, a create or an apply does), a linked anchor is
+validated and never linked again, and an owner-sync parent nothing needs is queued for
 removal when the observation's inventory holds no measurement on it. A
 failure is that photo's outcome.
+
+A pull that finds a photo row whose object is not stored (the Worker's 404;
+the phone creates the row before it uploads) inserts nothing, clears the
+observation's synced time and looks again at the next pull; a push never
+ends that retry. An installed download commits its file receipt in the
+transaction that switches the row's path, so it is never uploaded as a local
+replacement. A widening waits while an unchecked photo's unfinished
+promotion may still have bytes in the cloud (`disclosure.widening_hold`).
 
 A media sync also checks each linked photo's file against its acknowledged
 generation (`pending_images.mark_observations_with_replaced_photo_files`,
