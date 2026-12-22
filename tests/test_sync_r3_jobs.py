@@ -243,7 +243,10 @@ def test_a_reviewed_input_holds_the_jobs(two_desktops, tmp_path, unit):
 
     assert set(outcome["owed"]) == {"mosaic", "spore_summary"}
     assert all("review" in why for why in outcome["reasons"].values())
-    assert cloud.requests == []
+    # (A review of a child still lets an outdated mosaic be found and deleted.)
+    assert _derived_writes(cloud) == [] and _mosaic_media(cloud) == []
+    if unit == "spore_data_visibility":
+        assert cloud.requests == []
 
 
 def test_a_missing_summary_table_is_no_verified_output(two_desktops, tmp_path):

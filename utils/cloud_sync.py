@@ -307,7 +307,6 @@ from utils.cloud_sync_impl.sync_commit import (
     commit_resolution,
     _marker_state,
     child_state,
-    _local_statistics,
     discard_save_attempt,
     record_save_attempt,
     update_save_attempt,
@@ -1352,6 +1351,7 @@ from utils.cloud_sync_impl.spore_mosaic import (  # noqa: F401  (facade re-expor
     MOSAIC_STATUS_KEPT,
     MOSAIC_STATUS_NONE,
     MOSAIC_STATUS_NOT_RENDERABLE,
+    MOSAIC_STATUS_RETIRED_ONLY,
     ServedMosaic,
     _classify_mosaic_build_skips,
     _rebuild,
@@ -9119,6 +9119,8 @@ def _push_all_once(
                 f"reason={pending_scan_reason} duration={pending_scan_elapsed * 1000:.0f}ms",
                 flush=True,
             )
+
+    MeasurementDB.refresh_kept_spore_statistics()
 
     # Compatibility repair: older versions may have queued a cloud deletion
     # merely because an external-publish checkbox was unchecked. (The queued

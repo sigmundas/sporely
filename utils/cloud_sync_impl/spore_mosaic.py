@@ -14,6 +14,9 @@ atlas is served and it shows only current public inputs
   replacement is stored, also when the upload fails, and for good when its
   spores cannot be rendered here (a source file is missing).
 
+While a photo or a measurement of the observation is under review, only the
+first of these happens (``JobRun.retire_only``, owner decision 2026-12-23 B).
+
 A deletion touches only rows and objects read in this run for this
 observation and account, never an object a remaining atlas or a photo names.
 A failed read raises before anything is deleted.
@@ -78,6 +81,11 @@ MOSAIC_STATUS_KEPT = 'kept'
 
 #: They cannot be rendered here and nothing valid was served: none is.
 MOSAIC_STATUS_NOT_RENDERABLE = 'not_renderable'
+
+
+#: The observation's photos or measurements are under review: only what may
+#: no longer be shown was deleted.
+MOSAIC_STATUS_RETIRED_ONLY = 'retired_only'
 
 
 MOSAIC_STATUS_SKIP_MISSING_SOURCE_IMAGES = 'skip_missing_source_images'
@@ -300,6 +308,8 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
         if mosaic is not keep:
             _retire(client, run, mosaic, [other for other in [*served[position + 1:], keep]
                                           if other is not None and other is not mosaic])
+    if run.retire_only:
+        return MOSAIC_STATUS_RETIRED_ONLY
     if any(str(reason).startswith('open failed') for _measurement_id, reason in skipped):
         return MOSAIC_STATUS_FAIL_SOURCE_UNREADABLE
     if unchanged:

@@ -68,6 +68,7 @@ class JobRun:
     begin: Callable[[], None]           # raises JobHeld; called before each change of what is served
     photo_keys: frozenset[str] = frozenset()    # storage keys the observation's photos name
     status_cb: Callable[[str], None] | None = None
+    retire_only: bool = False           # delete an outdated mosaic; render and upload nothing
     served: str = ''                    # the mosaic served afterwards: ``<tiles>:<storage key>``
 
 

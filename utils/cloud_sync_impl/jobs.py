@@ -48,16 +48,19 @@ from utils.cloud_sync_impl.spore_mosaic import MOSAIC_DONE, _push_spore_mosaic_f
 from utils.cloud_sync_impl.sync_commit import AUTOMATIC, review_lock
 
 
-def jobs_held(cursor, observation_id: int) -> str | None:
+def jobs_held(cursor, observation_id: int, *, retiring: bool = False) -> str | None:
     """Why the jobs of this observation may not run now (``None``: they may):
     a locked input (any review of its photos or measurements, collective or
     per row, of the disclosure they publish under, or of the whole row), an
-    outstanding child write, or a narrowing that has not landed (V8)."""
+    outstanding child write, or a narrowing that has not landed (V8).
+    ``retiring``: for a run that only deletes an outdated mosaic, a review of
+    photos or measurements holds nothing (owner decision 2026-12-23 B)."""
     observation_id = int(observation_id)
     reviews = set(state.review_ids(cursor, observation_id))
-    locked = {unit for unit in reviews if state.is_child_unit(unit)
-              or unit in {'spore_data_visibility', 'visibility', state.WHOLE_ROW_REVIEW}}
-    locked |= review_lock(cursor, observation_id, ['photo:*', 'measurement:*'], AUTOMATIC)
+    locked = reviews & {'spore_data_visibility', 'visibility', state.WHOLE_ROW_REVIEW}
+    if not retiring:
+        locked |= {unit for unit in reviews if state.is_child_unit(unit)}
+        locked |= review_lock(cursor, observation_id, ['photo:*', 'measurement:*'], AUTOMATIC)
     if locked:
         return f'its inputs are under review ({", ".join(sorted(locked))})'
     if state.observation_child_ops(cursor, observation_id):
@@ -66,7 +69,7 @@ def jobs_held(cursor, observation_id: int) -> str | None:
     return f'it waits for {held}' if held else None
 
 
-def _begin(inputs: JobInputs, job: str, account: str) -> None:
+def _begin(inputs: JobInputs, job: str, account: str, *, retiring: bool = False) -> None:
     """The start transaction of a job, and its check before each later change
     of what is served: the inputs are still the ones read, nothing holds
     them, and the output recorded for the job is forgotten (from here what is
@@ -77,7 +80,7 @@ def _begin(inputs: JobInputs, job: str, account: str) -> None:
         cursor = conn.cursor()
         current = load_job_inputs(cursor, inputs.observation_id)
         reason = ('its inputs changed meanwhile' if not _same_inputs(inputs, current, job)
-                  else jobs_held(cursor, inputs.observation_id))
+                  else jobs_held(cursor, inputs.observation_id, retiring=retiring))
         if reason:
             conn.rollback()
             raise JobHeld(reason)
@@ -119,10 +122,11 @@ def _acknowledge_job(inputs: JobInputs, job: str, account: str, *, served: str =
         conn.close()
 
 
-def _public_rows(inputs: JobInputs, inventory: dict) -> list[dict]:
+def _public_rows(inputs: JobInputs, inventory: dict, *, retiring: bool = False) -> list[dict]:
     """The input rows the cloud holds on a live photo of the observation.
     Raises :class:`JobHeld` for one whose cloud row differs: an unsent or
-    undecided change, which the child reconciler settles first."""
+    undecided change, which the child reconciler settles first (a run that
+    is ``retiring`` publishes no value, so there the row is still an input)."""
     live = {str(row.get('id')) for row in inventory.get('images') or [] if not str(row.get('deleted_at') or '').strip()}
     cloud = {str(row.get('id')): row for row in inventory.get('measurements') or []
              if str(row.get('image_id')) in live}
@@ -131,7 +135,7 @@ def _public_rows(inputs: JobInputs, inventory: dict) -> list[dict]:
         remote = cloud.get(str(row['cloud_id']).strip())
         if remote is None:
             continue
-        if classify_measurement(row, remote, remote, cloud_image_id=str(row['image_cloud_id']).strip()
+        if not retiring and classify_measurement(row, remote, remote, cloud_image_id=str(row['image_cloud_id']).strip()
                                 ).action != MEASUREMENT_NONE:
             raise JobHeld(f'measurement {row["id"]} differs from its cloud row (not synced yet)')
         rows.append(row)
@@ -196,6 +200,9 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
         inputs = load_job_inputs(cursor, int(observation_id))
         owed = inputs.owed() if inputs is not None else []
         reason = jobs_held(cursor, int(observation_id)) if owed else None
+        # Under a review of its photos or measurements the mosaic job only
+        # deletes what no longer may be shown.
+        retiring = bool(reason) and 'mosaic' in owed and not jobs_held(cursor, int(observation_id), retiring=True)
         conn.commit()
     finally:
         conn.close()
@@ -203,26 +210,26 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
         return outcome
     rows: list[dict] = []
     photo_keys: frozenset[str] = frozenset()
-    if not reason:
+    if not reason or retiring:
         try:
             inventory = read_child_inventory(client, inputs.cloud_id, inputs.observation_id)
             _require_own_disclosure(inputs, inventory.get('observation') or {})
-            rows, photo_keys = _public_rows(inputs, inventory), _photo_keys(inventory)
+            rows, photo_keys = _public_rows(inputs, inventory, retiring=retiring), _photo_keys(inventory)
         except (ChildInventoryRefusedError, JobHeld) as exc:
-            reason = str(exc)
+            reason, retiring = str(exc), False
     for job in owed:
         why, failed = reason, False
-        if not why:
-            run = JobRun(inputs=inputs, rows=rows, begin=lambda job=job: _begin(inputs, job, str(client.user_id)),
-                         photo_keys=photo_keys, status_cb=status_cb)
+        if not why or (retiring and job == 'mosaic'):
+            run = JobRun(inputs=inputs, rows=rows, photo_keys=photo_keys, status_cb=status_cb, retire_only=retiring,
+                         begin=lambda job=job: _begin(inputs, job, str(client.user_id), retiring=retiring))
             try:
                 if job == 'mosaic':
                     status = _push_spore_mosaic_for_observation(client, run)
-                    why = '' if status in MOSAIC_DONE else status
+                    why = '' if status in MOSAIC_DONE else reason or status
                 else:
                     run.begin()
                     why = _run_summary(client, run, source_app_version)
-                failed = bool(why)
+                failed = bool(why) and not retiring
                 if not why and not _acknowledge_job(inputs, job, str(client.user_id), served=run.served):
                     why = 'its inputs changed meanwhile'
             except JobHeld as exc:
