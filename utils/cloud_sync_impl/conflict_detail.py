@@ -603,7 +603,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     baseline revision read before them, the reviews read): Apply rebases
     onto exactly that, or refuses (``resolution.apply_resolution``)."""
     from utils.cloud_sync_impl.tombstones import _queued_deletions
-    from utils.cloud_sync_impl.sync_commit import read_guard
+    from utils.cloud_sync_impl.sync_commit import read_guard, review_locks
 
     guard = read_guard(int(local_id))
     # The local child rows' fingerprints are read before any value shown:
@@ -1246,9 +1246,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if (remote_pair_by_id.get(str(remote_measurement.get('image_id') or '')) or {}).get('held_copy'):
             continue                # goes where its photo goes
         deleted_here = observation_sync_state.queued_deletion_of(queued_deletions, remote_measurement) is not None
-        if deleted_here and not adoption_review and not set(reviews) & {
-                observation_sync_state.WHOLE_ROW_REVIEW, 'measurements',
-                observation_sync_state.measurement_unit(remote_measurement_id)}:
+        unit = observation_sync_state.measurement_unit(remote_measurement_id)
+        if deleted_here and not adoption_review and not any(review_locks(stored, unit) for stored in reviews):
             # Deleted on this device and not under review: the next sync
             # deletes it in the cloud.
             automatic_media_decisions.append({

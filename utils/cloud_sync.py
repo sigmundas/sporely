@@ -293,6 +293,7 @@ from utils.cloud_sync_impl.sync_commit import (
     end_absent_child_reviews,
     end_absent_deletion,
     end_child_review,
+    review_locks,
     forget_served_outputs,
     _photo_ops_outstanding,
     _install_created_link,

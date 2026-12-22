@@ -596,6 +596,13 @@ def _unit_kind(unit_key: str) -> str:
     return str(unit_key).split(':', 1)[0]
 
 
+def review_locks(stored: str, unit: str) -> bool:
+    """Whether the open review ``stored`` holds the child row ``unit``: its
+    own, or a collective one of its kind (the writers' rule and the
+    dialog's)."""
+    return stored == unit or stored in _COLLECTIVE_LOCKS.get(_unit_kind(unit), frozenset({'*'}))
+
+
 def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[str]:
     """The open reviews that lock any of ``unit_keys`` against ``authority``
     (V3), read on the caller's transaction. A per-row review locks its row;
@@ -609,14 +616,7 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
     reviews = state.review_ids(cursor, int(observation_id))
     if not reviews:
         return set()
-    locking: set[str] = set()
-    for unit in unit_keys or ():
-        unit = str(unit)
-        collective = _COLLECTIVE_LOCKS.get(_unit_kind(unit), frozenset({'*'}))
-        for stored in reviews:
-            if stored == unit or stored in collective:
-                locking.add(stored)
-    return locking
+    return {stored for unit in unit_keys or () for stored in reviews if review_locks(stored, str(unit))}
 
 
 # ── Child operations (redesign §2, stage S4) ─────────────────────────────────

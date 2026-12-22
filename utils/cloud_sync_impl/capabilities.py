@@ -68,7 +68,8 @@ def read_child_inventory(client: "SporelyCloudClient", obs_cloud_id, observation
     needs)."""
     inventory = client.get_observation_child_inventory(obs_cloud_id)
     if observation_id is not None:
-        state.note_children_read(observation_id, bool((inventory or {}).get('complete')))
+        state.note_children_read(observation_id, bool((inventory or {}).get('complete')),
+                                 (inventory or {}).get('images'))
         state.note_cloud_row(observation_id, (inventory or {}).get('observation'))
     if inventory is None:
         raise ChildInventoryRefusedError(obs_cloud_id, 'missing')

@@ -244,3 +244,69 @@ def test_a_database_without_the_deletion_queue_is_not_migrated(two_desktops):
     assert _committed(state.sync_state_migrated)
     _execute("DROP TABLE measurement_tombstones")
     assert not _committed(state.sync_state_migrated)
+
+
+# ── The third round, on the fixes above ──────────────────────────────────────
+
+def _live(cloud, live: bool):
+    [photo] = cloud.tables["observation_images"]
+    photo.update(deleted_at=None if live else "2026-12-22T00:00:00+00:00", row_version=photo["row_version"] + 1)
+    for observation in cloud.tables["observations"]:
+        observation["updated_at"] = "2099-01-01T00:00:00+00:00"
+
+
+def test_a_restored_photo_discloses_no_measurement_whose_deletion_is_reviewed(two_desktops, tmp_path):
+    from database.models import ImageDB
+    from tests.test_cloud_sync_interleavings import _desktop_edit
+
+    cloud = DeletingCloud()
+    obs_id, image_id, [first, _second] = _measured(tmp_path, cloud, sharing_scope="private")
+    gone = str(_row("spore_measurements", first)["cloud_id"])
+    # (Never acknowledged here: a restored backup from before its upload.)
+    _execute("UPDATE spore_measurements SET cloud_id = NULL WHERE id = ?", (first,))
+    _execute("DELETE FROM child_sync_baselines WHERE cloud_id = ?", (gone,))
+    MeasurementDB.delete_measurement(first)
+    ImageDB.delete_image(image_id)
+    _push(cloud.client())
+    [photo] = cloud.tables["observation_images"]
+    assert photo["deleted_at"] and gone in _cloud_measurements(cloud) and len(_queue()) == 1
+    [observation] = cloud.tables["observations"]
+
+    _live(cloud, True)
+    _desktop_edit(obs_id, sharing_scope="public")
+    _push(cloud.client())
+    assert observation["visibility"] == "private" and gone in _cloud_measurements(cloud)
+
+    _live(cloud, False)
+    for _ in range(2):
+        _push(cloud.client())
+    assert observation["visibility"] == "public", "a photo removed in the cloud holds nothing"
+
+
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_a_scale_bar_deletion_under_a_restored_photo_is_settled(two_desktops, tmp_path, reviewed):
+    """``reviewed``: a collective review of the photos is open too."""
+    cloud = DeletingCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud)
+    for row_id in measurements:
+        MeasurementDB.delete_measurement(row_id)
+    MeasurementDB.replace_calibration_measurement(image_id, ((0, 0), (10, 0)), 5.0)
+    assert _push(cloud.client())["errors"] == []
+    [bar] = MeasurementDB.get_measurements_for_observation(obs_id)
+    MeasurementDB.delete_measurement(bar["id"])
+    if reviewed:
+        _review(obs_id, "images")
+    _live(cloud, False)
+    _push(cloud.client())
+    assert set(_reviews(obs_id)) == ({"images"} if reviewed else set()), "a removal in the cloud is no conflict"
+    _live(cloud, True)
+    if reviewed:
+        _push(cloud.client())
+        assert len(_queue()) == 1, "the photos' review holds the deletion, so the dialog offers it"
+        detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id)
+        assert detail["has_manual_conflicts"]
+        apply_resolution(obs_id, preset_plan(detail, "keep_local"))
+    for _ in range(2):
+        result = _push(cloud.client())
+    assert result["errors"] == [] and _reviews(obs_id) == {} and _queue() == []
+    assert str(bar["cloud_id"]) not in _cloud_measurements(cloud)
