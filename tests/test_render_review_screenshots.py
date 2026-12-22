@@ -73,6 +73,9 @@ CONFLICT_IDS = {
     "conflict.dependents-choices-nb",
     "conflict.dependents-small-dark-nb",
     "conflict.dependents-de",
+    "conflict.moved-photo",
+    "conflict.moved-photo-dark-nb",
+    "conflict.moved-photo-small-de",
 }
 OTHER_UI_IDS = {
     "measure.metadata-tags",

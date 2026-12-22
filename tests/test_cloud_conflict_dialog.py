@@ -246,6 +246,25 @@ def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
     assert dialog._thumbnail_cache["local:8"] == QByteArray(b"old")
 
 
+@pytest.mark.parametrize("button, photo, measurement", [
+    ("_keep_local_btn", "keep_cloud", "delete_cloud"),
+    ("_keep_remote_btn", "move_here", "download"),
+    ("_merge_btn", "move_here", "download"),
+])
+def test_presets_for_a_moved_photo_and_a_measurement_deleted_here(dialog, button, photo, measurement):
+    from tools.review_ui.scenarios.conflicts import _moved_photo_detail
+
+    dialog._populate_detail(_moved_photo_detail())
+    values = {key: [b.property("choice_value") for b in group.buttons()]
+              for key, group in dialog._choice_groups.items()}
+    assert values["image:cloud:cloud-only"] == ["move_here", "keep_cloud"]
+    assert values["measurement:cloud:measurement-cloud-31"] == ["delete_cloud", "download", "keep_cloud"]
+    getattr(dialog, button).click()
+    choices = {item["kind"]: item for item in dialog._build_selected_plan()["items"]}
+    assert choices["image"]["choice"] == photo and choices["image"]["held_image_id"] == 41
+    assert choices["measurement"]["choice"] == measurement
+
+
 def test_refresh_and_detail_loading_do_not_call_write_apis(dialog, monkeypatch):
     writes = []
     monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *args, **kwargs: writes.append("plan"))

@@ -267,6 +267,35 @@ def _local_cloud_images(context: ReviewContext):
     return _dialog(context, _default_detail(measurement=False))
 
 
+def _moved_photo_detail() -> dict:
+    """A photo the web moved to this observation while this device's copy is
+    in another one, and a measurement deleted here and changed in the cloud."""
+    detail = _default_detail(measurement=False)
+    deleted = {
+        **_measurement_conflict(), "status": "cloud_only", "local_id": None, "local_image_id": None,
+        "local_values": None, "change_origin": "added_cloud", "geometry_local": "Missing", "deleted_here": True,
+    }
+    measured = {
+        **detail["image_pairs"][0], "status": "measurements_differ",
+        "measurement_conflicts": [deleted], "measurement_pairs": [deleted],
+    }
+    moved = {
+        **detail["image_pairs"][2],
+        "held_copy": {
+            "local_id": 41, "observation_id": 580, "image_type": "field", "sort_order": 2,
+            "measurement_count": 0, "title": "Mycena galopus", "date": "2026-07-12",
+            "thumbnail_source": "missing.jpg",
+        },
+    }
+    detail["image_pairs"] = [moved, measured]
+    detail["measurement_conflicts"] = detail["measurement_pairs"] = [deleted]
+    return detail
+
+
+def _moved_photo(context: ReviewContext):
+    return _dialog(context, _moved_photo_detail())
+
+
 def _geometry(context: ReviewContext):
     return _dialog(context, _default_detail())
 
@@ -425,6 +454,33 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             description="Unpaired local and cloud media remain visible as explicit choices.",
             viewport=VIEWPORT,
             build=_local_cloud_images,
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo",
+            group="conflict",
+            title="Photo moved in the cloud, measurement deleted here",
+            description="This device's copy can be moved here; the deleted measurement can be deleted in the cloud.",
+            viewport=(1240, 1100),
+            build=_moved_photo,
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo-dark-nb",
+            group="conflict",
+            title="Photo moved in the cloud, dark, Norwegian",
+            description="The same choices in the dark theme with Norwegian labels.",
+            viewport=(1240, 1100),
+            build=_moved_photo,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo-small-de",
+            group="conflict",
+            title="Photo moved in the cloud, small window, German",
+            description="The same choices in a small window with German labels.",
+            viewport=(900, 640),
+            build=_moved_photo,
+            locale="de_DE",
         ),
         ReviewScenario(
             id="conflict.geometry",

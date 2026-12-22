@@ -1023,6 +1023,67 @@ def _insert_downloaded_child(cursor, observation_id: int, child, inserted: dict)
     return local_id
 
 
+def _photo_ops_outstanding(cursor, image_id: int) -> bool:
+    """Whether a cloud write of the photo or of one of its measurements is
+    outstanding."""
+    units = [('photo', row) for row in cursor.execute('SELECT id, cloud_id FROM images WHERE id = ?', (image_id,))]
+    units += [('measurement', row) for row in cursor.execute(
+        'SELECT id, cloud_id FROM spore_measurements WHERE image_id = ?', (image_id,))]
+    return any(
+        state.load_child_op(cursor, kind, f'{kind}:{key}') is not None
+        for kind, (local_id, cloud_id) in units for key in (f'local:{local_id}', str(cloud_id or '').strip()) if key)
+
+
+def _move_photo_here(cursor, observation_id: int, child, generation: int) -> bool:
+    """Move this device's copy of a photo to the observation the cloud moved
+    it to, linked to that cloud row, with what is recorded about it and its
+    measurements: their baselines, media receipt, reviews (triggers) and
+    queued deletions. The photo's own review is answered by the move; the
+    observation it leaves gets a new revision and its statistics text."""
+    from database.models import MeasurementDB
+
+    source, cloud_id, image_id = int(child.move_from), str(child.cloud_id), int(child.local_id)
+    if cursor.execute("SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND intent = 'local'",
+                      (cloud_id,)).fetchone():
+        return False                # its removal was queued since
+    cursor.execute(
+        "UPDATE images SET observation_id = ?, cloud_id = ?, "
+        "sort_order = (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM images WHERE observation_id = ?) "
+        "WHERE id = ? AND observation_id = ? "
+        "AND (cloud_id = ? OR (TRIM(COALESCE(cloud_id, '')) = '' AND sync_key = ?))",
+        (observation_id, cloud_id, observation_id, image_id, source, cloud_id, child.sync_key))
+    if cursor.rowcount != 1:
+        return False
+    cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                   (observation_id, state.photo_unit(cloud_id)))
+    cursor.execute(
+        "UPDATE child_sync_baselines SET observation_id = ?, link_generation = ? "
+        "WHERE (kind = 'photo' AND cloud_id = ?) OR (kind = 'measurement' AND cloud_id IN ("
+        "SELECT cloud_id FROM spore_measurements WHERE image_id = ? "
+        "UNION SELECT deleted_cloud_id FROM measurement_tombstones WHERE deleted_image_cloud_id = ?))",
+        (observation_id, generation, cloud_id, image_id, cloud_id))
+    cursor.execute('UPDATE sync_photo_media_signatures SET observation_id = ? WHERE image_id = ?',
+                   (observation_id, image_id))
+    cursor.execute('UPDATE measurement_tombstones SET observation_id = ? WHERE deleted_image_cloud_id = ?',
+                   (observation_id, cloud_id))
+    for key, measurement_cloud_id, baseline, version in child.measurement_links:
+        cursor.execute("UPDATE spore_measurements SET cloud_id = ? WHERE image_id = ? AND sync_key = ? "
+                       "AND TRIM(COALESCE(cloud_id, '')) = ''", (measurement_cloud_id, image_id, key))
+        if cursor.rowcount == 1 and baseline is not None:
+            state.write_child_baseline(cursor, kind='measurement', cloud_id=measurement_cloud_id,
+                                       observation_id=observation_id, link_generation=generation, local_id=None,
+                                       row_version=version, snapshot=baseline)
+    if state.child_baseline_row(cursor, observation_id, 'photo', cloud_id) is not None:
+        child.baseline = None       # its own moved along
+    stored = cursor.execute('SELECT spore_statistics FROM observations WHERE id = ?', (source,)).fetchone()[0]
+    text = MeasurementDB.shared_spore_statistics_text(cursor, source)
+    if stored and stored != text:
+        cursor.execute('UPDATE observations SET spore_statistics = ? WHERE id = ?', (text, source))
+        state.record_local_unit_edit(cursor, source, ['spore_statistics'])
+    state.record_local_child_edit(cursor, source)
+    return True
+
+
 def _marker_state(cursor, observation_id: int):
     """What a resolution compares of the row's create marker: its state and
     when it was frozen (``None`` without one)."""
@@ -1098,7 +1159,10 @@ def commit_resolution(rebase) -> CommitResult:
                 if any(state.load_child_op(cursor, child.kind, key) is not None for key in keys):
                     reason = 'child_write_outstanding'
                     break
-                if child.local_id and child_state(cursor, child.kind, int(child.local_id), obs_id) \
+                if child.move_from and _photo_ops_outstanding(cursor, int(child.local_id)):
+                    reason = 'child_write_outstanding'
+                    break
+                if child.local_id and child_state(cursor, child.kind, int(child.local_id), child.move_from or obs_id) \
                         != rebase.shown_child_state.get(f'{child.kind}:{int(child.local_id)}'):
                     reason = 'child_changed'
                     break
@@ -1157,8 +1221,13 @@ def commit_resolution(rebase) -> CommitResult:
                     return CommitResult(False, 'deletion_cancelled')
                 if queued is not None and not child.deletion:
                     state.end_measurement_deletion(cursor, queued['id'])
+            if child.move_from and not _move_photo_here(cursor, obs_id, child, generation):
+                conn.rollback()
+                return CommitResult(False, 'child_link')
+            here = f' AND observation_id = {obs_id}' if child.kind == 'photo' else ''
             if child.absent_cloud_id and cursor.execute(
-                    f'SELECT 1 FROM {table} WHERE cloud_id = ? LIMIT 1', (str(child.absent_cloud_id),)).fetchone():
+                    f'SELECT 1 FROM {table} WHERE cloud_id = ?{here} LIMIT 1',
+                    (str(child.absent_cloud_id),)).fetchone():
                 # Downloaded since the comparison (R2c round 1 item 10): the
                 # choice was made about a row that is not cloud-only any more.
                 conn.rollback()
@@ -1197,8 +1266,9 @@ def commit_resolution(rebase) -> CommitResult:
 
         stored = cursor.execute('SELECT spore_statistics FROM observations WHERE id = ?', (obs_id,)).fetchone()[0]
         text = MeasurementDB.shared_spore_statistics_text(cursor, obs_id)
-        if rebase.statistics or (
-                (stored or None) != text and (rebase.withdraw_kept or (stored and rebase.kept_local))):
+        gained = rebase.withdraw_kept or any(child.move_from for child in rebase.children)
+        if rebase.statistics or ((stored or None) != text and (
+                (text and gained) or (stored and rebase.kept_local))):
             if text is None and not rebase.kept_local and not any(child.deletion for child in rebase.children):
                 # Nothing to recompute from: existing statistics are never
                 # cleared by a recompute.

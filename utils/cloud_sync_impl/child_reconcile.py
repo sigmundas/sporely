@@ -599,23 +599,29 @@ def _insert_cloud_photo_row(client, ctx: ChildPass, remote: dict, *, materialize
 
     cloud_id = str(remote.get('id') or '').strip()
     unit = state.photo_unit(cloud_id)
+    from utils.cloud_sync_impl.pull_identity import photo_held_in_another_observation
+
+    holder = photo_held_in_another_observation(ctx.observation_id, remote)
     conn = get_connection()
     try:
         cursor = conn.cursor()
-        holder = cursor.execute('SELECT observation_id FROM images WHERE cloud_id = ? LIMIT 1',
-                                (cloud_id,)).fetchone()
         kept_in_cloud = cloud_id in state.kept_cloud_ids(cursor, ctx.obs_cloud_id, 'photo')
         locked = review_lock(cursor, ctx.observation_id, [unit], AUTOMATIC)
         conn.commit()
     finally:
         conn.close()
-    if holder is not None:
-        ctx.note(f'cloud photo {cloud_id} is linked to local observation {holder[0]}; not imported here')
-        return
     if kept_in_cloud:
         return                      # "keep only in the cloud": never downloaded
     if locked:
         ctx.hold(f'cloud photo {cloud_id} is under review; not imported')
+        return
+    if holder is not None:
+        # The cloud moved the photo here; this device's copy (which holds its
+        # key) is in another observation: the user decides (never a second
+        # local row, nor a second identity).
+        _review_child_row(ctx, unit, ['photo_moved_in_cloud'],
+                f'cloud photo {cloud_id} was moved here in the cloud; this device has it in observation '
+                f'{holder["observation_id"]}; review')
         return
     if not materialize and not _is_metadata_only_microscope_cloud_image(remote):
         ctx.media_missing = True
@@ -778,6 +784,11 @@ def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
                 cursor = conn.cursor()
                 waiting = [op for op in state.observation_child_ops(cursor, ctx.observation_id)
                            if op and op['op'] == 'create' and op['sync_key'] == deletion['sync_key']]
+                # (Moved away in the cloud with its photo, whose copy here is
+                # still undecided: the deletion goes where the photo goes.)
+                waiting = waiting or (deletion['image_cloud_id'] not in ctx.photos and cursor.execute(
+                    'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?',
+                    (ctx.observation_id, deletion['image_cloud_id'])).fetchone())
                 if not waiting:
                     # Gone on both sides: its baseline and review go too.
                     state.end_measurement_deletion(cursor, deletion['id'])
@@ -791,7 +802,8 @@ def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
             finally:
                 conn.close()
             if waiting:
-                ctx.hold(f'{name}: its upload got no answer yet; deleted when it is known')
+                ctx.hold(f'{name}: its upload got no answer yet, or its photo was moved in the cloud; '
+                         f'deleted when that is settled')
             continue
         cloud_id = str(remote['id']).strip()
         _outstanding, locked, _baseline = _child_row_state(

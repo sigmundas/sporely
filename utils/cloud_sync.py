@@ -289,6 +289,8 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
     _CLOUD_SYNC_MAX_ROWS_PER_PAGE,
 )
 from utils.cloud_sync_impl.sync_commit import (
+    _move_photo_here,
+    _photo_ops_outstanding,
     _install_created_link,
     commit_child_link,
     _insert_downloaded_child,
@@ -994,6 +996,7 @@ from utils.cloud_sync_impl.observation_create import (  # noqa: F401,E402  (faca
     phase_two_attempt,
 )
 from utils.cloud_sync_impl.pull_identity import (  # noqa: F401  (facade re-export)
+    photo_held_in_another_observation,
     _LOCAL_TABLES,
     KEY_FREE,
     KEY_IDENTITY_CONFLICT,
@@ -1397,6 +1400,7 @@ from utils.cloud_sync_impl.conflict_plan import (  # noqa: F401  (facade re-expo
     _iso_timestamp_now,
 )
 from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
+    _moved_photo,
     ChildRebase,
     Rebase,
     _MEASUREMENT_VALUE_COLUMNS,
@@ -1423,6 +1427,7 @@ from utils.cloud_sync_impl.resolution import (  # noqa: F401  (facade re-export)
     preset_plan,
 )
 from utils.cloud_sync_impl.conflict_detail import (  # noqa: F401  (facade re-export)
+    _held_copy,
     _apply_location_bundle_to_conflict_rows,
     _image_label,
     _image_kind_noun,

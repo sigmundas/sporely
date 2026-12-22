@@ -68,7 +68,9 @@ from utils.cloud_sync_impl.observation_save_push import (
     dependency_replaces_dependent,
     unit_fields,
 )
+from utils.cloud_sync_impl.image_policy import carry_cloud_image_storage_intent
 from utils.cloud_sync_impl.photo_decision import classify_photo
+from utils.cloud_sync_impl.pull_identity import photo_held_in_another_observation
 from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_IDENTITY, BUNDLE_POINT
 from utils.cloud_sync_impl.reconciliation.measurements import _normalize_measurement_type_value
 from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
@@ -102,6 +104,8 @@ def preset_plan(detail: dict, preset: str) -> dict:
             choice = side_choice
         elif spec.get('deleted_here') and preset == 'keep_local':
             choice = 'delete_cloud'         # this device's side of it is its deletion
+        elif spec.get('held_image_id') and preset != 'keep_local':
+            choice = 'move_here'            # its copy here is no download: it follows the cloud's move
         else:
             choice = local_only if side == 'local_only' else cloud_only
         items.append({**spec, 'choice': choice})
@@ -146,6 +150,12 @@ class ChildRebase:
     #: row in the cloud (its queued deletion stays), ``False`` cancels the
     #: deletion (the row is kept or downloaded).
     deletion: bool | None = None
+    #: A photo the cloud moved to this observation: the observation this
+    #: device's copy (``local_id``) is moved from (``_moved_photo``).
+    move_from: int | None = None
+    #: Its measurements in the cloud, to link its unlinked local ones by key:
+    #: (sync key, cloud id, baseline when the values agree, version).
+    measurement_links: tuple = ()
 
 
 @dataclass
@@ -447,6 +457,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                 if child_kind == 'photo' and item_cloud in photos:
                     cancel_removals.append(item_cloud)      # (only a photo this comparison showed)
                 withdrawn.setdefault(f'cloud_only_{kind}s', set()).add(item_cloud)
+            elif choice == 'move_here' and child_kind == 'photo' and item_cloud in photos:
+                children.append(_moved_photo(int(local_id), photos[item_cloud], measurements))
             elif choice == 'delete_cloud' and child_kind == 'measurement' and item_cloud in measurements:
                 row = measurements[item_cloud]
                 children.append(ChildRebase('measurement', (state.measurement_unit(item_cloud),), item_cloud, None,
@@ -561,7 +573,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         shown_child_state=dict(shown.get('child_state') or {}),
         guess_decided=GUESS_CHOICE in choices,
         forget_photo_signatures=tuple(sorted({int(child.local_id) for child in children
-                                              if child.pending and child.kind == 'photo' and child.local_id})),
+                                              if child.pending and child.kind == 'photo' and child.local_id
+                                              and not child.move_from})),
         write_settings=_precision_confirmation(int(local_id), plan),
         cancel_removals=tuple(cancel_removals),
         kept_local=tuple(kept_local),
@@ -594,6 +607,38 @@ def _version(row: dict) -> int | None:
 
 def _spec_key(item: dict) -> str:
     return coverage_key(item)
+
+
+def _moved_photo(observation_id: int, row: dict, measurements: dict) -> ChildRebase:
+    """This device's copy of a photo the cloud moved to ``observation_id``,
+    moved there and linked to it. Its acknowledged baseline moves along; a
+    copy without one (it was kept only here) gets the shown row only when
+    their values agree, so an edit of either side is never overwritten: the
+    next sync shows that photo for review. The same for its measurements."""
+    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE, classify_measurement
+    from utils.cloud_sync_impl.photo_decision import NONE
+
+    held = photo_held_in_another_observation(observation_id, row)
+    if held is None:
+        raise CloudSyncError(f'Cloud photo {row.get("id")}: this device\'s copy is not in another observation any '
+                             f'more; reopen the conflict')
+    decision = classify_photo(dict(ImageDB.get_image(held['id']) or {}), row, None)
+    agrees = decision.action == NONE
+    cloud_id = str(row['id'])
+    by_key = {str(m.get('sync_key') or '').strip(): m for m in MeasurementDB.get_measurements_for_image(held['id'])
+              if not str(m.get('cloud_id') or '').strip()}
+    links = []
+    for remote in measurements.values():
+        key = str(remote.get('sync_key') or '').strip()
+        if str(remote.get('image_id')) == cloud_id and key and key in by_key:
+            same = classify_measurement(by_key[key], remote, None, cloud_image_id=cloud_id).action == MEASUREMENT_NONE
+            links.append((key, str(remote['id']), measurement_snapshot_element(remote) if same else None,
+                          _version(remote)))
+    return ChildRebase('photo', (state.photo_unit(cloud_id),), cloud_id, held['id'],
+                       image_snapshot_element(row) if agrees else None, _version(row) if agrees else None,
+                       sync_key=str(row.get('sync_key') or '').strip() or None, pending=True,
+                       guard_keys=(f'photo:local:{held["id"]}',), move_from=held['observation_id'],
+                       measurement_links=tuple(links))
 
 
 def _decided_child(kind: str, local_id: int | None, cloud_id: str | None, choice: str, photos: dict,
@@ -721,6 +766,10 @@ def apply_resolution(local_id: int, plan: dict, *, converge: bool = False) -> di
 
     rebase = build_rebase(int(local_id), plan, converge=converge)
     result = commit_resolution(rebase)
+    if result.committed:
+        for child in rebase.children:
+            if child.move_from:         # (its cloud-storage choice is kept per observation)
+                carry_cloud_image_storage_intent(child.move_from, rebase.observation_id, [child.local_id])
     if not result.committed:
         raise CloudSyncError(
             f'Observation {int(local_id)} changed since the comparison was read ({result.reason}); '

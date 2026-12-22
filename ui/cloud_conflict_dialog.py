@@ -404,7 +404,7 @@ class PhotoCard(QFrame):
         layout.addWidget(QLabel(self.tr('Measurements: {count}').format(
             count=int(self.image.get('measurement_count') or 0)
         )))
-        status_label = QLabel(_status_display(status, self), self)
+        status_label = QLabel(_status_display(status), self)
         status_palette = status_label.palette()
         status_palette.setColor(QPalette.WindowText, self.palette().color(QPalette.Link))
         status_label.setPalette(status_palette)
@@ -442,19 +442,20 @@ class PhotoCard(QFrame):
         self.thumbnail.setText('')
 
 
-def _status_display(status: str, widget: QWidget) -> str:
+def _status_display(status: str) -> str:
     labels = {
-        'same': widget.tr('Same'),
-        'local_only': widget.tr('Only on this device'),
-        'cloud_only': widget.tr('Only on Sporely Cloud'),
-        'metadata_differs': widget.tr('Metadata differs'),
-        'measurements_differ': widget.tr('Measurements differ'),
-        'values_differ': widget.tr('Values differ'),
-        'possible_match': widget.tr('Possible match — review required'),
-        'identity_conflict': widget.tr('Identity conflict — automatic resolution unavailable'),
-        'unavailable': widget.tr('Unavailable'),
+        'same': QCoreApplication.translate('widget', 'Same'),
+        'local_only': QCoreApplication.translate('widget', 'Only on this device'),
+        'cloud_only': QCoreApplication.translate('widget', 'Only on Sporely Cloud'),
+        'moved_in_cloud': QCoreApplication.translate('widget', 'Moved in Sporely Cloud'),
+        'metadata_differs': QCoreApplication.translate('widget', 'Metadata differs'),
+        'measurements_differ': QCoreApplication.translate('widget', 'Measurements differ'),
+        'values_differ': QCoreApplication.translate('widget', 'Values differ'),
+        'possible_match': QCoreApplication.translate('widget', 'Possible match — review required'),
+        'identity_conflict': QCoreApplication.translate('widget', 'Identity conflict — automatic resolution unavailable'),
+        'unavailable': QCoreApplication.translate('widget', 'Unavailable'),
     }
-    return labels.get(str(status or ''), widget.tr('Unavailable'))
+    return labels.get(str(status or ''), QCoreApplication.translate('widget', 'Unavailable'))
 
 
 class CloudConflictDialog(QDialog):
@@ -856,11 +857,15 @@ class CloudConflictDialog(QDialog):
             sentences.append(self.tr('{count} observation field(s) differ.').format(count=fields))
         pairs = detail.get('image_pairs') or []
         local_only = [pair for pair in pairs if pair.get('local') and not pair.get('remote')]
-        cloud_only = [pair for pair in pairs if pair.get('remote') and not pair.get('local')]
+        cloud_only = [pair for pair in pairs if pair.get('remote') and not pair.get('local')
+                      and not pair.get('held_copy')]
+        moved = [pair for pair in pairs if pair.get('held_copy')]
         if local_only:
             sentences.append(self.tr('{count} photo(s) exist only on this device.').format(count=len(local_only)))
         if cloud_only:
             sentences.append(self.tr('{count} photo(s) exist only on Sporely Cloud.').format(count=len(cloud_only)))
+        if moved:
+            sentences.append(self.tr('{count} photo(s) were moved here in Sporely Cloud.').format(count=len(moved)))
         for pair in pairs:
             count = len(pair.get('measurement_conflicts') or [])
             if count:
@@ -1127,8 +1132,9 @@ class CloudConflictDialog(QDialog):
             cards = QWidget(group)
             card_layout = QHBoxLayout(cards)
             card_layout.setContentsMargins(0, 0, 0, 0)
-            status = str(pair.get('status') or 'unavailable')
-            local_card = PhotoCard('local', pair.get('local'), status, cards)
+            held_copy = pair.get('held_copy')
+            status = 'moved_in_cloud' if held_copy else str(pair.get('status') or 'unavailable')
+            local_card = PhotoCard('local', pair.get('local') or held_copy, status, cards)
             remote_card = PhotoCard('cloud', pair.get('remote'), status, cards)
             card_layout.addWidget(local_card, 1)
             card_layout.addWidget(remote_card, 1)
@@ -1182,12 +1188,20 @@ class CloudConflictDialog(QDialog):
                 ))
             elif remote_image and not local_image:
                 identity = str(remote_image.get('cloud_id') or '')
+                if held_copy:
+                    moved = QLabel(self.tr(
+                        'This photo was moved to this observation in Sporely Cloud. '
+                        'On this device it is still in {observation}.'
+                    ).format(observation=self._held_copy_observation(held_copy)), group)
+                    moved.setWordWrap(True)
+                    layout.addWidget(moved)
                 layout.addWidget(self._choice_widget(
                     f'image:cloud:{identity}',
                     {'kind': 'image', 'side': 'cloud_only', 'identity': identity,
                      'local_id': remote_image.get('local_id'), 'cloud_id': remote_image.get('cloud_id'),
-                     'required': True},
-                    [('download', self.tr('Download to this device')),
+                     'held_image_id': (held_copy or {}).get('local_id'), 'required': True},
+                    [('move_here', self.tr("Move this device's copy here")) if held_copy
+                     else ('download', self.tr('Download to this device')),
                      ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
                     group,
                 ))
@@ -1201,6 +1215,12 @@ class CloudConflictDialog(QDialog):
             self._photos_layout.addWidget(group)
             self._queue_thumbnail(generation, local_card)
             self._queue_thumbnail(generation, remote_card)
+
+    def _held_copy_observation(self, held_copy: dict) -> str:
+        """The observation this device's copy is in: its name and date."""
+        name = str(held_copy.get('title') or '').strip() or self.tr('another observation')
+        date = str(held_copy.get('date') or '').strip()[:10]
+        return f'{name} ({date})' if date else name
 
     def _photo_consequences_widget(self, details: list[dict], parent: QWidget) -> QWidget:
         """What each whole-photo choice does: the photo is decided whole, so
@@ -1296,7 +1316,7 @@ class CloudConflictDialog(QDialog):
             ), box)
             identity.setStyleSheet('font-weight: 600;')
             layout.addWidget(identity)
-            status_label = QLabel(_status_display(status, box), box)
+            status_label = QLabel(_status_display(status), box)
             status_label.setStyleSheet('font-weight: 600;')
             layout.addWidget(status_label)
             if comparison.get('identity_conflict_reasons'):
@@ -1540,12 +1560,12 @@ class CloudConflictDialog(QDialog):
                 elif side == 'local_only':
                     choice = 'keep_local'
                 elif side == 'cloud_only':
-                    choice = 'download'
+                    choice = 'move_here' if spec.get('held_image_id') else 'download'
             elif preset == 'safe':
                 if side == 'local_only':
                     choice = 'upload'
                 elif side == 'cloud_only':
-                    choice = 'download'
+                    choice = 'move_here' if spec.get('held_image_id') else 'download'
             if choice is not None:
                 self._set_choice(key, choice)
             elif preset == 'safe':

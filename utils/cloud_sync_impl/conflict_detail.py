@@ -47,6 +47,7 @@ from utils.cloud_sync_impl.preflight import (
     _locally_tombstoned_snapshot_image_identity_keys,
     _no_baseline_image_differences,
 )
+from utils.cloud_sync_impl.pull_identity import photo_held_in_another_observation
 from utils.cloud_sync_impl.push_payloads import (
     _analyze_observation_field_changes,
     _baseline_observation_compare_payload,
@@ -515,6 +516,29 @@ def _add_adoption_location_rows(local_obs: dict, remote_obs: dict | None, field_
         })
 
 
+def _held_copy(held: dict) -> dict:
+    """This device's copy of a photo the cloud moved to the observation
+    compared (``photo_held_in_another_observation``), for display and for the
+    choice that moves it, with its fingerprint (read before its values)."""
+    from database.schema import get_connection
+    from utils.cloud_sync_impl.sync_commit import child_state
+
+    conn = get_connection()
+    try:
+        fingerprint = child_state(conn.cursor(), 'photo', held['id'], held['observation_id'])
+    finally:
+        conn.close()
+    raw = dict(ImageDB.get_image(held['id']) or {})
+    observation = ObservationDB.get_observation(held['observation_id'])
+    return {
+        **_local_image_snapshot_payload(raw), 'local_id': held['id'], 'observation_id': held['observation_id'],
+        'title': _observation_display_name(observation), 'date': str((observation or {}).get('date') or ''),
+        'thumbnail_source': str(raw.get('filepath') or '').strip() or None,
+        'measurement_count': len(MeasurementDB.get_measurements_for_image(held['id'])),
+        'child_state': {f'photo:{held["id"]}': fingerprint},
+    }
+
+
 def _adoption_link_under_review(observation_id: int) -> bool:
     """Whether an adoption link's review is still open (its resolution was
     interrupted before its acknowledgement)."""
@@ -947,6 +971,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             'local': None,
             'remote': _review_image(raw, payload, local=False),
         }
+        held = photo_held_in_another_observation(int(local_id), raw)
+        if held is not None:
+            # Moved here in the cloud; this device's copy is elsewhere.
+            pair['held_copy'] = _held_copy(held)
+            local_state['child_state'].update(pair['held_copy'].pop('child_state'))
         image_pairs.append(pair)
         if remote_id:
             remote_pair_by_id[remote_id] = pair
@@ -1227,6 +1256,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         remote_measurement_id = str(remote_measurement.get('id') or '').strip()
         if remote_measurement_id in paired_remote_measurement_ids:
             continue
+        if (remote_pair_by_id.get(str(remote_measurement.get('image_id') or '')) or {}).get('held_copy'):
+            continue                # goes where its photo goes
         deleted_here = observation_sync_state.queued_deletion_of(queued_deletions, remote_measurement) is not None
         if deleted_here and not adoption_review and not set(reviews) & {
                 observation_sync_state.WHOLE_ROW_REVIEW, 'measurements',
@@ -1752,7 +1783,8 @@ def choice_specs(detail: dict) -> list[dict]:
                           'local_id': local.get('local_id'), 'cloud_id': local.get('cloud_id')})
         elif remote and not local:
             specs.append({'kind': 'image', 'side': 'cloud_only', 'identity': identity, 'key': f'image:{identity}',
-                          'local_id': remote.get('local_id'), 'cloud_id': remote.get('cloud_id')})
+                          'local_id': remote.get('local_id'), 'cloud_id': remote.get('cloud_id'),
+                          'held_image_id': (pair.get('held_copy') or {}).get('local_id')})
         for comparison in pair.get('measurement_conflicts') or []:
             status = str(comparison.get('status') or 'values_differ')
             side = {'values_differ': 'matched', 'local_only': 'local_only', 'cloud_only': 'cloud_only'}.get(status)
