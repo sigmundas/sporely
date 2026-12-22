@@ -1243,9 +1243,8 @@ def commit_resolution(rebase) -> CommitResult:
         if any(child.pending for child in rebase.children):
             cursor.execute('UPDATE observations SET sync_child_pending = sync_child_pending + 1 WHERE id = ?',
                            (obs_id,))
-        for key in rebase.clear_settings:
-            if state._table_exists(cursor, 'settings'):
-                cursor.execute("UPDATE settings SET value = '' WHERE key = ?", (str(key),))
+        if rebase.forget_photo_signatures:
+            state.forget_photo_media_signatures(cursor, image_ids=rebase.forget_photo_signatures)
         for kind, row_id in rebase.withdraw_kept:
             state.withdraw_kept_local(cursor, kind, row_id)
         for kind, row_id, entry in rebase.kept_local:

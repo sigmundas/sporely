@@ -167,6 +167,7 @@ def _self_healing(function):
                 and "no such column: decided_rows" not in text
                 and "no such table: sync_pending_file_installs" not in text
                 and "no such table: sync_kept_local_" not in text
+                and "no such table: sync_photo_media_signatures" not in text
             ):
                 raise
             ensure_observation_sync_state_schema(cursor, backfill=False)
@@ -285,12 +286,15 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     if has_observations:
         with _savepoint(cursor, "s4_migration"):
             _ensure_s4_structure(cursor, counts)
-    # R2c: per-row records (§10.5), each converted once.
+    # R2c: per-row records (§10.5), each converted once (by the startup
+    # migration; a first use adds the structure only).
     if has_observations:
         with _savepoint(cursor, "r2c_kept_local"):
-            _ensure_kept_local(cursor, counts)
+            _ensure_kept_local(cursor, counts, convert=backfill)
         with _savepoint(cursor, "r2c_removal_intents"):
-            _ensure_removal_intents(cursor, counts)
+            _ensure_removal_intents(cursor, counts, convert=backfill)
+        with _savepoint(cursor, "r2c_photo_signatures"):
+            _ensure_photo_signatures(cursor, counts, convert=backfill)
     return counts
 
 
@@ -916,7 +920,7 @@ _KEPT_LOCAL_SQL = (
 )
 
 
-def _ensure_kept_local(cursor, counts: dict) -> None:
+def _ensure_kept_local(cursor, counts: dict, *, convert: bool = True) -> None:
     """The keep-only tables, and once, the keep-only entries of every
     observation baseline moved into them (a row that is gone or linked has
     none; an id named twice keeps the newest choice). The baselines' revision
@@ -925,7 +929,8 @@ def _ensure_kept_local(cursor, counts: dict) -> None:
         return
     for statement in _KEPT_LOCAL_SQL:
         cursor.execute(statement)
-    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (R2C_KEPT_MARKER,)).fetchone():
+    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+                                     (R2C_KEPT_MARKER,)).fetchone():
         return
     moved: set[tuple[str, int]] = set()
     rows = cursor.execute(
@@ -984,7 +989,7 @@ _LOCAL_PATH_SQL = (
 )
 
 
-def _ensure_removal_intents(cursor, counts: dict) -> None:
+def _ensure_removal_intents(cursor, counts: dict, *, convert: bool = True) -> None:
     """The ``intent`` column of the photo-removal queue and, once, every
     existing record's intent from its shape (an older build wrote none):
     a local image id or a local file path: ``local``; a cloud storage key:
@@ -999,7 +1004,8 @@ def _ensure_removal_intents(cursor, counts: dict) -> None:
     if "intent" not in _columns(cursor, "image_tombstones"):
         cursor.execute("ALTER TABLE image_tombstones ADD COLUMN intent TEXT NOT NULL DEFAULT 'unknown' "
                        "CHECK (intent IN ('local', 'observed', 'unknown'))")
-    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (R2C_REMOVAL_INTENT_MARKER,)).fetchone():
+    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+                                     (R2C_REMOVAL_INTENT_MARKER,)).fetchone():
         return
     reopened = 0
     if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (_R2A_RECLASSIFIED_MARKER,)).fetchone():
@@ -1025,6 +1031,141 @@ def _ensure_removal_intents(cursor, counts: dict) -> None:
     cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
                    (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed,
                                                             "reopened": reopened})))
+
+
+# ── R2c: the local media signature per photo (§10.5 (c)) ───────────────────
+
+R2C_SIGNATURE_MARKER = "r2c_photo_media_signatures"
+#: The settings key prefix of the observation-wide signature it replaces.
+LEGACY_MEDIA_SIGNATURE_PREFIX = "sporely_cloud_local_media_sig_obs_"
+_PHOTO_SIGNATURES_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS sync_photo_media_signatures (
+        image_id       INTEGER PRIMARY KEY,
+        observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+        entry          TEXT    NOT NULL,
+        stored_at      TEXT    NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_sync_photo_media_signatures_observation "
+    "ON sync_photo_media_signatures(observation_id)",
+)
+
+
+def _ensure_photo_signatures(cursor, counts: dict, *, convert: bool = True) -> None:
+    """The per-photo signature table and, once, every observation's stored
+    signature split into per-photo entries (each measurement entry with the
+    photo it names; a photo named by two observations' signatures keeps the
+    entry of the observation it belongs to now); the settings go."""
+    for statement in _PHOTO_SIGNATURES_SQL:
+        cursor.execute(statement)
+    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+                                     (R2C_SIGNATURE_MARKER,)).fetchone():
+        return
+    split = 0
+    if _table_exists(cursor, "settings"):
+        rows = cursor.execute("SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key",
+                              (f"{LEGACY_MEDIA_SIGNATURE_PREFIX}%",)).fetchall()
+        for key, value in rows:
+            observation_id = _int_or_zero(str(key)[len(LEGACY_MEDIA_SIGNATURE_PREFIX):])
+            exists = observation_id > 0 and cursor.execute(
+                "SELECT 1 FROM observations WHERE id = ?", (observation_id,)).fetchone() is not None
+            if exists and str(value or "").strip():
+                split += store_photo_media_signatures(cursor, observation_id, str(value), replace=False)
+            cursor.execute("DELETE FROM settings WHERE key = ?", (key,))
+    counts["photo_media_signatures"] = split
+    cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+                   (R2C_SIGNATURE_MARKER, _value_text({"at": _now(), "photo_media_signatures": split})))
+
+
+def _signature_entries(signature: str) -> dict[int, dict]:
+    try:
+        payload = json.loads(str(signature or "").strip() or "null")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    measurements: dict[int, list] = {}
+    for entry in payload.get("measurements") or []:
+        if isinstance(entry, dict):
+            measurements.setdefault(_int_or_zero(entry.get("image_id")), []).append(entry)
+    head = {key: value for key, value in payload.items() if key not in ("images", "measurements")}
+    result = {}
+    for image in payload.get("images") or []:
+        image_id = _int_or_zero(image.get("id")) if isinstance(image, dict) else 0
+        if image_id > 0:
+            result[image_id] = {**head, "image": image, "measurements": measurements.get(image_id, [])}
+    return result
+
+
+@_self_healing
+def store_photo_media_signatures(cursor, observation_id: int, signature: str, *, skip=(),
+                                 replace: bool = True) -> int:
+    """Acknowledge the photos of ``signature`` (an observation's media
+    signature payload) under ``observation_id``, one entry per photo, except
+    the ``skip`` ids (held, reviewed or failed: they keep their previous
+    entry). An entry of this observation's for a photo the payload no longer
+    holds goes. ``replace=False``: a photo's entry under another observation
+    is kept unless the photo belongs to this one now (the conversion).
+    Returns the entries stored."""
+    skip_ids = {int(value) for value in skip or ()}
+    entries = _signature_entries(signature)
+    stored = 0
+    for image_id, entry in entries.items():
+        if image_id in skip_ids:
+            continue
+        if not replace:
+            holder = cursor.execute("SELECT observation_id FROM sync_photo_media_signatures WHERE image_id = ?",
+                                    (image_id,)).fetchone()
+            owner = cursor.execute("SELECT observation_id FROM images WHERE id = ?", (image_id,)).fetchone() \
+                if _table_exists(cursor, "images") else None
+            if holder is not None and not (owner and _int_or_zero(owner[0]) == int(observation_id)):
+                continue
+        cursor.execute("INSERT OR REPLACE INTO sync_photo_media_signatures (image_id, observation_id, entry, "
+                       "stored_at) VALUES (?, ?, ?, ?)", (image_id, int(observation_id), _value_text(entry), _now()))
+        stored += 1
+    kept = sorted(set(entries) | skip_ids)
+    cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?"
+                   + (f" AND image_id NOT IN ({','.join('?' for _ in kept)})" if kept else ""),
+                   (int(observation_id), *kept))
+    return stored
+
+
+@_self_healing
+def photo_media_signature_entries(cursor, observation_id: int) -> list[dict]:
+    """The entries acknowledged under ``observation_id``, by photo id."""
+    return [json.loads(str(text)) for (text,) in cursor.execute(
+        "SELECT entry FROM sync_photo_media_signatures WHERE observation_id = ? ORDER BY image_id",
+        (int(observation_id),)).fetchall()]
+
+
+@_self_healing
+def photo_media_signature_files(cursor, image_ids) -> dict[int, dict]:
+    """Each photo's acknowledged file signature (its ``filepath`` stat
+    entry), wherever it was acknowledged."""
+    ids = sorted({int(value) for value in image_ids or ()})
+    if not ids:
+        return {}
+    result = {}
+    for image_id, text in cursor.execute(
+            f"SELECT image_id, entry FROM sync_photo_media_signatures WHERE image_id IN ({','.join('?' for _ in ids)})",
+            ids).fetchall():
+        image = (json.loads(str(text)) or {}).get("image") or {}
+        if isinstance(image.get("filepath"), dict):
+            result[int(image_id)] = dict(image["filepath"])
+    return result
+
+
+@_self_healing
+def forget_photo_media_signatures(cursor, observation_id: int | None = None, image_ids=None) -> None:
+    """Forget acknowledged entries: an observation's, or the named photos'."""
+    if image_ids is not None:
+        ids = sorted({int(value) for value in image_ids})
+        if ids:
+            cursor.execute(f"DELETE FROM sync_photo_media_signatures WHERE image_id IN "
+                           f"({','.join('?' for _ in ids)})", ids)
+        return
+    cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?", (int(observation_id),))
 
 
 @_self_healing
@@ -2287,7 +2428,7 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
     # settled under another one.
     for table in ("observation_sync_intents", "observation_sync_reviews", "observation_sync_baselines",
                   "observation_sync_create_markers", "child_sync_baselines",
-                  "observation_sync_child_ops"):
+                  "observation_sync_child_ops", "sync_photo_media_signatures"):
         if observation_id is None:
             cursor.execute(f"DELETE FROM {table}")
         else:

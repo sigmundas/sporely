@@ -478,7 +478,7 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cloud_sync,
         "_refresh_local_cloud_media_signature",
-        lambda observation_id: refresh_calls.append(int(observation_id)) or stored_signature,
+        lambda observation_id, **_kwargs: refresh_calls.append(int(observation_id)) or stored_signature,
     )
 
     return SimpleNamespace(
@@ -729,7 +729,7 @@ def _setup_push_all_tombstone_cleanup_case(
     monkeypatch.setattr(
         cloud_sync,
         "_refresh_local_cloud_media_signature",
-        lambda observation_id: refresh_calls.append(int(observation_id)) or stored_signature,
+        lambda observation_id, **_kwargs: refresh_calls.append(int(observation_id)) or stored_signature,
     )
 
     return SimpleNamespace(

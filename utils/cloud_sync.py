@@ -323,15 +323,16 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _CLOUD_IMAGE_STORAGE_INTENT_LEDGER_PREFIX,
     _SETTING_CLOUD_IMAGE_FILE_SIG_PREFIX,
     _SETTING_CLOUD_IMAGE_PROMOTION_PENDING_PREFIX,
-    _SETTING_CLOUD_LOCAL_MEDIA_SIG_PREFIX,
     _clear_cloud_image_file_signature,
     _clear_local_cloud_media_signature,
+    _CLOUD_LOCAL_MEDIA_RENDER_VERSION,
+    _acknowledged_photo_file_signatures,
+    _with_state_cursor,
     _clear_pending_image_promotion_key,
     _cloud_image_file_signature_key,
     _cloud_image_promotion_pending_key,
     _cloud_image_storage_excluded_ids_key,
     _cloud_image_storage_intent_ledger_key,
-    _cloud_local_media_signature_key,
     _cloud_metadata_only_image_ids,
     _cloud_metadata_only_image_ids_key,
     _explicit_image_restore_source,
@@ -713,9 +714,9 @@ from utils.cloud_sync_impl.location_precision import (  # noqa: F401  (facade re
 )
 from utils.cloud_sync_impl.media_signature import (  # noqa: F401  (facade re-export)
     _LEGACY_MEASUREMENT_SIGNATURE_IDENTITY_KEY,
+    _files_changed_since,
     _measurement_signature_content,
     _measurement_signature_entry,
-    _CLOUD_LOCAL_MEDIA_RENDER_VERSION,
     _LOCAL_MEDIA_SIGNATURE_OPTIONAL_IMAGE_KEYS,
     _local_cloud_image_media_signature,
     _local_cloud_media_signature,
@@ -9898,6 +9899,11 @@ def _push_all_once(
             if child_pass is None and cloud_id:
                 # Created or linked by this push: its one child read now.
                 child_pass = begin_child_pass(client, local_obs_id, str(cloud_id))
+            # The media this push works from, read before its child and byte
+            # work: a photo whose file changed by the end is not acknowledged
+            # (§10.5 (c), R2a part 2 round 2 item 4).
+            pre_pass_media_signature = (_local_cloud_media_signature(local_obs_id)
+                                        if local_obs_id > 0 and sync_images else None)
             if not sync_images:
                 # R2a: every linked photo's decision comes from the child
                 # reconciler, one row at a time; a push without media sends
@@ -10119,7 +10125,11 @@ def _push_all_once(
                     # only when no child edit is waiting (S4, B2): a waiting
                     # edit must still read as a change to a media push.
                     try:
-                        _refresh_local_cloud_media_signature(local_obs_id)
+                        # Per photo; a photo held, reviewed or failed keeps its
+                        # previous entry.
+                        _refresh_local_cloud_media_signature(
+                            local_obs_id, before=pre_pass_media_signature,
+                            skip=child_pass.waiting_photo_ids if child_pass is not None else ())
                         media_signature_acknowledged = True
                     except Exception as sig_exc:
                         if is_cloud_auth_error(sig_exc) or is_cloud_temporary_unavailable_error(sig_exc):

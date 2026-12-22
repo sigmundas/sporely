@@ -189,3 +189,82 @@ def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_
 
     assert not cloud.writes("observation_images"), "nothing to remove: never a no-op write"
     assert _tombstone(cloud_image_id)["delete_synced_at"]
+
+
+# ── (c) the local media signature per photo ─────────────────────────────────
+
+from utils.cloud_sync_impl import media_signature  # noqa: E402
+
+
+def _entries(obs_id: int) -> dict[int, dict]:
+    conn = get_connection()
+    try:
+        return {int(entry["image"]["id"]): entry
+                for entry in state.photo_media_signature_entries(conn.cursor(), obs_id)}
+    finally:
+        conn.close()
+
+
+def test_a_push_acknowledges_each_photo_and_not_one_held_by_a_review(two_desktops, tmp_path):
+    """R2a part 2 round 2 item 4: the observation-wide signature acknowledged
+    a held photo's media too."""
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    second, second_cloud = _second_photo(cloud, obs_id, tmp_path)
+    assert set(_entries(obs_id)) == {image_id, second}
+    held_before = _entries(obs_id)[second]
+    _review(obs_id, [f"photo:{second_cloud}"])
+    ImageDB.update_image(second, notes="held edit")
+    ImageDB.update_image(image_id, notes="sent edit")
+
+    _push(cloud.client())
+
+    entries = _entries(obs_id)
+    assert entries[image_id]["image"]["notes"] == "sent edit"
+    assert entries[second] == held_before, "the held photo keeps its previous entry"
+
+
+def test_a_photo_whose_file_changed_during_the_push_is_not_acknowledged(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    acknowledged = _entries(obs_id)[image_id]
+    before = media_signature._local_cloud_media_signature(obs_id)
+    path = _row("images", image_id)["filepath"]
+    with open(path, "ab") as handle:
+        handle.write(b"replaced while its bytes were prepared")
+
+    media_signature._refresh_local_cloud_media_signature(obs_id, before=before)
+
+    assert _entries(obs_id)[image_id] == acknowledged
+    assert not cloud_sync._local_media_signatures_match(cloud_sync._load_local_cloud_media_signature(obs_id),
+                                                        media_signature._local_cloud_media_signature(obs_id))
+
+
+def test_a_moved_photo_keeps_its_file_signature_and_both_observations_read_as_changed(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
+    target = _observation(genus="Russula", species="emetica")
+    assert _push(cloud.client())["errors"] == []
+    second, _second_cloud = _second_photo(cloud, obs_id, tmp_path)
+
+    assert ImageDB.move_images_to_observation([second], obs_id, target) == 1
+
+    from utils.cloud_sync_impl.image_push import _stored_local_media_signature_image_stats
+
+    assert second in _stored_local_media_signature_image_stats(target), "its file signature moved with it"
+    for observation in (obs_id, target):
+        assert not cloud_sync._local_media_signatures_match(
+            cloud_sync._load_local_cloud_media_signature(observation),
+            media_signature._local_cloud_media_signature(observation)), observation
+
+
+def test_apply_forgets_only_the_photos_chosen_from_this_device(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    second, second_cloud = _second_photo(cloud, obs_id, tmp_path)
+    ImageDB.update_image(second, notes="here")
+    cloud.edit_elsewhere("observation_images", int(second_cloud), notes="there")
+    _review(obs_id, [f"photo:{second_cloud}"])
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    specs = [spec for spec in cloud_sync.choice_specs(detail) if spec["kind"] == "image_metadata"]
+    assert specs
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "local"} for spec in specs]})
+
+    assert set(_entries(obs_id)) == {image_id}

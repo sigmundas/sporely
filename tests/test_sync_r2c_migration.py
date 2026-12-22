@@ -258,3 +258,65 @@ def test_the_removal_conversion_runs_once(tmp_path):
     conn.close()
     _migrate(path)
     assert _intents(path)["later"] == ("unknown", None), "converted once; later rows carry their writer's intent"
+
+
+# ── (c) the local media signature per photo ─────────────────────────────────
+
+
+def _signature(images, measurements):
+    return json.dumps({"cloud_image_size_mode": "full", "render_version": "2",
+                       "images": images, "measurements": measurements}, sort_keys=True, separators=(",", ":"))
+
+
+def _with_signatures(path):
+    conn = _connect(path)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'settings'").fetchone():
+        conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    rows = [
+        ("sporely_cloud_local_media_sig_obs_1", _signature(
+            [{"id": 11, "notes": "p1"}, {"id": 12, "notes": "p2"}],
+            [{"id": "111", "image_id": "11", "length_um": 9.5}, {"id": "112", "image_id": "11", "length_um": 10.25}])),
+        # Photo 21 was signed under observation 1 too (moved since): the
+        # entry of the observation it belongs to now (2) wins.
+        ("sporely_cloud_local_media_sig_obs_2", _signature([{"id": 21, "notes": "p3"}], [])),
+        ("sporely_cloud_local_media_sig_obs_3", _signature([{"id": 21, "notes": "old place"}], [])),
+        ("sporely_cloud_local_media_sig_obs_77", _signature([{"id": 99}], [])),   # a missing observation
+        ("sporely_cloud_local_media_sig_obs_4", ""),
+    ]
+    conn.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", rows)
+    conn.commit()
+    conn.close()
+
+
+def test_observation_signatures_are_split_into_photo_entries(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _with_signatures(path)
+
+    counts = _migrate(path)
+
+    entries = {image_id: (observation_id, json.loads(entry)) for image_id, observation_id, entry in
+               _rows(path, "SELECT image_id, observation_id, entry FROM sync_photo_media_signatures")}
+    assert set(entries) == {11, 12, 21}
+    assert entries[11][0] == 1 and [m["id"] for m in entries[11][1]["measurements"]] == ["111", "112"]
+    assert entries[12][1]["measurements"] == []
+    assert entries[21][0] == 2 and entries[21][1]["image"]["notes"] == "p3"
+    assert entries[11][1]["render_version"] == "2"
+    assert counts["photo_media_signatures"] == 3
+    assert not _rows(path, "SELECT key FROM settings WHERE key LIKE 'sporely_cloud_local_media_sig_obs_%'")
+
+
+def test_the_signature_table_enforces_its_observation(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    try:
+        conn.execute("INSERT INTO sync_photo_media_signatures (image_id, observation_id, entry, stored_at) "
+                     "VALUES (500, 1, '{}', 'x')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO sync_photo_media_signatures (image_id, observation_id, entry, stored_at) "
+                         "VALUES (501, 77, '{}', 'x')")
+        conn.execute("DELETE FROM images WHERE observation_id = 1")
+        conn.execute("DELETE FROM observations WHERE id = 1")
+        assert conn.execute("SELECT COUNT(*) FROM sync_photo_media_signatures").fetchone()[0] == 0
+    finally:
+        conn.close()

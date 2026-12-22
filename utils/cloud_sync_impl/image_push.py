@@ -68,10 +68,7 @@ from utils.cloud_sync_impl.image_policy import (
     _is_generated_cloud_image,
     cloud_image_bytes_desired,
 )
-from utils.cloud_sync_impl.media_signature import (
-    _parsed_local_media_signature,
-    _path_stat_signature,
-)
+from utils.cloud_sync_impl.media_signature import _path_stat_signature
 from utils.cloud_sync_impl.preflight import _image_calibration_uuid
 from utils.cloud_sync_impl.progress import (
     _advance_progress,
@@ -95,7 +92,7 @@ from utils.cloud_sync_impl.sync_state import (
     mark_observation_child_pending,
     _clear_pending_image_promotion_key,
     _load_cloud_image_file_signature,
-    _load_local_cloud_media_signature,
+    _acknowledged_photo_file_signatures,
     _load_pending_image_promotion_key,
     _set_cloud_image_metadata_only_state,
     _store_cloud_image_file_signature,
@@ -297,29 +294,22 @@ def _select_remote_image_identity_candidate(
 def _stored_local_media_signature_image_stats(
     observation_id: int | str,
 ) -> dict[int, dict]:
-    """Return the last-synced path/stat signature per local image id.
-
-    Reads the stored per-observation local media signature and pulls out the
-    ``filepath`` :func:`_path_stat_signature` dict for each image row. Used to
-    decide whether an image's source file has changed since the last sync
-    without hashing its content.
+    """Return the last-acknowledged path/stat signature per local image id
+    of the observation's photos (each photo's own entry, wherever it was
+    acknowledged: a moved photo keeps it, §10.5 (c)). Used to decide whether
+    an image's source file has changed since the last sync without hashing
+    its content.
     """
-    stored_text = _load_local_cloud_media_signature(observation_id)
-    parsed = _parsed_local_media_signature(stored_text)
-    result: dict[int, dict] = {}
-    for row in (parsed.get('images') or []):
-        if not isinstance(row, dict):
-            continue
-        try:
-            image_id = int(row.get('id') or 0)
-        except Exception:
-            image_id = 0
-        if image_id <= 0:
-            continue
-        filepath_sig = row.get('filepath')
-        if isinstance(filepath_sig, dict):
-            result[image_id] = dict(filepath_sig)
-    return result
+    obs_id = _safe_int(observation_id)
+    if obs_id <= 0:
+        return {}
+    conn = get_connection()
+    try:
+        ids = [int(row[0]) for row in conn.execute('SELECT id FROM images WHERE observation_id = ?', (obs_id,))]
+        conn.commit()
+    finally:
+        conn.close()
+    return _acknowledged_photo_file_signatures(ids)
 
 
 def _local_image_source_bytes_unchanged(

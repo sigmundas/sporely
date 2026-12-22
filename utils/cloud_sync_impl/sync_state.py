@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from database.models import SettingsDB
+from database import observation_sync_state
 from database.observation_sync_state import (
     hold_for_sync,
     mark_child_pending,
@@ -25,7 +26,9 @@ from utils.cloud_sync_impl.common import (
 _SETTING_CLOUD_IMAGE_FILE_SIG_PREFIX = "sporely_cloud_image_file_sig_"
 
 
-_SETTING_CLOUD_LOCAL_MEDIA_SIG_PREFIX = "sporely_cloud_local_media_sig_obs_"
+#: The local media signature's render version (a new one reads as a change
+#: of every photo's media).
+_CLOUD_LOCAL_MEDIA_RENDER_VERSION = "2"
 
 
 # Anchor-promotion pending marker: written when a byte-upload key is reserved
@@ -74,10 +77,6 @@ def _cloud_image_storage_excluded_ids_key(observation_id: int | str) -> str:
 
 def _cloud_image_storage_intent_ledger_key(observation_id: int | str) -> str:
     return f"{_CLOUD_IMAGE_STORAGE_INTENT_LEDGER_PREFIX}{str(observation_id or '').strip()}"
-
-
-def _cloud_local_media_signature_key(observation_id: int | str) -> str:
-    return f"{_SETTING_CLOUD_LOCAL_MEDIA_SIG_PREFIX}{str(observation_id or '').strip()}"
 
 
 def _load_cloud_image_file_signature(observation_id: int | str, image_id: int | str) -> str:
@@ -155,19 +154,68 @@ def _set_cloud_image_metadata_only_state(
     )
 
 
+def _with_state_cursor(write: bool, function):
+    conn = get_connection()
+    try:
+        result = function(conn.cursor())
+        conn.commit()
+        return result
+    except Exception:
+        if write:
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _load_local_cloud_media_signature(observation_id: int | str) -> str:
-    return str(SettingsDB.get_setting(_cloud_local_media_signature_key(observation_id), '') or '').strip()
+    """The observation's acknowledged media signature, assembled from the
+    entries of its photos acknowledged under it (§10.5 (c)): ``''`` when it
+    has photos and none was acknowledged here; the empty signature when it
+    has neither."""
+    obs_id = _safe_int(observation_id)
+    if obs_id <= 0:
+        return ''
+
+    def read(cursor):
+        entries = observation_sync_state.photo_media_signature_entries(cursor, obs_id)
+        has_photos = cursor.execute('SELECT 1 FROM images WHERE observation_id = ? LIMIT 1',
+                                    (obs_id,)).fetchone() is not None
+        return entries, has_photos
+
+    entries, has_photos = _with_state_cursor(False, read)
+    if not entries and has_photos:
+        return ''
+    head = {key: value for key, value in (entries[0] if entries else {}).items()
+            if key not in ('image', 'measurements')} or {
+        'cloud_image_size_mode': 'full', 'render_version': _CLOUD_LOCAL_MEDIA_RENDER_VERSION}
+    measurements = [m for entry in entries for m in entry.get('measurements') or [] if isinstance(m, dict)]
+    measurements.sort(key=lambda m: (_safe_int(m.get('id')), str(m.get('id') or '')))
+    payload = {**head, 'images': [entry.get('image') for entry in entries if isinstance(entry.get('image'), dict)],
+               'measurements': measurements}
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
-def _store_local_cloud_media_signature(observation_id: int | str, signature: str) -> None:
-    SettingsDB.set_setting(
-        _cloud_local_media_signature_key(observation_id),
-        str(signature or '').strip(),
-    )
+def _store_local_cloud_media_signature(observation_id: int | str, signature: str, *, skip=()) -> None:
+    """Acknowledge the observation's photos as ``signature`` shows them,
+    except the ``skip`` ids (they keep their previous entry)."""
+    obs_id = _safe_int(observation_id)
+    if obs_id <= 0 or not str(signature or '').strip():
+        return
+    _with_state_cursor(True, lambda cursor: observation_sync_state.store_photo_media_signatures(
+        cursor, obs_id, str(signature), skip=skip))
 
 
 def _clear_local_cloud_media_signature(observation_id: int | str) -> None:
-    SettingsDB.set_setting(_cloud_local_media_signature_key(observation_id), '')
+    obs_id = _safe_int(observation_id)
+    if obs_id > 0:
+        _with_state_cursor(True, lambda cursor: observation_sync_state.forget_photo_media_signatures(cursor, obs_id))
+
+
+def _acknowledged_photo_file_signatures(image_ids) -> dict[int, dict]:
+    """Each photo's acknowledged file signature, wherever it was acknowledged."""
+    return _with_state_cursor(False, lambda cursor: observation_sync_state.photo_media_signature_files(
+        cursor, image_ids))
 
 
 def _with_observation_cursor(local_id, write) -> None:

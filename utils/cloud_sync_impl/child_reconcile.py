@@ -86,6 +86,9 @@ class ChildPass:
     inserted_measurements: int = 0
     #: Local photos whose metadata this pass decided (the byte pass skips them).
     decided_photo_ids: set[int] = field(default_factory=set)
+    #: Of those, the photos held, reviewed or failed: their acknowledged media
+    #: signature stays as it was (§10.5 (c)).
+    waiting_photo_ids: set[int] = field(default_factory=set)
     #: Keyed cloud copies that differ from the local row (an anchor or a
     #: measurement create): owner decisions, raised typed by the caller.
     adoption_conflicts: list = field(default_factory=list)
@@ -96,6 +99,12 @@ class ChildPass:
 
     def hold(self, message: str) -> None:
         self.held.append(f'obs {self.observation_id}: {message}')
+
+    def wait_photo(self, local_id) -> None:
+        """A photo this pass held, reviewed or failed: the byte pass skips
+        it and its media is not acknowledged."""
+        self.decided_photo_ids.add(_safe_int(local_id))
+        self.waiting_photo_ids.add(_safe_int(local_id))
 
     def fail(self, message: str) -> None:
         self.failed.append(f'obs {self.observation_id}: {message}')
@@ -259,7 +268,7 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                         f'photo {img.get("id")} (cloud {cloud_id}) is no longer in the cloud observation; review')
             else:
                 ctx.hold(f'photo {img.get("id")} (cloud {cloud_id}) is under review')
-            ctx.decided_photo_ids.add(_safe_int(img.get('id')))
+            ctx.wait_photo(img.get('id'))
             continue
         if str(remote.get('deleted_at') or '').strip() or not should_pull_cloud_image_to_desktop(remote):
             continue                # removed in the cloud: its recorded tombstone decides
@@ -270,11 +279,11 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                                     materialize=materialize)
         except ChildOpHeld as exc:
             ctx.hold(str(exc))
-            ctx.decided_photo_ids.add(_safe_int(img.get('id')))     # (its bytes wait with its row)
+            ctx.wait_photo(img.get('id'))       # (its bytes wait with its row)
         except Exception as exc:
             _raise_if_fatal_child_error(exc)
             ctx.fail(f'photo {img.get("id")} (cloud {cloud_id}): {type(exc).__name__}: {exc}')
-            ctx.decided_photo_ids.add(_safe_int(img.get('id')))
+            ctx.wait_photo(img.get('id'))
     if insert:
         for cloud_id, remote in ctx.photos.items():
             if cloud_id in linked or cloud_id in tombstoned or not should_pull_cloud_image_to_desktop(remote):
@@ -338,17 +347,18 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
     if outstanding:
         if send == CHILD_SEND_NONE:
             ctx.hold(f'photo {local_id} (cloud {cloud_id}): an earlier write is unsettled; not applied')
-            ctx.decided_photo_ids.add(local_id)
+            ctx.wait_photo(local_id)
             return
         settled = settle_outstanding(client, 'photo', unit, local_id=local_id, baseline_of=photo_baseline_of,
                                      previous_baseline=baseline)
         if settled is None:
+            ctx.wait_photo(local_id)
             return                  # gone in the cloud: the next read decides
         remote = settled
         outstanding, locked, baseline = _child_row_state('photo', ctx.observation_id, unit, cloud_id)
     if locked:
         ctx.hold(f'photo {local_id} (cloud {cloud_id}) is under review')
-        ctx.decided_photo_ids.add(local_id)     # (nor are its bytes sent: the review decides)
+        ctx.wait_photo(local_id)        # (nor are its bytes sent: the review decides)
         return
     generation, edit_seq = binding
     decision = classify_photo(img, remote, baseline)
@@ -356,7 +366,7 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         _review_child_row(ctx, unit, [f'photo_{decision.reason}', *decision.fields],
                 f'photo {local_id} (cloud {cloud_id}) changed on both sides or has no baseline '
                 f'({", ".join(decision.fields)}); review')
-        ctx.decided_photo_ids.add(local_id)
+        ctx.wait_photo(local_id)
         return
     applied_fields = list(decision.fields) if decision.action == APPLY else []
     if decision.order == APPLY:
@@ -384,7 +394,9 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
             print(f'[cloud_sync] Observation {ctx.observation_id}: applied cloud photo values {applied_fields} '
                   f'for cloud image {cloud_id}', flush=True)
         else:
+            # Its bytes wait with its row (R2a part 2 round 2 item 3).
             ctx.hold(f'photo {local_id} (cloud {cloud_id}): cloud change not applied ({result.reason})')
+            ctx.wait_photo(local_id)
             return
     elif decision.action != SEND and decision.order != SEND:
         _keep_child_baseline_current(ctx, 'photo', unit, cloud_id, local_id, remote, baseline, edit_seq, generation)

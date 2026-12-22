@@ -71,7 +71,6 @@ from utils.cloud_sync_impl.observation_save_push import (
 from utils.cloud_sync_impl.photo_decision import classify_photo
 from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_IDENTITY, BUNDLE_POINT
 from utils.cloud_sync_impl.reconciliation.measurements import _normalize_measurement_type_value
-from utils.cloud_sync_impl.sync_state import _cloud_local_media_signature_key
 from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
 
 _RECOMPUTE = 'recompute_from_measurements'
@@ -164,10 +163,10 @@ class Rebase:
     shown_marker: object = None     # the create marker's state as the comparison read it
     shown_child_state: dict = field(default_factory=dict)  # local child rows as read
     guess_decided: bool = False
-    #: Settings keys cleared in the commit: the stored local media signature,
-    #: so the ordinary push looks at a photo chosen from this device even
-    #: when its local row did not change since the last sync.
-    clear_settings: tuple[str, ...] = ()
+    #: Photos chosen from this device whose acknowledged media signature the
+    #: commit forgets, so the ordinary push looks at them even when their
+    #: local row did not change since the last sync (§10.5 (c)).
+    forget_photo_signatures: tuple[int, ...] = ()
     #: Settings written in the commit: the user's explicit precision
     #: confirmation, recorded with the choice that carries it.
     write_settings: dict = field(default_factory=dict)
@@ -522,8 +521,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         shown_marker=shown.get('create_marker'),
         shown_child_state=dict(shown.get('child_state') or {}),
         guess_decided=GUESS_CHOICE in choices,
-        clear_settings=(_cloud_local_media_signature_key(int(local_id)),)
-        if any(child.pending and child.kind == 'photo' for child in children) else (),
+        forget_photo_signatures=tuple(sorted({int(child.local_id) for child in children
+                                              if child.pending and child.kind == 'photo' and child.local_id})),
         write_settings=_precision_confirmation(int(local_id), plan),
         cancel_removals=tuple(cancel_removals),
         kept_local=tuple(kept_local),

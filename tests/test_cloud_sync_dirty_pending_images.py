@@ -103,8 +103,11 @@ def test_mark_cloud_observations_dirty_for_pending_local_images_marks_synced_obs
     ]
     # The media-mode scan also seeds the per-image storage-intent ledger for
     # every candidate observation before evaluating pending rows.
+    # (The acknowledged media signature is per photo since R2c: the scan
+    # forgets observation 389's entries; the legacy setting is the startup
+    # migration's to convert.)
     assert settings_rows == {
-        "sporely_cloud_local_media_sig_obs_389": "",
+        "sporely_cloud_local_media_sig_obs_389": "stale-signature",
         "sporely_cloud_image_storage_intent_ids_389": "[1]",
         "sporely_cloud_image_storage_intent_ids_390": "[3]",
     }

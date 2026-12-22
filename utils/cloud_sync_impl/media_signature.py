@@ -22,11 +22,8 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_image_captured_at_for_cloud,
     _normalize_snapshot_value,
 )
-from utils.cloud_sync_impl.sync_state import _store_local_cloud_media_signature
+from utils.cloud_sync_impl.sync_state import _CLOUD_LOCAL_MEDIA_RENDER_VERSION, _store_local_cloud_media_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
-
-
-_CLOUD_LOCAL_MEDIA_RENDER_VERSION = "2"
 
 
 _LOCAL_MEDIA_SIGNATURE_OPTIONAL_IMAGE_KEYS = (
@@ -166,11 +163,33 @@ def _store_local_media_signature_if_equivalent(
         _store_local_cloud_media_signature(observation_id, current_text)
 
 
-def _refresh_local_cloud_media_signature(observation_id: int | str) -> str:
+def _refresh_local_cloud_media_signature(observation_id: int | str, *, before: str | None = None,
+                                        skip=()) -> str:
+    """Acknowledge the observation's photos as they are now (§10.5 (c)),
+    except the ``skip`` ids and, given the signature read ``before`` their
+    work, every photo whose file changed since (replaced while its bytes
+    were prepared: it reads as a change next time). Those keep their
+    previous entry."""
     signature = _local_cloud_media_signature(observation_id)
     if str(signature or '').strip():
-        _store_local_cloud_media_signature(observation_id, signature)
+        _store_local_cloud_media_signature(observation_id, signature,
+                                           skip={*skip, *_files_changed_since(before, signature)})
     return signature
+
+
+def _files_changed_since(before: str | None, now: str) -> set[int]:
+    """The photo ids whose file signature differs between two signatures."""
+    if not str(before or '').strip():
+        return set()
+    files = {}
+    for image in _parsed_local_media_signature(before).get('images') or []:
+        if isinstance(image, dict):
+            files[_safe_int(image.get('id'))] = (image.get('filepath'), image.get('original_filepath'))
+    return {
+        _safe_int(image.get('id')) for image in _parsed_local_media_signature(now).get('images') or []
+        if isinstance(image, dict) and _safe_int(image.get('id')) in files
+        and files[_safe_int(image.get('id'))] != (image.get('filepath'), image.get('original_filepath'))
+    }
 
 
 def _path_stat_signature(path_value: str | None) -> dict:
