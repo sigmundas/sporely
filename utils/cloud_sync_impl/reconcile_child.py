@@ -854,11 +854,8 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
     queued removal. A row already removed in the cloud is acknowledged with
     no write; one moved to another observation is not this removal's.
     Returns warnings; held rows stay queued."""
-    from database.models import (
-        ImageDB,
-        list_pending_image_tombstones,
-        mark_image_tombstone_synced,
-    )
+    from database.models import list_pending_image_tombstones, mark_image_tombstone_synced
+    from utils.cloud_sync_impl.anchors import _cancel_microscope_anchor_tombstones
     from utils.cloud_sync_impl.capabilities import _owner_sync_parents_supported
     from utils.cloud_sync_impl.errors import is_cloud_auth_error, is_cloud_temporary_unavailable_error
     from utils.cloud_sync_impl.image_policy import (
@@ -894,7 +891,7 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
         ):
             # A protected microscope anchor: its removal is cancelled.
             try:
-                ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+                _cancel_microscope_anchor_tombstones(observation_id, local_image_id, cloud_image_id)
             except Exception as exc:
                 warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: could not cancel "
                                 f"protected microscope anchor tombstone {cloud_image_id}: {exc}")

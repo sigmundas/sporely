@@ -372,14 +372,7 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
     harness = _harness(monkeypatch, db_path, tmp_path, real_tombstones=True)
     harness.run()
     cloud_image_id = _image_cloud_id(db_path, 12)
-    monkeypatch.setattr(models, "list_pending_image_tombstones", lambda: [{
-        "deleted_cloud_id": cloud_image_id, "local_image_id": 12, "local_observation_id": 1, "intent": "local",
-    }])
-    cancelled = []
-    monkeypatch.setattr(
-        cloud_sync.ImageDB, "clear_image_tombstone_by_deleted_cloud_id",
-        lambda cid: cancelled.append(cid) or True,
-    )
+    assert models.ImageDB.queue_image_tombstone_for_local_image(12) == cloud_image_id
     monkeypatch.setattr(models, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
 
     conn = sqlite3.connect(db_path)
@@ -389,7 +382,7 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
         conn.close()
     cloud_sync.push_observation_photo_removals(harness.client, 1, obs_cloud_id)
 
-    assert cancelled == [cloud_image_id]
+    assert models.ImageDB.get_image_tombstone_by_deleted_cloud_id(cloud_image_id) is None, "cancelled"
     assert harness.client.soft_deleted == []
 
 

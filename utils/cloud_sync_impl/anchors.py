@@ -143,9 +143,10 @@ def _rollback_anchor_promotion(
             f'{cloud_image_id} no longer carries the reserved key '
             f'{reserved_key}; leaving remote state untouched'
         )
-    _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
+    else:
+        _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
     _clear_pending_image_promotion_key(observation_id, local_image_id)
-    return True
+    return bool(released)
 
 
 def release_unwanted_promotion(client: 'SporelyCloudClient', observation_id: int, local_image_id: int,

@@ -451,3 +451,22 @@ def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_deskt
     assert _push(cloud.client(), images=False)["errors"] == []
     _execute("DELETE FROM observation_sync_pending_jobs")
     assert hold() is None
+
+
+def test_the_removal_sender_never_cancels_the_removal_a_move_queued(two_desktops, tmp_path, monkeypatch):
+    """Finding 5: the photo moves while the sender decides that its anchor
+    row is needed."""
+    from utils.cloud_sync_impl import image_policy
+    from utils.cloud_sync_impl.reconcile_child import push_observation_photo_removals
+
+    cloud, obs_id, image_id, _m, anchor = _anchor_only(tmp_path)
+    target_id = _observation()
+    assert ImageDB.queue_image_tombstone_for_local_image(image_id)
+
+    def moved_meanwhile(_image_id):
+        ImageDB.move_images_to_observation([image_id], obs_id, target_id)
+        return True
+
+    monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor", moved_meanwhile)
+    push_observation_photo_removals(cloud.client(), obs_id, str(anchor["observation_id"]))
+    assert _value("SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ?", (str(anchor["id"]),))
