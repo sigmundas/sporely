@@ -31,6 +31,7 @@ import json
 import re
 import weakref
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -430,7 +431,7 @@ def _stamp_dispatch(op: ChildOp) -> None:
     start of its in-flight bound) is this moment, not the authorization's."""
     conn = get_connection()
     try:
-        state.stamp_child_op_sent(conn.cursor(), op.op_id, op.delivery)
+        state.stamp_child_op_sent(conn.cursor(), op.op_id, op.delivery, datetime.now(timezone.utc).isoformat())
         conn.commit()
     finally:
         conn.close()

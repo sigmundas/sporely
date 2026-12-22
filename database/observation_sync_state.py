@@ -1318,10 +1318,10 @@ def set_child_op_state(cursor, op_id: int, state: str, *, delivery_increment: bo
     return (cursor.rowcount or 0) > 0
 
 
-def stamp_child_op_sent(cursor, op_id: int, delivery: int) -> None:
-    """The request of this delivery is handed to the transport now."""
+def stamp_child_op_sent(cursor, op_id: int, delivery: int, sent_at: str) -> None:
+    """When the request of this delivery was handed to the transport."""
     cursor.execute("UPDATE observation_sync_child_ops SET sent_at = ? WHERE op_id = ? AND delivery = ?",
-                   (_now(), int(op_id), int(delivery)))
+                   (str(sent_at), int(op_id), int(delivery)))
 
 
 def write_child_baseline(cursor, *, kind: str, cloud_id: str, observation_id: int, link_generation: int,
