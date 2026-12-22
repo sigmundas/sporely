@@ -28,6 +28,8 @@ _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     'withdraw_reference_contribution', 'sync_reference_curated_fork',
     # Stage M device report: refreshes the owner's device record.
     'record_reference_client_capabilities',
+    # Daily client activity (utils/client_activity): a telemetry upsert.
+    'record_client_activity',
     # Default-on reference sharing (owner set list, stop, share again).
     # The two writes are owner writes; the list is owner-only, rate-limited
     # and never needed by a download, so it is blocked too rather than added

@@ -313,8 +313,11 @@ Plain English comes first; technical terms are in parentheses.
     satisfied at every step. Manual free text remains the explicit way to clear
     an identification outright.
 
-    **The identification is ONE write.** For released clients
-    `set_observation_identification_v2` is its authoritative writer. The
+    **The identification is ONE write.** For the released web app before
+    D4a `set_observation_identification_v2` is its authoritative writer.
+    Desktop v1.0.1 and older Android builds do not meet this rule: they can
+    write the name in an observation PATCH and the identity in a separate
+    identity RPC call (audit W2), until they are replaced. The
     bound concept, the identity provenance and the accepted
     `genus`/`species`/`common_name` are a single coupled change. Writing them in separate statements leaves a boundary at every join
     where the row can describe one taxon by name and another by identity, and
@@ -950,21 +953,58 @@ Canonical desktop image states are `NONE`, `UPLOADED`, `DELETE_PENDING`, and `DE
 
 ## Version-checked observation saves (`save_observation`, sync-integrity D1)
 
-**Status (2026-12-16).** Keep the columns apart: what the server can do is
-not what released clients do.
+**Status (D4a, 2026-12-17).** Keep the columns apart: what the server can
+do is not what every client does. This table states the production state
+after D4a, the server and web/Android release of the sync-integrity rollout
+(owner decision 2026-12-17: D4 is split into D4a, server and web/Android,
+and a later desktop release). D4a is owner-gated, one approved operation at
+a time; until its server step has run in production, the server column
+reads "implemented, not deployed".
 
-| | Server capability | Used by released clients | Unreleased client work |
-|---|---|---|---|
-| `observations.row_version` | implemented (sporely-web `20261214120000`), **not deployed**; production rollout is D4 (owner-gated) | none; no released client reads it | desktop D3 (sporely-py PR #125) reads it on every observation read |
-| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | implemented, not deployed | none | desktop D3 (push of a linked observation's own fields; create phase 2); web D2 (sporely-web PR #97) |
-| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | implemented, not deployed | none | desktop D3 (unknown outcomes) |
-| `public.get_active_taxonomy_release()` | implemented, not deployed | none |
-| Hourly receipt-image purge and its admin warnings (`20261214130000`) | implemented, not deployed | not client-visible |
-| Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged | **yes**: every released desktop and web build |
+| | Server (after D4a) | Desktop v1.0.1 (released; stays in use after D4a) | Web and Android (D2, released by D4a) | Desktop D3 (pending a later desktop release) |
+|---|---|---|---|---|
+| `observations.row_version` | deployed by D4a (sporely-web `20261214120000`) | never reads it; the trigger moves it on every content change v1.0.1 writes | reads it on every observation it edits | reads it on every observation read |
+| `public.save_observation(p_observation_id, p_expected_row_version, p_mutation_id, p_changes, p_identity, p_location)` | deployed by D4a | never calls it | every find-detail save that changes something, the AI selection, a map pick, and the queue's creation phase 2 | push of a linked observation's own fields; creation phase 2 |
+| `public.settle_save_attempt(p_observation_id, p_mutation_id)` | deployed by D4a | never calls it | a find-detail save or a queue phase 2 left with an unknown outcome, before the next save of that observation | unknown outcomes |
+| `public.get_active_taxonomy_release()` | deployed by D4a | not used | not used | used |
+| Hourly receipt-image purge and its admin warnings (`20261214130000`) | deployed by D4a | not client-visible | not client-visible | not client-visible |
+| Direct observation PATCH/POST and the identification and location RPCs described elsewhere in this contract | unchanged, still granted until D5 | **yes**: every write | only the creation INSERT, the observation DELETE and the lead-image cover keys (not versioned) | only the creation INSERT, the deletion and the cover keys |
 
-Released clients keep the direct-write contract until they move: the web in
-D2, the desktop in D3. Direct writes stay allowed until D5 (owner-gated
-enforcement). A client may call the RPC only against a server that has it.
+Clients keep the direct-write contract until they move: the web and Android
+moved in D2 (released by D4a); the desktop moves in D3, which is not part of
+D4a. Direct writes stay allowed until D5 (owner-gated enforcement), and D5
+must wait until desktop v1.0.1 is no longer in use: revoking them would stop
+every v1.0.1 upload. A client may call the RPC only against a server that
+has it.
+
+**Release state after D4a.** Everywhere in this document, text marked D3
+(or "the D3 desktop") specifies the pending desktop release; so do the
+sections marked B2 and C1, which are on sporely-py `main` and ship with that
+release. No released desktop does any of it. Desktop v1.0.1 follows the text
+marked "released desktop", and the text marked "released client" where that
+text names a desktop mechanism (the identification rule above is the
+exception it states). Where a rule states only
+the D3 behaviour, v1.0.1 keeps the pre-D3 mechanism that "Removed (audit
+§8)" below lists: the whole-observation PATCH of a linked observation and
+the read-back that baselines it, the name in that PATCH followed by the
+identity RPC pair, the location RPC, the conflict plan's field withholding
+and final read, and the AI and Red List gap-fill. The desktop sections are
+expected to change with the desktop redesign (owner direction 2026-12-17)
+before that release. The synchronization risks that remain while v1.0.1 is
+in use, with their severity, mitigation and closing step, are listed in
+sporely-web `docs/deployments/2026-12-17-sync-integrity-d4a-rollout.md`,
+"Synchronization risks while desktop v1.0.1 remains in use". In short:
+- a v1.0.1 write carries no version, so it is last-writer-wins against a
+  web or Android save that lands between its read and its PATCH (audit
+  finding D1), and it baselines from a read after the write (D2); the D2
+  web and Android notice the newer version, and a save of theirs from a
+  stale version is a `conflict`, not an overwrite of the desktop's
+  versioned fields, but the desktop can overwrite them;
+- v1.0.1 has no receipts and no attempt record: a lost answer is resent
+  (a creation by the same POST, adopted by `sync_key` on `23505`);
+- v1.0.1's name and identity are two writes (W2), and a privacy narrowing
+  waits behind an open conflict review except in Case F (P1);
+- photos and measurements are not versioned for any client until D6.
 The normative text is sporely-py
 `docs/plans/active/2026-12-14-d0-save-observation-contract.md` (D0,
 revision 4.1); the rules below are its client-visible summary.
@@ -1012,11 +1052,13 @@ revision 4.1); the rules below are its client-visible summary.
   cleared by the hourly purge. Backups keep a cleared image for as long as
   the backup itself is kept.
 
-### The desktop on `save_observation` (D3, unreleased)
+### The desktop on `save_observation` (D3, pending a later desktop release)
 
-The desktop build of sporely-py D3 (not released; it must not ship before
-D4 deploys the server) writes a linked observation's own fields only
-through `save_observation`. Child rows (images, measurements) keep their
+The desktop build of sporely-py D3 (not released, and not part of D4a; it
+ships in a later desktop release, never before D4a has deployed the server,
+and its text below may change with the desktop redesign before then) writes
+a linked observation's own fields only through `save_observation`. Desktop
+v1.0.1 does none of this (see "Release state after D4a" above). Child rows (images, measurements) keep their
 direct writes and their own baselines until D6.
 
 - **One save per observation and sync**, carrying only the units the user
@@ -1123,19 +1165,13 @@ direct writes and their own baselines until D6.
   observation runs at a time. An adoption resolution leaves every
   difference it did not choose in review (the judged copy is no common
   base).
-  The link leaves an unread whole-row review (`adoption_link`) and keeps
-  the create marker; only the acknowledgement of the user's resolution
-  ends both. While a row is unlinked under review or under an adoption
-  review, no automatic path touches it: the push sends nothing (an
-  unlinked row links only when both copies hold the same), the pull
-  applies and baselines nothing, the child repair passes wait, the gate
-  runs no automatic plan, and no other reader marks the review read; the
-  review keeps showing every difference as a choice (also a differing
-  location pair and the unpaired media). Since R4 an unlinked row is linked
-  by the Apply of its resolution (to the shown keyed copy, its `sync_key`
-  checked in the commit), which ends the create marker; no resolution
-  leaves an `adoption_link` review behind any more (one from an older
-  branch build is ended by the Apply that decides the row). A linked adoption review whose
+  While a row is unlinked under review, no automatic path touches it: the
+  push sends nothing (an unlinked row links only when both copies hold the
+  same), the pull applies and baselines nothing, the child repair passes
+  wait, and the review keeps showing every difference as a choice (also a
+  differing location pair and the unpaired media). The row is linked by the
+  Apply of its resolution (to the shown keyed copy, its `sync_key` checked
+  in the commit), which ends the create marker. A reviewed row whose
   copies no longer differ at all (statistics included) is acknowledged by
   the gate (nothing is left to decide). An undone link keeps the row's
   pending edits and reviews; a refusal ends only the marker its own
@@ -1167,7 +1203,7 @@ direct writes and their own baselines until D6.
   pull's apply, the push, the preflight, the gate's automatic plan, the
   child and image repairs, the tombstones, receipt recovery, replays)
   applies a value to, sends, or re-baselines a unit with an open review of
-  any kind (adoption, stale editor, field conflict, receipt, dependent,
+  any kind (unlinked copy, stale editor, field conflict, receipt, dependent,
   whole row); only the user's resolution ends a review, and since R4 it
   ends it at Apply (owner decision 2026-12-20, see "Conflict resolution as
   a local rebase"). It is enforced where every path goes through: the guarded sync
@@ -1186,7 +1222,7 @@ direct writes and their own baselines until D6.
   server's side effects (a sent identity replaces the assessment and
   derives the guess; a move clears the country). The child lock is per
   row (desktop sync redesign S4b): a photo's or measurement's own review, a
-  collective `images` / `measurements` review, `*` or an adoption review
+  collective `images` / `measurements` review, or `*`
   locks that row, and no longer the observation's save or its other child
   rows. It covers
   the pull's image apply, the post-push per-photo apply (`reconcile_child`), the measurement
@@ -1587,7 +1623,7 @@ before it writes anything. No released producer creates such an item.
 **The three column sets** of `save_observation` (D0 §1) are exported by the
 registry and printed below. sporely-web's
 `private.observation_column_dispositions()` (D1, `20261214120000`) holds the
-same 73 rows; `row_version` is the one column production does not have yet.
+same 73 rows; `row_version` is the one column production gains with D4a.
 The block is a contract artifact: sporely-py's
 `tests/test_observation_field_registry.py` keeps it equal to the registry,
 and a server change to a disposition changes this block, the registry and
@@ -1775,11 +1811,14 @@ desktop on `save_observation` (D3)"). What remains:
 - Linked measurements get one decision per row the same way (S4b, `measurement_decision.classify_measurement` over `compare.MEASUREMENT_FIELDS`, the parent compared as the local photo's cloud id; `gallery_rotation` never decides): only this desktop changed it, one PATCH of the changed fields pinned by `row_version` and the parent photo (media keys only onto the keys read); only the cloud changed it, the pull applies it in one transaction that reads the local row, its parent and its baseline again and checks the review lock and any outstanding write; both, or no baseline and the sides differ, one review of that measurement (`measurement:<cloud id>`). A lost key-only measurement write (`image_key`/`thumb_key`, unversioned) over the old keys is uncertain, held and reported, never resent. A new cloud measurement is not imported under a collective or whole-row review, and is inserted (with its own baseline) only under a photo on this device. A measurement this desktop creates gets its link and baseline in the commit that consumes its create record, and is created only under a photo the observation's inventory holds (read again when the photo was created after the read: never under a photo the cloud moved elsewhere). An inserted measurement's photo is checked again in the insert's transaction.
 - Photo removals (R2a): the record the local deletion writes (`image_tombstones`) is sent as its observation's own work (R2a part 2, `reconcile_child.push_observation_photo_removals`): the push visits every linked observation with a queued removal (a quiet sync included), and sends its removals after settling its outstanding child writes and before its child read (an unanswered removal keeps its record for the next sync and stops only that observation's other removals; the push goes on), one row at a time, as a child operation (`tombstone`) of the live observation linked to the cloud observation it was queued under: a PATCH of `deleted_at` pinned to the row's `row_version` and that parent, authorized under the photo's review lock (own, collective `images`, `*`) and the privacy hold, recorded before it is sent and settled from its record after a lost answer (a removal is landed when the row is removed, whatever its exact time). A row already removed in the cloud gets no write; a row moved to another observation is not this removal's (its queued record is dropped, so the new observation imports it, and a review of the photo left on the old observation ends with it); a photo the cloud changed since this desktop last acknowledged it is reviewed, not removed; a photo under review, or whose observation is not linked here, waits and stays queued; nothing is sent with a client of another account than the one the database syncs with. The acknowledgement completes the queued record in the same commit. Every delivery, first or again, requires the queued record in its authorization: a removal the user cancelled (rechecked the photo) is never sent again, and one that lands after the cancellation is reviewed (decided in the acknowledging transaction, on every response path). While a removal is queued, a pull keeps the photo's baseline (a later web edit still reads as one). The account check reads the profile's `linked_cloud_user_id`. A retained image ("delete cloud copy") keeps its anchor protection by its cloud id. Each record says whose intent it carries (`image_tombstones.intent`, R2c): `local` (the user's deletion, cloud-copy removal or move here; sent), `observed` (a removal read in the cloud, or a pull's own deletion; recorded as done, never sent) or `unknown`. A new local removal over an earlier synced or observed record of the same cloud row makes it `local` and pending again. The startup migration gives every older record its intent once from its shape (a local image id or a local file path: `local`; a cloud storage key: `observed`, completed; no path: `unknown`, completed, since a cloud-copy removal, a file-less moved photo and an observed removal of a row without a storage key look alike). Only a `local` record is ever sent (every delivery's authorization requires it): the conversion completes every pending `observed` and `unknown` record (an `unknown` record whose cloud row a local photo still holds is dropped instead, so the photo reads as uploaded), and the sender completes, without a write and only while it is still not the user's, any `unknown` record met later (an older build's after a downgrade); the photo stays in the cloud (owner decision 2026-12-22). The conflict gate never converges away the review of an observation with a queued removal (only the user's Apply ends it; keeping or downloading the photo cancels the removal). A resolution that keeps or downloads the cloud photo cancels this device's queued removal in the Apply. Protected microscope anchors cancel their removal as before.
 - "Keep only on this device" (R2a, R2c): a photo or measurement the user kept here in a resolution is never prepared, created or uploaded by the ordinary push, gets no metadata-only anchor row, and is not pending media; the create authorization reads the choice in its transaction. The choice is the local row's own record (`sync_kept_local_photos`, `sync_kept_local_measurements`, R2c), written and withdrawn by the Apply, and ended by any link installed on the row: it stays with the row when the row is moved to another observation (owner decision 2026-12-21: the move never uploads it), when the source observation is unlinked or deleted, and across an account reset; deleting the row deletes it; a later upload choice for the row in any observation's comparison, or a link on the row, ends it. A linked row whose cloud row moved to another observation is offered as this device's only; any choice for it ("upload" included) keeps it only on this device and ends its stale link, because its `sync_key` is the moved row's and stays immutable (owner decision 2026-12-22). The observation baseline's accepted asymmetry holds only the "keep only in the cloud" choices. Derived outputs (the structured spore summaries, the public mosaic) leave out measurements kept only on this device and the measurements of a kept photo (owner decision 2026-12-21; R3, "Derived jobs" below).
-- Every child create (a photo or measurement INSERT) is an operation record authorized under the same lock and the privacy hold, `authorized` until a commit turns it `sending` just before its one request (only while its local row still exists unlinked with its key). A lost answer is settled by the row's `sync_key`: found, the next push links it by its key; not found, the create is uncertain: held, reported and sent again only by the user's "Upload again", which keeps the child work owed. A definite refusal ends the record.
-- Derived jobs (R3, `jobs.run_jobs`): the public spore mosaic and the structured spore summaries are computed from one set of local rows (`job_inputs.public_measurement_rows`): measurements linked to a cloud row, on a microscope photo linked to a cloud row that is not removed. A job is owed when no verified output is recorded for the observation's cloud binding and the digest of its current inputs (`observation_sync_job_outputs`; the mosaic's digest includes the spore-data visibility, the photos' scale and source-file size, time and path, and the pipeline version; the summaries' is their content). Nothing records "owed". They run after the child writes of an ordinary push, which reads the inventory again: a measurement that differs from its cloud row holds them, one the cloud does not hold on a live photo is no input. They never run while an input is under review, a child write is outstanding or the privacy hold applies (checked in the transaction that starts each job, which forgets the recorded output, and again before each change of what is served). The digest is recorded only after what is served was read back and is exactly the output for inputs that are still current; a missing summary table is no verified output. A media sync visits every listed observation that owes a job; a failed job is an error of the sync and keeps the observation pending; a held one says why in the log, and in the message of a widening it holds.
+- Every child create (a photo or measurement INSERT) is an operation record authorized under the same lock and the privacy hold, `authorized` until a commit turns it `sending` just before its one request (only while its local row still exists unlinked with its key). A lost answer is settled by the row's `sync_key`: found, it landed: the local row is linked to it in the commit that ends the record, with what was sent as its baseline (R5), so a local edit made since is sent and one on both sides is that row's review; not found, the create is uncertain: held, reported and sent again only by the user's "Upload again", which keeps the child work owed. A definite refusal ends the record.
+- Measurement deletions (R5, owner decision 2026-12-23): a measurement the user deletes on the desktop is **hard-deleted** in the cloud (`spore_measurements` has no tombstone; the owner `DELETE` policy and grant exist). On the server its `spore_measurement_mosaic_tiles` row cascades, a `spore_annotations.measurement_id` naming it becomes NULL, and the parent observation's `updated_at` moves; the write-block, brake and banned-writer triggers apply. The deletion is queued in the local table `measurement_tombstones` in the transaction that deletes the local row, and only by the user's own deletion of a measurement (or the old scale bar when it is set again): never from a missing local row, a pull, an observed cloud removal, an unlink, an account reset, an import or a restore, nor for a measurement kept only on this device; deletions made before the queue existed are not sent. Deleting a photo queues none (the photo's own removal hides its measurements, and a restore brings both back); deleting an observation queues none and drops what it had queued. A push, in every sync mode, sends each as one `DELETE` pinned to `row_version`, the parent photo and the owner, as a child operation under the row's review lock and the privacy hold, settled from its record after a lost answer (landed: the row is gone). A row whose content or parent changed since the acknowledged baseline is reviewed; the dialog offers to delete it in the cloud, download it, or keep it only there. Until it is sent, a pull or Download from Cloud never imports the row again, and a widening waits. A row the cloud observation no longer holds ends the entry without a write.
+- Photos moved in the cloud (R5, owner decisions 2026-12-22): when the cloud moved a photo to another observation and this device holds it (linked, or kept only here with the same `sync_key`) in the old one, the pull records a review of the photo under its **new** observation (`photo:<cloud id>`) and imports no second copy. "Move this device's copy here" moves the local photo, its measurements, their baselines, the media receipt and queued measurement deletions to that observation and links it by its unchanged `sync_key`; nothing is written to the cloud, and the old observation's review of the photo ends with it. "Keep only in Sporely Cloud" ends the review and leaves the local copy where it is.
+- The free statistics text (`observations.spore_statistics`, R5, owner decision 2026-12-23) leaves out measurements kept only on this device, measurements of kept photos included. A keep or upload choice moves the text in the same Apply; a push first corrects a text that still counts them.
+- Derived jobs (R3, `jobs.run_jobs`): the public spore mosaic and the structured spore summaries are computed from one set of local rows (`job_inputs.public_measurement_rows`): measurements linked to a cloud row, on a microscope photo linked to a cloud row that is not removed. A job is owed when no verified output is recorded for the observation's cloud binding and the digest of its current inputs (`observation_sync_job_outputs`; the mosaic's digest includes the spore-data visibility, the photos' scale and source-file size, time and path, and the pipeline version; the summaries' is their content). Nothing records "owed". They run after the child writes of an ordinary push, which reads the inventory again: a measurement that differs from its cloud row holds them, one the cloud does not hold on a live photo is no input. They never run while an input is under review (one exception, owner decision 2026-12-23: under a review of photos or measurements only, the mosaic job still deletes an outdated mosaic, by the retirement rules below; it renders and uploads nothing and stays owed), a child write is outstanding or the privacy hold applies (checked in the transaction that starts each job, which forgets the recorded output, and again before each change of what is served). The digest is recorded only after what is served was read back and is exactly the output for inputs that are still current; a missing summary table is no verified output. A media sync visits every listed observation that owes a job; a failed job is an error of the sync and keeps the observation pending; a held one says why in the log, and in the message of a widening it holds.
 - Mosaic retirement (R3, owner decisions 2026-12-22, `spore_mosaic.py`): after the job at most one mosaic of the observation is served, and it shows only public inputs. The job reads every mosaic row of the observation and account and their tiles (complete, or nothing is changed), and deletes each one not proven to show only current inputs **before** it renders anything: the stored object first, then its row, whose tiles cascade. Every mosaic goes when the spore data is not public or no input is left. Proof: every tile's measurement is an input, and no tile is missing (as many tiles as this desktop recorded for that object in `observations.mosaic_signature`, or, for any other mosaic, every cell without a tile is blank in the stored atlas itself: a purged measurement takes its tile row along, not its pixels). An object that a remaining mosaic row or a photo names, or outside `<user>/<observation>/spore_mosaic*`, is never deleted. A failed object deletion keeps the row and the job; a crash in between leaves the row, and the next run repeats the deletion (a missing object is done). After an interrupted run the stored object is checked before its row is trusted. A valid mosaic stays while its replacement is rendered and stored, also when that fails; its object then goes before the row names the new one, so no atlas that was served is left unnamed. It stays for good when a spore it shows cannot be rendered here because its source file is missing (the job is then done until the inputs change); a file that is here but cannot be read or decoded is a failure, tried again, and never yields a lesser mosaic. A served mosaic whose recorded signature is the current digest and whose tiles are exactly the renderable inputs is accepted by reads alone (the first run after the upgrade); a rebuild with the same pixels and tiles writes nothing. A copy cached by a browser or CDN outlives the deletion.
 - Cover keys (R3, `jobs.refresh_cover_keys`): a push, in every sync mode, compares the observation's `image_key` / `thumb_key` with its first photo that has a file (by `sort_order`, then id) and writes them in one PATCH conditional on the keys read, when both are empty or `image_key` names another photo of the observation (none has a file: they are cleared). A cover that names no photo of it, or half a pair, is another client's and stays. This runs before a widening goes, so a removed photo is never published as the cover.
-- Privacy first, widening last (V8, R3): a push makes one save per observation. It goes before the child writes and the jobs, except one whose only disclosure changes are this device's own widenings (a wider audience, Public GPS on, a wider spore-data visibility, publishing a draft), which goes after them; the cloud's own disclosure changes are applied before any job runs. A widening never goes in the first position, beside a narrowing or a change another client made: it waits for the next sync. An unanswered or postponed widening is not sent again by a later sync: it is settled and decided again. The jobs also wait while the cloud's spore data is less public than here without an edit of this device (another client narrowed it; the pull or the save applies it first). A save that would widen is refused in the transaction that records it, and again at every delivery, while this sync has no complete read of the observation's photos and measurements, a job has no verified output for the inputs the observation will have after the save, a child write is outstanding, a photo removal is queued, bytes of an unchecked photo are not removed yet (`disclosure.widening_hold`), or a linked photo (its values or its file) or measurement was changed here since it was last acknowledged (an addition not sent yet holds nothing); it is then classified again without the widening units, the rest goes, and the row stays pending with their intents until a later sync. The hold and what keeps the job owed are reported at every sync. A resolution's choices go through this same save (R4).
+- Privacy first, widening last (V8, R3): a push makes one save per observation. It goes before the child writes and the jobs, except one whose only disclosure changes are this device's own widenings (a wider audience, Public GPS on, a wider spore-data visibility, publishing a draft), which goes after them; the cloud's own disclosure changes are applied before any job runs. A widening never goes in the first position, beside a narrowing or a change another client made: it waits for the next sync. An unanswered or postponed widening is not sent again by a later sync: it is settled and decided again. The jobs also wait while the cloud's spore data is less public than here without an edit of this device (another client narrowed it; the pull or the save applies it first). A save that would widen is refused in the transaction that records it, and again at every delivery, while this sync has no complete read of the observation's photos and measurements, a job has no verified output for the inputs the observation will have after the save, a child write is outstanding, a photo removal or a measurement deletion is queued, bytes of an unchecked photo are not removed yet (`disclosure.widening_hold`), or a linked photo (its values or its file) or measurement was changed here since it was last acknowledged (an addition not sent yet holds nothing); it is then classified again without the widening units, the rest goes, and the row stays pending with their intents until a later sync. The hold and what keeps the job owed are reported at every sync. A resolution's choices go through this same save (R4).
 - Known limitations (accepted by the plan owner, 2026-10-16, for the limited release): the no-baseline refusal is not yet honoured on two desktop paths — the prepared-upload loop can absorb the refusal and still store a baseline, and automatic conflict finalization can snapshot an unresolved image — so a stale local value can be pushed on a later sync. Other inherited desktop silent-overwrite risks (derived `species_guess`, pulls that ignore cloud clears, writers outside `push_image_metadata`, unconditional writes) are listed in sporely-py `docs/verification/2026-10-desktop-metadata-known-risks.md`. The whole-image conflict check can report false conflicts; those stop safely. A structural redesign (edit intent, conditional writes, atomic refusal state, reliable baselines, one enforcement point) is a separate future project.
 - Refresh the baseline after success: an observation's from the save's acknowledged row (D3).
 
@@ -1817,7 +1856,7 @@ desktop on `save_observation` (D3)"). What remains:
 
 The web find-detail page writes only what the user changed on the page
 (sync-integrity B1, 2026-12-14). Since D2 the change set below is one
-`save_observation` call (next section); the released web app before D4 sends
+`save_observation` call (next section); the released web app before D4a sends
 the same change set through the direct writes described at the end of this
 section.
 
@@ -1860,13 +1899,16 @@ section.
   even where they equal the loaded ones, so an assessment stored since the
   page loaded is not left beside the new name.
 
-Before D2 (the released web app until D4) the identification goes through
+Before D2 (the released web app until D4a) the identification goes through
 `set_observation_identification_v2`, the location through
 `set_observation_location`, and the scalar columns in one owner-filtered
 PATCH whose column-missing retries for older deployments drop only the
 columns the error names. Those writes are unconditional: a column the user
 did change still overwrites a concurrent desktop edit of that same column. The
 version check of D2 closes that; the scalar diff is its `p_changes`.
+Android builds older than the D4a release (0.7.19 and earlier) predate B1:
+until they are updated they send the whole form, the W1 behaviour of the
+audit, not this change set.
 
 Open points, for the D0 decisions on taxon-dependent fields:
 - A rejected AI candidate (an unusable name) still writes that candidate's Red
@@ -1881,7 +1923,8 @@ Open points, for the D0 decisions on taxon-dependent fields:
 
 Sync-integrity package D2 (sporely-web PR #97) sends the find-detail change
 set above, and the offline queue's creation, through `save_observation`. It
-reaches users only with D4, after `save_observation` is live in production.
+reaches users with D4a (the web deploy and the Android release), after
+`save_observation` is live in production.
 
 - **Find detail.** Save, the AI selection and the map pick each make one
   `save_observation` call against the `row_version` the page loaded: the B1
@@ -2026,9 +2069,9 @@ change plus an owner-intent change of the marker.
 - Pull needs no special case: measurement import already attaches to any
   microscope parent regardless of type.
 
-Known limitation, separate follow-up: deleting an individual measurement on
-the desktop records no cloud deletion intent, so a deletion does not
-propagate and retirement rarely becomes reachable until it does.
+A measurement deleted on the desktop is deleted in the cloud (R5; released
+desktops up to v1.0.1 record no such deletion), so a parent that lost its
+last measurement becomes retirable.
 
 Regression: `tests/test_owner_sync_metadata_parents.py` (observation-917
 shape: excluded image, three cheilocystidia, no spores).
@@ -2278,10 +2321,10 @@ fast path would otherwise miss. Detection works as follows:
 ### One sync at a time (desktop, R2c)
 
 Every desktop sync entry point (push, pull, Download from Cloud, the conflict
-dialog's Apply, media materialization, "Upload again")
-runs under one lock (`utils/cloud_sync_impl/sync_lock.py`): a re-entrant
+dialog's Apply, media materialization, "Upload again", "Import to this computer") and the
+switch to another database folder run under one lock (`utils/cloud_sync_impl/sync_lock.py`): a re-entrant
 process-wide lock and an operating-system file lock on
-`<database>.sync-lock`, so a second app instance on the same profile is
+`<database>.sync-lock` (the database's real path, links resolved), so a second app instance on the same profile is
 excluded too. A second entry point is refused (`SyncBusyError`) before it
 reads or writes anything; Apply waits up to 30 seconds first. A database
 the startup migration (`init_database`) has not migrated to its R2c markers
@@ -2293,6 +2336,18 @@ recheck of an automatic commit); checks against the cloud changing (row
 versions, baselines) and against the user's local edits (revision, B2
 guards) stay, and so do Apply's checks against a sync that ran while the
 dialog was open.
+
+### Restoring the cloud database
+
+A logical restore restarts every child `row_version` at 1, so a version a
+desktop holds can name other content. This is an operational rule, not a
+check: after a logical restore of production, no desktop syncs until its
+child baselines were cleared (`DELETE FROM child_sync_baselines` on a backed-up
+profile, app closed), after which every photo and measurement is classified
+again without a baseline (equal rows are taken as they are, differing ones
+are reviewed). The step has not been rehearsed: try it on a copy of the
+profile first. A physical (point-in-time) restore keeps the versions but
+moves them back; the same rule applies.
 
 ### Local sync state and the guarded commit (desktop, sync-integrity B2)
 

@@ -68,6 +68,7 @@ LEGACY_PATHS: dict[str, str] = {
     'account.calibration_image': 'calibration reference image upload',
     'account.reference_library': 'reference library write RPCs (sync_reference_*, sharing, curation)',
     'account.reference_capabilities': 'record_reference_client_capabilities RPC',
+    'account.client_activity': 'record_client_activity RPC (daily client activity)',
     # One-off operator tools outside the app (tools/).
     'tool.migrate_images_to_r2': 'tools/migrate_images_to_r2.py: photo storage_path PATCH',
     'tool.repair_supabase_storage_media':
@@ -101,6 +102,7 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'account.reference_library': (frozenset({'POST'}), r'rest/v1/rpc/[a-z_0-9]+'),
     'account.reference_capabilities': (frozenset({'POST'}),
                                        r'rest/v1/rpc/record_reference_client_capabilities'),
+    'account.client_activity': (frozenset({'POST'}), r'rest/v1/rpc/record_client_activity'),
     'tool.migrate_images_to_r2': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'tool.repair_supabase_storage_media': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
 }

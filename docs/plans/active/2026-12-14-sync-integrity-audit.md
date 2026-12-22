@@ -1039,6 +1039,18 @@ The RPC outcomes and the three registry sets are fixed in D0, before C1.
 | D5 | **Enforcement (owner-gated):** revoke table `UPDATE`, grant the cover columns, verify effective privileges, revoke the old RPC signatures, update the old-client block list; deletion item 18 | legacy bypass | production permission change | after D4, and after queued captures and installed app builds are upgraded |
 | D6 | The same pattern for `observation_images`, then `spore_measurements`; then the child-level deletions | — | Supabase migrations | same order as D1 to D5 |
 
+**D5 prerequisite: desktop client activity (2026-12-18).** D5 waits until
+installed app builds are upgraded. To see which desktop versions are still in
+use, the desktop reports `record_client_activity` with `client='desktop_app'`
+and its app version (`utils/client_activity.py`, a separate PR off `main`,
+outside the D4a release candidate; no schema or admin change). Before D5,
+confirm from `client_activity_daily` that no desktop below the D4 release has
+reported recently. Only builds that carry this reporter appear there, so a
+desktop older than it is visible only by its absence; weigh that before
+concluding. When the S2 write boundary (`sync_writer`) lands, the call needs
+its own inventoried path (`account.client_activity`, POST
+`rest/v1/rpc/record_client_activity`).
+
 **Order (owner decision, 2026-12-14: D before B2's push changes).** The intent
 specification (#119) showed that every pre-D3 push mechanism needs an interim
 guarantee. Those are a conditional PATCH, a settlement deadline, and a rule for

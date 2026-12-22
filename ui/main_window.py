@@ -3975,6 +3975,12 @@ class ArtsobservasjonerSettingsDialog(QDialog):
             SettingsDB.set_setting("profile_email", str(email or "").strip())
             self._cloud_client = client
             self.set_hint(self.tr("Logged in to Sporely Cloud"), tone="success")
+            try:
+                from utils.client_activity import report_client_activity_in_background
+
+                report_client_activity_in_background(client, "sign_in")
+            except Exception:
+                pass
             settings_hub = self._settings_host()
             if settings_hub is not None and hasattr(settings_hub, "_on_cloud_login_changed"):
                 try:

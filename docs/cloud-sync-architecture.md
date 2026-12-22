@@ -66,6 +66,7 @@ Sibling modules that share sync responsibility (do **not** assume
 | `database/reference_use_sync_reconciliation.py` | Stage 4g complete-feed observation-use reconciliation. It preserves frozen snapshots, maps verified observation identities, and applies baseline-aware updates/tombstones without rebuilding evidence. |
 | `utils/reference_cloud_adapter.py` | Typed boundary over the four normalized-reference RPC writers and four completely paginated owner readers. It validates payloads/results and classifies transport failures without planning or persistence policy. |
 | `utils/reference_client_capabilities.py` | Stage M reference client capability: per-profile device id, the declared `reference_snapshot_versions` (derived from the shipped v2 readers), the once-per-session device report, and the capability-hold fingerprint/marker used by the executor for `requires_newer_client` / `older_client_active`. Owner sets, uses and curated forks are read through `list_reference_library_feed` full pulls (`SporelyCloudClient._list_reference_library_feed`). |
+| `utils/client_activity.py` | Desktop client activity (`record_client_activity`, `client='desktop_app'`, the running app version): after an authenticated startup and a sign-in (which is also an account switch), and at most once per account, UTC day and version after a sync run (`_CloudAutoSyncWorker`). Best effort on a daemon thread, never blocks startup, sign-in or sync; no request without a signed-in account. Sent through `SporelyCloudClient.record_client_activity` (`_rpc`, so it honours the upload-refusal latch); blocked in Download from Cloud and not sent after a download-only run. Telemetry only, no observation data. |
 | `utils/r2_storage.py` | Low-level R2/Worker storage adapter |
 
 Normalized reference transport state is deliberately separate from the domain
@@ -237,7 +238,7 @@ Runs inside observation push/pull, not as a separate top-level mode:
   applied per observation; identity prefetch via
   `fetch_remote_measurement_identity_cache` (`utils/cloud_sync_impl/measurements.py`).
 - Push: `client.push_measurement()` (L15968, upsert with no-op detection),
-  `client.delete_cloud_measurements_for_image()` (L16063). No identity is
+  `reconcile_child.send_measurement_deletion()` (a queued deletion, R5). No identity is
   written back onto a cloud row.
 
 ### Image / media sync
@@ -330,14 +331,14 @@ ordinary sync after the dialog. The narrowing under review is
 | Pull identity | `_find_local_observation_for_remote_cached` (`utils/cloud_sync.py`), `classify_remote_sync_key` / `remote_sync_key` (`utils/cloud_sync_impl/pull_identity.py`) | Pair a cloud row with a local row by cloud id, else by `sync_key`; never by an integer. A key held by an unlinked local row is left to the upload state machine (no second local row); a key held by a row linked elsewhere is skipped as an identity conflict. Pulled rows store the cloud key (NULL stays NULL) | Matching on `desktop_id`; writing an identity onto a cloud row | Read columns carry `sync_key` as an optional group, dropped on a server without the key schema so pull keeps working |
 | Observation pull | `pull_all` per-candidate loop (L22251+) | Apply remote updates to clean local rows; import new | — | Conflicted rows are skipped, not overwritten |
 | Taxonomy identity sync | `_remote_identity_claim`, `_classify_identity_sync_change` (`utils/cloud_sync_impl/reconciliation/identity.py`), `_local_identity_columns_for_remote_claim`, `_apply_remote_identity_to_local` (`utils/cloud_sync_impl/identity_state.py`); push as the identity operation of `save_observation` (`build_identity_operation`, `identity_clear_allowed`, `tuple_enrichment_due`, `utils/cloud_sync_impl/observation_save_push.py`, D3); the cloud release's refusals of a desktop identity, per cloud observation (`record_identity_release_refusal`, `identity_refused_by_cloud_release`, `utils/cloud_sync_impl/identity_refusals.py`) | Map the cloud identity to one conservative local identity (`cloud_selected_unverified`, or `external_id_resolution` when the cloud's provider tuple resolves locally to the same concept: `_verified_cloud_selection`); three-way identity change/conflict detection as the virtual field `taxon_identity` | Copying identity columns as ordinary snapshot fields; PATCHing identity | Contract: "Cloud → desktop taxonomy identity" and "Identity in change detection" |
-| Measurement push/pull | `push_measurement` (L15968), `pull_measurements_for_images` (L15812), `delete_cloud_measurements_for_image` (L16063) | Linked: verify by `cloud_id` under the parent image and PATCH only on a semantic difference; unlinked: child create path; paginated pull | Re-creating a linked row whose cloud copy is gone; re-parenting | Measurements may reference metadata-only anchors. `_push_measurements_for_observation` raises after the loop when any row failed, so the observation stays dirty |
+| Measurement push/pull | `push_measurement` (L15968), `pull_measurements_for_images` (L15812), `child_reconcile.send_queued_measurement_deletions` (R5) | Linked: verify by `cloud_id` under the parent image and PATCH only on a semantic difference; unlinked: child create path; paginated pull | Re-creating a linked row whose cloud copy is gone; re-parenting | Measurements may reference metadata-only anchors. `_push_measurements_for_observation` raises after the loop when any row failed, so the observation stays dirty |
 | Calibration push/pull | `push_calibrations` (`utils/cloud_sync_impl/calibrations.py`), `pull_calibrations` (`utils/cloud_sync_impl/calibrations.py`), `push_calibration_metadata` (L15086), `push_calibration_reference_image` (L14955) | Calibration identity, data, reference image | — | Local-wins repair: `repair_calibrations_local_wins` (`utils/cloud_sync_impl/calibrations.py`) |
 | Bulk PostgREST pagination | `SporelyCloudClient._get_paginated` (L14703) | Exhaustively page past the server `db-max-rows` cap | Any bulk `_get` without paging | Callers MUST pass a deterministic `order=` with `id.asc` tie-breaker; page failure propagates; **partial results are never returned** |
 | Bulk readers (must stay on `_get_paginated`) | `list_remote_observations`, `list_remote_calibrations`, `pull_web_observations` (L15749; every client's rows — the cloud inbox drops those held locally via `remote_observations_not_on_this_desktop`), `pull_measurements_for_images` (L15812), `pull_bulk_image_metadata` (L15865) | Complete remote collections | Single-shot `_get` for unbounded sets | See section F |
 | Metadata-only microscope anchors | `_is_metadata_only_microscope_cloud_image` (`utils/cloud_sync_impl/image_policy.py`), `_is_local_metadata_only_microscope_anchor` (`utils/cloud_sync_impl/image_policy.py`), `_ensure_metadata_only_microscope_image_for_public_spores` (`utils/cloud_sync_impl/anchors.py`), `_metadata_only_microscope_image_payload` (`utils/cloud_sync_impl/anchors.py`), `_set_cloud_image_metadata_only_state` (`utils/cloud_sync_impl/sync_state.py`) | Anchor lifecycle, separate from byte storage | Byte predicate; publication logic | `storage_path IS NULL` + `image_type='microscope'` = deliberate anchor, not breakage |
 | sync_status (derived) | `commit_sync_result` and `install_link` (`utils/cloud_sync_impl/sync_commit.py`); `database/observation_sync_state.py` (`record_local_*`, `hold_for_sync`, `mark_child_pending`, `record_review`, `forget_cloud_binding`, `refresh_sync_status`, `select_observation_ids`) | Sync-integrity B2: `sync_status` is derived from intents, hold, review and child-pending in the same transaction as every change to them; sync results commit once, guarded by the revision, `cloud_id` and link generation they read | Direct SQL updates on `sync_status`; unconditional stamps | Push and pull settle a row only in the final guarded commit, after media and baseline; a user edit made meanwhile stays pending. The quota block (`blocked`) stays separately selectable |
 | Cloud deletion (soft) | `reconcile_child.send_photo_tombstone` (child operation `photo.tombstone`) | PATCH `deleted_at` on one image row pinned to its `row_version` and parent; **no storage removal** | Hard delete during routine sync | Contract rule 5 |
-| Cloud deletion (hard) | `delete_cloud_observation` (L16067), `delete_cloud_measurements_for_image` (L16063) | Full observation teardown: Worker storage remove first (abort-on-partial keeps it retryable), then DELETE image rows, then observation row | Routine sync loops | Only explicit user deletion flows |
+| Cloud deletion (hard) | `delete_cloud_observation` (L16067), `reconcile_child.send_measurement_deletion` (child operation `measurement.delete`) | Full observation teardown: Worker storage remove first (abort-on-partial keeps it retryable), then DELETE image rows, then observation row | Routine sync loops | Only explicit user deletion flows |
 | Media deletion | `_storage_remove` (L14796) | Worker-owned dual-bucket delete + quota accounting | Direct S3 deletion (legacy-only, never lifecycle cleanup) | |
 | Pull-only enforcement | `PullOnlyCloudClient` (`utils/cloud_sync_impl/pull_only.py`), `_PULL_ONLY_BLOCKED_CLIENT_METHODS` (`utils/cloud_sync_impl/pull_only.py`), `_PULL_ONLY_ALLOWED_READ_METHODS` (`utils/cloud_sync_impl/pull_only.py`) | Fail-closed allowlist proxy; records `write_attempts` | Any Download-from-Cloud path using a raw client | Unrecognized callables are blocked too — an allowlist, not a denylist |
 
@@ -389,7 +390,6 @@ Every path that can change cloud state funnels through methods on
 | --- | --- | --- |
 | `push_observation` (L15120, PATCH branch L15142) | `observations` row | push loop |
 | `push_image_metadata` (PATCH L15261/L15267) | `observation_images` metadata | image push |
-| `set_image_storage_path` (L15292) | `storage_path` | upload finalize |
 | `set_image_original_storage_path` (L15280) | `original_storage_path` | original upload |
 | `send_photo_tombstone` (child operation) | `deleted_at` | tombstone processing |
 | `push_measurement` (PATCH L16021/L16056) | `spore_measurements` | measurement push |
@@ -406,7 +406,7 @@ POST-transported; treat any state-mutating RPC as a write.
 ### PostgREST DELETE (`_delete`, L14786)
 
 `delete_cloud_observation` (L16112 image rows, L16119 observation row),
-`delete_cloud_measurements_for_image` (L16065). Hard deletes; reserved for
+`reconcile_child.send_measurement_deletion` (one queued measurement). Hard deletes; reserved for
 explicit user deletion flows and verified maintenance.
 
 ### Storage / R2 upload
@@ -586,7 +586,7 @@ Canonical desktop states (contract) and how they combine:
 
 State transitions are owned by: `set_image_cloud_selected` (uncheck/recheck
 lifecycle), `push_photo_tombstones` (delete-pending → deleted),
-upload finalize (`set_image_storage_path` → uploaded),
+upload finalize (`push_image_metadata` → uploaded),
 `_ensure_metadata_only_microscope_image_for_public_spores` (anchor
 creation).
 

@@ -203,6 +203,7 @@ from utils.sync_client_identity import (
     UPLOAD_BLOCK_SETTING,
     UPLOAD_BLOCK_UPGRADE_REQUIRED,
 )
+from utils.client_activity import report_client_activity_in_background
 from utils.cloud_sync import (
     ACCOUNT_MISMATCH_MESSAGE,
     CHILD_VERSIONS_MISSING_MESSAGE,
@@ -589,6 +590,13 @@ class _CloudAutoSyncWorker(QThread):
             )
             if self.isInterruptionRequested():
                 raise KeyboardInterrupt
+            if not self._pull_only:
+                # Daily activity, best effort on a daemon thread; Download
+                # from Cloud stays a zero-write mode.
+                try:
+                    report_client_activity_in_background(client, "sync")
+                except Exception:
+                    pass
             if "skipped" not in result:
                 result["skipped"] = False
             emit_start = time.perf_counter()
