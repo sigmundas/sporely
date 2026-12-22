@@ -238,10 +238,11 @@ def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_gen
     of one child row; returns the acknowledged row.
 
     ``baseline_of(row)`` is the baseline projection of a row; the row's new
-    baseline is ``previous_baseline`` (or, without one, the row as read)
-    with only the sent fields taken from the acknowledged row (V6: a
-    baseline is what an acknowledged write sent, never a cloud value nobody
-    applied locally). A zero-row answer is read again before anything is
+    baseline is ``previous_baseline`` with only the sent fields taken from
+    the acknowledged row (V6: a baseline is what an acknowledged write sent,
+    never a cloud value nobody applied locally). A row without one gets none
+    from a write: only a classified read (``_keep_child_baseline_current``),
+    a create or an apply establishes a baseline. A zero-row answer is read again before anything is
     decided; a definite refusal abandons the operation; no answer leaves it
     outstanding for the next sync to settle."""
     unit = state.photo_unit(cloud_id) if kind == 'photo' else state.measurement_unit(cloud_id)
@@ -257,15 +258,18 @@ def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_gen
                     baseline_of=baseline_of, previous_baseline=previous_baseline, pending_jobs=pending_jobs)
 
 
-def _acknowledged_baseline(kind: str, previous: dict | None, before: dict, projection: dict, sent: dict,
-                           baseline_of) -> tuple[dict, bool]:
-    """The baseline after an acknowledged write: ``previous`` (without one,
-    the row as read before the write, whose content the decision found equal
-    to this desktop's) with the sent fields and the non-content columns
-    taken from the acknowledged row's ``projection``; ``True`` when that
-    equals the whole acknowledged row."""
+def _acknowledged_baseline(kind: str, previous: dict | None, projection: dict, sent: dict
+                           ) -> tuple[dict | None, bool]:
+    """The baseline after an acknowledged write: ``previous`` with the sent
+    fields and the non-content columns taken from the acknowledged row's
+    ``projection``; ``True`` when that equals the whole acknowledged row.
+    ``None`` without a previous one: the write (an anchor's purpose, a
+    restore) says nothing about the row's other fields, so a disagreement
+    in them is still a review, never this desktop's to send."""
+    if previous is None:
+        return None, False
     content = set(compare.PHOTO_FIELDS if kind == 'photo' else compare.MEASUREMENT_FIELDS)
-    merged = dict(previous) if previous is not None else dict(baseline_of(before))
+    merged = dict(previous)
     for key, value in projection.items():
         if key not in content or key in (sent or {}):
             merged[key] = value
@@ -282,8 +286,7 @@ def _acknowledge(op: ChildOp, row: dict, *, cloud_id: str, local_id: int | None,
         # answer included).
         pending_jobs = MEASUREMENT_JOBS
     version = row.get('row_version')
-    baseline, full = _acknowledged_baseline(op.kind, previous_baseline, op.before, baseline_of(row), op.sent,
-                                            baseline_of)
+    baseline, full = _acknowledged_baseline(op.kind, previous_baseline, baseline_of(row), op.sent)
     acknowledge_child_op(
         op, baseline=baseline, row_version=version if isinstance(version, int) and full else None,
         cloud_id=cloud_id, local_id=local_id, pending_jobs=pending_jobs,
