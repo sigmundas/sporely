@@ -594,8 +594,8 @@ def test_r10_4a_the_first_delivery_never_sends_a_unit_reviewed_after_recording(t
     _desktop_edit(obs_id, notes="desktop")
     real = observation_save_push.record_save_attempt
 
-    def review_after_recording(guard, attempt):
-        result = real(guard, attempt)
+    def review_after_recording(guard, attempt, **kwargs):
+        result = real(guard, attempt, **kwargs)
         _record(obs_id, ["notes"], unread=True)
         return result
 

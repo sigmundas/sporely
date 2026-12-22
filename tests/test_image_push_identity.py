@@ -29,6 +29,9 @@ import pytest
 
 from utils import cloud_sync
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 # ---------------------------------------------------------------------------
 # Fake user-scoped PostgREST image store
@@ -107,7 +110,6 @@ def _make_client(monkeypatch, remote_rows: list[dict], *, user: str = "user-123"
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_apply_image_sample_fields_to_push_payload", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_explicit_image_restore_source", lambda image_id: "")
     monkeypatch.setattr(cloud_sync, "_clear_explicit_image_restore_source", lambda image_id: None)

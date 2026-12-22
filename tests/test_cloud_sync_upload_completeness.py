@@ -29,6 +29,9 @@ from database import models
 from utils import cloud_sync
 from tests.sync_state_helpers import acknowledge_current_media, inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 @pytest.fixture(autouse=True)
 def _d3_observation_saves_accepted(monkeypatch):
@@ -59,7 +62,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             folder_path TEXT,
             artsdata_id INTEGER,
-            publish_target TEXT
+            publish_target TEXT, mosaic_signature TEXT
         );
         CREATE TABLE images (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -8,6 +8,9 @@ import pytest
 from utils import cloud_sync
 from utils.cloud_sync_impl import child_identity
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _client(monkeypatch, *, existing_id="cloud-image-1"):
     client = cloud_sync.SporelyCloudClient("token", "user-1")
@@ -17,7 +20,6 @@ def _client(monkeypatch, *, existing_id="cloud-image-1"):
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     return client
 
 

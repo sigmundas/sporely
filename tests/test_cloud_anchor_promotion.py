@@ -29,6 +29,9 @@ from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import acknowledge_current_media, migrate_sync_state, push_photos  # noqa: E402
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 USER_ID = "user-123"
 

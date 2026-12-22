@@ -47,15 +47,13 @@ from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVE
 
 from utils.cloud_sync_impl import observation_save as wire
 from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (owner of the disclosure rules)
-    NARROWING_SAVED,
+    DISCLOSURE_FIELDS,
     widening_fields,
     widening_hold,
     _SPORE_DATA_RANK,
     _VISIBILITY_RANK,
     _cloud_visibility,
-    _narrower_disclosure_fields,
     _narrowing_target,
-    privacy_hold,
 )
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudWriteRejectedError
 from utils.cloud_sync_impl.observation_identity import (  # the create comparator shares them
@@ -632,10 +630,9 @@ class SaveOutcome:
     # cloud row it read, the version a narrowing under that review is
     # versioned at (D0 §8).
     classified_row: dict | None = None
-    # A widening of the observation's disclosure this save held back (V8):
-    # why, and its units. The rest of the save went; a later save sends it.
+    # Why this save held back a widening of the observation's disclosure
+    # (V8). The rest of the save went; a later sync sends it.
     held_widening: str | None = None
-    held_units: set[str] = field(default_factory=set)
 
     @property
     def settled(self) -> bool:
@@ -966,6 +963,16 @@ def _dispatch(client, observation_id: int, attempt: dict) -> wire.SaveAnswer | E
             # the row again.
             discard_save_attempt(observation_id, request.mutation_id)
             return _AttemptStopped('review_opened')
+        if attempt_widens(attempt) and _widening_held(observation_id):
+            # V8, at every delivery: nothing of it is sent any more. Never
+            # delivered, it is discarded (the caller classifies again without
+            # the widening); an earlier delivery is settled by the next sync.
+            if deliveries == 1:
+                discard_save_attempt(observation_id, request.mutation_id)
+            else:
+                update_save_attempt(observation_id, request.mutation_id, state=STATE_RECOVERY)
+                attempt['state'] = STATE_RECOVERY
+            return _AttemptStopped(WIDENING_HELD)
         if deliveries > 1:
             current = _local_row(observation_id) or {}
             if not _carried_units_unchanged(attempt, current) or sends_reviewed_unit(observation_id, attempt):
@@ -994,6 +1001,29 @@ def _dispatch(client, observation_id: int, attempt: dict) -> wire.SaveAnswer | E
     update_save_attempt(observation_id, request.mutation_id, state=STATE_RECOVERY)
     attempt['state'] = STATE_RECOVERY
     return last_error or CloudSyncError('save_observation: no answer')
+
+
+#: The outcome of a save that would widen the disclosure while it must wait.
+WIDENING_HELD = 'widening_held'
+
+
+def attempt_widens(attempt: dict) -> bool:
+    """Whether the attempt's request, landed on the row it was classified
+    against, would widen the observation's disclosure (V8)."""
+    remote = dict(attempt.get('remote') or {})
+    changes = dict((attempt.get('request') or {}).get('changes') or {})
+    return bool(set(changes) & set(DISCLOSURE_FIELDS)
+                and widening_fields({**remote, **changes}, remote, local_row=False))
+
+
+def _widening_held(observation_id: int) -> str | None:
+    conn = get_connection()
+    try:
+        reason = widening_hold(conn.cursor(), int(observation_id))
+        conn.commit()
+        return reason
+    finally:
+        conn.close()
 
 
 class _AttemptStopped(CloudSyncError):
@@ -1051,6 +1081,8 @@ def handle_answer(client, observation_id: int, attempt: dict, answer, *, local: 
             _record_identity_outcome(cloud_id, local, row_a, outcome)
         acknowledged = acknowledge(client, observation_id, attempt, row_a, replay=replay,
                                    identity_outcome=outcome)
+        if acknowledged and not replay:
+            state.note_cloud_row(observation_id, row_a)     # what the privacy hold compares with
         return SaveOutcome('acknowledged' if acknowledged else 'pending', original_status or '', answer,
                            acknowledged_row=row_a)
     if answer.status == wire.ABANDONED:
@@ -1446,7 +1478,9 @@ def send_save(client, guard: SyncGuard, local: dict, remote: dict, classificatio
                          withheld_units=send_units, withheld_settled=withhold_identity)
         return SaveOutcome('nothing_to_send' if ok else 'pending', '', acknowledged_row=dict(remote))
     attempt = new_attempt(guard, request, classification, local, remote, carried, defaults)
-    recorded = record_save_attempt(guard, attempt)
+    recorded = record_save_attempt(guard, attempt, refuse=(
+        (lambda cursor: WIDENING_HELD if widening_hold(cursor, observation_id) else '')
+        if attempt_widens(attempt) else None))
     if not recorded:
         return _not_recorded(observation_id, recorded, remote=remote)
     answer = _dispatch(client, observation_id, attempt)
@@ -1476,8 +1510,7 @@ def _open_review(observation_id: int, units: set[str], reasons) -> None:
 
 
 def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict, field_changes: dict | None, *,
-                            baseline_obs: dict | None, withhold_identity: bool = False,
-                            children_done: bool = False, only_units: set[str] | None = None) -> SaveOutcome:
+                            baseline_obs: dict | None, withhold_identity: bool = False) -> SaveOutcome:
     """Classify, send and acknowledge one linked observation's own fields.
 
     ``field_changes`` is the three-way classification against the stored
@@ -1489,11 +1522,11 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     once against the answer's row; a refused identity is followed by the
     reduced save at the same expected version (D0 §4.3).
 
-    A unit that widens the observation's disclosure is withheld while
-    ``disclosure.widening_hold`` names a reason (V8: a pending mosaic or
-    summary job, an outstanding child write, a queued photo removal, or,
-    unless ``children_done``, unsent child changes); the rest goes and the
-    outcome's ``held_widening`` says why.
+    A save that widens the observation's disclosure is refused in the
+    transaction that records it (and at each delivery) while
+    ``disclosure.widening_hold`` names a reason (V8); it is then classified
+    again without the widening units, which keep their intents for a later
+    sync, and the outcome's ``held_widening`` says why.
     """
     from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
     from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
@@ -1529,7 +1562,8 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
     reclassified = False
     chosen = _resolution_intents(observation_id, 'chosen')
     outcome = SaveOutcome('pending', 'not sent')
-    for _round in range(3):
+    held_widening: str | None = None
+    for _round in range(4):
         if field_changes is None:
             changes = _analyze_observation_field_changes(guarded, remote, remote)
         else:
@@ -1579,20 +1613,20 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             _open_review(observation_id, classification.conflicts, ['push_blocked', 'unit_conflict'])
             return SaveOutcome('review', 'unit_conflict', review_units=classification.conflicts,
                                classified_row=dict(remote))
-        if only_units is not None:
-            # A held widening's own save: only those units are sent; any other
-            # local change waits (its baseline kept) for the next ordinary save.
+        if held_widening:
+            widening = {field_unit(name) for name in widening_fields(guarded, remote)} - {None}
             classification = Classification(
-                {unit: (DECISION_WITHHELD if decision == DECISION_SEND and unit not in only_units else decision)
+                {unit: (DECISION_WITHHELD if decision == DECISION_SEND and unit in widening else decision)
                  for unit, decision in classification.decisions.items()},
                 classification.field_changes,
             )
-        classification, held_widening, held_units = _hold_widening(
-            observation_id, guarded, remote, classification, children_done=children_done)
         outcome = send_save(client, guard, guarded, remote, classification, withhold_identity=withhold_identity,
                             baseline_obs=baseline_obs)
+        if outcome.status == 'pending' and outcome.detail == WIDENING_HELD and not held_widening:
+            held_widening = _widening_held(observation_id) or 'its inputs changed meanwhile'
+            print(f'[cloud_sync] obs {observation_id}: widening held ({held_widening})', flush=True)
+            continue
         outcome.held_widening = held_widening
-        outcome.held_units = set(held_units)
         if outcome.status == 'refused' and not withhold_identity:
             withhold_identity = True
             continue
@@ -1604,76 +1638,6 @@ def save_linked_observation(client, guard: SyncGuard, local: dict, remote: dict,
             continue
         return outcome
     return outcome
-
-
-def _hold_widening(observation_id: int, local: dict, remote: dict, classification: Classification, *,
-                   children_done: bool) -> tuple[Classification, str | None, set[str]]:
-    """Withhold the sent units that widen the disclosure while the widening
-    must wait (V8); ``(classification, why, held units)``."""
-    units = {field_unit(name) for name in widening_fields(local, remote)} - {None}
-    units &= classification.units(DECISION_SEND)
-    if not units:
-        return classification, None, set()
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        reason = widening_hold(cursor, observation_id)
-        if not reason and not children_done and _mosaic_inputs_unsent(cursor, observation_id):
-            reason = 'unsent measurement or microscope photo changes'
-        conn.commit()
-    finally:
-        conn.close()
-    if not reason:
-        return classification, None, set()
-    print(f'[cloud_sync] obs {observation_id}: widening of {sorted(units)} held ({reason})', flush=True)
-    return Classification(
-        {unit: (DECISION_WITHHELD if unit in units else decision)
-         for unit, decision in classification.decisions.items()},
-        classification.field_changes,
-    ), reason, units
-
-
-def _mosaic_inputs_unsent(cursor, observation_id: int) -> bool:
-    """Whether a measurement or microscope photo of the observation differs
-    from what this desktop last acknowledged (or was never sent): its jobs
-    are not owed yet, but will be once the change is sent (V8)."""
-    from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_NONE, classify_measurement
-    from utils.cloud_sync_impl.photo_decision import NONE as PHOTO_NONE, classify_photo
-
-    cursor.execute(
-        "SELECT * FROM images WHERE observation_id = ? AND LOWER(COALESCE(image_type, '')) = 'microscope'",
-        (int(observation_id),),
-    )
-    names = [d[0] for d in cursor.description]
-    photos = [dict(zip(names, row)) for row in cursor.fetchall()]
-    measured = {row[0] for row in cursor.execute(
-        'SELECT DISTINCT m.image_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
-        'WHERE i.observation_id = ?', (int(observation_id),)).fetchall()}
-    for img in photos:
-        cloud_id = str(img.get('cloud_id') or '').strip()
-        if not cloud_id:
-            if img.get('id') in measured:
-                return True             # measured: its anchor and measurements are owed
-            continue                    # a local-only slide nobody measured owes nothing
-        base = state.child_baseline_row(cursor, int(observation_id), 'photo', cloud_id)
-        if base is None or classify_photo(img, base[0], base[0]).action != PHOTO_NONE:
-            return True
-    cursor.execute(
-        'SELECT m.*, i.cloud_id AS image_cloud_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
-        'WHERE i.observation_id = ?', (int(observation_id),),
-    )
-    names = [d[0] for d in cursor.description]
-    for values in cursor.fetchall():
-        meas = dict(zip(names, values))
-        cloud_id = str(meas.get('cloud_id') or '').strip()
-        if not cloud_id:
-            return True
-        base = state.child_baseline_row(cursor, int(observation_id), 'measurement', cloud_id)
-        if base is None or classify_measurement(
-                meas, base[0], base[0], cloud_image_id=str(meas.get('image_cloud_id') or '').strip(),
-        ).action != MEASUREMENT_NONE:
-            return True
-    return False
 
 
 # ── Explicit conflict resolution (one executor, audit §7.3) ──────────────
@@ -1896,6 +1860,8 @@ def _not_recorded(observation_id: int, recorded, *, report_review: bool = True,
         # The classified row lets the push still save a privacy narrowing.
         return SaveOutcome('review', 'reviewed_unit', review_units=_open_review_units(int(observation_id)),
                            classified_row=dict(remote) if remote is not None and 'row_version' in remote else None)
+    if recorded.reason == WIDENING_HELD:
+        return SaveOutcome('pending', WIDENING_HELD)
     return SaveOutcome('pending', f'not recorded ({recorded.reason})')
 
 
@@ -1910,7 +1876,10 @@ def _open_review_units(observation_id: int) -> set[str]:
 # ── Visibility narrowing under review (D0 §8) ────────────────────────────
 
 SCOPE_VISIBILITY_ONLY = 'visibility_only'
-NARROWING_STOPPED = 'privacy_narrowing_stopped'
+#: How a narrowing under review ended, recorded on the visibility review
+#: beside the edit it carried (``intent:<id>``): stopped, or landed. Either
+#: is terminal for that edit; neither holds or releases a child write.
+NARROWING_STOPPED, _NARROWING_LANDED = 'privacy_narrowing_stopped', 'privacy_narrowing_saved'
 _VISIBILITY_UNIT = 'visibility'
 def _narrowing_intent_marker(observation_id: int) -> str:
     """The user's visibility edit the narrowing carries (its intent id):
@@ -1944,7 +1913,7 @@ def _narrowing_done_for(observation_id: int, marker: str) -> bool:
             values = json.loads(reasons) if reasons else []
         except (TypeError, ValueError):
             values = []
-        if marker in values and ({NARROWING_STOPPED, NARROWING_SAVED} & set(values)):
+        if marker in values and ({NARROWING_STOPPED, _NARROWING_LANDED} & set(values)):
             return True
     return False
 
@@ -1976,7 +1945,7 @@ def _acknowledge_visibility_only(current_guard: SyncGuard, attempt: dict) -> boo
     result = commit_sync_result(
         guard, hold=True, acknowledge_attempt=str(attempt['mutation_id']),
         review={_visibility_review_unit()},
-        review_reasons=[NARROWING_SAVED, str(attempt.get('narrowing_marker') or 'intent:none')],
+        review_reasons=[_NARROWING_LANDED, str(attempt.get('narrowing_marker') or 'intent:none')],
     )
     return bool(result.committed)
 

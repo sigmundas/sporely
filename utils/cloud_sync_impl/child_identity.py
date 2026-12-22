@@ -90,12 +90,6 @@ _CREATE_KINDS = {
     'observation_images': 'photo',
     'spore_measurements': 'measurement',
 }
-#: Jobs a create makes owed (their inputs changed).
-_CREATE_JOBS = {
-    'observation_images': (),
-    'spore_measurements': ('mosaic', 'spore_summary'),
-}
-
 def _spec(table: str) -> ChildTable:
     spec = CHILD_TABLES.get(str(table or ''))
     if spec is None:
@@ -499,7 +493,7 @@ def _acknowledge_create(op, spec: ChildTable, row: dict, local_row: dict) -> Non
         baseline=(measurement_snapshot_element if measurement else image_snapshot_element)(row)
         if parent_column in (row or {}) else None,
         row_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
-        cloud_id=cloud_id, local_id=_safe_local_id(local_row), pending_jobs=_CREATE_JOBS[spec.cloud_table],
+        cloud_id=cloud_id, local_id=_safe_local_id(local_row),
         link=measurement,
     )
 

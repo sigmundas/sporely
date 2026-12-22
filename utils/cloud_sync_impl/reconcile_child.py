@@ -232,8 +232,7 @@ def _read_row(client, kind: str, cloud_id: str) -> dict | None:
 
 def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_generation: int, kind: str,
                      cloud_id: str, local_id: int | None, body: dict, remote_row: dict, authority: str,
-                     baseline_of, previous_baseline: dict | None, op_name: str = 'patch',
-                     pending_jobs=()) -> dict:
+                     baseline_of, previous_baseline: dict | None, op_name: str = 'patch') -> dict:
     """Authorize, send once and acknowledge one version-conditional PATCH
     of one child row; returns the acknowledged row.
 
@@ -255,7 +254,7 @@ def send_child_patch(client, *, observation_id: int, obs_cloud_id: str, link_gen
         local_id=local_id,
     )
     return _deliver(client, op, cloud_id=cloud_id, local_id=local_id, remote_row=remote_row,
-                    baseline_of=baseline_of, previous_baseline=previous_baseline, pending_jobs=pending_jobs)
+                    baseline_of=baseline_of, previous_baseline=previous_baseline)
 
 
 def _acknowledged_baseline(kind: str, previous: dict | None, projection: dict, sent: dict
@@ -278,18 +277,12 @@ def _acknowledged_baseline(kind: str, previous: dict | None, projection: dict, s
 
 
 def _acknowledge(op: ChildOp, row: dict, *, cloud_id: str, local_id: int | None, baseline_of,
-                 previous_baseline: dict | None, pending_jobs=()) -> None:
-    if not pending_jobs and (op.kind == 'measurement' or str(
-            (op.before or {}).get('image_type') or '').strip().lower() == 'microscope'):
-        # A measurement or a microscope photo is an input of the mosaic and
-        # the summaries, on every acknowledgement path (a settled lost
-        # answer included).
-        pending_jobs = MEASUREMENT_JOBS
+                 previous_baseline: dict | None) -> None:
     version = row.get('row_version')
     baseline, full = _acknowledged_baseline(op.kind, previous_baseline, baseline_of(row), op.sent)
     acknowledge_child_op(
         op, baseline=baseline, row_version=version if isinstance(version, int) and full else None,
-        cloud_id=cloud_id, local_id=local_id, pending_jobs=pending_jobs,
+        cloud_id=cloud_id, local_id=local_id,
     )
 
 
@@ -319,11 +312,11 @@ def _send(client, op: ChildOp, cloud_id: str):
 
 
 def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote_row: dict, baseline_of,
-             previous_baseline: dict | None = None, pending_jobs=()) -> dict:
+             previous_baseline: dict | None = None) -> dict:
     returned = _returned_row(_send(client, op, cloud_id), remote_row, op.sent)
     if returned is not None:
         _acknowledge(op, returned, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
-                     previous_baseline=previous_baseline, pending_jobs=pending_jobs)
+                     previous_baseline=previous_baseline)
         return returned
     # Zero rows: the row moved since the read (its version, parent, live
     # state, or an unversioned key the write is pinned to). The record stays
@@ -338,7 +331,7 @@ def _deliver(client, op: ChildOp, *, cloud_id: str, local_id: int | None, remote
         # The row holds what this write sends and nothing else moved (an
         # earlier delivery landed, or the row already held it).
         _acknowledge(op, current, cloud_id=cloud_id, local_id=local_id, baseline_of=baseline_of,
-                     previous_baseline=previous_baseline, pending_jobs=pending_jobs)
+                     previous_baseline=previous_baseline)
         return current
     # Someone else changed the row (its content, or a storage or media key
     # this write is pinned to): the user decides.
@@ -621,8 +614,6 @@ def push_linked_photo(client, img: dict, obs_cloud_id: str, payload: dict, remot
         authority=authority,
         baseline_of=photo_baseline_of, previous_baseline=baseline,
         op_name='attach_bytes' if set(body) & {'storage_path'} else 'patch',
-        # A microscope photo is an input of the mosaic and the summaries.
-        pending_jobs=MEASUREMENT_JOBS if str(img.get('image_type') or '').strip().lower() == 'microscope' else (),
     )
     return cloud_id, body
 
@@ -679,10 +670,6 @@ def measurement_baseline_of(row: dict) -> dict:
     """A measurement's baseline element (the projection the observation
     snapshot stores too)."""
     return measurement_snapshot_element(row)
-
-
-#: Jobs a measurement write makes owed (their inputs changed).
-MEASUREMENT_JOBS = state.MEASUREMENT_JOBS
 
 
 def _measurement_observation(meas: dict) -> tuple[int, str]:
@@ -750,7 +737,7 @@ def push_linked_measurement(client, meas: dict, cloud_image_id: str, payload: di
         client, observation_id=observation_id, obs_cloud_id=obs_cloud_id,
         link_generation=_link_generation(observation_id), kind='measurement', cloud_id=cloud_id,
         local_id=local_id, body=body, remote_row=remote_row, authority=authority,
-        baseline_of=measurement_baseline_of, previous_baseline=baseline, pending_jobs=MEASUREMENT_JOBS,
+        baseline_of=measurement_baseline_of, previous_baseline=baseline,
     )
     return cloud_id, body
 

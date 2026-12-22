@@ -61,7 +61,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             folder_path TEXT,
             artsdata_id INTEGER,
-            publish_target TEXT
+            publish_target TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         CREATE TABLE calibrations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

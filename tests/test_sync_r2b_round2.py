@@ -40,6 +40,9 @@ from utils.cloud_sync_impl.child_reconcile import (
 )
 from utils.cloud_sync_impl.sync_commit import record_child_review
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _execute(sql: str, params=()) -> None:
     conn = get_connection()
@@ -168,6 +171,7 @@ def test_an_owed_original_is_not_reserved_during_a_privacy_narrowing(two_desktop
     monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
                         lambda _img: {"source_path": source, "source_kind": "filepath"})
     _narrow(obs_id, image_id)
+    state.note_cloud_row(obs_id, cloud.rows("observations")[0])     # what a push read
     cloud.media_requests.clear()
 
     with pytest.raises(image_push.ChildOpHeld):
@@ -197,7 +201,7 @@ def _failed_thumbnail(tmp_path, monkeypatch):
     _try_push(cloud)
     monkeypatch.setattr(cloud, "media", real_media)
     [row] = cloud.rows("observation_images")
-    assert row["storage_path"] and set(cloud.objects) == {row["storage_path"]}, "the full object is stored"
+    assert row["storage_path"] and cloud.photo_objects() == {row["storage_path"]}, "the full object is stored"
     return cloud, obs_id, image_id, measurement_id, anchor
 
 
@@ -210,7 +214,7 @@ def test_unchecking_an_anchor_whose_thumbnail_failed_removes_its_bytes(
     assert _push(cloud.client(), images=media_push)["errors"] == []
 
     [row] = cloud.rows("observation_images")
-    assert cloud.objects == {}, "no byte of the photo stays in the cloud"
+    assert cloud.photo_objects() == set(), "no byte of the photo stays in the cloud"
     assert (row["id"], row["storage_path"], row.get("deleted_at")) == (anchor["id"], None, None), \
         "the row its measurements need stays, without a file"
     assert _row("spore_measurements", measurement_id)["cloud_id"]
@@ -240,7 +244,7 @@ def test_a_failed_removal_of_unwanted_bytes_is_tried_again(two_desktops, tmp_pat
     assert _row("observations", obs_id)["sync_status"] != "synced"
 
     assert _push(cloud.client())["errors"] == []
-    assert cloud.objects == {}
+    assert cloud.photo_objects() == set()
     assert cloud.rows("observation_images")[0]["storage_path"] is None
 
 
@@ -436,7 +440,6 @@ def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_deskt
     from utils.cloud_sync_impl.disclosure import widening_hold
 
     cloud, obs_id, image_id, _m, _anchor = _failed_thumbnail(tmp_path, monkeypatch)
-    _execute("DELETE FROM observation_sync_pending_jobs")
 
     def hold():
         conn = get_connection()
@@ -449,7 +452,6 @@ def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_deskt
     cloud_sync.set_image_cloud_selected(image_id, False)
     assert "unchecked photo" in hold()
     assert _push(cloud.client(), images=False)["errors"] == []
-    _execute("DELETE FROM observation_sync_pending_jobs")
     assert hold() is None
 
 

@@ -21,6 +21,9 @@ from utils.cloud_sync_impl import reconcile_child
 from utils.cloud_sync_impl.reconciliation import compare
 from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at_to_local
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 USER_ID = "user-123"
 OBS = "cloud-obs-7000"
 CID = "c-7000"
@@ -97,7 +100,6 @@ def _client(monkeypatch, remote):
     client._get = lambda path: [dict(remote)] if path.startswith(f"observation_images?id=eq.{CID}") else []
     client._patch = lambda path, payload, **_write_kw: patches.append((path, dict(payload))) or [
         {**remote, **payload}]
-    client._set_observation_media_keys = lambda *a, **k: None
     linked_observation_for(OBS)
     baseline_mod._store_cloud_observation_snapshot(OBS, json.dumps({
         "schema_version": 2, "observation": {"id": OBS}, "images": [dict(remote)], "measurements": [],

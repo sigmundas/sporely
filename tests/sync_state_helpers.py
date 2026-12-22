@@ -365,9 +365,18 @@ def send_queued_removals(client) -> list[str]:
         ).fetchall()
     finally:
         conn.close()
+    from database import observation_sync_state as state
+
     warnings: list[str] = []
-    for observation_id, cloud_id in rows:
-        warnings.extend(cloud_sync.push_observation_photo_removals(client, int(observation_id), str(cloud_id)))
+    token = state.set_child_write_guard({"guard": None})
+    try:
+        for observation_id, cloud_id in rows:
+            # (A push reads the cloud observation first.)
+            read = getattr(client, "get_observation", None)
+            state.note_cloud_row(observation_id, (read(str(cloud_id)) if callable(read) else None) or {"id": cloud_id})
+            warnings.extend(cloud_sync.push_observation_photo_removals(client, int(observation_id), str(cloud_id)))
+    finally:
+        state.reset_child_write_guard(token)
     return warnings
 
 

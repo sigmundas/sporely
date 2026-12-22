@@ -19,11 +19,16 @@ different fields, is reviewed on its own row, never merged.
 
 from __future__ import annotations
 
+import pytest
+
 from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import apply_cloud_photos, push_photo_pass  # noqa: E402
 
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 USER_ID = "user-123"
 UPLOAD_META = ("upload_mode", "source_width", "source_height", "stored_width", "stored_height", "stored_bytes")

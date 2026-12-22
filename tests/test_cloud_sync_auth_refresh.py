@@ -10,6 +10,9 @@ from types import SimpleNamespace
 import utils.cloud_sync as cloud_sync
 from tests.test_sync_key_child_identity import two_desktops  # noqa: E402,F401  (fixture)
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _b64url(payload: bytes) -> str:
     return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")

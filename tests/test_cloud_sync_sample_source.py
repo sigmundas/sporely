@@ -35,6 +35,9 @@ from utils.cloud_sync import (
     _split_legacy_sample_type_into_source,
 )
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 # ---------------------------------------------------------------------------
 # Field lists
@@ -502,7 +505,6 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: True)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(
         client,
         "_patch",
@@ -561,7 +563,6 @@ def test_push_image_metadata_drops_sample_source_when_cloud_lacks_column(monkeyp
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(
         client,
         "_patch",

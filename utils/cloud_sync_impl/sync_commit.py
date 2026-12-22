@@ -247,9 +247,6 @@ def commit_sync_result(
                 (str(install_cloud_id), int(guard.observation_id)),
             )
             cloud_id = str(install_cloud_id)
-            # A new link owes its disclosure-relevant jobs to the new target
-            # (owed by default, §2 "pending job").
-            state.rebind_pending_jobs(cursor, int(guard.observation_id), cloud_id, int(guard.link_generation))
         elif cloud_id != guard.cloud_id:
             conn.rollback()
             return CommitResult(False, "cloud_id")
@@ -463,13 +460,15 @@ def _sends_reviewed_unit(cursor, obs_id: int, attempt: dict, only=None) -> bool:
         state.review_protects(reviews, column) for column in changes)
 
 
-def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
+def record_save_attempt(guard: SyncGuard, attempt: dict, *,
+                        refuse: Callable[[sqlite3.Cursor], str] | None = None) -> CommitResult:
     """Persist an attempt before it is dispatched, in its own commit.
 
     Refused (nothing recorded, the row held) when the row moved since the
     classification read it: a user edit, an unlink or reset, or an attempt
     already outstanding (one save per observation,
-    D0 decision b). The request is then never sent; the row is classified
+    D0 decision b); or when ``refuse(cursor)`` names a reason in this
+    transaction (V8: a widening that must wait). The request is then never sent; the row is classified
     again (intent spec §3.3).
     """
     conn = get_connection()
@@ -499,6 +498,8 @@ def record_save_attempt(guard: SyncGuard, attempt: dict) -> CommitResult:
             # The review rule: no automatic save sends a reviewed unit (the
             # privacy narrowing, a save of its own scope, is the exception).
             reason = "review"
+        elif refuse is not None:
+            reason = refuse(cursor)
         if reason:
             if reason not in {"binding", "link_generation", "cloud_id"}:
                 state.hold_for_sync(cursor, obs_id)
@@ -656,7 +657,7 @@ def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[s
 
 def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, cloud_id: str,
                          local_id: int | None, apply: Callable[[sqlite3.Cursor], object] | None = None,
-                         pending_jobs=(), link: bool = False) -> CommitResult:
+                         link: bool = False) -> CommitResult:
     """Commit the acknowledgement of one child operation ``op``
     (``sync_writer.ChildOp``), or nothing: the operation record must still
     be outstanding and the binding it was authorized under unchanged. The
@@ -664,8 +665,7 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
     baseline becomes ``baseline`` at ``row_version`` only while no review
     that locks the row opened since the authorization (V3: an operation
     authorized before a review may complete, but its acknowledgement neither
-    baselines the reviewed row nor ends that review). ``pending_jobs``: jobs
-    this write makes owed (recorded in the same transaction). ``link``: a
+    baselines the reviewed row nor ends that review). ``link``: a
     landed create installs the local row's link to ``cloud_id`` in this
     same commit (when the row is still the unlinked one it was authorized
     for), and its baseline only while neither the local nor the cloud unit
@@ -709,12 +709,8 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
                     link_generation=op.link_generation, local_id=local_id, row_version=row_version,
                     snapshot=baseline,
                 )
-        if bound:
-            for job in pending_jobs or ():
-                state.record_pending_job(cursor, op.observation_id, job, reason=f'{op.kind}.{op.op}')
-            if removal_cancelled:
-                state.record_review(cursor, op.observation_id, [op.unit_key],
-                                    reasons=['removal_landed_after_cancel'])
+        if bound and removal_cancelled:
+            state.record_review(cursor, op.observation_id, [op.unit_key], reasons=['removal_landed_after_cancel'])
         state.refresh_sync_status(cursor, op.observation_id)
         conn.commit()
         return CommitResult(bool(bound), '' if bound else 'binding_changed', applied)
@@ -1016,9 +1012,6 @@ def _insert_downloaded_child(cursor, observation_id: int, child, inserted: dict)
     cursor.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                    list(row.values()))
     local_id = int(cursor.lastrowid)
-    if child.kind == 'measurement':
-        for job in state.MEASUREMENT_JOBS:
-            state.record_pending_job(cursor, int(observation_id), job, reason='resolution')
     return local_id
 
 
@@ -1143,7 +1136,6 @@ def commit_resolution(rebase) -> CommitResult:
         generation = int(rebase.link_generation)
         if rebase.install_link:
             cursor.execute('UPDATE observations SET cloud_id = ? WHERE id = ?', (rebase.cloud_id, obs_id))
-            state.rebind_pending_jobs(cursor, obs_id, rebase.cloud_id, generation)
         adoption = state.adoption_review_open(cursor, obs_id)
         if rebase.end_reviews:
             ending = sorted(rebase.end_reviews)

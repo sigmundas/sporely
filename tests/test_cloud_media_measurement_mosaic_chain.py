@@ -42,6 +42,9 @@ from PIL import Image
 from database import models
 from utils import cloud_spore_mosaic, cloud_sync
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 @pytest.fixture(autouse=True)
 def _d3_observation_saves_accepted(monkeypatch):
@@ -495,16 +498,6 @@ class _ChainClient:
                 "_local_id": local_id,
             }
             self.remote_measurements.append(row)
-            # As the real create's acknowledgement does (S4b): its jobs are owed.
-            conn = cloud_sync.get_connection()
-            try:
-                observation_id = conn.execute(
-                    "SELECT observation_id FROM images WHERE id = ?", (int(meas.get("image_id") or 0),),
-                ).fetchone()
-            finally:
-                conn.close()
-            if observation_id:
-                cloud_sync.record_jobs_owed(int(observation_id[0]), ("mosaic", "spore_summary"), reason="test")
         row["image_id"] = str(cloud_image_id)
         # Every synced column, as the cloud stores what a push sends.
         for column in ("length_um", "width_um", "measurement_type", "gallery_rotation", "p1_x", "p1_y",
@@ -536,6 +529,9 @@ class _ChainClient:
         if text.startswith("spore_measurements?"):
             return [dict(row) for row in self.remote_measurements]
         return []
+
+    def _get_paginated(self, path, **_kwargs):
+        return [] if "mosaic" in path else self._get(path)
 
     def _post(self, path, payload, **_write_kw):
         if str(path or "") == "observation_images":

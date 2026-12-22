@@ -37,6 +37,9 @@ from utils.cloud_sync_impl import child_writer, sync_writer
 from utils.cloud_sync_impl.sync_commit import AUTOMATIC
 from utils.cloud_sync_impl.sync_writer import ChildOp, WriteTicketError
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 class VersionedCloud(ChildCloud):
     """The shared double (child rows versioned as option B), plus a PATCH
@@ -373,10 +376,7 @@ def test_a_narrower_public_gps_or_spore_data_visibility_holds_child_writes(two_d
     try:
         conn.execute("UPDATE observations SET location_public = 1, spore_data_visibility = 'public' WHERE id = ?",
                      (obs_id,))
-        snapshot = json.loads(state.load_baseline(conn.cursor(), _row("observations", obs_id)["cloud_id"]))
-        snapshot["observation"].update({"location_public": True, "spore_data_visibility": "public"})
-        state.write_baseline(conn.cursor(), obs_id, _row("observations", obs_id)["cloud_id"], json.dumps(snapshot),
-                             _row("observations", obs_id)["sync_link_generation"])
+        state.note_cloud_row(obs_id, {"location_public": True, "spore_data_visibility": "public"})
         assert cloud_sync.privacy_hold(conn.cursor(), obs_id) is None
         column, value = next(iter(narrowing.items()))
         conn.execute(f"UPDATE observations SET {column} = ? WHERE id = ?", (value, obs_id))

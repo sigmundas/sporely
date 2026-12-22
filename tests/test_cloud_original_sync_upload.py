@@ -8,6 +8,9 @@ from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_reads, migrate_sync_state, push_photos  # noqa: E402
 from utils import original_sync_policy as policy
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _create_sync_db(tmp_path: Path) -> Path:
     db_path = tmp_path / "sporely.db"

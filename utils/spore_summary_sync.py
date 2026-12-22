@@ -1,8 +1,7 @@
 """Stage D — sync structured observation spore summaries to
 public.observation_spore_summaries in Supabase.
 
-Called from ``cloud_sync._push_measurements_for_current_observation`` after
-the observation has an established cloud id. This module keeps summary sync
+Called by the job runner (``cloud_sync_impl.jobs``). This module keeps summary sync
 isolated from the ~15k-line ``cloud_sync.py`` so it stays trivially
 unit-testable with a fake HTTP client.
 
@@ -15,12 +14,10 @@ Design notes:
   summaries are deterministic"). If we ever need a cache for performance,
   it can be added as a pure additive layer.
 
-* Every ``spore_measurements`` row has ``image_id INTEGER NOT NULL`` with a
-  FK to ``images`` (see database/schema.py:1630). There are no orphan
-  measurements in the local schema, so the Stage C
-  ``load_measurements_with_context`` join is complete: every eligible
-  measurement carries a context. Rows whose image context is entirely NULL
-  land in the single "null-context" summary row.
+* The rows summarized are the caller's (``jobs`` passes the observation's
+  public measurements with their photo's context, ``job_inputs``): a
+  measurement kept only on this device is never among them. Rows whose image
+  context is entirely NULL land in the single "null-context" summary row.
 
 * Upserts use the SporelyCloudClient private HTTP primitives
   (``_get`` / ``_post`` / ``_patch`` / ``_delete``). Same style as
@@ -47,10 +44,7 @@ import os
 from datetime import datetime
 from typing import Any, Callable, Mapping, Protocol
 
-from utils.spore_summary import (
-    compute_observation_spore_summaries,
-    load_measurements_with_context,
-)
+from utils.spore_summary import compute_observation_spore_summaries
 
 
 _SUMMARY_TABLE = "observation_spore_summaries"
@@ -384,10 +378,10 @@ def sync_observation_spore_summaries(
     client: SummaryHttpClient,
     *,
     local_observation_id: int,
+    load_measurements: Callable[[int], list[Mapping[str, Any]]],
     remote_observation_id: Any,
     user_id: str,
     source_app_version: str | None = None,
-    load_measurements: Callable[[int], list[Mapping[str, Any]]] | None = None,
     computed_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Compute and sync summary rows for one observation.
@@ -434,8 +428,7 @@ def sync_observation_spore_summaries(
         result["status"] = STATUS_SKIP_NO_CLOUD_ID
         return result
 
-    loader = load_measurements or load_measurements_with_context
-    measurements = list(loader(int(local_observation_id)))
+    measurements = list(load_measurements(int(local_observation_id)))
 
     # Compute with the REMOTE observation id so the returned payloads are
     # ready to POST as-is (except user_id, which the loader has no way to

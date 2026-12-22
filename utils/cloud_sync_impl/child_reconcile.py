@@ -163,6 +163,7 @@ def begin_child_pass(client, observation_id: int, obs_cloud_id: str, inventory: 
     if inventory is None:
         inventory = read_child_inventory(client, obs_cloud_id)
     binding = _child_pass_binding(int(observation_id))
+    state.note_cloud_row(observation_id, inventory.get('observation'))
     return ChildPass(
         observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id or '').strip(),
         edit_seq_before=binding[1] if binding else None,
@@ -851,7 +852,7 @@ def _kept_measurement_ids(ctx: ChildPass) -> set[int]:
 
 def _reconcile_linked_measurement(client, ctx: ChildPass, meas: dict, remote: dict | None,
                                   binding: tuple[int, int], *, send: bool) -> None:
-    from utils.cloud_sync_impl.reconcile_child import MEASUREMENT_JOBS, measurement_baseline_of, settle_outstanding
+    from utils.cloud_sync_impl.reconcile_child import measurement_baseline_of, settle_outstanding
 
     cloud_id = str(meas.get('cloud_id') or '').strip()
     local_id = _safe_int(meas.get('id'))
@@ -896,8 +897,6 @@ def _reconcile_linked_measurement(client, ctx: ChildPass, meas: dict, remote: di
         def _apply(cursor):
             cursor.execute(f"UPDATE spore_measurements SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
                            [*values.values(), local_id])
-            for job in MEASUREMENT_JOBS:            # owed with the applied value, in its transaction
-                state.record_pending_job(cursor, ctx.observation_id, job, reason='pull')
             return True
 
         result = commit_child_apply(
@@ -934,7 +933,7 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
                         materialize: bool) -> None:
     from utils.cloud_sync_impl.pull_identity import KEY_FREE, classify_remote_sync_key, pull_key_skip_message, \
         remote_sync_key
-    from utils.cloud_sync_impl.reconcile_child import MEASUREMENT_JOBS, measurement_baseline_of
+    from utils.cloud_sync_impl.reconcile_child import measurement_baseline_of
 
     cloud_id = str(remote.get('id') or '').strip()
     parent_cloud = str(remote.get('image_id') or '').strip()
@@ -979,8 +978,6 @@ def _insert_cloud_measurement(ctx: ChildPass, remote: dict, binding: tuple[int, 
         cursor.execute(f"INSERT INTO spore_measurements ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                        list(row.values()))
         inserted_id = int(cursor.lastrowid)     # (before the job rows move ``lastrowid``)
-        for job in MEASUREMENT_JOBS:
-            state.record_pending_job(cursor, ctx.observation_id, job, reason='pull')
         return inserted_id
 
     result = commit_child_apply(

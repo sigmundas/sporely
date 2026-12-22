@@ -28,7 +28,6 @@ def _isolate_spore_summary_sync(monkeypatch):
     from utils import reference_cloud_sync
 
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
     monkeypatch.setattr(
         reference_cloud_sync,

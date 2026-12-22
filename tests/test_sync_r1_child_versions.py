@@ -25,6 +25,9 @@ from tests.test_sync_key_child_identity import (
 from utils import cloud_sync
 from utils.cloud_sync_impl.pull_only import PullOnlyCloudClient
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _linked(tmp_path, cloud):
     obs_id = _observation()
@@ -160,8 +163,6 @@ def test_the_resolver_and_media_download_refuse_without_option_b(two_desktops, t
         cloud_sync.resolve_conflict(cloud.client(), obs_id, "keep_cloud")
     with pytest.raises(cloud_sync.CloudChildVersionsMissingError):
         cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
-    with pytest.raises(cloud_sync.CloudChildVersionsMissingError):
-        cloud_sync.backfill_public_spore_mosaics(cloud.client())
     assert _writes(cloud) == []
 
 

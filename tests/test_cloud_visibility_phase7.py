@@ -24,6 +24,9 @@ from tests.sync_state_helpers import (  # noqa: E402
     seed_rows_baseline,
 )
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 @pytest.fixture(autouse=True)
 def _d3_observation_saves_accepted(monkeypatch):
@@ -38,7 +41,6 @@ def _d3_observation_saves_accepted(monkeypatch):
 def _isolate_spore_summary_sync(monkeypatch):
     """Visibility/image tests do not exercise spore-summary networking."""
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
 
 
@@ -55,7 +57,7 @@ def _init_tombstone_sync_db(tmp_path):
             folder_path TEXT,
             artsdata_id INTEGER,
             publish_target TEXT,
-            spore_data_visibility TEXT DEFAULT 'public'
+            spore_data_visibility TEXT DEFAULT 'public', mosaic_signature TEXT
         );
         CREATE TABLE images (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1798,7 +1800,7 @@ def test_create_local_from_remote_preserves_interesting_comment(
             id INTEGER PRIMARY KEY,
             cloud_id TEXT,
             sync_status TEXT,
-            synced_at TEXT
+            synced_at TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         )
         """
     )
@@ -1846,7 +1848,7 @@ def test_a_user_edit_clears_blocked_sync_state(tmp_path, monkeypatch):
             sync_error_code TEXT,
             sync_error_message TEXT,
             sync_blocked_reason TEXT,
-            sync_blocked_at TEXT
+            sync_blocked_at TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         )
         """
     )
@@ -1982,7 +1984,7 @@ def test_push_all_blocks_privacy_slot_limit_and_continues_to_next_row(tmp_path, 
             sync_error_code TEXT,
             sync_error_message TEXT,
             sync_blocked_reason TEXT,
-            sync_blocked_at TEXT
+            sync_blocked_at TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         INSERT INTO observations (
             id, date, cloud_id, sync_status, synced_at,
@@ -2067,7 +2069,7 @@ def test_push_all_marks_image_too_large_as_retryable_and_keeps_next_row_moving(t
             sync_error_code TEXT,
             sync_error_message TEXT,
             sync_blocked_reason TEXT,
-            sync_blocked_at TEXT
+            sync_blocked_at TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         INSERT INTO observations (
             id, date, cloud_id, sync_status, synced_at,

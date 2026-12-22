@@ -68,6 +68,9 @@ OWNER_LAYERS: dict[str, int] = {
     # below measurement owners; measurement reconciliation calls mosaic push.
     "utils.cloud_sync_impl.exif": 0,
     "utils.cloud_sync_impl.mosaic_signature": 0,
+    # R3: what the derived jobs read, and whether they are owed: read by the
+    # widening check (disclosure), the push's selection and the job runner.
+    "utils.cloud_sync_impl.job_inputs": 1,
     "utils.cloud_sync_impl.image_files": 1,
     "utils.cloud_sync_impl.status_messages": 1,
     "utils.cloud_sync_impl.pending_images": 3,

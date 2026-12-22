@@ -261,7 +261,6 @@ def test_identity_conflict_error_is_retryable_cloud_sync_error():
 @pytest.fixture(autouse=True)
 def _isolate_reconciliation(monkeypatch):
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
 
 

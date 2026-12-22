@@ -228,7 +228,9 @@ def test_excluded_cheilocystidia_image_gets_an_owner_sync_parent_and_all_three_u
         int(row["id"]) not in {7683, 7684, 7685}
         for rows in harness.mosaic_source_rows for row in rows
     )
-    assert cloud_sync._current_local_mosaic_signature(1) == ""
+    conn = sqlite3.connect(db_path)
+    assert cloud_sync.load_job_inputs(conn.cursor(), 1).mosaic_rows() == []
+    conn.close()
     assert _observation_status(db_path) == "synced"
 
 
@@ -237,6 +239,7 @@ def test_private_observation_still_syncs_owner_measurements(db, monkeypatch):
     _seed_917_image(db_path, tmp_path)
     _set_spore_visibility(db_path, "private")
     harness = _harness(monkeypatch, db_path, tmp_path)
+    harness.remote_obs["spore_data_visibility"] = harness.client.remote_obs["spore_data_visibility"] = "private"
     harness.run()
     [parent] = harness.client.rows_for_sync_key(_image_sync_key(db_path, 12))
     assert parent["metadata_purpose"] == cloud_sync.METADATA_PURPOSE_OWNER_SYNC

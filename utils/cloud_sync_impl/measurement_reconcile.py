@@ -22,7 +22,7 @@ from utils.cloud_sync_impl.errors import (
     is_cloud_temporary_unavailable_error,
 )
 from utils.cloud_sync_impl.progress import _cloud_sync_perf_counter
-from utils.cloud_sync_impl.jobs import record_jobs_owed, run_jobs
+from utils.cloud_sync_impl.jobs import run_jobs
 from utils.cloud_sync_impl.reconcile_child import restore_photo_row
 
 
@@ -241,8 +241,6 @@ def _reconcile_missing_spore_measurements(
                 restore_photo_row(client, local_id, cloud_observation_id, image_cloud_id)
             push_observation_measurements(client, local_id)
             if cloud_observation_id:
-                # The mosaic is owed work: recorded, then run by the jobs.
-                record_jobs_owed(local_id, ('mosaic', 'spore_summary'), reason='repair')
                 run_jobs(client, local_id, errors=errors)
         except Exception as exc:
             if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):

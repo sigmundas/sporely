@@ -85,7 +85,6 @@ def _patch_normal_sync(
             "errors": ["observation push"],
             "original_sync": {"uploaded": 3},
             "spore_measurement_reconcile": {"attempted": pushed},
-            "spore_summary_reconcile": {"attempted": 0},
             "sync_summary": cloud_sync._new_sync_summary(),
         }
 
@@ -210,7 +209,6 @@ def test_sync_all_proven_noop_reuses_remote_observations(
             "total": 0,
             "errors": [],
             "spore_measurement_reconcile": {"attempted": 0},
-            "spore_summary_reconcile": {"attempted": 0},
             "sync_summary": cloud_sync._new_sync_summary(),
         },
     )

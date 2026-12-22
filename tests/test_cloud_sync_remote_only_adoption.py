@@ -152,7 +152,6 @@ def env(tmp_path, monkeypatch):
     from utils import reference_cloud_sync
 
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
     monkeypatch.setattr(
         reference_cloud_sync, "sync_reference_library",

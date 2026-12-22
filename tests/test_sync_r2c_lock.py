@@ -70,14 +70,12 @@ def test_every_sync_entry_point_is_refused_before_it_reads_anything(entry):
                 getattr(cloud_sync, entry)(_Untouchable())
 
 
-def test_upload_again_and_the_mosaic_backfill_are_sync_entry_points():
-    from utils.cloud_sync_impl import observation_create, spore_mosaic
+def test_upload_again_is_a_sync_entry_point():
+    from utils.cloud_sync_impl import observation_create
 
     with _Holder():
         with pytest.raises(SyncBusyError):
             observation_create.recreate_uncertain_creates([1])
-        with pytest.raises(SyncBusyError):
-            spore_mosaic.backfill_public_spore_mosaics(object())
 
 
 def test_a_waiting_entry_runs_once_the_sync_has_finished():

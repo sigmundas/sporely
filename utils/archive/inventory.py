@@ -82,7 +82,7 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     # S4: child operation records, pending jobs, resolution tokens and staged
     # file installs: the same kind of state.
     "observation_sync_child_ops": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
-    "observation_sync_pending_jobs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    "observation_sync_job_outputs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "sync_pending_file_installs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     # R2c: "keep only on this device", one record per local row.
     "sync_kept_local_photos": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

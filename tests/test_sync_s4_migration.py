@@ -1,7 +1,8 @@
-"""S4 of the desktop sync executor redesign: the local schema of §10.2 that
-S4 creates (``observation_sync_child_ops``, ``observation_sync_pending_jobs``
-with its owed-by-default backfill, ``sync_pending_file_installs``). R4 removed
-the resolution token table (a resolution is a local rebase).
+"""S4 and R3 of the desktop sync executor redesign: the local schema of §10.2
+and §11.4 (``observation_sync_child_ops``, ``observation_sync_job_outputs``,
+which replaced ``observation_sync_pending_jobs``, and
+``sync_pending_file_installs``). R4 removed the resolution token table (a
+resolution is a local rebase).
 
 The S3-state database is the synthetic profile of ``test_sync_s3_migration``
 (fake data, round coordinates) migrated to S3, with a microscope photo that
@@ -18,7 +19,7 @@ import pytest
 from database import observation_sync_state as state
 from tests.test_sync_s3_migration import _connect, _dump, _migrate, _pre_s3_profile
 
-_S4_TABLES = ("observation_sync_child_ops", "observation_sync_pending_jobs", "sync_pending_file_installs")
+_S4_TABLES = ("observation_sync_child_ops", "observation_sync_job_outputs", "sync_pending_file_installs")
 
 
 def _s3_state_profile(tmp_path):
@@ -34,9 +35,8 @@ def _s3_state_profile(tmp_path):
     conn.close()
     _migrate(path)
     conn = _connect(path)
-    for table in ("observation_sync_child_ops", "observation_sync_pending_jobs", "sync_pending_file_installs"):
+    for table in _S4_TABLES:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
-    conn.execute("DELETE FROM observation_sync_meta WHERE key = ?", (state.S4_MIGRATION_MARKER,))
     conn.commit()
     conn.close()
     return path
@@ -50,25 +50,50 @@ def _tables(path) -> set[str]:
         conn.close()
 
 
-def test_s4_creates_its_tables_and_records_the_owed_jobs(tmp_path):
+def test_s4_creates_its_tables_and_every_measured_observation_owes_its_jobs(tmp_path):
     path = _s3_state_profile(tmp_path)
     assert not set(_S4_TABLES) & _tables(path)
 
-    counts = _migrate(path)
+    _migrate(path)
 
     assert set(_S4_TABLES) <= _tables(path)
-    # Observation 1 (linked, a measured microscope photo) owes its mosaic and
-    # spore summary; the others have no measured microscope photo.
-    assert counts["pending_jobs_owed"] == 2
     conn = _connect(path)
-    rows = conn.execute(
-        "SELECT observation_id, job, account, cloud_id, link_generation, input_digest, disclosure, reason "
-        "FROM observation_sync_pending_jobs ORDER BY job").fetchall()
+    # No output is recorded: a missing row is an owed job.
+    assert conn.execute("SELECT COUNT(*) FROM observation_sync_job_outputs").fetchone()[0] == 0
     conn.close()
-    # The account lives in the app's profile settings, not here: the debt is
-    # bound to the cloud observation and the link generation.
-    assert rows == [(1, "mosaic", None, "901", 0, None, 1, "migration"),
-                    (1, "spore_summary", None, "901", 0, None, 1, "migration")]
+
+
+def test_a_branch_databases_pending_jobs_table_is_replaced(tmp_path):
+    """The current branch shape: the unreleased table, with rows and its
+    marker, on a connection that enforces foreign keys."""
+    path = _s3_state_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    conn.execute("DROP TABLE observation_sync_job_outputs")
+    conn.execute("""CREATE TABLE observation_sync_pending_jobs (
+        observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE, job TEXT NOT NULL,
+        account TEXT, cloud_id TEXT, link_generation INTEGER NOT NULL, input_digest TEXT,
+        disclosure INTEGER NOT NULL DEFAULT 0, reason TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY (observation_id, job))""")
+    conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, recorded_at) "
+                 "VALUES (1, 'mosaic', 0, 'now')")
+    conn.execute("INSERT INTO observation_sync_meta (key, value) VALUES ('s4_child_ops_pending_jobs', '{}')")
+    _insert_op(conn)
+    conn.commit()
+    conn.close()
+    before = _dump(path)
+
+    _migrate(path)
+
+    assert "observation_sync_pending_jobs" not in _tables(path)
+    after = _dump(path)
+    assert after["observation_sync_job_outputs"] == []
+    for table in ("observations", "images", "spore_measurements", "observation_sync_child_ops",
+                  "observation_sync_baselines", "child_sync_baselines"):
+        assert after[table] == before[table], table
+    conn = _connect(path)
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
 
 
 def test_s4_leaves_the_s3_state_unchanged(tmp_path):
@@ -85,20 +110,15 @@ def test_s4_migration_is_idempotent(tmp_path):
     path = _s3_state_profile(tmp_path)
     _migrate(path)
     once = _dump(path)
-    counts = _migrate(path)
+    _migrate(path)
     assert _dump(path) == once
-    assert "pending_jobs_owed" not in counts or counts["pending_jobs_owed"] == 0
 
 
 def test_a_failure_mid_s4_migration_changes_nothing(tmp_path, monkeypatch):
     path = _s3_state_profile(tmp_path)
     before = _dump(path)
-
-    def failing():
-        raise sqlite3.OperationalError("injected: disk I/O error")
-
-    # After the S4 tables are created, inside the owed-jobs backfill.
-    monkeypatch.setattr(state, "_now", failing)
+    # The last S4 statement fails, after the other tables are created.
+    monkeypatch.setattr(state, "_FILE_INSTALLS_SQL", "CREATE TABLE broken (")
     with pytest.raises(sqlite3.OperationalError):
         _migrate(path)
     assert _dump(path) == before
@@ -107,14 +127,15 @@ def test_a_failure_mid_s4_migration_changes_nothing(tmp_path, monkeypatch):
     assert set(_S4_TABLES) <= _tables(path)
 
 
-def test_a_fresh_database_has_the_s4_tables_and_no_owed_job(tmp_path):
+def test_a_fresh_database_has_the_s4_tables(tmp_path):
     from tests.test_sync_s3_migration import _fresh
 
     conn = _fresh(tmp_path)
     names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert {"observation_sync_child_ops", "observation_sync_pending_jobs"} <= names
+    assert {"observation_sync_child_ops", "observation_sync_job_outputs"} <= names
+    assert "observation_sync_pending_jobs" not in names
     assert "observation_sync_tokens" not in names
-    assert conn.execute("SELECT COUNT(*) FROM observation_sync_pending_jobs").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM observation_sync_job_outputs").fetchone()[0] == 0
     conn.close()
 
 
@@ -128,16 +149,23 @@ def _insert_op(conn, **overrides):
                  f"({', '.join('?' for _ in values)})", tuple(values.values()))
 
 
+def _record_output(conn, observation_id, job, **overrides):
+    values = dict(observation_id=observation_id, job=job, account="user-1", cloud_id="901", link_generation=0,
+                  input_digest="d1", acknowledged_at="now")
+    values.update(overrides)
+    conn.execute(f"INSERT INTO observation_sync_job_outputs ({', '.join(values)}) VALUES "
+                 f"({', '.join('?' for _ in values)})", tuple(values.values()))
+
+
 def test_s4_state_with_foreign_keys_on(tmp_path):
     path = _s3_state_profile(tmp_path)
     _migrate(path)
     conn = _connect(path)
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    # Must pass: operations, a pending job, a file install.
+    # Must pass: operations, a job output, a file install.
     _insert_op(conn)
     _insert_op(conn, observation_id=2, unit_key="photo:7003", authority="converge")
-    conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, recorded_at) "
-                 "VALUES (2, 'mosaic', 0, 'now')")
+    _record_output(conn, 2, "mosaic")
     conn.execute("INSERT INTO sync_pending_file_installs (image_id, reason, old_path, new_path, created_at) "
                  "VALUES (11, 'materialize', '/a', '/b', 'now')")
     conn.commit()
@@ -152,10 +180,9 @@ def test_s4_state_with_foreign_keys_on(tmp_path):
         lambda: _insert_op(conn, unit_key="photo:x4", state="done"),
         lambda: _insert_op(conn, unit_key="photo:x5", authority="anyone"),
         lambda: _insert_op(conn, unit_key="photo:x6", op="merge"),
-        lambda: conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, "
-                             "recorded_at) VALUES (1, 'unknown', 0, 'now')"),
-        lambda: conn.execute("INSERT INTO observation_sync_pending_jobs (observation_id, job, link_generation, "
-                             "recorded_at) VALUES (999, 'mosaic', 0, 'now')"),
+        lambda: _record_output(conn, 1, "cover_keys"),
+        lambda: _record_output(conn, 999, "mosaic"),
+        lambda: _record_output(conn, 1, "mosaic", account=None),
         lambda: conn.execute("INSERT INTO sync_pending_file_installs (image_id, reason, old_path, new_path, "
                              "created_at) VALUES (999, 'materialize', '/a', '/b', 'now')"),
     ]
@@ -163,31 +190,24 @@ def test_s4_state_with_foreign_keys_on(tmp_path):
         with pytest.raises(sqlite3.IntegrityError):
             failure()
     conn.rollback()
-    # Cascades: deleting an observation removes its operations and jobs;
+    # Cascades: deleting an observation removes its operations and job outputs;
     # deleting a photo removes its staged installs.
     conn.execute("DELETE FROM images WHERE id = 11")
     assert conn.execute("SELECT COUNT(*) FROM sync_pending_file_installs").fetchone()[0] == 0
     conn.execute("DELETE FROM observations WHERE id = 2")
     assert conn.execute("SELECT COUNT(*) FROM observation_sync_child_ops WHERE observation_id = 2").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM observation_sync_pending_jobs WHERE observation_id = 2").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM observation_sync_job_outputs WHERE observation_id = 2").fetchone()[0] == 0
     conn.commit()
     conn.close()
 
 
-def test_unlinking_drops_operations_and_keeps_owed_jobs(tmp_path):
+def test_unlinking_drops_operations(tmp_path):
     path = _s3_state_profile(tmp_path)
     _migrate(path)
     conn = _connect(path)
     _insert_op(conn)
     state.forget_cloud_binding(conn.cursor(), 1, status="dirty")
     assert conn.execute("SELECT COUNT(*) FROM observation_sync_child_ops").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM observation_sync_pending_jobs WHERE observation_id = 1").fetchone()[0] == 2
-    # A relink owes the jobs to the new target, inputs unknown.
-    conn.execute("UPDATE observations SET cloud_id = '9901', sync_link_generation = 1 WHERE id = 1")
-    state.rebind_pending_jobs(conn.cursor(), 1, "9901", 1)
-    assert {tuple(r) for r in conn.execute(
-        "SELECT job, cloud_id, link_generation, input_digest FROM observation_sync_pending_jobs")} == {
-        ("mosaic", "9901", 1, None), ("spore_summary", "9901", 1, None)}
     conn.commit()
     conn.close()
 
@@ -201,25 +221,6 @@ def test_a_child_operation_keeps_the_observation_pending(tmp_path):
     _insert_op(conn)
     state.refresh_sync_status(conn.cursor(), 1)
     assert conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0] == "dirty"
-    conn.commit()
-    conn.close()
-
-
-def test_a_pending_job_acknowledgement_needs_its_target_and_current_digest(tmp_path):
-    path = _s3_state_profile(tmp_path)
-    _migrate(path)
-    conn = _connect(path)
-    cursor = conn.cursor()
-    state.record_pending_job(cursor, 1, "mosaic", reason="test", input_digest="d2")
-    assert not state.acknowledge_pending_job(cursor, 1, "spore_summary", input_digest="d2", cloud_id="901",
-                                             link_generation=0), "inputs unknown (NULL): never acknowledged"
-    assert not state.acknowledge_pending_job(cursor, 1, "mosaic", input_digest="d1", cloud_id="901",
-                                             link_generation=0)
-    assert not state.acknowledge_pending_job(cursor, 1, "mosaic", input_digest="d2", cloud_id="other",
-                                             link_generation=0)
-    assert state.acknowledge_pending_job(cursor, 1, "mosaic", input_digest="d2", cloud_id="901",
-                                         link_generation=0)
-    assert state.disclosure_jobs_pending(cursor, 1) == ["spore_summary"]
     conn.commit()
     conn.close()
 

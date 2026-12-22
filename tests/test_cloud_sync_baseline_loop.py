@@ -32,6 +32,9 @@ from tests.test_sync_key_child_identity import (
     two_desktops,  # noqa: F401  (fixture)
 )
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _pull(client, *, sync_images: bool = True) -> dict:
     return cloud_sync.pull_all(

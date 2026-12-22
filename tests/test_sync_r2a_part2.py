@@ -336,8 +336,7 @@ def test_a_photo_kept_only_on_this_device_keeps_that_mark_when_moved(two_desktop
 def _jobs(obs_id: int) -> set[str]:
     conn = get_connection()
     try:
-        return {str(row[0]) for row in conn.execute(
-            "SELECT job FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,)).fetchall()}
+        return set(cloud_sync.owed_jobs(conn.cursor(), obs_id))
     finally:
         conn.close()
 
@@ -381,7 +380,7 @@ def test_apply_inserts_the_downloaded_photo_and_measurement_and_recomputes_stati
     assert local_measurement["length_um"] == 41.0
     assert _baseline(obs_id, "photo", web_photo["id"])[1] == web_photo["row_version"]
     assert _baseline(obs_id, "measurement", web_measurement["id"])[1] == web_measurement["row_version"]
-    assert {"mosaic", "spore_summary"} <= _jobs(obs_id)
+    assert "spore_summary" in _jobs(obs_id)       # (no axis points: nothing for the mosaic)
     assert not {u for u in _reviews(obs_id) if u.split(":", 1)[0] in {"images", "measurements"}}
     statistics = str(_row("observations", obs_id)["spore_statistics"])
     assert statistics != str(statistics_before) and "41" in statistics, statistics
@@ -435,17 +434,11 @@ def _baseline_local_id(kind: str, cloud_id) -> int | None:
 
 
 def test_an_inserted_measurements_baseline_holds_its_own_local_id(two_desktops, tmp_path):
-    """Item 19: ``lastrowid`` is read before the job rows move it."""
+    """Item 19: ``lastrowid`` is read before another insert moves it."""
     cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
     [photo] = cloud.rows("observation_images")
     new = cloud.insert_legacy_row("spore_measurements", image_id=photo["id"], length_um=33.0, width_um=9.0,
                                   measurement_type="manual", sync_key="ab0d6f3e-1c2a-4f5e-8a7b-6c5d4e3f2a16")
-    conn = get_connection()
-    try:
-        conn.execute("DELETE FROM observation_sync_pending_jobs")   # (so the job rows are new inserts)
-        conn.commit()
-    finally:
-        conn.close()
 
     _pull(cloud.client(), full=True)
 

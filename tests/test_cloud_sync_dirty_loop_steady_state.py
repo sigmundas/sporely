@@ -350,9 +350,6 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
-    monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
-    )
     # The spore-summary push runs downstream of the metadata push and would
     # crash on the minimal test schema (missing columns); stub it so we only
     # exercise the sync_status / signature refresh contract.
@@ -489,9 +486,6 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
     )
     monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
-    )
-    monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
     )
     # The spore-summary push runs downstream of the metadata push and would
     # crash on the minimal test schema (missing columns); stub it so we only
@@ -646,7 +640,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
     monkeypatch.setattr(cloud_sync, "push_calibrations",
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     patch_calls: list[dict] = []
@@ -681,7 +674,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
         def _observation_images_support_upload_metadata(self): return False
         def _observation_images_support_storage_exif_safe(self): return False
         def _observation_images_support_sample_source(self): return True
-        def _set_observation_media_keys(self, *a, **kw): return None
 
         _img_store = [
             {"id": "3124", "row_version": 1, "desktop_id": 871, "user_id": "user-obs-631",
@@ -915,7 +907,6 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
     monkeypatch.setattr(cloud_sync, "push_calibrations",
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     push_metadata_calls: list[dict] = []
@@ -967,7 +958,6 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
         def _observation_images_support_upload_metadata(self): return False
         def _observation_images_support_storage_exif_safe(self): return False
         def _observation_images_support_sample_source(self): return True
-        def _set_observation_media_keys(self, *a, **kw): return None
 
         _img_store = [
             {"id": "2317", "desktop_id": 838, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},

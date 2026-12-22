@@ -27,6 +27,9 @@ from tests.sync_state_helpers import push_photos  # noqa: E402
 from utils.cloud_sync_impl import child_reconcile  # noqa: E402
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _create_sync_db(tmp_path: Path) -> Path:
     db_path = tmp_path / "sporely.db"
@@ -39,7 +42,7 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 cloud_id TEXT,
                 sync_status TEXT,
                 synced_at TEXT,
-                date TEXT
+                date TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
             );
             CREATE TABLE images (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -510,7 +513,7 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
                 length_um REAL, width_um REAL, measurement_type TEXT,
                 p1_x REAL, p1_y REAL, p2_x REAL, p2_y REAL,
                 p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
-                gallery_rotation INTEGER
+                gallery_rotation INTEGER, measured_at TEXT, cloud_id TEXT
             );
             CREATE TABLE spore_annotations (
                 id INTEGER PRIMARY KEY, image_id INTEGER, measurement_id INTEGER

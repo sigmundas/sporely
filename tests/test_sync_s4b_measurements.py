@@ -98,7 +98,7 @@ def _child_op(unit):
 def _pending_jobs(obs_id):
     conn = get_connection()
     try:
-        return state.pending_jobs(conn.cursor(), obs_id)
+        return set(cloud_sync.owed_jobs(conn.cursor(), obs_id))
     finally:
         conn.close()
 
@@ -267,28 +267,17 @@ def test_an_unimported_cloud_measurement_is_never_baselined(two_desktops, tmp_pa
 
 def test_a_settled_lost_measurement_write_still_owes_its_jobs(two_desktops, tmp_path, monkeypatch):
     cloud = MeasurementCloud()
-    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: {})
     obs_id, _image_id, measurement_id, row = _linked_measurement(tmp_path, cloud)
-    conn = get_connection()
-    try:
-        conn.execute("DELETE FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    assert _pending_jobs(obs_id) == set()
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: {})
     _edit_measurement(measurement_id, length_um=12.5)
     cloud.lose_next_measurement_answer = True
     with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
         _push(cloud.client())
-    conn = get_connection()
-    try:
-        conn.execute("DELETE FROM observation_sync_pending_jobs WHERE observation_id = ?", (obs_id,))
-        conn.commit()
-    finally:
-        conn.close()
 
     _push(cloud.client())                       # the lost answer is settled from its record
 
-    assert {"mosaic", "spore_summary"} <= set(_pending_jobs(obs_id))
+    assert "spore_summary" in _pending_jobs(obs_id)
 
 
 # ── Codex S4b round 2 regressions ──────────────────────────────────────────

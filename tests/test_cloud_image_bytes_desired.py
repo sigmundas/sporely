@@ -52,7 +52,7 @@ def _init_db(tmp_path: Path) -> Path:
                 user_id TEXT,
                 sync_status TEXT,
                 updated_at TEXT,
-                spore_data_visibility TEXT
+                spore_data_visibility TEXT, mosaic_signature TEXT
             );
             CREATE TABLE images (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +71,7 @@ def _init_db(tmp_path: Path) -> Path:
                 file_purpose TEXT,
                 storage_path TEXT,
                 original_storage_path TEXT,
-                calibration_uuid TEXT
+                calibration_uuid TEXT, mount_medium TEXT, stain TEXT, sample_type TEXT, contrast TEXT, scale_microns_per_pixel REAL, resample_scale_factor REAL
             );
             CREATE TABLE spore_measurements (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,7 +79,7 @@ def _init_db(tmp_path: Path) -> Path:
                 length_um REAL,
                 width_um REAL,
                 measurement_type TEXT,
-                notes TEXT
+                notes TEXT, p1_x REAL, p1_y REAL, p2_x REAL, p2_y REAL, p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL, gallery_rotation INTEGER, measured_at TEXT, cloud_id TEXT
             );
             CREATE TABLE spore_annotations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -746,6 +746,7 @@ def test_recheck_before_sync_cancels_delete_and_removes_from_storage_excluded(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("direct_child_writes")
 def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
     monkeypatch, tmp_path
 ):

@@ -148,7 +148,6 @@ def _default_monkeypatches(monkeypatch, db_path):
         lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []},
     )
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *a, **kw: [])
@@ -347,7 +346,6 @@ def test_probe_failure_nonfatal(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: {"pulled": 0, "errors": [], "deleted_remote": []})
@@ -392,7 +390,6 @@ def test_cursor_not_advanced_on_pull_failure(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("pull failed")))
@@ -598,7 +595,6 @@ def test_metadata_update_forces_child_changed_candidate(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _capturing_pull_all)
@@ -693,7 +689,6 @@ def test_echo_own_write_does_not_loop(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
@@ -769,7 +764,6 @@ def test_failed_pull_cursor_value_unchanged(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("pull failed")))
@@ -818,7 +812,6 @@ def test_successful_pull_advances_cursor(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: {"pulled": 0, "errors": [], "deleted_remote": []})
@@ -885,7 +878,6 @@ def test_second_noop_sync_zero_child_candidates(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
@@ -953,7 +945,6 @@ def test_bootstrap_missing_cursor_forces_scan_and_seeds(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
@@ -1166,7 +1157,6 @@ def _run_sync_with_client(monkeypatch, client, settings_store):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
 

@@ -30,6 +30,9 @@ from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 @pytest.fixture(autouse=True)
 def _isolate_legacy_fast_path_contract(monkeypatch):
@@ -66,7 +69,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             genus TEXT,
             species TEXT,
-            common_name TEXT
+            common_name TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         CREATE TABLE images (
             id INTEGER PRIMARY KEY,
@@ -104,7 +107,7 @@ def _init_db(tmp_path):
             p1_x REAL, p1_y REAL, p2_x REAL, p2_y REAL,
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL,
-            measured_at TEXT
+            measured_at TEXT, cloud_id TEXT
         );
         """
     )
@@ -182,9 +185,6 @@ def _default_monkeypatches(monkeypatch, db_path):
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
     monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
-    )
-    monkeypatch.setattr(
         cloud_sync,
         "run_jobs",
         lambda *a, **kw: None,
@@ -212,17 +212,12 @@ def test_push_all_fast_path_runs_lightweight_spore_reconciliation(tmp_path, monk
         "_reconcile_missing_spore_measurements",
         lambda *a, **kw: reconcile_calls.append("measurements") or 0,
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_reconcile_missing_spore_summaries",
-        lambda *a, **kw: reconcile_calls.append("summaries") or 0,
-    )
 
     client = _RecordingClient([])
     cloud_sync.push_all(
         client, sync_images=False, sync_calibrations=False, full_pull=False
     )
-    assert reconcile_calls == ["measurements", "summaries"]
+    assert reconcile_calls == ["measurements"]
 
 
 def _queue_removal_for_synced_observation(db_path):
@@ -288,19 +283,12 @@ def test_push_all_full_pull_still_runs_reconciliation(tmp_path, monkeypatch):
         "_reconcile_missing_spore_measurements",
         lambda *a, **kw: reconcile_calls.append("measurements") or 0,
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_reconcile_missing_spore_summaries",
-        lambda *a, **kw: reconcile_calls.append("summaries") or 0,
-    )
 
     client = _RecordingClient([])
     cloud_sync.push_all(
         client, sync_images=False, sync_calibrations=False, full_pull=True
     )
-    assert reconcile_calls == ["measurements", "summaries"], (
-        f"Full-pull push must still run both reconciliation scans; got {reconcile_calls}"
-    )
+    assert reconcile_calls == ["measurements"]
 
 
 # ---------------------------------------------------------------------------
@@ -371,7 +359,6 @@ def _complete_noop_push_result():
         "total": 0,
         "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 86, "attempted": 0},
         "sync_summary": summary,
     }
 
@@ -414,7 +401,6 @@ def test_sync_all_reuses_initial_remote_list_after_proven_noop_push(monkeypatch,
     [
         lambda result: result.update(total=1, pushed=1),
         lambda result: result["spore_measurement_reconcile"].update(attempted=1),
-        lambda result: result["spore_summary_reconcile"].update(attempted=1),
         lambda result: result["sync_summary"].update(images_deleted_remote=1),
     ],
 )
