@@ -282,9 +282,8 @@ def _normalize_accepted_asymmetry_entry(entry: dict) -> dict:
 
 def kept_only_on_this_device() -> tuple[set[int], set[int]]:
     """The local photo and measurement ids the user chose to keep only on
-    this device ("Keep only on this device", a baseline's accepted
-    asymmetry, wherever the row is now): the ordinary push never uploads or
-    creates them."""
+    this device (each row's own record, wherever the row is now): the
+    ordinary push never uploads or creates them."""
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -425,10 +424,8 @@ def _store_remote_snapshot(
     which a rebuild through the live-row field list would lose keys of (the
     identity key, the explicit-guess marker).
 
-    The accepted asymmetry ("keep only on this device / in the cloud") is
-    carried over; an entry of a local row that no longer exists, or that is
-    linked now, is dropped (a row moved to another observation keeps it:
-    owner decision 2026-12-21)."""
+    The accepted asymmetry kept "in the cloud" is carried over ("keep only
+    on this device" is the local row's own record, §10.5 (a))."""
     cloud_value = str(cloud_id or '').strip()
     if not cloud_value:
         return None
@@ -439,7 +436,7 @@ def _store_remote_snapshot(
     prev_asym = previous.get('accepted_asymmetry')
     snapshot = _cloud_observation_snapshot(
         remote_obs, None, None, include_images=False, include_measurements=False,
-        accepted_asymmetry=_prune_local_keep_entries(prev_asym) if isinstance(prev_asym, dict) else None,
+        accepted_asymmetry=_cloud_keep_entries(prev_asym),
     )
     previous_observation = previous.get('observation') if isinstance(previous, dict) else None
     kept_section = bool(
@@ -458,27 +455,25 @@ def _store_remote_snapshot(
     return None
 
 
-def _prune_local_keep_entries(asymmetry: dict) -> dict | None:
-    """``asymmetry`` without the keep-only entries of local rows that are
-    gone or linked now (a failed read propagates: no evidence)."""
-    result = {key: list(value or []) for key, value in asymmetry.items() if isinstance(value, list)}
-    for key, table in (('local_only_images', 'images'), ('local_only_measurements', 'spore_measurements')):
-        entries = [entry for entry in result.get(key) or [] if isinstance(entry, dict)]
-        ids = [_safe_int(entry.get('local_id')) for entry in entries if _safe_int(entry.get('local_id')) > 0]
-        unlinked: set[int] = set()
-        if ids:
-            conn = get_connection()
-            try:
-                rows = conn.execute(
-                    f"SELECT id FROM {table} WHERE TRIM(COALESCE(cloud_id, '')) = '' "
-                    f"AND id IN ({', '.join('?' for _ in ids)})", ids).fetchall()
-                conn.commit()
-            finally:
-                conn.close()
-            unlinked = {int(row[0]) for row in rows}
-        result[key] = [entry for entry in entries if _safe_int(entry.get('local_id')) in unlinked]
-    if not any(result.get(key) for key in result):
+def _cloud_keep_entries(asymmetry) -> dict | None:
+    """The "keep only in the cloud" part of an accepted asymmetry (the part
+    an observation baseline holds), or ``None``."""
+    if not isinstance(asymmetry, dict):
         return None
+    result = {key: list(asymmetry.get(key) or []) for key in ('cloud_only_images', 'cloud_only_measurements')}
+    return result if any(result.values()) else None
+
+
+def accepted_asymmetry_with_kept(asymmetry) -> dict:
+    """An observation baseline's accepted asymmetry with the "keep only on
+    this device" records of the local rows (the comparison's view)."""
+    result = dict(_cloud_keep_entries(asymmetry) or {})
+    conn = get_connection()
+    try:
+        result.update(observation_sync_state.kept_local_entries(conn.cursor()))
+        conn.commit()
+    finally:
+        conn.close()
     return result
 
 

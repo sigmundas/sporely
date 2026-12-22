@@ -84,6 +84,9 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     "observation_sync_child_ops": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_pending_jobs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "sync_pending_file_installs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # R2c: "keep only on this device", one record per local row.
+    "sync_kept_local_photos": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    "sync_kept_local_measurements": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "portable_import_provenance": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "session_logs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.DEPENDENCY),
     "settings": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

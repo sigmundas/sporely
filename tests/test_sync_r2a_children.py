@@ -326,50 +326,6 @@ def test_an_upload_chosen_later_withdraws_the_keep_choice(two_desktops, tmp_path
         assert (kept in cloud_sync.kept_only_on_this_device()[1]) is (choice == "keep_local")
 
 
-def test_a_failed_local_read_keeps_the_keep_choice(two_desktops, tmp_path, monkeypatch):
-    """Challenge item 14: a transient read failure is no evidence that a
-    kept row is gone; the baseline is not rewritten without it."""
-    from tests.test_sync_key_child_identity import _create_full, _measurement
-    from utils.cloud_sync_impl import baseline
-
-    cloud = VersionedCloud()
-    obs_id, microscope_id, _m = _create_full(tmp_path)
-    assert _push(cloud.client())["errors"] == []
-    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    kept = _measurement(microscope_id, length=11.0)
-    _review(obs_id, ["measurements"])
-    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
-    [spec] = [s for s in cloud_sync.choice_specs(detail) if s["kind"] == "measurement"]
-    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
-                                         "items": [{**spec, "choice": "keep_local"}]})
-    assert kept in _kept_measurements(obs_cloud_id)
-
-    def locked():
-        raise RuntimeError("database is locked")
-
-    real = baseline.get_connection
-    calls = {"n": 0}
-
-    def flaky():
-        # The baseline load reads first; the keep-only pruning read fails.
-        calls["n"] += 1
-        return real() if calls["n"] == 1 else locked()
-
-    with monkeypatch.context() as patch:
-        patch.setattr(baseline, "get_connection", flaky)
-        with pytest.raises(RuntimeError):
-            cloud_sync._store_remote_snapshot(cloud.client(), obs_cloud_id, cloud.rows("observations")[0])
-    assert kept in _kept_measurements(obs_cloud_id)
-
-
-def _kept_measurements(obs_cloud_id):
-    import json
-
-    document = json.loads(cloud_sync._load_cloud_observation_snapshot(obs_cloud_id) or "{}")
-    return {entry.get("local_id") for entry in
-            (document.get("accepted_asymmetry") or {}).get("local_only_measurements") or []}
-
-
 # ── The comparison is one coherent read (R4 round 1 item 13, mapped to R2a) ──
 
 

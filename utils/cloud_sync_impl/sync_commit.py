@@ -1246,6 +1246,10 @@ def commit_resolution(rebase) -> CommitResult:
         for key in rebase.clear_settings:
             if state._table_exists(cursor, 'settings'):
                 cursor.execute("UPDATE settings SET value = '' WHERE key = ?", (str(key),))
+        for kind, row_id in rebase.withdraw_kept:
+            state.withdraw_kept_local(cursor, kind, row_id)
+        for kind, row_id, entry in rebase.kept_local:
+            state.record_kept_local(cursor, kind, row_id, entry)
         if rebase.cancel_removals and state._table_exists(cursor, 'image_tombstones'):
             cursor.execute('DELETE FROM image_tombstones WHERE delete_synced_at IS NULL '
                            'AND (deleted_observation_cloud_id = ? OR deleted_observation_cloud_id IS NULL) '

@@ -655,7 +655,8 @@ from utils.cloud_sync_impl.local_files import (  # noqa: F401  (facade re-export
     _resolve_existing_local_image_asset_path,
 )
 from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
-    _prune_local_keep_entries,
+    _cloud_keep_entries,
+    accepted_asymmetry_with_kept,
     _record_sync_key,
     image_snapshot_element,
     measurement_snapshot_element,

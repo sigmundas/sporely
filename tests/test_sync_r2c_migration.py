@@ -1,0 +1,139 @@
+"""R2c: the per-row records' schema and one-time conversion (redesign §10.5).
+
+The start states are synthetic profiles (fake data): the ``c46cee9`` (main)
+shape of ``test_sync_s3_migration`` (old reviews table, inline child arrays)
+and the R2a branch shape (that profile migrated through S4). Every
+connection enforces foreign keys, as the app's ``get_connection`` does.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from database import observation_sync_state as state
+from tests.test_sync_s3_migration import _connect, _dump, _migrate, _pre_s3_profile
+
+_KEPT_TABLES = ("sync_kept_local_photos", "sync_kept_local_measurements")
+
+
+def _entry(kind, local_id, accepted_at):
+    return {"side": "local_only", "kind": kind, "local_id": local_id, "cloud_id": None,
+            "fingerprint": {"notes": None}, "accepted_at": accepted_at, "choice": "keep_local"}
+
+
+def _with_keep_entries(path):
+    """Keep-only entries in two baselines: an unlinked photo and measurement
+    (kept), a linked photo and a missing row (dropped), and the same photo
+    named twice (the newest choice wins)."""
+    conn = _connect(path)
+    for cloud_id, entries in (
+        ("902", {"local_only_images": [_entry("image", 22, "2026-12-01"), _entry("image", 99, "2026-12-01")],
+                 "local_only_measurements": [_entry("measurement", 211, "2026-12-01")],
+                 "cloud_only_images": [{"side": "cloud_only", "kind": "image", "cloud_id": "7555"}]}),
+        ("901", {"local_only_images": [_entry("image", 11, "2026-12-01"), _entry("image", 22, "2026-12-05")]}),
+    ):
+        data = json.loads(conn.execute("SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+                                       (cloud_id,)).fetchone()[0])
+        data["accepted_asymmetry"] = entries
+        conn.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?",
+                     (json.dumps(data, sort_keys=True), cloud_id))
+    conn.commit()
+    conn.close()
+
+
+def _c46_profile(tmp_path):
+    path = _pre_s3_profile(tmp_path)
+    _with_keep_entries(path)
+    return path
+
+
+def _r2a_profile(tmp_path):
+    """A profile an R2a branch build migrated: S3 and S4 done, keep entries in
+    the observation baselines, no R2c table."""
+    path = _pre_s3_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    for table in _KEPT_TABLES:
+        conn.execute(f"DROP TABLE {table}")
+    conn.execute("DELETE FROM observation_sync_meta WHERE key = ?", (state.R2C_KEPT_MARKER,))
+    conn.commit()
+    conn.close()
+    _with_keep_entries(path)
+    return path
+
+
+def _rows(path, sql):
+    conn = _connect(path)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("profile", [_c46_profile, _r2a_profile], ids=["c46cee9", "r2a"])
+def test_keep_entries_become_records_of_their_rows(tmp_path, profile):
+    path = profile(tmp_path)
+    revisions = dict(_rows(path, "SELECT cloud_id, revision FROM observation_sync_baselines"))
+
+    counts = _migrate(path)
+
+    assert counts["kept_local_rows"] == 2
+    photos = dict(_rows(path, "SELECT image_id, entry FROM sync_kept_local_photos"))
+    assert set(photos) == {22}, "the linked photo 11 and the missing row 99 get no record"
+    assert json.loads(photos[22])["accepted_at"] == "2026-12-05", "the newest choice of a row named twice"
+    assert [row[0] for row in _rows(path, "SELECT measurement_id FROM sync_kept_local_measurements")] == [211]
+    documents = {cloud_id: json.loads(text) for cloud_id, text in
+                 _rows(path, "SELECT cloud_id, snapshot FROM observation_sync_baselines")}
+    assert "accepted_asymmetry" not in documents["901"]
+    assert documents["902"]["accepted_asymmetry"] == {
+        "cloud_only_images": [{"side": "cloud_only", "kind": "image", "cloud_id": "7555"}]}
+    assert dict(_rows(path, "SELECT cloud_id, revision FROM observation_sync_baselines")) == revisions, \
+        "the keep set is the same: no new baseline revision"
+
+
+def test_the_conversion_runs_once(tmp_path):
+    path = _c46_profile(tmp_path)
+    _migrate(path)
+    before = _dump(path)
+    _migrate(path)
+    assert _dump(path) == before
+
+
+def test_an_exception_inside_the_conversion_changes_nothing(tmp_path, monkeypatch):
+    path = _c46_profile(tmp_path)
+    before = _dump(path)
+    calls = {"n": 0}
+    real = state._unlinked_row
+
+    def failing(cursor, table, local_id):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("injected")
+        return real(cursor, table, local_id)
+
+    monkeypatch.setattr(state, "_unlinked_row", failing)
+    with pytest.raises(RuntimeError):
+        _migrate(path)
+    assert _dump(path) == before
+
+
+def test_the_keep_tables_enforce_their_rows(tmp_path):
+    path = _c46_profile(tmp_path)
+    _migrate(path)
+    conn = _connect(path)
+    try:
+        conn.execute("INSERT INTO sync_kept_local_photos (image_id, entry, recorded_at) VALUES (12, '{}', 'x')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO sync_kept_local_photos (image_id, entry, recorded_at) VALUES (98, '{}', 'x')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO sync_kept_local_measurements (measurement_id, entry, recorded_at) "
+                         "VALUES (98, '{}', 'x')")
+        conn.execute("DELETE FROM images WHERE id = 22")
+        assert conn.execute("SELECT COUNT(*) FROM sync_kept_local_photos WHERE image_id = 22").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM sync_kept_local_measurements").fetchone()[0] == 1, \
+            "measurement 211 belongs to photo 21"
+    finally:
+        conn.close()

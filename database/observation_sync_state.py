@@ -166,6 +166,7 @@ def _self_healing(function):
                 and "no such column: review_id" not in text
                 and "no such column: decided_rows" not in text
                 and "no such table: sync_pending_file_installs" not in text
+                and "no such table: sync_kept_local_" not in text
             ):
                 raise
             ensure_observation_sync_state_schema(cursor, backfill=False)
@@ -284,6 +285,10 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     if has_observations:
         with _savepoint(cursor, "s4_migration"):
             _ensure_s4_structure(cursor, counts)
+    # R2c: per-row records (§10.5), each converted once.
+    if has_observations:
+        with _savepoint(cursor, "r2c_kept_local"):
+            _ensure_kept_local(cursor, counts)
     return counts
 
 
@@ -874,6 +879,128 @@ def _ensure_s4_structure(cursor, counts: dict) -> None:
         "INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
         (S4_MIGRATION_MARKER, _value_text({"at": _now(), "pending_jobs_owed": owed})),
     )
+
+
+# ── R2c: "keep only on this device", one record per local row ──────────────
+#
+# Redesign §10.5 (a), owner decision 2026-12-22 B. The record lives with the
+# local row (a move, an unlink of its observation or an account reset leave
+# it; deleting the row deletes it); a later choice for the row, or a link
+# installed on it, ends it. Observation baselines keep only the cloud side
+# of the accepted asymmetry.
+
+R2C_KEPT_MARKER = "r2c_kept_local_rows"
+#: kind -> (table, key column, row table, accepted-asymmetry key)
+KEPT_LOCAL_TABLES = {
+    "photo": ("sync_kept_local_photos", "image_id", "images", "local_only_images"),
+    "measurement": ("sync_kept_local_measurements", "measurement_id", "spore_measurements",
+                    "local_only_measurements"),
+}
+_KEPT_LOCAL_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS sync_kept_local_photos (
+        image_id    INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        entry       TEXT    NOT NULL,
+        recorded_at TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sync_kept_local_measurements (
+        measurement_id INTEGER PRIMARY KEY REFERENCES spore_measurements(id) ON DELETE CASCADE,
+        entry          TEXT    NOT NULL,
+        recorded_at    TEXT    NOT NULL
+    )
+    """,
+)
+
+
+def _ensure_kept_local(cursor, counts: dict) -> None:
+    """The keep-only tables, and once, the keep-only entries of every
+    observation baseline moved into them (a row that is gone or linked has
+    none; an id named twice keeps the newest choice). The baselines' revision
+    is not advanced: the keep set they describe is the same."""
+    if not (_table_exists(cursor, "images") and _table_exists(cursor, "spore_measurements")):
+        return
+    for statement in _KEPT_LOCAL_SQL:
+        cursor.execute(statement)
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (R2C_KEPT_MARKER,)).fetchone():
+        return
+    moved: set[tuple[str, int]] = set()
+    rows = cursor.execute(
+        "SELECT cloud_id, snapshot FROM observation_sync_baselines WHERE snapshot LIKE '%local_only_%'"
+    ).fetchall() if _table_exists(cursor, "observation_sync_baselines") else []
+    for cloud_id, text in rows:
+        try:
+            data = json.loads(str(text or "null"))
+        except (TypeError, ValueError):
+            continue
+        asymmetry = data.get("accepted_asymmetry") if isinstance(data, dict) else None
+        if not isinstance(asymmetry, dict):
+            continue
+        for kind, (table, column, row_table, key) in KEPT_LOCAL_TABLES.items():
+            for entry in asymmetry.pop(key, None) or []:
+                local_id = _int_or_zero((entry or {}).get("local_id")) if isinstance(entry, dict) else 0
+                if local_id <= 0 or not _unlinked_row(cursor, row_table, local_id):
+                    continue
+                existing = cursor.execute(f"SELECT recorded_at FROM {table} WHERE {column} = ?",
+                                          (local_id,)).fetchone()
+                accepted_at = str(entry.get("accepted_at") or "").strip() or _now()
+                if existing is not None and str(existing[0] or "") >= accepted_at:
+                    continue
+                cursor.execute(f"INSERT OR REPLACE INTO {table} ({column}, entry, recorded_at) VALUES (?, ?, ?)",
+                               (local_id, _value_text(entry), accepted_at))
+                moved.add((kind, local_id))
+        if any(asymmetry.get(key) for key in asymmetry):
+            data["accepted_asymmetry"] = asymmetry
+        else:
+            data.pop("accepted_asymmetry", None)
+        cursor.execute("UPDATE observation_sync_baselines SET snapshot = ? WHERE cloud_id = ?",
+                       (_value_text(data), cloud_id))
+    counts["kept_local_rows"] = len(moved)
+    cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
+                   (R2C_KEPT_MARKER, _value_text({"at": _now(), "kept_local_rows": len(moved)})))
+
+
+def _unlinked_row(cursor, table: str, local_id: int) -> bool:
+    link = "TRIM(COALESCE(cloud_id, '')) = ''" if "cloud_id" in _columns(cursor, table) else "1"
+    return cursor.execute(f"SELECT 1 FROM {table} WHERE id = ? AND {link}", (int(local_id),)).fetchone() is not None
+
+
+@_self_healing
+def kept_local_entries(cursor) -> dict[str, list[dict]]:
+    """The keep-only records of unlinked local rows, as accepted-asymmetry
+    entries (``local_only_images`` / ``local_only_measurements``)."""
+    result: dict[str, list[dict]] = {}
+    for _kind, (table, column, row_table, key) in KEPT_LOCAL_TABLES.items():
+        link = ("TRIM(COALESCE(r.cloud_id, '')) = ''" if "cloud_id" in _columns(cursor, row_table) else "1")
+        entries = []
+        for local_id, text in cursor.execute(
+                f"SELECT k.{column}, k.entry FROM {table} k JOIN {row_table} r ON r.id = k.{column} "
+                f"WHERE {link} ORDER BY k.{column}").fetchall():
+            try:
+                entry = json.loads(str(text or "null"))
+            except (TypeError, ValueError):
+                entry = None
+            entry = dict(entry) if isinstance(entry, dict) else {}
+            entry["local_id"] = int(local_id)
+            entries.append(entry)
+        result[key] = entries
+    return result
+
+
+@_self_healing
+def record_kept_local(cursor, kind: str, local_id: int, entry: dict) -> None:
+    """Record the user's "keep only on this device" for one local row."""
+    table, column, _row_table, _key = KEPT_LOCAL_TABLES[kind]
+    cursor.execute(f"INSERT OR REPLACE INTO {table} ({column}, entry, recorded_at) VALUES (?, ?, ?)",
+                   (int(local_id), _value_text(dict(entry or {})), _now()))
+
+
+@_self_healing
+def withdraw_kept_local(cursor, kind: str, local_id: int) -> None:
+    """End a row's "keep only on this device" (a later choice for it)."""
+    table, column, _row_table, _key = KEPT_LOCAL_TABLES[kind]
+    cursor.execute(f"DELETE FROM {table} WHERE {column} = ?", (int(local_id),))
 
 
 @_self_healing
@@ -1542,28 +1669,14 @@ def clear_review(cursor, observation_id: int) -> None:
 
 def kept_local_ids(cursor, kind: str) -> set[int]:
     """The local photo (or measurement) ids the user chose to keep only on
-    this device (an observation baseline's accepted asymmetry), read in the
-    caller's transaction (a database without baselines has none).
-
-    Read across every observation's baseline: a local row keeps its mark
-    when it is moved to another observation (owner decision 2026-12-21; the
-    move never uploads it). An entry leaves when its row is gone or linked
-    (``baseline._prune_local_keep_entries``) or a later choice withdraws it."""
-    if not _table_exists(cursor, "observation_sync_baselines"):
+    this device, read in the caller's transaction: the rows' own records
+    (§10.5 (a)), wherever the row is now. A linked row is not kept."""
+    table, column, row_table, _key = KEPT_LOCAL_TABLES[kind]
+    if not _table_exists(cursor, table):
         return set()
-    key = "local_only_images" if kind == "photo" else "local_only_measurements"
-    cursor.execute("SELECT snapshot FROM observation_sync_baselines WHERE snapshot LIKE ?", (f'%"{key}"%',))
-    kept: set[int] = set()
-    for (text,) in cursor.fetchall():
-        try:
-            document = json.loads(str(text or "null"))
-        except (TypeError, ValueError):
-            continue
-        asymmetry = document.get("accepted_asymmetry") if isinstance(document, dict) else None
-        entries = asymmetry.get(key) if isinstance(asymmetry, dict) else None
-        kept.update(int(entry["local_id"]) for entry in entries or []
-                    if isinstance(entry, dict) and str(entry.get("local_id") or "").isdigit())
-    return kept
+    link = "TRIM(COALESCE(r.cloud_id, '')) = ''" if "cloud_id" in _columns(cursor, row_table) else "1"
+    return {int(row[0]) for row in cursor.execute(
+        f"SELECT k.{column} FROM {table} k JOIN {row_table} r ON r.id = k.{column} WHERE {link}").fetchall()}
 
 
 def kept_cloud_ids(cursor, cloud_id: str, kind: str) -> set[str]:

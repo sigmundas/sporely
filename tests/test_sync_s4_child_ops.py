@@ -653,19 +653,6 @@ def test_an_observation_baseline_never_baselines_a_photo_with_an_outstanding_wri
     assert _child_baseline(obs_id, row["id"]) == before, "its own acknowledgement decides"
 
 
-def test_a_failed_local_read_never_prunes_a_keep_choice(two_desktops, tmp_path, monkeypatch):
-    import sqlite3
-
-    from utils.cloud_sync_impl import baseline
-
-    def locked():
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(baseline, "get_connection", locked)
-    with pytest.raises(sqlite3.OperationalError):
-        baseline._prune_local_keep_entries({"local_only_images": [{"local_id": 1}]})
-
-
 def test_upload_facts_are_written_only_onto_the_key_they_describe():
     from utils.cloud_sync_impl import reconcile_child
 

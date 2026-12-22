@@ -39,6 +39,7 @@ from database import observation_sync_state as state
 from database.models import ImageDB, MeasurementDB, ObservationDB
 
 from utils.cloud_sync_impl.baseline import (
+    _cloud_keep_entries,
     _cloud_observation_snapshot,
     _load_cloud_observation_snapshot,
     _normalize_accepted_asymmetry_for_snapshot,
@@ -173,6 +174,10 @@ class Rebase:
     #: Queued photo removals cancelled in the commit (a cloud photo the user
     #: keeps or downloads).
     cancel_removals: tuple[str, ...] = ()
+    #: "Keep only on this device" recorded for local rows: (kind, local id,
+    #: accepted-asymmetry entry), and ended for rows chosen for upload.
+    kept_local: tuple[tuple[str, int, dict], ...] = ()
+    withdraw_kept: tuple[tuple[str, int], ...] = ()
 
 
 def _snapshot_key_unit(key: str) -> str | None:
@@ -203,8 +208,9 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
                                withdrawn: dict | None = None) -> str:
     """The observation baseline after the rebase: the shown cloud row for the
     decided units, the previous baseline for every other unit (unrecorded
-    where it had none), and the accepted asymmetry (with this plan's
-    keep-only choices added). Child rows keep their own per-row baselines
+    where it had none), and the accepted asymmetry kept in the cloud (with
+    this plan's choices added; this device's side is each local row's own
+    record, §10.5 (a)). Child rows keep their own per-row baselines
     (R2a): this observation baseline never carries them."""
     previous = _parse_cloud_observation_snapshot(previous_text)
     rebased = _cloud_observation_snapshot(cloud_obs, None, None, include_images=False, include_measurements=False)
@@ -222,7 +228,7 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
         keep.add('species_guess')
     text = _with_previous_observation_fields(rebased, previous, keep) if keep else rebased
     document = json.loads(text)
-    asymmetry = previous.get('accepted_asymmetry') if isinstance(previous.get('accepted_asymmetry'), dict) else {}
+    asymmetry = _cloud_keep_entries(previous.get('accepted_asymmetry')) or {}
     if withdrawn:
         # A row chosen now for the other side (upload, download) is no
         # longer kept on one side: its earlier keep-only entry goes.
@@ -231,8 +237,7 @@ def _observation_baseline_text(previous_text: str, cloud_obs: dict, decided: set
                                          or str(entry.get('cloud_id') or '') in (withdrawn.get(key) or ())))]
             for key in asymmetry}
     if asymmetry_additions:
-        merged = {key: list(asymmetry.get(key) or []) for key in (
-            'local_only_images', 'cloud_only_images', 'local_only_measurements', 'cloud_only_measurements')}
+        merged = {key: list(asymmetry.get(key) or []) for key in ('cloud_only_images', 'cloud_only_measurements')}
         for key, entries in asymmetry_additions.items():
             merged.setdefault(key, []).extend(entries or [])
         asymmetry = merged
@@ -463,6 +468,16 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                              f'choose all of them, then apply.')
     if install_link and not every_row:
         raise CloudSyncError(f'Observation {local_id}: linking to its cloud copy needs every difference decided.')
+    # This device's side of a keep choice is the local row's own record
+    # (§10.5 (a)); the observation baseline holds the cloud side only.
+    kept_local: list[tuple[str, int, dict]] = []
+    for key, child_kind in (('local_only_images', 'photo'), ('local_only_measurements', 'measurement')):
+        kept_local.extend((child_kind, _safe_int(entry.get('local_id')), entry)
+                          for entry in (asymmetry or {}).pop(key, None) or []
+                          if isinstance(entry, dict) and _safe_int(entry.get('local_id')))
+    withdraw_kept = [(child_kind, int(row_id))
+                     for key, child_kind in (('local_only_images', 'photo'), ('local_only_measurements', 'measurement'))
+                     for row_id in withdrawn.pop(key, set())]
     baseline_text = _observation_baseline_text(previous_text, cloud_obs, decided, asymmetry,
                                                full=every_row, withdrawn=withdrawn)
 
@@ -511,6 +526,8 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
         if any(child.pending and child.kind == 'photo' for child in children) else (),
         write_settings=_precision_confirmation(int(local_id), plan),
         cancel_removals=tuple(cancel_removals),
+        kept_local=tuple(kept_local),
+        withdraw_kept=tuple(withdraw_kept),
     )
 
 

@@ -22,6 +22,7 @@ from database.models import (
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.baseline import (
     _load_cloud_observation_snapshot,
+    accepted_asymmetry_with_kept,
     _parse_cloud_observation_snapshot,
 )
 from utils.cloud_sync_impl.common import (
@@ -1391,7 +1392,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     } if derived_statistics_rows else None
 
     # ── B3: filter out accepted-asymmetry items whose fingerprint is unchanged ──
-    accepted_asymmetry = snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None
+    # The cloud side from the baseline, this device's side from the rows' own
+    # records (§10.5 (a)).
+    accepted_asymmetry = accepted_asymmetry_with_kept(
+        snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None)
     local_meas_all_raw = list(MeasurementDB.get_measurements_for_observation(int(local_id)) or [])
     image_pairs, filtered_image_pair_ids = _filter_accepted_one_sided_images(
         image_pairs, accepted_asymmetry, local_images_raw, remote_images,
