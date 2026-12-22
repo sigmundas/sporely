@@ -14,6 +14,7 @@ cloud row by ``sync_key`` (tests/test_sync_key_child_identity.py).
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import pytest
 
 import json
@@ -60,6 +61,7 @@ def _create_sync_db(tmp_path: Path) -> Path:
             );
             """
         )
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

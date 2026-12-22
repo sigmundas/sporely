@@ -8,6 +8,7 @@ and asserting the recording lists remain empty.
 """
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import shutil
 import sqlite3
 from pathlib import Path
@@ -152,6 +153,7 @@ def _create_download_only_db(db_path: Path) -> None:
             """
         )
         schema._ensure_image_tombstones_table(conn.cursor())
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

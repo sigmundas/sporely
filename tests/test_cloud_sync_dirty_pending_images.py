@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -53,6 +54,7 @@ def test_mark_cloud_observations_dirty_for_pending_local_images_marks_synced_obs
             ('sporely_cloud_local_media_sig_obs_389', 'stale-signature');
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -79,7 +81,7 @@ def test_mark_cloud_observations_dirty_for_pending_local_images_marks_synced_obs
         {"id": 389, "sync_status": "synced"},
         {"id": 390, "sync_status": "synced"},
     ]
-    assert settings_rows == {"sporely_cloud_local_media_sig_obs_389": "stale-signature"}
+    assert settings_rows == {}, "(the startup migration converted the legacy signature setting)"
 
     # Explicit media-upload mode re-runs the scan and behaves like the old code:
     # cache rows without cloud_id trigger a re-dirty so the metadata patch can
@@ -107,7 +109,6 @@ def test_mark_cloud_observations_dirty_for_pending_local_images_marks_synced_obs
     # forgets observation 389's entries; the legacy setting is the startup
     # migration's to convert.)
     assert settings_rows == {
-        "sporely_cloud_local_media_sig_obs_389": "stale-signature",
         "sporely_cloud_image_storage_intent_ids_389": "[1]",
         "sporely_cloud_image_storage_intent_ids_390": "[3]",
     }
@@ -126,6 +127,7 @@ def test_push_all_invokes_pending_local_image_dirty_scan(tmp_path, monkeypatch):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -268,6 +270,7 @@ def test_push_all_skips_pending_image_repair_scan_with_fresh_watermark(
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -314,6 +317,7 @@ def test_push_all_metadata_only_skips_pending_local_image_scan(tmp_path, monkeyp
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 

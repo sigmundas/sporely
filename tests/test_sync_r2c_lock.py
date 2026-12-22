@@ -131,3 +131,35 @@ def test_a_second_app_instance_on_the_same_profile_is_excluded(tmp_path):
         other.wait(5)
     with exclusive_sync():
         pass
+
+
+def test_a_database_the_startup_migration_never_saw_is_refused(tmp_path, monkeypatch):
+    """Owner decision 2026-12-22 (2): one migration entry point; a sync on a
+    database without the startup migration's R2c markers is refused before
+    anything is read or written."""
+    import sqlite3
+
+    from database import observation_sync_state as state
+    from utils.cloud_sync_impl.errors import SyncMigrationMissingError
+
+    path = tmp_path / "unmigrated.db"
+    sqlite3.connect(path).close()
+    monkeypatch.setattr(schema, "get_connection", lambda: sqlite3.connect(path))
+    with pytest.raises(SyncMigrationMissingError):
+        with exclusive_sync():
+            pytest.fail("entered")
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, cloud_id TEXT)")
+        conn.execute("CREATE TABLE images (id INTEGER PRIMARY KEY, cloud_id TEXT)")
+        conn.execute("CREATE TABLE spore_measurements (id INTEGER PRIMARY KEY, cloud_id TEXT)")
+        conn.execute("CREATE TABLE image_tombstones (id INTEGER PRIMARY KEY, deleted_cloud_id TEXT, "
+                     "deleted_at TEXT, delete_synced_at TEXT, deleted_storage_path TEXT, local_image_id INTEGER, "
+                     "filepath TEXT, original_filepath TEXT)")
+        state.ensure_observation_sync_state_schema(conn.cursor())
+        conn.commit()
+        assert state.sync_state_migrated(conn.cursor())
+    finally:
+        conn.close()
+    with exclusive_sync():
+        assert sync_lock.sync_lock_held()

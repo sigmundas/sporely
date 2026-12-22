@@ -1,4 +1,5 @@
 import json
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -106,6 +107,7 @@ def _init_tombstone_sync_db(tmp_path):
         """
     )
     schema._ensure_image_tombstones_table(conn.cursor())
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -703,8 +705,8 @@ def _setup_push_all_tombstone_cleanup_case(
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-11", "2026-05-01 10:10:00", 1, 11),
         )
@@ -1087,8 +1089,8 @@ def test_photo_removals_mark_delete_synced_at(monkeypatch, tmp_path):
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
         )
@@ -1142,8 +1144,8 @@ def test_pending_legacy_publish_exclusion_tombstone_is_not_pushed(monkeypatch, t
             """
             INSERT INTO image_tombstones (
                 deleted_cloud_id, deleted_at, deleted_storage_path,
-                local_observation_id, filepath
-            ) VALUES (?, ?, ?, ?, ?)
+                local_observation_id, filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-02", image_path, 1, image_path),
         )
@@ -1192,8 +1194,8 @@ def test_synced_legacy_publish_exclusion_tombstone_requeues_active_image(monkeyp
             """
             INSERT INTO image_tombstones (
                 deleted_cloud_id, deleted_at, delete_synced_at,
-                deleted_storage_path, local_observation_id, filepath
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                deleted_storage_path, local_observation_id, filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, 'local')
             """,
             (
                 "cloud-image-1",
@@ -1246,8 +1248,8 @@ def test_remote_tombstone_with_local_image_id_is_not_reinterpreted(monkeypatch, 
             """
             INSERT INTO image_tombstones (
                 deleted_cloud_id, deleted_at, deleted_storage_path,
-                local_observation_id, local_image_id, filepath
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                local_observation_id, local_image_id, filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-02", image_path, 1, 11, image_path),
         )
@@ -1270,8 +1272,8 @@ def test_photo_removals_leave_delete_synced_at_null_on_failure(monkeypatch, tmp_
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
         )
@@ -1816,6 +1818,7 @@ def test_create_local_from_remote_preserves_interesting_comment(
         )
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -1882,6 +1885,7 @@ def test_a_user_edit_clears_blocked_sync_state(tmp_path, monkeypatch):
             "2026-01-01T00:00:01Z",
         ),
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -2005,6 +2009,7 @@ def test_push_all_blocks_privacy_slot_limit_and_continues_to_next_row(tmp_path, 
             (2, '2026-05-01', NULL, 'dirty', NULL, 'user-1', 'public', 'exact');
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -2089,6 +2094,7 @@ def test_push_all_marks_image_too_large_as_retryable_and_keeps_next_row_moving(t
             (2, '2026-05-01', NULL, 'dirty', NULL, 'user-1', 'public', 'exact');
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -4099,8 +4105,8 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
         )
@@ -4345,8 +4351,8 @@ def test_push_images_for_observation_skips_tombstoned_cloud_image_and_keeps_unre
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, tombstoned_image_id),
         )

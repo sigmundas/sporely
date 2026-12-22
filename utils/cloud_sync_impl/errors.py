@@ -63,6 +63,23 @@ class CloudChildVersionsMissingError(CloudSyncError):
         super().__init__(CHILD_VERSIONS_MISSING_MESSAGE)
 
 
+#: The user-facing refusal of a sync on a database the startup migration has
+#: not migrated (owner decision 2026-12-22).
+SYNC_MIGRATION_MISSING_MESSAGE = (
+    'This database has not been upgraded for Sporely Cloud sync yet. Restart Sporely to '
+    'upgrade it. Nothing was synced; your local data is unchanged.'
+)
+
+
+class SyncMigrationMissingError(CloudSyncError):
+    """The database lacks the startup migration's R2c markers (§10.5): every
+    sync entry point refuses before anything is read or written. The startup
+    migration (``init_database``) is the only way sync state is created."""
+
+    def __init__(self):
+        super().__init__(SYNC_MIGRATION_MISSING_MESSAGE)
+
+
 class ChildInventoryRefusedError(CloudSyncError):
     """One observation's coherent child read (``get_observation_child_inventory``)
     was refused: the observation is not this account's, a child row belongs to

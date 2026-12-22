@@ -184,7 +184,7 @@ def _queue(cloud_id, *, local_observation_id, observation_cloud_id):
     conn = get_connection()
     try:
         conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, deleted_observation_cloud_id, "
-                     "local_observation_id, local_image_id) VALUES (?, ?, ?, ?, NULL)",
+                     "local_observation_id, local_image_id, intent) VALUES (?, ?, ?, ?, NULL, 'local')",
                      (str(cloud_id), "2026-12-20T10:00:00+00:00", observation_cloud_id, local_observation_id))
         conn.commit()
     finally:

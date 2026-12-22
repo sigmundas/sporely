@@ -1,4 +1,5 @@
 import json
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import shutil
 import sqlite3
 from pathlib import Path
@@ -93,6 +94,7 @@ def _create_retry_db(db_path: Path) -> None:
             """,
             (1, "cloud-obs-1", "synced", "2026-05-01T00:00:00Z", str(db_path.parent / "images" / "obs-1")),
         )
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

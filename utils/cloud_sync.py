@@ -130,7 +130,9 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
 )
 from utils.cloud_sync_impl.errors import (  # noqa: F401  (facade re-export)
     CHILD_VERSIONS_MISSING_MESSAGE,
+    SYNC_MIGRATION_MISSING_MESSAGE,
     CloudChildVersionsMissingError,
+    SyncMigrationMissingError,
     ChildInventoryRefusedError,
     AccountMismatchError,
     LinkInstallRefusedError,
@@ -1174,6 +1176,7 @@ from utils.cloud_sync_impl.sync_lock import (  # noqa: F401  (facade re-export)
     _held,
     _lock_path,
     _process_lock,
+    _require_migrated,
     _try_file_lock,
     exclusive_sync,
     exclusive_sync_entry,
@@ -1272,7 +1275,6 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     TOMBSTONE_SENT,
     TOMBSTONE_NOTHING,
     TOMBSTONE_MOVED,
-    _acknowledged_row_version,
     _changed_since_acknowledged,
     _retained_image_id,
     _bound_account,

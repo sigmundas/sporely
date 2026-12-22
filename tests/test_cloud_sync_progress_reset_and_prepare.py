@@ -14,6 +14,7 @@ Issue 2 — per-image prepare gating:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -105,6 +106,7 @@ def _init_db(tmp_path: Path) -> Path:
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path

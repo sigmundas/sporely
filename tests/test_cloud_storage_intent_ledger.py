@@ -20,6 +20,7 @@ Pins the incremental initialization model in
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -64,6 +65,7 @@ def _init_db(tmp_path: Path) -> Path:
             """
         )
         schema._ensure_image_tombstones_table(conn.cursor())
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

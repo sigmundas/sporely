@@ -865,7 +865,6 @@ def _upsert_image_tombstone(
     if intent not in ("local", "observed"):
         raise ValueError(f"unknown removal intent {intent!r}")
     fresh_intent = intent == "local"
-    has_intent = "intent" in _table_columns(cursor, "image_tombstones")
     def _clean_text(value) -> str | None:
         text = str(value or "").strip()
         return text or None
@@ -883,13 +882,14 @@ def _upsert_image_tombstone(
             local_image_id,
             image_type,
             filepath,
-            original_filepath""" + (", intent" if has_intent else "") + """
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?""" + (", ?" if has_intent else "") + """)
+            original_filepath,
+            intent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deleted_cloud_id) DO UPDATE SET
-        """ + ((
+        """ + (
             "intent = 'local'," if fresh_intent
             else "intent = CASE WHEN intent = 'unknown' THEN excluded.intent ELSE intent END,"
-        ) if has_intent else "") + (
+        ) + (
             # A fresh removal over an earlier record: pending again (over a
             # synced or observed record, with this removal's time) and where
             # the photo is now.
@@ -931,7 +931,7 @@ def _upsert_image_tombstone(
             _clean_text(image_type),
             _clean_text(filepath),
             _clean_text(original_filepath),
-            *((intent,) if has_intent else ()),
+            intent,
         ),
     )
 

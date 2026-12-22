@@ -332,3 +332,12 @@ def send_queued_removals(client) -> list[str]:
     for observation_id, cloud_id in rows:
         warnings.extend(cloud_sync.push_observation_photo_removals(client, int(observation_id), str(cloud_id)))
     return warnings
+
+
+def migrate_sync_state(connection) -> None:
+    """Run the startup migration's sync-state part on a hand-built test
+    schema (the app's only entry point, ``init_database``; a sync refuses a
+    database it has not migrated: owner decision 2026-12-22)."""
+    from database import observation_sync_state as state
+
+    state.ensure_observation_sync_state_schema(connection.cursor())

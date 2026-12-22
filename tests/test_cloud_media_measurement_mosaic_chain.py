@@ -30,6 +30,7 @@ image to upload its bytes.
 from __future__ import annotations
 from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads, link_created_measurement, seed_rows_baseline  # noqa: E402,F401
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import re
 import sqlite3
 import uuid
@@ -143,6 +144,7 @@ def _init_db(tmp_path: Path) -> Path:
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path

@@ -141,7 +141,6 @@ def read_guard(observation_id: int) -> SyncGuard | None:
     )
 
 
-@state._self_healing
 def _read_state_row(cursor, observation_id: int):
     return cursor.execute(
         "SELECT id, cloud_id, sync_status, sync_edit_seq, sync_link_generation, sync_child_pending "

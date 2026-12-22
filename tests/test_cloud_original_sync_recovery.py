@@ -1,4 +1,5 @@
 import json
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 
@@ -41,6 +42,7 @@ def _create_sync_db(tmp_path: Path) -> Path:
             );
             """
         )
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

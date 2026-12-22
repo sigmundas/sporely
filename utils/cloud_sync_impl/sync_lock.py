@@ -14,7 +14,9 @@ again") runs inside :func:`exclusive_sync`. Two locks, taken in order:
   the length of a sync (§10.5 (d)).
 
 A caller that cannot wait is refused with :class:`SyncBusyError`; nothing has
-been read or written then.
+been read or written then. A database the startup migration has not migrated
+is refused with :class:`SyncMigrationMissingError` (owner decision
+2026-12-22): sync state is created only by ``init_database``.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import os
 import threading
 import time
 
-from utils.cloud_sync_impl.errors import CloudSyncError
+from utils.cloud_sync_impl.errors import CloudSyncError, SyncMigrationMissingError
 
 #: How long the conflict dialog's Apply waits for a running sync.
 APPLY_SYNC_WAIT_SECONDS = 30.0
@@ -81,6 +83,19 @@ def _file_unlock(handle) -> None:
     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _require_migrated() -> None:
+    from database import observation_sync_state as state
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        migrated = state.sync_state_migrated(conn.cursor())
+    finally:
+        conn.close()
+    if not migrated:
+        raise SyncMigrationMissingError()
+
+
 def sync_lock_held() -> bool:
     """Whether the calling thread holds the sync lock."""
     return bool(getattr(_held, 'depth', 0))
@@ -98,6 +113,7 @@ def exclusive_sync(*, wait: float = 0.0):
         finally:
             _held.depth -= 1
         return
+    _require_migrated()
     deadline = time.monotonic() + max(0.0, float(wait))
     acquired = _process_lock.acquire(timeout=float(wait)) if wait > 0 else _process_lock.acquire(blocking=False)
     if not acquired:

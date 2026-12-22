@@ -2,6 +2,7 @@ import sqlite3
 
 from PIL import Image
 
+from tests.sync_state_helpers import migrate_sync_state
 from utils import cloud_sync
 
 
@@ -23,6 +24,8 @@ def _make_backfill_db(db_path, images):
         """
     )
     conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, cloud_id TEXT)")
+    migrate_sync_state(conn)
     conn.executemany(
         "INSERT INTO images (id, filepath, observation_id, image_type, cloud_id) VALUES (?, ?, ?, ?, ?)",
         images,
@@ -153,6 +156,8 @@ def test_backfill_missing_exif_uses_observation_fallback(monkeypatch, tmp_path):
         )
         """
     )
+    conn.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, cloud_id TEXT)")
+    migrate_sync_state(conn)
     conn.execute(
         """
         INSERT INTO images (id, filepath, observation_id, image_type, cloud_id)

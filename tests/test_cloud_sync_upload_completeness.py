@@ -19,6 +19,7 @@ Refresh / background sync (`sync_images=False`) is explicitly unaffected.
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 
@@ -122,6 +123,7 @@ def _init_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path

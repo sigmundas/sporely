@@ -1,3 +1,4 @@
+from tests.sync_state_helpers import migrate_sync_state
 import sqlite3
 
 from database import models
@@ -52,6 +53,7 @@ def test_reset_cloud_sync_state_clears_local_cloud_references(monkeypatch, tmp_p
             ('profile_name', 'Local User');
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -89,7 +91,7 @@ def test_reset_cloud_sync_state_clears_local_cloud_references(monkeypatch, tmp_p
         "observations": 1,
         "images": 1,
         "measurements": 1,
-        "settings": 4,
+        "settings": 2,  # (the migration moved the snapshot and the media signature)
         "app_settings": 3,
     }
 

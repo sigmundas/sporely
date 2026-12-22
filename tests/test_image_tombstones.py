@@ -1,6 +1,7 @@
 import sqlite3
 from pathlib import Path
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import pytest
 
 from database import models, schema
@@ -54,6 +55,7 @@ def _create_image_tombstone_test_db(conn: sqlite3.Connection) -> None:
         """
     )
     schema._ensure_image_tombstones_table(conn.cursor())
+    migrate_sync_state(conn)
     conn.commit()
 
 
@@ -174,16 +176,16 @@ def test_get_image_tombstones_by_deleted_cloud_id_filters_matching_ids(monkeypat
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", "cloud-obs-1", 1, 11),
         )
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-2", "2026-05-02 10:00:00", "cloud-obs-2", 2, 12),
         )
@@ -210,16 +212,16 @@ def test_get_image_tombstones_by_local_image_id_filters_matching_ids(monkeypatch
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", "cloud-obs-1", 1, 11),
         )
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-2", "2026-05-02 10:00:00", "cloud-obs-2", 2, 12),
         )
@@ -244,8 +246,8 @@ def test_list_pending_image_tombstones_returns_unsynced_rows(monkeypatch, tmp_pa
         conn.executemany(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, delete_synced_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, delete_synced_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             [
                 ("cloud-image-2", "2026-05-02 10:00:00", None, 2, 12),
@@ -273,8 +275,8 @@ def test_mark_image_tombstone_synced_sets_delete_synced_at(monkeypatch, tmp_path
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
         )
@@ -737,8 +739,8 @@ def test_repair_remote_tombstones_restores_active_image_without_touching_local_d
                 deleted_cloud_id, deleted_at, delete_synced_at,
                 deleted_storage_path, deleted_observation_cloud_id,
                 local_observation_id, local_image_id, image_type,
-                filepath, original_filepath
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                filepath, original_filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],
@@ -804,6 +806,7 @@ def test_repair_remote_tombstones_restores_active_image_without_touching_local_d
         "field",
         str(fixture["image_path"]),
         str(fixture["original_path"]),
+        "local",
     )
     assert after_measurements == before_measurements
     assert after_annotations == before_annotations
@@ -848,8 +851,8 @@ def test_legacy_publish_exclusion_tombstone_is_still_repaired(monkeypatch, tmp_p
                 local_observation_id,
                 local_image_id,
                 filepath,
-                original_filepath
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                original_filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],
@@ -1246,8 +1249,8 @@ def test_tombstoned_local_images_are_hidden_from_active_image_reads(monkeypatch,
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-29 11:26:30", "cloud-obs-1", 1, 11),
         )
@@ -1317,8 +1320,8 @@ def test_observation_table_thumbnail_map_skips_tombstoned_first_image(monkeypatc
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-29 11:26:30", "cloud-obs-1", 1, 11),
         )
@@ -1506,8 +1509,8 @@ def test_delete_image_preserves_existing_tombstone_and_keeps_single_row(monkeypa
                 deleted_cloud_id,
                 deleted_at,
                 deleted_storage_path,
-                local_image_id
-            ) VALUES (?, ?, ?, ?)
+                local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],

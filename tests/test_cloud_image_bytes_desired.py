@@ -17,6 +17,7 @@ Artsobs publication-exclusion key:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,6 +101,7 @@ def _init_db(tmp_path: Path) -> Path:
             """
         )
         schema._ensure_image_tombstones_table(conn.cursor())
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()

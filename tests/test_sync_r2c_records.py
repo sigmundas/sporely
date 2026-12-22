@@ -145,37 +145,21 @@ def test_new_records_carry_their_writers_intent(two_desktops, tmp_path):
     assert _tombstone(cloud_image_id)["intent"] == "local"
 
 
-def test_an_older_builds_removal_of_a_moved_fileless_photo_is_sent(two_desktops, tmp_path):
-    """Round 2 item 2, first case: the R2a reclassification marked this
-    real removal done; with an unknown intent it is sent, because the row
-    still equals its acknowledged baseline."""
-    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
-    photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
-    target = _observation(genus="Russula", species="emetica")
-    _sql("UPDATE images SET cloud_id = NULL, observation_id = ? WHERE id = ?", target, photo)
-    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
-    assert _tombstone(cloud_image_id)["intent"] == "unknown"
-
-    _push(cloud.client())
-
-    assert _cloud_photo(cloud, cloud_image_id)["deleted_at"]
-    assert _tombstone(cloud_image_id)["delete_synced_at"]
-
-
-def test_an_older_builds_record_of_a_row_restored_since_is_reviewed_never_sent(two_desktops, tmp_path):
-    """Round 2 item 2, second case: an observed removal whose local image
-    survived looks like a cloud-copy removal; with no acknowledged row to
-    show it is still the user's last word, it is reviewed."""
+def test_a_removal_of_unknown_origin_is_never_sent_and_is_completed(two_desktops, tmp_path):
+    """Owner decision 2026-12-22 (1): an older build's record whose origin is
+    unknown is treated as completed; the photo stays in the cloud."""
     cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
     _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
-    _sql("DELETE FROM child_sync_baselines WHERE kind = 'photo' AND cloud_id = ?", cloud_image_id)
     _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    assert _tombstone(cloud_image_id)["intent"] == "unknown"
+    cloud.requests.clear()
 
     _push(cloud.client())
 
-    assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"], "never removed unseen"
-    assert f"photo:{cloud_image_id}" in _reviews(obs_id)
-    assert _tombstone(cloud_image_id)["delete_synced_at"] is None
+    assert not cloud.writes("observation_images"), "never sent"
+    assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"]
+    assert _tombstone(cloud_image_id)["delete_synced_at"], "completed"
+    assert not _reviews(obs_id)
 
 
 def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_write(two_desktops, tmp_path):
@@ -271,20 +255,6 @@ def test_apply_forgets_only_the_photos_chosen_from_this_device(two_desktops, tmp
 
 
 # ── Codex challenge round 1 (R2c) ────────────────────────────────────────────
-
-
-def test_an_unknown_removal_with_a_versionless_baseline_is_reviewed_never_sent(two_desktops, tmp_path):
-    """Round 1 item 1: an older build's versionless baseline matching a row
-    restored elsewhere with the same content is no proof of the removal."""
-    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
-    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
-    _sql("UPDATE child_sync_baselines SET row_version = NULL WHERE kind = 'photo' AND cloud_id = ?", cloud_image_id)
-    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
-
-    _push(cloud.client())
-
-    assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"]
-    assert f"photo:{cloud_image_id}" in _reviews(obs_id)
 
 
 def test_identical_copies_with_a_queued_removal_are_never_converged(two_desktops, tmp_path):

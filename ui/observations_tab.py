@@ -206,6 +206,7 @@ from utils.sync_client_identity import (
 from utils.cloud_sync import (
     ACCOUNT_MISMATCH_MESSAGE,
     CHILD_VERSIONS_MISSING_MESSAGE,
+    SYNC_MIGRATION_MISSING_MESSAGE,
     AccountMismatchError,
     CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
     SyncBusyError,
@@ -3965,6 +3966,11 @@ class ObservationsTab(QWidget):
             return self.tr(
                 "Sporely Cloud is not ready for this version yet. Sync is paused until the cloud "
                 "is updated; your local data is unchanged."
+            )
+        if text == SYNC_MIGRATION_MISSING_MESSAGE:
+            return self.tr(
+                "This database has not been upgraded for Sporely Cloud sync yet. Restart Sporely to "
+                "upgrade it; your local data is unchanged."
             )
         if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in text.lower():
             return self.tr("Cloud sync failed because WebP support is required for cloud media uploads.")

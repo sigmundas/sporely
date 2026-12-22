@@ -172,7 +172,7 @@ _C46_RECORDS = [
 ]
 
 
-def _with_tombstones(path, *, r2a_reclassified=False):
+def _with_tombstones(path):
     conn = _connect(path)
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'image_tombstones'").fetchone():
         conn.execute(_C46_TOMBSTONES_DDL)
@@ -180,13 +180,6 @@ def _with_tombstones(path, *, r2a_reclassified=False):
         conn.execute("INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, delete_synced_at, "
                      "deleted_storage_path, local_image_id, filepath) VALUES (?, '2026-05-02 10:00:00', ?, ?, ?, ?)",
                      (cloud_id, synced, storage, local_image, filepath))
-    if r2a_reclassified:
-        # The R2a build's reclassification completed the path-less records no
-        # local image held, at their own removal time.
-        conn.execute("UPDATE image_tombstones SET delete_synced_at = deleted_at WHERE deleted_cloud_id IN "
-                     "('observed', 'moved-fileless', 'observed-fileless-survivor')")
-        conn.execute("INSERT INTO observation_sync_meta (key, value) VALUES "
-                     "('r2a_observed_removals_reclassified', '{}')")
     conn.commit()
     conn.close()
 
@@ -199,8 +192,9 @@ def _intents(path):
 _EXPECTED_INTENTS = {
     "deleted-here": ("local", None), "moved": ("local", None), "moved-windows": ("local", None),
     "observed": ("observed", "2026-05-02 10:00:00"),
-    "cloud-copy": ("unknown", None), "moved-fileless": ("unknown", None),
-    "observed-fileless-survivor": ("unknown", None),
+    # Of unknown origin: never sent, completed (owner decision 2026-12-22).
+    "cloud-copy": ("unknown", "2026-05-02 10:00:00"), "moved-fileless": ("unknown", "2026-05-02 10:00:00"),
+    "observed-fileless-survivor": ("unknown", "2026-05-02 10:00:00"),
     "observed-done": ("observed", "2026-05-03 00:00:00"),
 }
 
@@ -212,23 +206,7 @@ def test_a_c46cee9_removal_queue_gets_each_records_intent(tmp_path):
     counts = _migrate(path)
 
     assert _intents(path) == _EXPECTED_INTENTS
-    assert counts["removals_observed_completed"] == 1 and counts["removals_intent_unknown"] == 3
-
-
-def test_an_r2a_reclassification_guess_is_pending_again_as_unknown(tmp_path):
-    path = _pre_s3_profile(tmp_path)
-    _migrate(path)
-    conn = _connect(path)
-    conn.execute(_C46_TOMBSTONES_DDL)
-    conn.execute("DELETE FROM observation_sync_meta WHERE key = ?", (state.R2C_REMOVAL_INTENT_MARKER,))
-    conn.commit()
-    conn.close()
-    _with_tombstones(path, r2a_reclassified=True)
-
-    _migrate(path)
-
-    assert _intents(path) == _EXPECTED_INTENTS
-    assert not _rows(path, "SELECT 1 FROM observation_sync_meta WHERE key = 'r2a_observed_removals_reclassified'")
+    assert counts["removals_completed"] == 4
 
 
 def test_the_intent_column_enforces_its_values(tmp_path):
@@ -318,18 +296,5 @@ def test_the_signature_table_enforces_its_observation(tmp_path):
         conn.execute("DELETE FROM images WHERE observation_id = 1")
         conn.execute("DELETE FROM observations WHERE id = 1")
         assert conn.execute("SELECT COUNT(*) FROM sync_photo_media_signatures").fetchone()[0] == 0
-    finally:
-        conn.close()
-
-
-def test_keep_marks_are_converted_on_first_use_too(tmp_path):
-    """Round 1 item 8: a first use (self-healing, no startup migration) must
-    not see an empty keep set while the baselines still hold the choices."""
-    path = _r2a_profile(tmp_path)
-    conn = _connect(path)
-    try:
-        state.ensure_observation_sync_state_schema(conn.cursor(), backfill=False)
-        conn.commit()
-        assert state.kept_local_ids(conn.cursor(), "photo") == {22}
     finally:
         conn.close()

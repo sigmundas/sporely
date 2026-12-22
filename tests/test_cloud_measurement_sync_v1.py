@@ -1,4 +1,5 @@
 import json
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 
 import pytest
@@ -72,6 +73,7 @@ def _init_measurement_sync_db(tmp_path):
         """
     )
     schema._ensure_image_tombstones_table(conn.cursor())
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path

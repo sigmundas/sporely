@@ -1211,7 +1211,8 @@ def _ensure_image_tombstones_table(cursor: sqlite3.Cursor) -> None:
             local_image_id INTEGER,
             image_type TEXT,
             filepath TEXT,
-            original_filepath TEXT
+            original_filepath TEXT,
+            intent TEXT NOT NULL DEFAULT 'unknown' CHECK (intent IN ('local', 'observed', 'unknown'))
         )
         """
     )

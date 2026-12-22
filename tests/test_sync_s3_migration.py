@@ -433,42 +433,6 @@ def test_contested_child_rows_get_no_baseline(tmp_path):
         conn.close()
 
 
-def test_first_use_of_an_unmigrated_profile_migrates_whole(tmp_path):
-    """The self-healing first use (``backfill=False``) of a pre-S3 database
-    runs the whole S3 migration as one unit: never new review ids beside an
-    old resolution attempt's authority."""
-    path = _pre_s3_profile(tmp_path)
-    conn = _connect(path)
-    try:
-        ids = state.review_ids(conn.cursor(), 2)       # (self-healing)
-        conn.commit()
-        assert set(ids) == {"images", "measurements", "notes"}
-        attempt = state.load_save_attempt(conn.cursor(), 2)
-        assert attempt["explicit_resolution"] is False and "shown_reviews" not in attempt
-        assert conn.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
-                            (state.S3_MIGRATION_MARKER,)).fetchone()
-    finally:
-        conn.close()
-
-
-def test_a_failed_first_use_leaves_the_old_profile(tmp_path, monkeypatch):
-    path = _pre_s3_profile(tmp_path)
-    before = _dump(path)
-    real = state._ensure_child_rekey_triggers
-
-    def failing(cursor):
-        real(cursor)
-        raise sqlite3.OperationalError("injected")
-
-    monkeypatch.setattr(state, "_ensure_child_rekey_triggers", failing)
-    conn = _connect(path)
-    with pytest.raises(sqlite3.OperationalError, match="injected"):
-        state.ensure_observation_sync_state_schema(conn.cursor(), backfill=False)
-    conn.rollback()
-    conn.close()
-    assert _dump(path) == before
-
-
 def test_a_child_review_follows_a_relink_and_a_move(tmp_path):
     conn = _fresh(tmp_path)
     cursor = conn.cursor()
@@ -591,16 +555,6 @@ def test_a_re_recorded_review_gets_a_new_id_and_a_re_keyed_one_keeps_it(tmp_path
     assert now["photo:7011"] == shown["photo:local:11"], "a re-keyed review (same id) is the one shown"
     conn.close()
 
-
-
-def test_an_attempt_is_never_read_from_an_unconverted_store(tmp_path):
-    path = _pre_s3_profile(tmp_path)
-    conn = _connect(path)
-    try:
-        attempt = state.load_save_attempt(conn.cursor(), 2)
-        assert attempt["explicit_resolution"] is False and "shown_reviews" not in attempt
-    finally:
-        conn.close()
 
 
 def test_a_new_store_is_marked_migrated_so_its_attempts_are_never_downgraded(tmp_path):

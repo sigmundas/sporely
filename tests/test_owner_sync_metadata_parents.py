@@ -358,7 +358,7 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
     harness.run()
     cloud_image_id = _image_cloud_id(db_path, 12)
     monkeypatch.setattr(models, "list_pending_image_tombstones", lambda: [{
-        "deleted_cloud_id": cloud_image_id, "local_image_id": 12, "local_observation_id": 1,
+        "deleted_cloud_id": cloud_image_id, "local_image_id": 12, "local_observation_id": 1, "intent": "local",
     }])
     cancelled = []
     monkeypatch.setattr(

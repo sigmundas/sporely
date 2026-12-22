@@ -13,6 +13,7 @@ Covers the required behavior in the desktop observation geography sync fix:
 """
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -77,6 +78,7 @@ def test_incremental_migration_adds_country_code_and_region_id_without_data_loss
         VALUES (1, '2026-05-01', 'Legacy meadow', 63.4, 10.4);
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -196,6 +198,7 @@ def _init_country_sync_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path

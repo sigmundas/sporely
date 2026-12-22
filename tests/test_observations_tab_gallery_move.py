@@ -1,4 +1,5 @@
 import os
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from types import SimpleNamespace
 
@@ -202,6 +203,7 @@ def test_move_cloud_image_preserves_measurements_and_resets_remote_links(monkeyp
         INSERT INTO spore_measurements VALUES (301, 101, 'cloud-measurement-301');
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 

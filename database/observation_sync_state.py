@@ -141,43 +141,9 @@ def _value_text(value) -> str:
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def _self_healing(function):
-    """Create the state on first use in a database that was never migrated
-    (opened without ``init_database``), then run ``function`` again.
-
-    The normal path costs nothing: only a missing table or column triggers
-    the idempotent ``ensure_observation_sync_state_schema``.
-    """
-    import functools
-
-    @functools.wraps(function)
-    def wrapper(cursor, *args, **kwargs):
-        try:
-            return function(cursor, *args, **kwargs)
-        except sqlite3.OperationalError as exc:
-            text = str(exc)
-            if (
-                "no such table: observation_sync_" not in text
-                and "no such column: sync_" not in text
-                and "no such column: attempt" not in text
-                and "no such column: row_version" not in text
-                and "no such column: b.attempt" not in text
-                and "no such table: child_sync_baselines" not in text
-                and "no such column: review_id" not in text
-                and "no such column: decided_rows" not in text
-                and "no such table: sync_pending_file_installs" not in text
-                and "no such table: sync_kept_local_" not in text
-                and "no such table: sync_photo_media_signatures" not in text
-            ):
-                raise
-            ensure_observation_sync_state_schema(cursor, backfill=False)
-            return function(cursor, *args, **kwargs)
-    return wrapper
-
-
 # ── Schema and migration ─────────────────────────────────────────────────────
 
-def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> dict[str, int]:
+def ensure_observation_sync_state_schema(cursor) -> dict[str, int]:
     """Add the B2 state and migrate older sync state once. Idempotent.
 
     Explicit backfill, in the caller's transaction, the first time the state
@@ -195,14 +161,11 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
       real classifier.
     - blocked, clean and unlinked rows keep their state.
 
-    ``backfill=False`` adds the structure only (the self-healing first use
-    in a database ``init_database`` never migrated).
-
     Returns counts of what moved.
     """
     counts = {"baselines": 0, "dropped_snapshots": 0, "held": 0, "reviews": 0}
     connection = getattr(cursor, "connection", None)
-    if backfill and connection is not None and not connection.in_transaction:
+    if connection is not None and not connection.in_transaction:
         # All or nothing: an interrupted migration leaves no column, table or
         # half-moved snapshot behind (SQLite DDL is transactional).
         cursor.execute("BEGIN")
@@ -273,33 +236,43 @@ def ensure_observation_sync_state_schema(cursor, *, backfill: bool = True) -> di
     )
     # S3 is one unit: on an existing profile the reviews rebuild, the child
     # baselines' backfill, the old resolution attempts' conversion and the
-    # marker commit together, whether this is the startup migration or a
-    # first use (self-healing, ``backfill=False``) of an unmigrated database.
+    # marker commit together. This startup migration is the only entry point
+    # (owner decision 2026-12-22: a sync refuses to start on a database it
+    # has not migrated, ``r2c_migrated``).
     with _savepoint(cursor, "s3_migration"):
-        rebuilt = _ensure_s3_structure(cursor, has_observations, counts)
-        if backfill and has_observations:
+        _ensure_s3_structure(cursor, has_observations, counts)
+        if has_observations:
             _b2_backfill(cursor, counts)
-        if has_observations and (backfill or rebuilt):
             _s3_backfill(cursor, counts)
     # S4: the child operations, pending jobs and file installs (they
     # reference observations and images).
     if has_observations:
         with _savepoint(cursor, "s4_migration"):
             _ensure_s4_structure(cursor, counts)
-    # R2c: per-row records (§10.5), each converted once. The keep marks and
-    # the removal intents are converted on first use too (an empty keep set
-    # or an unclassified removal would let an upload or a removal through
-    # before the startup migration ran: R2c round 1 item 8); the media
-    # signatures only by the startup migration (a missing one costs a
-    # preparation, nothing else).
+    # R2c: per-row records (§10.5), each converted once.
     if has_observations:
         with _savepoint(cursor, "r2c_kept_local"):
             _ensure_kept_local(cursor, counts)
         with _savepoint(cursor, "r2c_removal_intents"):
             _ensure_removal_intents(cursor, counts)
         with _savepoint(cursor, "r2c_photo_signatures"):
-            _ensure_photo_signatures(cursor, counts, convert=backfill)
+            _ensure_photo_signatures(cursor, counts)
     return counts
+
+
+#: The startup migration's markers a sync requires (owner decision
+#: 2026-12-22: no sync on a database it has not migrated).
+R2C_MARKERS = ("r2c_kept_local_rows", "r2c_removal_intents", "r2c_photo_media_signatures")
+
+
+def sync_state_migrated(cursor) -> bool:
+    """Whether the startup migration ran to its R2c markers on this database."""
+    if not _table_exists(cursor, "observation_sync_meta"):
+        return False
+    found = cursor.execute(
+        f"SELECT COUNT(*) FROM observation_sync_meta WHERE key IN ({', '.join('?' for _ in R2C_MARKERS)})",
+        R2C_MARKERS).fetchone()[0]
+    return int(found) == len(R2C_MARKERS)
 
 
 def _b2_backfill(cursor, counts: dict) -> None:
@@ -739,7 +712,6 @@ def _assemble_child_parts(cursor, observation_id: int, link_generation: int, tex
     return json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
-@_self_healing
 def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
     """The row's acknowledged child baselines of one kind, by cloud id (none
     once the row is unlinked or relinked)."""
@@ -899,7 +871,7 @@ def _ensure_s4_structure(cursor, counts: dict) -> None:
 # installed on it, ends it. Observation baselines keep only the cloud side
 # of the accepted asymmetry.
 
-R2C_KEPT_MARKER = "r2c_kept_local_rows"
+R2C_KEPT_MARKER = R2C_MARKERS[0]
 #: kind -> (table, key column, row table, accepted-asymmetry key)
 KEPT_LOCAL_TABLES = {
     "photo": ("sync_kept_local_photos", "image_id", "images", "local_only_images"),
@@ -924,7 +896,7 @@ _KEPT_LOCAL_SQL = (
 )
 
 
-def _ensure_kept_local(cursor, counts: dict, *, convert: bool = True) -> None:
+def _ensure_kept_local(cursor, counts: dict) -> None:
     """The keep-only tables, and once, the keep-only entries of every
     observation baseline moved into them (a row that is gone or linked has
     none; an id named twice keeps the newest choice). The baselines' revision
@@ -942,7 +914,7 @@ def _ensure_kept_local(cursor, counts: dict, *, convert: bool = True) -> None:
                 f"AFTER UPDATE OF cloud_id ON {row_table} "
                 f"WHEN TRIM(COALESCE(NEW.cloud_id, '')) <> '' "
                 f"BEGIN DELETE FROM {table} WHERE {column} = NEW.id; END")
-    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
                                      (R2C_KEPT_MARKER,)).fetchone():
         return
     moved: set[tuple[str, int]] = set()
@@ -988,11 +960,8 @@ def _unlinked_row(cursor, table: str, local_id: int) -> bool:
 
 # ── R2c: whose intent a queued photo removal carries (§10.5 (b)) ───────────
 
-R2C_REMOVAL_INTENT_MARKER = "r2c_removal_intents"
+R2C_REMOVAL_INTENT_MARKER = R2C_MARKERS[1]
 REMOVAL_INTENTS = ("local", "observed", "unknown")
-#: The marker of the R2a branch's one-time reclassification (replaced by the
-#: conversion below; read only to undo its guesses).
-_R2A_RECLASSIFIED_MARKER = "r2a_observed_removals_reclassified"
 #: A ``deleted_storage_path`` that is a local file path (a local deletion and
 #: a move store the file path; only the observed-removal writer stores a cloud
 #: storage key).
@@ -1002,32 +971,23 @@ _LOCAL_PATH_SQL = (
 )
 
 
-def _ensure_removal_intents(cursor, counts: dict, *, convert: bool = True) -> None:
+def _ensure_removal_intents(cursor, counts: dict) -> None:
     """The ``intent`` column of the photo-removal queue and, once, every
     existing record's intent from its shape (an older build wrote none):
     a local image id or a local file path: ``local``; a cloud storage key:
-    ``observed`` (completed if pending); no path at all: ``unknown`` (a
-    cloud-copy removal, a file-less moved photo and an observed removal of a
-    row without a storage key look alike; sent only on evidence,
-    ``reconcile_child.send_photo_tombstone``). A record the R2a branch's
-    reclassification completed by guessing (completed at its own removal
-    time, no path, no local image id) is pending again as ``unknown``."""
+    ``observed``; no path at all: ``unknown`` (a cloud-copy removal, a
+    file-less moved photo and an observed removal of a row without a storage
+    key look alike). Only ``local`` removals are ever sent: an ``observed``
+    or ``unknown`` record still pending is completed (owner decision
+    2026-12-22: a removal of unknown origin is never sent)."""
     if not _table_exists(cursor, "image_tombstones"):
         return
     if "intent" not in _columns(cursor, "image_tombstones"):
         cursor.execute("ALTER TABLE image_tombstones ADD COLUMN intent TEXT NOT NULL DEFAULT 'unknown' "
                        "CHECK (intent IN ('local', 'observed', 'unknown'))")
-    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
-                                     (R2C_REMOVAL_INTENT_MARKER,)).fetchone():
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+                      (R2C_REMOVAL_INTENT_MARKER,)).fetchone():
         return
-    reopened = 0
-    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?", (_R2A_RECLASSIFIED_MARKER,)).fetchone():
-        cursor.execute(
-            "UPDATE image_tombstones SET delete_synced_at = NULL WHERE local_image_id IS NULL "
-            "AND TRIM(COALESCE(deleted_storage_path, '')) = '' AND delete_synced_at IS NOT NULL "
-            "AND delete_synced_at = deleted_at")
-        reopened = max(0, cursor.rowcount or 0)
-        cursor.execute("DELETE FROM observation_sync_meta WHERE key = ?", (_R2A_RECLASSIFIED_MARKER,))
     cursor.execute(
         "UPDATE image_tombstones SET intent = CASE "
         "WHEN local_image_id IS NOT NULL THEN 'local' "
@@ -1035,20 +995,18 @@ def _ensure_removal_intents(cursor, counts: dict, *, convert: bool = True) -> No
         f"WHEN {_LOCAL_PATH_SQL} THEN 'local' "
         "ELSE 'observed' END")
     cursor.execute("UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) "
-                   "WHERE intent = 'observed' AND delete_synced_at IS NULL", (_now(),))
+                   "WHERE intent <> 'local' AND delete_synced_at IS NULL", (_now(),))
     completed = max(0, cursor.rowcount or 0)
     tally = {intent: int(cursor.execute("SELECT COUNT(*) FROM image_tombstones WHERE intent = ?",
                                         (intent,)).fetchone()[0]) for intent in REMOVAL_INTENTS}
-    counts["removals_observed_completed"] = completed
-    counts["removals_intent_unknown"] = tally["unknown"]
+    counts["removals_completed"] = completed
     cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
-                   (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed,
-                                                            "reopened": reopened})))
+                   (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed})))
 
 
 # ── R2c: the local media signature per photo (§10.5 (c)) ───────────────────
 
-R2C_SIGNATURE_MARKER = "r2c_photo_media_signatures"
+R2C_SIGNATURE_MARKER = R2C_MARKERS[2]
 #: The settings key prefix of the observation-wide signature it replaces.
 LEGACY_MEDIA_SIGNATURE_PREFIX = "sporely_cloud_local_media_sig_obs_"
 _PHOTO_SIGNATURES_SQL = (
@@ -1065,14 +1023,14 @@ _PHOTO_SIGNATURES_SQL = (
 )
 
 
-def _ensure_photo_signatures(cursor, counts: dict, *, convert: bool = True) -> None:
+def _ensure_photo_signatures(cursor, counts: dict) -> None:
     """The per-photo signature table and, once, every observation's stored
     signature split into per-photo entries (each measurement entry with the
     photo it names; a photo named by two observations' signatures keeps the
     entry of the observation it belongs to now); the settings go."""
     for statement in _PHOTO_SIGNATURES_SQL:
         cursor.execute(statement)
-    if not convert or cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
+    if cursor.execute("SELECT 1 FROM observation_sync_meta WHERE key = ?",
                                      (R2C_SIGNATURE_MARKER,)).fetchone():
         return
     split = 0
@@ -1111,7 +1069,6 @@ def _signature_entries(signature: str) -> dict[int, dict]:
     return result
 
 
-@_self_healing
 def store_photo_media_signatures(cursor, observation_id: int, signature: str, *, skip=(),
                                  replace: bool = True) -> int:
     """Acknowledge the photos of ``signature`` (an observation's media
@@ -1144,7 +1101,6 @@ def store_photo_media_signatures(cursor, observation_id: int, signature: str, *,
     return stored
 
 
-@_self_healing
 def photo_media_signature_entries(cursor, observation_id: int) -> list[dict]:
     """The entries acknowledged under ``observation_id``, by photo id."""
     return [json.loads(str(text)) for (text,) in cursor.execute(
@@ -1152,7 +1108,6 @@ def photo_media_signature_entries(cursor, observation_id: int) -> list[dict]:
         (int(observation_id),)).fetchall()]
 
 
-@_self_healing
 def photo_media_signature_files(cursor, image_ids) -> dict[int, dict]:
     """Each photo's acknowledged file signature (its ``filepath`` stat
     entry), wherever it was acknowledged."""
@@ -1169,7 +1124,6 @@ def photo_media_signature_files(cursor, image_ids) -> dict[int, dict]:
     return result
 
 
-@_self_healing
 def forget_photo_media_signatures(cursor, observation_id: int | None = None, image_ids=None) -> None:
     """Forget acknowledged entries: an observation's, or the named photos'."""
     if image_ids is not None:
@@ -1181,7 +1135,6 @@ def forget_photo_media_signatures(cursor, observation_id: int | None = None, ima
     cursor.execute("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?", (int(observation_id),))
 
 
-@_self_healing
 def kept_local_entries(cursor) -> dict[str, list[dict]]:
     """The keep-only records of unlinked local rows, as accepted-asymmetry
     entries (``local_only_images`` / ``local_only_measurements``)."""
@@ -1203,7 +1156,6 @@ def kept_local_entries(cursor) -> dict[str, list[dict]]:
     return result
 
 
-@_self_healing
 def record_kept_local(cursor, kind: str, local_id: int, entry: dict) -> None:
     """Record the user's "keep only on this device" for one local row."""
     table, column, _row_table, _key = KEPT_LOCAL_TABLES[kind]
@@ -1211,14 +1163,12 @@ def record_kept_local(cursor, kind: str, local_id: int, entry: dict) -> None:
                    (int(local_id), _value_text(dict(entry or {})), _now()))
 
 
-@_self_healing
 def withdraw_kept_local(cursor, kind: str, local_id: int) -> None:
     """End a row's "keep only on this device" (a later choice for it)."""
     table, column, _row_table, _key = KEPT_LOCAL_TABLES[kind]
     cursor.execute(f"DELETE FROM {table} WHERE {column} = ?", (int(local_id),))
 
 
-@_self_healing
 def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     """The outstanding operation of one child row, or ``None``."""
     cursor.execute(
@@ -1242,7 +1192,6 @@ def load_child_op(cursor, kind: str, unit_key: str) -> dict | None:
     return record
 
 
-@_self_healing
 def observation_child_ops(cursor, observation_id: int) -> list[dict]:
     """Every outstanding child operation of an observation (unit keys)."""
     cursor.execute(
@@ -1311,7 +1260,6 @@ def write_child_baseline(cursor, *, kind: str, cloud_id: str, observation_id: in
     )
 
 
-@_self_healing
 def child_baseline_row(cursor, observation_id: int, kind: str, cloud_id: str) -> tuple[dict, int | None] | None:
     """``(snapshot, row_version)`` of one child row's acknowledged baseline
     under the observation's current link, or ``None``."""
@@ -1332,7 +1280,6 @@ def child_baseline_row(cursor, observation_id: int, kind: str, cloud_id: str) ->
 
 # Pending jobs ---------------------------------------------------------------
 
-@_self_healing
 def pending_jobs(cursor, observation_id: int) -> dict[str, dict]:
     """The observation's pending jobs, by kind."""
     rows = cursor.execute(
@@ -1345,7 +1292,6 @@ def pending_jobs(cursor, observation_id: int) -> dict[str, dict]:
     return {str(row[0]): dict(zip(names, row)) for row in rows}
 
 
-@_self_healing
 def disclosure_jobs_pending(cursor, observation_id: int) -> list[str]:
     """Pending jobs that hold a widening of the observation (V8)."""
     rows = cursor.execute(
@@ -1424,7 +1370,6 @@ def rebind_pending_jobs(cursor, observation_id: int, cloud_id: str, link_generat
 
 # ── Derived status ───────────────────────────────────────────────────────────
 
-@_self_healing
 def pending_reasons(cursor, observation_id: int) -> dict[str, bool]:
     """The separately selectable states of one row."""
     cursor.execute(
@@ -1466,7 +1411,6 @@ _PENDING_SQL = (
 )
 
 
-@_self_healing
 def refresh_sync_status(cursor, observation_id: int | None = None) -> None:
     """Recompute ``sync_status`` of linked rows from the B2 state.
 
@@ -1543,7 +1487,6 @@ def changed_units(before: dict, after: dict) -> list[str]:
     return units
 
 
-@_self_healing
 def record_local_edit(
     cursor,
     observation_id: int,
@@ -1627,7 +1570,6 @@ def _shown_is_stale(unit: str, shown: dict, before: dict) -> bool:
     return False
 
 
-@_self_healing
 def record_local_child_edit(cursor, observation_id: int) -> None:
     """Record a user edit of a child row (image, measurement, calibration)."""
     try:
@@ -1647,7 +1589,6 @@ def record_local_child_edit(cursor, observation_id: int) -> None:
 
 # ── Sync-owned markers (never a user edit) ───────────────────────────────────
 
-@_self_healing
 def mark_child_pending(cursor, observation_id: int) -> None:
     """Sync-owned: child work waits (the pending-image scan, a child-create
     retry, a media download that must be retried). Never bumps the revision."""
@@ -1665,7 +1606,6 @@ def mark_child_pending(cursor, observation_id: int) -> None:
     refresh_sync_status(cursor, obs_id)
 
 
-@_self_healing
 def hold_for_sync(cursor, observation_id: int) -> None:
     """Sync-owned: the row must be read again before it can count as clean."""
     try:
@@ -1680,7 +1620,6 @@ def hold_for_sync(cursor, observation_id: int) -> None:
 
 # ── Reviews ─────────────────────────────────────────────────────────────────
 
-@_self_healing
 def review_units(cursor, observation_id: int) -> set[str]:
     """The row's review units, by unit name (a review stored by a field
     name before the review rule, such as ``red_list_category``, reads as
@@ -1722,7 +1661,6 @@ def _kept_narrowing_reasons(cursor, observation_id: int, unit: str, reasons) -> 
 ADOPTION_LINK_REASON = "adoption_link"
 
 
-@_self_healing
 def adoption_review_open(cursor, observation_id: int) -> bool:
     """Whether a resolution linked this row to its keyed copy and its
     acknowledgement has not ended the review yet: no automatic path (the
@@ -1734,7 +1672,6 @@ def adoption_review_open(cursor, observation_id: int) -> bool:
     return cursor.fetchone() is not None
 
 
-@_self_healing
 def record_review(cursor, observation_id: int, units, *, reasons=None, unread: bool = False) -> None:
     """Open (or keep open) a review of ``units``; an empty set means the
     whole row. A unit already under review keeps its review id while its
@@ -1818,7 +1755,6 @@ def reissue_review(cursor, observation_id: int, unit: str, *, cloud_read=_KEEP, 
     return True
 
 
-@_self_healing
 def review_ids(cursor, observation_id: int) -> dict[str, int]:
     """The row's open reviews: stored unit name -> review id."""
     rows = cursor.execute(
@@ -1873,7 +1809,6 @@ def reissue_child_reviews(cursor, observation_id: int) -> None:
             reissue_review(cursor, observation_id, stored, cloud_read=0)
 
 
-@_self_healing
 def clear_review(cursor, observation_id: int) -> None:
     """End the row's review: only a resolution or a converged classification."""
     cursor.execute("DELETE FROM observation_sync_reviews WHERE observation_id = ?", (int(observation_id),))
@@ -1920,7 +1855,6 @@ def kept_only_here(cursor, kind: str, local_id: int) -> bool:
     return int(local_id) in kept_local_ids(cursor, kind)
 
 
-@_self_healing
 def load_baseline(cursor, cloud_id: str) -> str:
     """The baseline for ``cloud_id``: the one stored for the observation
     linked to it now (same observation, cloud id and link generation), or an
@@ -2009,7 +1943,6 @@ def covers_children(units) -> bool:
     return any(str(unit) in CHILD_REVIEW_UNITS or is_child_unit(unit) for unit in (units or ()))
 
 
-@_self_healing
 def child_writes_reviewed(cursor, observation_id: int) -> bool:
     """Whether an open review holds this observation's children: no
     automatic path uploads, patches, deletes or applies any of them."""
@@ -2073,7 +2006,6 @@ def protected_baseline(snapshot: str, previous: str, review_units) -> str | None
     return json.dumps(new, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
-@_self_healing
 def write_baseline(
     cursor, observation_id: int | None, cloud_id: str, snapshot: str, link_generation: int,
 ) -> None:
@@ -2140,7 +2072,6 @@ def snapshot_row_version(snapshot: str | None) -> int | None:
         return None
 
 
-@_self_healing
 def baseline_row_version(cursor, observation_id: int) -> int | None:
     """The acknowledged ``row_version`` of the row's baseline (``None``: unknown)."""
     cursor.execute(
@@ -2153,14 +2084,10 @@ def baseline_row_version(cursor, observation_id: int) -> int | None:
 
 # ── save_observation attempts (D3, D0 §7.2) ─────────────────────────────────
 
-@_self_healing
 def load_save_attempt(cursor, observation_id: int) -> dict | None:
     """The row's outstanding ``save_observation`` attempt, or ``None``.
 
-    An attempt carries authority, so it is never read from a store the S3
-    migration has not converted (a first use of an unmigrated database)."""
-    if "review_id" not in _columns(cursor, "observation_sync_reviews"):
-        ensure_observation_sync_state_schema(cursor, backfill=False)
+    """
     cursor.execute(
         "SELECT attempt FROM observation_sync_baselines WHERE observation_id = ?",
         (int(observation_id),),
@@ -2177,7 +2104,6 @@ def load_save_attempt(cursor, observation_id: int) -> dict | None:
     return attempt if isinstance(attempt, dict) else {"unreadable": True}
 
 
-@_self_healing
 def store_save_attempt(cursor, observation_id: int, attempt: dict | None) -> bool:
     """Write (or with ``None`` clear) the row's attempt record; ``False``
     when the row has no baseline to carry it."""
@@ -2189,7 +2115,6 @@ def store_save_attempt(cursor, observation_id: int, attempt: dict | None) -> boo
     return bool(cursor.rowcount)
 
 
-@_self_healing
 def create_attempt_carrier(cursor, observation_id: int, cloud_id: str, link_generation: int,
                            attempt: dict) -> None:
     """An empty baseline row for a linked observation that has none, so its
@@ -2203,7 +2128,6 @@ def create_attempt_carrier(cursor, observation_id: int, cloud_id: str, link_gene
     )
 
 
-@_self_healing
 def observation_ids_with_attempts(cursor) -> list[int]:
     cursor.execute(
         "SELECT observation_id FROM observation_sync_baselines "
@@ -2219,7 +2143,6 @@ CREATE_UNCERTAIN = "uncertain"  # looked up and not found: the user decides
 CREATE_KEYED_COPY = "keyed_copy"  # a 23505: the INSERT did not run; a keyed copy exists
 
 
-@_self_healing
 def load_create_marker(cursor, observation_id: int) -> dict | None:
     """The row's create marker: ``{sync_key, link_generation, state,
     marker}``, or ``None``. An unreadable marker still proves an INSERT may
@@ -2244,7 +2167,6 @@ def load_create_marker(cursor, observation_id: int) -> dict | None:
     }
 
 
-@_self_healing
 def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_generation: int,
                         marker: dict, state: str = CREATE_SENDING, replace_frozen_at: str | None = None) -> bool:
     """Persist the marker, guarded: only for a row that is still unlinked,
@@ -2279,7 +2201,6 @@ def store_create_marker(cursor, observation_id: int, *, sync_key: str, link_gene
     return True
 
 
-@_self_healing
 def delete_stale_create_marker(cursor, observation_id: int) -> bool:
     """Delete the row's marker only when it no longer belongs to the row as
     stored now (another ``sync_key`` or link generation). ``False`` when it
@@ -2300,7 +2221,6 @@ def delete_stale_create_marker(cursor, observation_id: int) -> bool:
     return True
 
 
-@_self_healing
 def restore_create_marker(cursor, observation_id: int, record: dict) -> None:
     """Put back a marker (``load_create_marker``'s record) that a link ended,
     when that link is undone: bound to the row's current link generation,
@@ -2321,7 +2241,6 @@ def restore_create_marker(cursor, observation_id: int, record: dict) -> None:
     )
 
 
-@_self_healing
 def set_create_marker_state(cursor, observation_id: int, state: str) -> bool:
     cursor.execute(
         "UPDATE observation_sync_create_markers SET state = ? WHERE observation_id = ?",
@@ -2330,14 +2249,12 @@ def set_create_marker_state(cursor, observation_id: int, state: str) -> bool:
     return bool(cursor.rowcount)
 
 
-@_self_healing
 def delete_create_marker(cursor, observation_id: int) -> None:
     cursor.execute(
         "DELETE FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),),
     )
 
 
-@_self_healing
 def create_uncertain_observation_ids(cursor) -> list[int]:
     """Unlinked rows whose create is uncertain (looked up, not found), and
     rows with an uncertain child create (S4b: a photo or measurement INSERT
@@ -2385,7 +2302,6 @@ def end_uncertain_child_creates(cursor, observation_id: int) -> int:
 _SAVE_PAUSE_KEY = "save_budget_paused_until"
 
 
-@_self_healing
 def save_paused_until(cursor) -> str | None:
     """The owner-wide ``save_budget`` pause (D0 §3.4): no save before it."""
     cursor.execute("SELECT value FROM observation_sync_meta WHERE key = ?", (_SAVE_PAUSE_KEY,))
@@ -2393,7 +2309,6 @@ def save_paused_until(cursor) -> str | None:
     return str(row[0]) if row and row[0] else None
 
 
-@_self_healing
 def set_save_paused_until(cursor, until_iso: str | None) -> None:
     if until_iso:
         cursor.execute(
@@ -2404,7 +2319,6 @@ def set_save_paused_until(cursor, until_iso: str | None) -> None:
         cursor.execute("DELETE FROM observation_sync_meta WHERE key = ?", (_SAVE_PAUSE_KEY,))
 
 
-@_self_healing
 def baseline_revision(cursor, observation_id: int) -> int:
     cursor.execute(
         "SELECT revision FROM observation_sync_baselines WHERE observation_id = ?",
@@ -2416,7 +2330,6 @@ def baseline_revision(cursor, observation_id: int) -> int:
 
 # ── Unlink and reset ─────────────────────────────────────────────────────────
 
-@_self_healing
 def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -> int:
     """Unlink one row (or every row): a new link generation, and no link,
     intents, reviews, holds or baseline left from the old binding.
@@ -2451,7 +2364,6 @@ def forget_cloud_binding(cursor, observation_id: int | None = None, *, status) -
 
 # ── Shared selectors (push, pull and the UI) ─────────────────────────────────
 
-@_self_healing
 def select_observation_ids(cursor, state: str) -> list[int]:
     """Ids of observations in one separately selectable state.
 
@@ -2479,7 +2391,6 @@ def select_observation_ids(cursor, state: str) -> list[int]:
     return [int(row[0]) for row in cursor.fetchall()]
 
 
-@_self_healing
 def record_local_unit_edit(cursor, observation_id: int, units) -> None:
     """Record a user edit of named units the caller already wrote (a single
     column setter); the intent holds the row's current value."""
@@ -2512,7 +2423,6 @@ def record_local_unit_edit(cursor, observation_id: int, units) -> None:
     refresh_sync_status(cursor, obs_id)
 
 
-@_self_healing
 def linked_observation(cursor, cloud_id: str) -> tuple[int, int] | None:
     """``(observation id, link generation)`` of the row linked to ``cloud_id``."""
     if not _table_exists(cursor, "observations"):
@@ -2556,7 +2466,6 @@ def record_child_edits_for_measurements(cursor, measurement_ids) -> None:
 _BINDING_GENERATION_KEY = "binding_generation"
 
 
-@_self_healing
 def binding_generation(cursor) -> int:
     """The database-wide account binding generation: an account reset
     increments it, so a sync that started for the old account commits

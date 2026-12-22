@@ -26,6 +26,7 @@ The fixes verified here:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 
@@ -206,6 +207,12 @@ def test_signature_refresh_makes_current_and_stored_match(tmp_path, monkeypatch)
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, cloud_id, sync_status) VALUES (368, 'cloud-606', 'synced');
         INSERT INTO images (
             id, observation_id, image_type, cloud_id, sort_order, filepath, sample_type,
@@ -306,6 +313,12 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (777, '2026-07-15', 'cloud-777', 'dirty');
         INSERT INTO images (id, observation_id, image_type, cloud_id, sort_order, filepath, sample_type, scale_microns_per_pixel, created_at)
             VALUES (900, 777, 'field', 'cloud-900', 0, '/tmp/x.jpg', NULL, 0.1234567890123456, '2026-07-15');
@@ -451,6 +464,12 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (777, '2026-07-15', 'cloud-777', 'dirty');
         """
     )
@@ -577,6 +596,12 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
             measured_at TEXT
         );
         -- Observation 389 shape: dirty (from the user's tag edit).
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (389, '2026-06-02', 'cloud-631', 'dirty');
         -- Seed a microscope metadata-only anchor with PRE-edit tag values.
         -- After we capture the signature below, we update the row to the
@@ -829,6 +854,12 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
             measured_at TEXT
         );
         -- Obs 389 shape: dirty from a tag edit on the microscope anchors.
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status)
             VALUES (389, '2026-07-01', 'cloud-obs-389', 'dirty');
         -- Two field images already uploaded (valid cloud storage_path).
