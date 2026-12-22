@@ -5064,28 +5064,35 @@ class MeasurementDB:
         label (a language) the stored one has."""
         stored = cursor.execute("SELECT spore_statistics FROM observations WHERE id = ?",
                                 (int(observation_id),)).fetchone()
-        label = re.match(r"[^\W\d_]+:", str((stored or [""])[0] or ""))
         return MeasurementDB.format_spore_statistics(
             MeasurementDB.shared_spore_measurements(cursor, observation_id),
-            label=label.group() if label else "Spores:")
+            label=MeasurementDB._statistics_label(stored and stored[0]))
+
+    @staticmethod
+    def _statistics_label(stored) -> str:
+        label = re.match(r"[^\W\d_]+:", str(stored or ""))
+        return label.group() if label else "Spores:"
 
     @staticmethod
     def outgoing_spore_statistics(cursor, observation_id: int) -> str | None:
         """The statistics text that may leave this device now: the stored
         one, unless a spore kept only here counts in the observation's
-        statistics; then the text without it."""
-        shared = MeasurementDB.shared_spore_statistics_text(cursor, observation_id)
-        everything = cursor.execute("SELECT m.* FROM spore_measurements m JOIN images i ON i.id = m.image_id "
-                                    "WHERE i.observation_id = ?", (int(observation_id),))
-        names = [column[0] for column in everything.description]
-        rows = [dict(zip(names, row)) for row in everything.fetchall()]
-        kept = len(MeasurementDB.shared_spore_measurements(cursor, observation_id)) < len(rows)
-        if kept and MeasurementDB.format_spore_statistics(rows) != MeasurementDB.format_spore_statistics(
-                MeasurementDB.shared_spore_measurements(cursor, observation_id)):
-            return shared
-        stored = cursor.execute("SELECT spore_statistics FROM observations WHERE id = ?",
-                                (int(observation_id),)).fetchone()
-        return (stored[0] if stored else None) or None
+        statistics; then the text without it. One statement, so the text, the
+        rows and the choices are of one moment."""
+        result = cursor.execute(
+            "SELECT o.spore_statistics AS stored_text, "
+            "(TRIM(COALESCE(m.cloud_id, '')) = '' AND m.id IN (SELECT measurement_id FROM sync_kept_local_measurements)) "
+            "OR (TRIM(COALESCE(i.cloud_id, '')) = '' AND i.id IN (SELECT image_id FROM sync_kept_local_photos)) "
+            "AS kept_here, m.* FROM observations o "
+            "LEFT JOIN images i ON i.observation_id = o.id LEFT JOIN spore_measurements m ON m.image_id = i.id "
+            "WHERE o.id = ?", (int(observation_id),))
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, row)) for row in result.fetchall()]
+        stored = rows[0]["stored_text"] if rows else None
+        rows = [row for row in rows if row["id"] is not None]
+        label = MeasurementDB._statistics_label(stored)
+        shared = MeasurementDB.format_spore_statistics([row for row in rows if not row["kept_here"]], label=label)
+        return (stored or None) if shared == MeasurementDB.format_spore_statistics(rows, label=label) else shared
 
     @staticmethod
     def refresh_kept_spore_statistics() -> list[int]:

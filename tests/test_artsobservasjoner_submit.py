@@ -283,7 +283,7 @@ def test_upload_observation_to_artsobs_marks_pending_images_and_persists_artsdat
         _preferred_publish_uploader_key=lambda obs, uploader_key: "web",
         _collect_artsobs_image_paths=lambda observation_id: [image_path],
         _prepare_publish_media_assets=lambda **kwargs: ([image_path], None, []),
-        _publish_spore_stats_text=lambda observation_id, obs, spore_stats=None: None,
+        _publish_spore_stats_text=lambda observation_id, obs: None,
         _resolve_artsobs_taxon_resolution=lambda obs: SimpleNamespace(
             taxon_id=223130,
             source_field="resolved_taxonomy.artsdatabanken",

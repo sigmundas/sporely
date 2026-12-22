@@ -310,3 +310,117 @@ def test_a_scale_bar_deletion_under_a_restored_photo_is_settled(two_desktops, tm
         result = _push(cloud.client())
     assert result["errors"] == [] and _reviews(obs_id) == {} and _queue() == []
     assert str(bar["cloud_id"]) not in _cloud_measurements(cloud)
+
+
+def _publishing_tab():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(_localize_spore_stats_for_publish=lambda text: text or "", window=lambda: SimpleNamespace(
+        format_literature_string=lambda stats: f"n = {stats['count']}, max {stats['length_max']}"))
+
+
+def test_publishing_never_falls_back_to_statistics_read_before_the_keep(two_desktops, tmp_path):
+    from ui.observations_tab import ObservationsTab
+
+    obs_id, _image_id, measurements = _measured(tmp_path, DeletingCloud())
+    obs, tab = ObservationDB.get_observation(obs_id), _publishing_tab()
+    assert not obs["spore_statistics"]
+    assert "n = 2" in ObservationsTab._publish_spore_stats_text(tab, obs_id, obs)
+    for row_id in measurements:
+        _execute("UPDATE spore_measurements SET cloud_id = NULL WHERE id = ?", (row_id,))
+        _keep("measurement", row_id)
+    assert ObservationsTab._publish_spore_stats_text(tab, obs_id, obs) == ""
+
+
+def test_a_keep_committed_during_the_read_never_leaves_its_spore_in_the_text(two_desktops, tmp_path):
+    """Another app instance keeps the spore while the text is computed: the
+    text is the one before or after, and never a text from before the choice
+    returned because of the choice."""
+    from types import SimpleNamespace
+
+    from database.schema import get_connection
+
+    obs_id, image_id, _measurements = _measured(tmp_path, DeletingCloud())
+    extreme = _measurement(image_id, length=99.0)
+    ObservationDB.update_spore_statistics(obs_id, None)
+    conn = get_connection()
+    kept = []
+
+    class Cursor:
+        def __init__(self, cursor):
+            self._cursor = cursor
+
+        def __getattr__(self, name):
+            return getattr(self._cursor, name)
+
+        def execute(self, sql, *args):
+            result = self._cursor.execute(sql, *args)
+            if kept or "sync_kept_local_photos" not in sql:
+                return result
+            rows = result.fetchall()
+            kept.append(True)
+            _keep("measurement", extreme)
+            return SimpleNamespace(description=result.description, fetchall=lambda: rows)
+
+    try:
+        text = MeasurementDB.outgoing_spore_statistics(Cursor(conn.cursor()), obs_id)
+    finally:
+        conn.close()
+    assert kept and "99.0" not in str(text)
+
+
+def test_the_database_folder_cannot_be_switched_while_publishing(qtbot, tmp_path, monkeypatch):
+    """The publish pumps the event loop, so Settings can be opened meanwhile."""
+    from ui import database_settings_dialog
+    from ui.observations_tab import ObservationsTab
+
+    old, other = tmp_path / "old", tmp_path / "other"
+    for folder in (old, other):
+        folder.mkdir()
+        schema.init_database(folder / "mushrooms.db", folder / "reference_values.db")
+    settings = schema.SETTINGS_PATH
+    before = settings.read_bytes() if settings.exists() else None
+    told = []
+    monkeypatch.setattr(database_settings_dialog.QMessageBox, "information", lambda *args: told.append(args))
+    try:
+        settings.write_text(json.dumps({"database_path": str(old / "mushrooms.db")}))
+        dialog = database_settings_dialog.DatabaseSettingsDialog()
+        qtbot.addWidget(dialog)
+        seen = []
+
+        class Tab:
+            upload_observation_to_artsobs = ObservationsTab.upload_observation_to_artsobs
+
+            def __getattr__(self, _name):       # the publish's first step
+                dialog.db_path_input.setText(str(other))
+                dialog._save_settings()
+                seen.append(schema.get_database_path())
+                raise KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            Tab().upload_observation_to_artsobs(1)
+        assert seen == [old / "mushrooms.db"] and len(told) == 1
+        dialog.db_path_input.setText(str(other))
+        dialog._save_settings()
+        assert schema.get_database_path() == other / "mushrooms.db"
+    finally:
+        settings.write_bytes(before) if before is not None else settings.unlink(missing_ok=True)
+
+
+def test_opening_another_database_tells_the_app_its_tags_changed(qtbot, tmp_path):
+    from ui.database_settings_dialog import DatabaseSettingsDialog
+
+    old, other = tmp_path / "old", tmp_path / "other"
+    for folder in (old, other):
+        folder.mkdir()
+        schema.init_database(folder / "mushrooms.db", folder / "reference_values.db")
+    settings = schema.SETTINGS_PATH
+    before = settings.read_bytes() if settings.exists() else None
+    try:
+        settings.write_text(json.dumps({"database_path": str(old / "mushrooms.db")}))
+        dialog = DatabaseSettingsDialog()
+        qtbot.addWidget(dialog)
+        dialog.db_path_input.setText(str(other))
+        with qtbot.waitSignal(dialog.microscopeTagsChanged, timeout=1000):
+            dialog._save_settings()
+    finally:
+        settings.write_bytes(before) if before is not None else settings.unlink(missing_ok=True)

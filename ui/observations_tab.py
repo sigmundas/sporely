@@ -243,6 +243,7 @@ from utils.cloud_sync import (
     unlink_local_observation_from_cloud,
 )
 from .cloud_conflict_dialog import CloudConflictDialog
+from .database_settings_dialog import keep_database_folder
 from .adaptive_choice_selector import objective_color, objective_short_label, stain_color
 from .image_gallery_widget import ImageGalleryWidget, _microscope_tag_from_image
 from .splitter_state import (
@@ -5755,6 +5756,7 @@ class ObservationsTab(QWidget):
         dlg = SpeciesPlateDialog(obs, parent=self)
         dlg.exec()
 
+    @keep_database_folder()
     def _publish_selected_observations(
         self,
         uploader_key: str,
@@ -9808,7 +9810,7 @@ class ObservationsTab(QWidget):
             "spore_stats": spore_stats,
         }
 
-    def _publish_spore_stats_text(self, observation_id: int, obs: dict, spore_stats: dict | None = None) -> str:
+    def _publish_spore_stats_text(self, observation_id: int, obs: dict) -> str:
         # (Read now: ``obs`` was read before the photos were prepared.)
         conn = get_connection()
         try:
@@ -9818,7 +9820,7 @@ class ObservationsTab(QWidget):
         stats_text = self._localize_spore_stats_for_publish(outgoing)
         if stats_text:
             return stats_text
-        stats = spore_stats if isinstance(spore_stats, dict) else MeasurementDB.shared_spore_statistics(observation_id)
+        stats = MeasurementDB.shared_spore_statistics(observation_id)
         if not stats:
             return ""
         parent = self.window()
@@ -11121,6 +11123,7 @@ class ObservationsTab(QWidget):
         self._accepted_taxon_pair_cache = mapping
         return mapping
 
+    @keep_database_folder()
     def upload_observation_to_artsobs(
         self,
         observation_id: int,
@@ -11618,11 +11621,7 @@ class ObservationsTab(QWidget):
                 # the append independent of local metadata it never sends.
                 observation_payload = None
             else:
-                spore_stats = self._publish_spore_stats_text(
-                    observation_id,
-                    obs,
-                    spore_stats=measurement_availability.get("spore_stats"),
-                )
+                spore_stats = self._publish_spore_stats_text(observation_id, obs)
                 legacy_notes = (obs.get("notes") or "").strip()
                 open_comment = (obs.get("open_comment") or "").strip()
                 private_comment = (obs.get("private_comment") or "").strip()

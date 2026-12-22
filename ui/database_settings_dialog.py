@@ -34,6 +34,21 @@ from database.database_tags import DatabaseTerms
 from .hint_status import HintBar, HintStatusController
 
 
+_publishing = 0
+
+
+@contextlib.contextmanager
+def keep_database_folder():
+    """Refuse a change of the folders for the block: a publish handles
+    events while it prepares and uploads, and reads the database again."""
+    global _publishing
+    _publishing += 1
+    try:
+        yield
+    finally:
+        _publishing -= 1
+
+
 def _same_file_path(first: Path, second: Path) -> bool:
     try:
         return first.resolve(strict=False) == second.resolve(strict=False)
@@ -355,9 +370,14 @@ class DatabaseSettingsDialog(QDialog):
         self.microscopeTagsChanged.emit()
 
     def _save_settings(self):
-        """Save the folders. Never during a sync: it would go on in the other
-        database."""
+        """Save the folders. Never during a sync or a publish: it would go on
+        in the other database."""
         if self._loading_settings:
+            return
+        if _publishing:
+            self._load_settings()
+            QMessageBox.information(self, self.tr("Database Folder"), self.tr(
+                "Sporely is publishing. Change the folders when it has finished."))
             return
         from utils.cloud_sync import SyncBusyError, exclusive_sync
 
@@ -438,3 +458,4 @@ class DatabaseSettingsDialog(QDialog):
             self._save_tag_settings()
         else:
             self._load_settings()       # another database has its own tags
+            self.microscopeTagsChanged.emit()
