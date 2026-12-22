@@ -1566,7 +1566,7 @@ removal whose local image survived).
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
-Status: approved 2026-12-20 (§11.7); R1 and R4 done, R2a part 1 done, R2a part 2 open (§11.8). The
+Status: approved 2026-12-20 (§11.7); R1, R4, R2a and R2c done (R2c to its review limit, owner decisions open, §11.8). The
 owner paused the redesign on 2026-12-20: Codex found 19 and then 18 P1s in S4b,
 and the branch grows. This section measures why, and proposes the
 smallest remaining path to a releasable desktop, with option B deployed
@@ -2482,3 +2482,142 @@ docs commit after them, and the Codex fixes after it).**
   decision); (c) the byte pass still outside the reconciler (R2b), so a
   photo's hold must be copied into a skip set instead of being one
   decision.
+
+**R2c (2026-12-22, done to the review limit; commits `7e50c05` (schema),
+`6a950b2`, `29a3c6b`, `bc56894`, `75228e0`, `7f0aca7`, `826bb22` (contract),
+`d6eba77` (challenge round 1 fixes), and the docs commit after them).** Owner
+decisions of 2026-12-22 (§11.7 item 9): one sync lock and per-row records
+(§10.5).
+- *One sync lock* (`utils/cloud_sync_impl/sync_lock.py`, `6a950b2`): a
+  re-entrant process-wide lock plus an OS file lock (`fcntl.flock`;
+  `msvcrt.locking` on Windows) on `<database>.sync-lock`, taken by
+  `sync_all`, `push_all`, `pull_all`, `resolve_conflict`, `apply_resolution`
+  (waits up to `APPLY_SYNC_WAIT_SECONDS`, 30 s), `materialize_cloud_media_for_observation`,
+  `backfill_public_spore_mosaics` and `recreate_uncertain_creates`. A file
+  lock, not a SQLite lease: released by the OS when the process ends (no
+  stale lease), no write transaction held for the length of a sync, and it
+  excludes a second app instance on the same profile. A refused entry point
+  raises `SyncBusyError` before reading anything; the observations tab shows
+  it as "Sporely Cloud sync already running..." (existing translated text).
+  `get_conflict_detail` (read-only) and "Import to this computer" are not
+  under the lock (see open items).
+- *Deleted thanks to the lock* (`git grep -w` over `utils database tools ui
+  tests`: zero): the baseline-revision recheck of `commit_sync_result` and
+  `record_save_attempt`, `SyncGuard.baseline_revision`,
+  `_current_baseline_revision` and the six guard refreshes after the push's
+  own baseline writes, the attempt's `baseline_revision` binding (two
+  writers), the unused `expected_baseline_revision` parameter,
+  `test_two_sync_results_from_one_read_never_both_commit`. Kept: Apply's own
+  revision, child-state, marker and review checks (a sync may run while the
+  dialog is open), version pins (cloud changes), B2 edit guards (user
+  edits), outstanding-record checks (restarts). The "settled meanwhile"
+  checks of `child_writer`/`child_identity` (2–3 lines each) were kept as
+  cheap self-consistency checks.
+- *Per-row records* (§10.5): keep-only marks per local row (`29a3c6b`;
+  deleted `_prune_local_keep_entries` and two tests of its failed read),
+  removal intents with the one-time conversion (`bc56894`; deleted
+  `reclassify_observed_remote_removals`, its marker, its call and test, the
+  `fresh_intent` parameter), per-photo media signatures (`75228e0`; deleted
+  `_cloud_local_media_signature_key`, `_SETTING_CLOUD_LOCAL_MEDIA_SIG_PREFIX`,
+  `Rebase.clear_settings`).
+- *Findings fixed* (`7f0aca7`): part-2 round 1 items 1 (keep mark per row),
+  2 (an inventory refusal sends the narrowing alone, and after challenge
+  round 1 resolves an outstanding save first), 10 (a linked child the cloud
+  observation no longer holds: Apply decides it under its cloud key too,
+  ends that review and the stale link); round 2 items 2 (removal intents), 3
+  (a refused cloud apply leaves the photo out of the byte pass), 4
+  (per-photo acknowledgement; held, reviewed, failed and replaced-during-push
+  photos keep their previous entry), 9 (a second unanswered resend stops its
+  observation), 10 (keep mark per row), 11 (recompute offered only with
+  spore measurements), 12 (a refused pull read clears `synced_at`), 13
+  (kept-in-cloud measurement skipped first). Disappear with the lock: round
+  2 items 1 and 7 (no second sync path runs during a push or pull). Mapped:
+  round 1 item 9 and round 2 item 5 (file installs) and 14 (anchor failures)
+  to R2b; round 2 item 6 (legacy measurement recovery racing a user's photo
+  move: a user action, not covered by the lock) to R2b's per-row byte
+  operation; round 1 item 12 (create recovery after a restart and a later
+  edit) to R5; round 1 items 13, 17 to R2b as before.
+- *Measured* (`git diff --shortstat e1559b7 d6eba77`): `utils/` + `database/`
+  +925 −292, net +633 (the lock ~140, the three tables and conversions
+  ~350, the findings fixes ~140). Tests +960 −107; new
+  `tests/test_sync_r2c_lock.py` (7 tests, 10 cases),
+  `tests/test_sync_r2c_records.py` (16), `tests/test_sync_r2c_migration.py`
+  (11, 12 cases), `tests/test_sync_r2c_findings.py` (6).
+- *Verification.* Full suite (`pytest -n auto tests database`, screenshot
+  tests excluded) before each push; last on `d6eba77` before its facade
+  fix: 10 961 passed, 60 skipped, 6 xfailed (the one failure, a missing
+  facade re-export, fixed and its test rerun). Migration tests from a
+  `c46cee9`-shaped and an R2a-shaped synthetic profile with
+  `foreign_keys = ON` after each step (passing and refused inserts),
+  idempotence and an injected failure. Fakes and in-memory doubles only; no
+  live Supabase; the Windows lock branch is not run on Windows.
+- *Behaviour changes.* A second sync entry point is refused while one runs
+  (Apply waits up to 30 s). A "keep only on this device" choice survives
+  unlinking or deleting its source observation and an account reset. An
+  older build's removal of unknown origin is sent only against a versioned
+  baseline the row still holds, otherwise reviewed; one the cloud already
+  removed completes silently. A pull's own deletion of a photo records an
+  observed (done) removal. Apply forgets only the chosen photos' media
+  signatures. A refused child read still sends a privacy narrowing. A
+  statistics recompute is not offered for non-spore measurements.
+- *Codex challenge (gpt-6.2-astra), round 1 on `826bb22`:* 12 findings (8
+  high), verified. Fixed in `d6eba77` with regression tests where practical:
+  1 (unknown removals need a versioned baseline), 2 (no convergence over a
+  queued removal), 3 (outstanding save resolved on an inventory refusal; no
+  test), 7 (a replaced file owes media work), 8 (keep marks and intents
+  converted on first use), 9 (settle no-answer stops the observation), 10
+  (keep-cloud refused after a download), 12 (link triggers end keep marks),
+  and the Windows lock test. Mapped: 4 (database folder changed during a
+  sync; the lock path is fixed at acquisition) to R5; 5 ("Import to this
+  computer" inserts and links outside the lock) to R5; 6 (per-photo byte
+  outcomes of preparation and upload) to R2b; 11 (re-uploading a linked
+  child whose cloud row moved away needs a new `sync_key`, which is
+  immutable by contract) to the owner.
+- *Round 2 on `d6eba77`:* 12 findings (8 high), verified by reading the
+  code; not fixed (the two-round limit; serious findings kept coming).
+  Confirmed: 1 (a metadata choice for a photo with a queued removal of
+  unknown intent ends its review and writes the versioned baseline that
+  then lets the removal through: Apply cancels removals only for download
+  and keep-cloud), 5 (first use: `kept_local_ids` reads no table before any
+  self-healing call creates it, and `forget_cloud_binding` deletes a
+  baseline before its self-healing retry), 7 (same-size replacement: the
+  preparation comparison drops `mtime_ns`, pre-existing), 8 (materialize
+  and pull acknowledge every photo's current signature, so a file replaced
+  during a download is acknowledged without an upload), 10 (first-use
+  signature writes overwritten by the later startup conversion), 12 (a
+  kept-in-cloud spore measurement still counts as a recompute source).
+  Confirmed, safe direction: 4 (an R2a or `c46cee9` record that was
+  observed, then re-queued by a local cloud-copy removal, keeps the cloud
+  key and is classified observed: the user's removal is dropped, nothing is
+  deleted). Plausible: 3 (a storage object replaced with `row_version`
+  unchanged: storage keys are unversioned, D6), 6 (an ordinary outstanding
+  save resent while a narrowing waits: V8 allows settling, but the resend
+  carries content), 9 (a push stamps `synced_at` over a refused pull's
+  retry), 11 (a symlinked database path gets a second lock file). Rejected
+  for real profiles: 2 (needs an R2a in-flight tombstone record; no real
+  profile has R2a tables).
+- *What the rounds say about the design.* (a) **Removals of unknown origin
+  need a user decision, not evidence rules.** Each evidence rule (content,
+  then version) was defeated by another path that writes the evidence (a
+  converge, a metadata choice) or by a column the version does not cover
+  (storage keys). The dialog has no "remove from cloud" choice, so a review
+  can only cancel the removal or leave it. Owner decision below. (b) **Media
+  acknowledgement must come from per-photo operation outcomes**, not from
+  "the local state at the end of a pass" with exceptions: per-photo storage
+  removed the observation-wide record, but the push, pull and materializer
+  still acknowledge what they read at the end. This is R2b's byte operation
+  (file generation with a digest, acknowledged by the operation that sent
+  or installed it), not a fix to R2c. (c) **The self-healing first-use path
+  is a second migration entry point** that keeps producing gaps (rounds 1
+  item 8 and 2 items 5, 10). Proposal: a sync refuses to start until the
+  startup migration's R2c markers exist, and the self-healing path no
+  longer creates R2c tables. (d) The lock held: no finding needed a second
+  sync path; the remaining lock gaps are outside it (a profile switch, the
+  UI import, a path alias), all R5.
+- *Owner decisions* (open). (1) Removals of unknown origin: never send
+  them automatically; the review offers "Remove from cloud" or "Keep" (a
+  dialog change), or complete them silently (the photo stays in the cloud).
+  (2) Refuse to sync on a database the startup migration has not migrated
+  (drop R2c's self-healing creation). (3) Re-uploading a linked child whose
+  cloud row moved to another observation: a new `sync_key` (an identity
+  fork, against the immutability rule) or keep-only.
