@@ -132,6 +132,32 @@ def test_apply_ends_the_review_of_a_linked_photo_the_cloud_no_longer_holds(two_d
     assert not _reviews(obs_id), "not reviewed again"
 
 
+def test_a_linked_photo_whose_cloud_row_moved_is_kept_never_uploaded_again(two_desktops, tmp_path):
+    """Owner decision 2026-12-22 (3): "upload" for a linked photo whose cloud
+    row moved to another observation keeps it only on this device; its
+    ``sync_key`` (the moved row's) is never sent in a new create."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    second = _image(obs_id, tmp_path, image_type="field", name="second.jpg")
+    assert _push(cloud.client())["errors"] == []
+    second_cloud = str(_row("images", second)["cloud_id"])
+    cloud.tables["observation_images"] = [row for row in cloud.tables["observation_images"]
+                                          if str(row["id"]) != second_cloud]
+    _review(obs_id, [f"photo:{second_cloud}"])
+    photos_before = len(cloud.tables["observation_images"])
+
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    [spec] = [spec for spec in cloud_sync.choice_specs(detail)
+              if spec["kind"] == "image" and int(spec.get("local_id") or 0) == second]
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "upload"}]})
+
+    assert _row("images", second)["cloud_id"] is None
+    assert second in cloud_sync.kept_only_on_this_device()[0]
+    _push(cloud.client())
+    assert len(cloud.tables["observation_images"]) == photos_before, "never uploaded again"
+    assert not _reviews(obs_id)
+
+
 def test_a_settle_resend_without_an_answer_stops_only_its_observation(two_desktops, tmp_path, monkeypatch):
     """Round 2 item 9: a second unanswered write escaped settle_child_ops and
     stopped the whole push."""

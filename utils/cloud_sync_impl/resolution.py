@@ -328,6 +328,15 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
     local_images = [dict(row) for row in ImageDB.get_images_for_observation(int(local_id))]
     local_measurements = [dict(row) for row in MeasurementDB.get_measurements_for_observation(int(local_id))]
     converge = bool(converge)
+    for item in items:
+        # A linked row offered as this device's only (its cloud row moved to
+        # another observation) is never uploaded again: its ``sync_key`` is
+        # the moved row's and stays immutable, so it is kept only on this
+        # device (owner decision 2026-12-22, §11.7 item 10).
+        if item.get('kind') in {'image', 'measurement'} and item.get('choice') == 'upload' and _linked_cloud_id(
+                'photo' if item['kind'] == 'image' else 'measurement', _safe_int(item.get('local_id')),
+                local_images, local_measurements):
+            item['choice'] = 'keep_local'
     if any(item.get('kind') in {'image', 'image_metadata', 'measurement'} for item in items):
         _validate_plan_identity_state(
             local_images=local_images, remote_images=list(photos.values()),
@@ -418,7 +427,7 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                 # A linked row offered as this device's only (its cloud row is
                 # gone from the cloud observation) is reviewed under its cloud
                 # key: the decision covers that review and ends the stale link
-                # (R2a part 2 round 1 item 10).
+                # (R2a part 2 round 1 item 10); it is kept (above).
                 stale = _linked_cloud_id(child_kind, item_local, local_images, local_measurements)
                 children.append(ChildRebase(child_kind, (f'{child_kind}:local:{item_local}',)
                                             + ((f'{child_kind}:{stale}',) if stale else ()),
