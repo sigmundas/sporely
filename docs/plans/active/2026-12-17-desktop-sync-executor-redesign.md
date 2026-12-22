@@ -1973,6 +1973,10 @@ decide how R4 and R3 close theirs.
    widening after a mosaic input change.
 4. The owner's local database migrated from its `c46cee9` state, on a copy
    first.
+5. (R3) Before the first release sync with the owner's account: one check on
+   the isolated stack that deleting a `spore_measurement_mosaics` row as its
+   owner cascades its tiles under RLS, and that the Worker deletes and reads
+   (`GET /upload/<key>`) a `spore_mosaic` object of the caller.
 
 ### 11.5 Codex plan challenge (gpt-6.2-astra, high, read-only)
 
@@ -3088,6 +3092,84 @@ review fixes and the docs commit after them).** Owner decisions §11.7 item 12.
   auto tests database`, screenshot tests excluded): 11 001 passed, 60 skipped, 6 xfailed. Fakes and
   in-memory doubles only; no live Supabase or Worker.
 
+**R3 (2026-12-22, implemented; commits `daaafed`, `cd87e50`, `549568e`,
+`660ce7a`, `99f787d` and the docs commit after them).** Owner
+decisions §11.7 item 13.
+- *Jobs* (`job_inputs.py`, `jobs.py`). One set of input rows for the mosaic
+  and the summaries: linked measurements on a linked microscope photo that is
+  not removed. Owed = no verified output for the binding and the current
+  digest (`observation_sync_job_outputs`); absence is owed. A run reads the
+  inventory after the child writes, checks inputs, reviews, outstanding child
+  writes and the privacy hold in the transaction that starts it and again
+  before each write, and records the digest only after reading back what is
+  served.
+- *Mosaic* (`spore_mosaic.py`). Every atlas not proven to show only current
+  inputs is deleted, object then row, before anything is rendered. Proof: the
+  tile count recorded for that storage key, else every cell without a tile is
+  blank in the stored atlas. A replaced atlas's object goes while the row
+  still names it. What this desktop verified is kept in the existing column
+  `observations.mosaic_signature` (`<digest>:<tiles>:<key>`).
+- *One save.* Before the children; after them and the jobs when its only
+  disclosure changes are this device's widenings. A widening is refused in
+  the recording transaction and at each delivery, and never resent by a later
+  sync (settled and decided again).
+- *Privacy hold.* Compares with the cloud row this sync read; no read, held.
+- *Cover keys* (`jobs.refresh_cover_keys`): a comparison in every push of the
+  observation.
+- *Deviations from §11.4.* (1) The save goes before the children unless it
+  only widens ("narrowing; child operations; jobs; one save" would hold every
+  child write behind a narrowing for one more sync). (2) A landed narrowing
+  keeps its receipt on the visibility review (`_NARROWING_LANDED`, private to
+  the save scheduler): without it the same edit would be sent again over the
+  web's later widening. The hold no longer reads it. (3) The jobs' digests
+  come from the local rows; the inventory decides which of them the cloud
+  holds, and holds the jobs when one differs.
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero, the
+  migration's `DROP TABLE` and its test aside): `observation_sync_pending_jobs`
+  with `record_`/`acknowledge_`/`rebind_pending_jobs`, `pending_jobs`,
+  `disclosure_jobs_pending`, `JOB_KINDS`, `DISCLOSURE_JOBS`,
+  `MEASUREMENT_JOBS`, `_CREATE_JOBS`, `S4_MIGRATION_MARKER`,
+  `record_jobs_owed`, `_delivered_mosaic_exists`, `_send_held_widening`,
+  `_hold_widening`, `held_units`, `children_done`, `only_units`,
+  `_mosaic_inputs_unsent`, `_reconcile_missing_spore_summaries`,
+  `NARROWING_SAVED`, `_narrower_disclosure_fields`, `_narrowing_target`,
+  `backfill_public_spore_mosaics` with `utils/cloud_spore_mosaic_backfill.py`,
+  `diagnose_public_spore_mosaic_gates`, `_remote_mosaic_row_exists`,
+  `_load_spore_mosaic_eligible_rows`, the `_load_`/`_store_`/`_clear_`/
+  `_current_local_mosaic_signature` family, `load_measurements_with_context`,
+  `_set_observation_media_keys`, `_restore_missing_observation_media_keys`
+  and the write path `observation.cover_keys_restore`. (`_audience_narrowing_landed`
+  and the `observation_sync_narrowing` table did not exist any more.)
+- *Codex challenge* (gpt-6.2-astra, high), round 1 on `549568e`: 15
+  findings, 13 called blockers; verified by reading the code. Fixed with
+  tests in `660ce7a`: 1, 2, 3, 5 (its photo half), 6, 7, 8, 9, 10, 11 (an
+  observation the push visits), 14, and the limits 4 and 15. Not fixed: 5's
+  second half (a measurement deleted here has no cloud deletion, pre-existing),
+  12 (the statistics text, owner question below), 13 (more than 1 000 summary
+  contexts of one observation: not reachable). Round 2 on `660ce7a`, limited
+  to those fixes: 12 findings, 9 called blockers. Fixed with tests: 1 (a
+  removed cover published by a Refresh), 2 (a file without a receipt), 3 (the
+  phone's narrowing read with the children), 4 (a check before each mosaic
+  write), 5 (evidence bound to the storage key), 6 (a filtered input set is
+  never "matching"; an exact blank test), 7 (a decode failure never yields a
+  lesser atlas), 9 (each ended edit keeps its receipt), 11 and 12. Limits: 8
+  and 10 (table below). No third round (the agreed limit), so the round-2
+  fixes are covered by tests only.
+- *Behaviour changes.* A mosaic disappears while it is rebuilt after a spore
+  was removed. A held widening waits for the next sync, with its reason in
+  the sync result. A failed mosaic or summary is now a sync error and keeps
+  the observation pending. The first media sync after the upgrade visits
+  every measured observation (reads only when its mosaic matches). A legacy
+  recovered photo's observation can get its missing cover. The manual mosaic
+  backfill command is gone.
+- *Measured* (`git diff --numstat 7d4ffd6 -- utils database`): +1209 −2512, net −1303.
+- *Verification.* `tests/test_sync_r3_jobs.py`, `tests/test_sync_s4_migration.py`,
+  `tests/test_sync_r2c_migration.py`; databases built by the `c46cee9` and the
+  `7d4ffd6` code migrated once and again with foreign keys on (ad hoc, fake
+  rows). Full suite (`pytest -n auto tests database`, screenshot tests
+  excluded): 11 017 passed, 60 skipped, 6 xfailed. In-memory doubles only: no live Supabase or Worker, and
+  the RLS cascade of a mosaic row delete was not run on the isolated stack.
+
 *Triage of every open item against the release bar (§11.7 item 12).*
 "Unsure" marks reachability that was reasoned from the code, not reproduced.
 
@@ -3123,3 +3205,10 @@ review fixes and the docs commit after them).** Owner decisions §11.7 item 12.
 | 2.14: receipts persisted at the end of the observation | limit | repeats uploads after a failure; nothing is lost |
 | 2.16: a photo with only `original_filepath` | limit; unsure | may upload again on each media sync; no profile with such a row is known |
 | 2.17: the reappearing-file check runs before the write lock | limit | milliseconds, and both files are kept |
+| R3 1.12: the free statistics text (`observations.spore_statistics`, written by the app and by a resolution's recompute) counts measurements kept only on this device | **owner question** | one desktop; the kept spores' extremes and count reach a public observation. Decision 8 (a) names only the summaries and the mosaic; pre-existing |
+| R3: a removed spore stays in the served mosaic while another photo or measurement of the observation is under review | **owner question** | one desktop and web; V3 says no job runs over a reviewed input. Allowing only the deletion half to run would close it. The review is shown at every sync |
+| R3 1.5 (second half): a measurement deleted on the desktop is not deleted in the cloud | limit; pre-existing, documented in the contract | it leaves the mosaic and the summaries, not the public measurement rows; needs a deletion record (follow-up) |
+| R3 2.8: a synced observation without a measurement, signature or output record is not visited for a summary an older build failed to delete | limit | the released desktop deletes it in the sync that settles the deletion; any later edit of the observation cleans it up |
+| R3 2.10: an atlas uploaded just before a crash and never named by a row, whose inputs then change | limit | it was never published; its key is not known to anyone |
+| R3 1.13: summaries are read without paging | limit | more than 1 000 preparation contexts in one observation |
+| R3: a mosaic copy cached by a browser or CDN outlives its deletion | limit | keys are served `immutable`; whether the custom domain caches them is not verified |
