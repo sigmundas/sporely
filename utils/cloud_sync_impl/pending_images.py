@@ -19,6 +19,7 @@ from database.schema import get_connection
 
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.image_policy import (
+    cloud_image_bytes_desired,
     _cloud_explicit_media_upload_selection,
     _cloud_image_storage_intent_initialized_ids,
     _ensure_cloud_image_storage_intent_initialized,
@@ -485,3 +486,64 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
     finally:
         conn.close()
     return scan_completed
+
+
+def mark_observations_with_replaced_photo_files() -> list[int]:
+    """A media sync's per-photo file check (R2b round 1 item 8): every
+    linked photo whose file is no longer the generation acknowledged here
+    (path, size or modification time moved: replaced or edited outside the
+    app) marks its observation's child work pending, so the photo's own
+    byte decision runs even when nothing else of the observation changed.
+    Recovery copies, photos whose bytes are not wanted and missing files
+    owe nothing. Returns the observations marked."""
+    import json
+
+    conn = get_connection()
+    try:
+        try:
+            rows = conn.execute(
+                "SELECT i.id, i.observation_id, i.filepath, i.source_role, i.file_purpose, s.entry "
+                "FROM sync_photo_media_signatures s JOIN images i ON i.id = s.image_id "
+                "JOIN observations o ON o.id = i.observation_id "
+                "WHERE TRIM(COALESCE(o.cloud_id, '')) <> '' AND TRIM(COALESCE(i.cloud_id, '')) <> '' "
+                "ORDER BY i.observation_id, i.id"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if 'no such' not in str(exc):
+                raise
+            rows = []               # a database without photos or acknowledgements has none
+        conn.commit()
+    finally:
+        conn.close()
+    replaced: set[int] = set()
+    for image_id, observation_id, filepath, role, purpose, entry_text in rows:
+        if int(observation_id) in replaced:
+            continue
+        if str(role or '').strip().lower() == 'cloud_recovery_cache' or str(purpose or '').strip().lower() == 'cache':
+            continue
+        try:
+            acknowledged = ((json.loads(str(entry_text)) or {}).get('image') or {}).get('filepath') or {}
+        except ValueError:
+            acknowledged = {}
+        try:
+            stat = Path(str(filepath or '')).stat() if str(filepath or '').strip() else None
+        except OSError:
+            stat = None
+        if stat is None:
+            continue                # a missing file is the download's, not an upload
+        current = {'path': str(filepath), 'size': int(stat.st_size), 'mtime_ns': int(stat.st_mtime_ns)}
+        if all(acknowledged.get(key) == current.get(key) for key in ('path', 'size', 'mtime_ns')):
+            continue
+        if not cloud_image_bytes_desired(int(observation_id), int(image_id), {'id': image_id}):
+            continue
+        replaced.add(int(observation_id))
+    if replaced:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            for observation_id in sorted(replaced):
+                mark_child_pending(cursor, observation_id)
+            conn.commit()
+        finally:
+            conn.close()
+    return sorted(replaced)

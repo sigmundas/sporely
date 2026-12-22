@@ -1060,6 +1060,7 @@ from utils.cloud_sync_impl.pending_images import (  # noqa: F401  (facade re-exp
     _mark_cloud_observations_dirty_for_pending_local_images,
     _measurement_counts_for_observation_images,
     _pending_cloud_pushable_image_ids,
+    mark_observations_with_replaced_photo_files,
     _record_cloud_pending_image_repair_scan_complete,
     explain_pending_cloud_image_decision,
     PENDING_REASON_ALREADY_SYNCED,
@@ -9135,6 +9136,14 @@ def _push_all_once(
             f"[cloud_sync] observation preflight: image capture-time dirty scan complete "
             f"re_dirtied={capture_time_redirtied} "
             f"duration={(_cloud_sync_perf_counter() - capture_time_dirty_start) * 1000:.0f}ms",
+            flush=True,
+        )
+        replaced_files_start = _cloud_sync_perf_counter()
+        replaced_files = mark_observations_with_replaced_photo_files()
+        print(
+            f"[cloud_sync] observation preflight: replaced photo file check complete "
+            f"marked={replaced_files} "
+            f"duration={(_cloud_sync_perf_counter() - replaced_files_start) * 1000:.0f}ms",
             flush=True,
         )
         pending_scan_start = _cloud_sync_perf_counter()

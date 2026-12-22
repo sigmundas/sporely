@@ -144,3 +144,31 @@ def test_an_installed_file_replaced_before_its_acknowledgement_is_still_owed(two
     owed, _generation = image_push.bytes_owed(cloud.client(), obs_id, img, remote, pending_unlinked=set())
     assert owed == image_push.OWED_REPLACE
 
+
+def test_a_file_replaced_outside_the_app_on_a_clean_observation_is_uploaded_by_the_next_media_sync(
+        two_desktops, tmp_path):
+    """R2b round 1 item 8: the media sync's per-photo file check marks the
+    observation; the photo's own byte decision then sends the new file."""
+    from tests.test_cloud_sync_baseline_loop import _linked_field_image
+    from tests.test_sync_key_child_identity import _push
+
+    cloud, obs_id, image_id, _obs_cloud_id, _image_cloud_id = _linked_field_image(tmp_path)
+    cloud.media_requests.clear()
+    result = _push(cloud.client())
+    assert result["errors"] == []
+    assert not [r for r in cloud.media_requests if r[0] == "PUT"], "an unchanged photo sends nothing"
+    assert _row("observations", obs_id)["sync_status"] == "synced"
+
+    with open(_row("images", image_id)["filepath"], "ab") as handle:
+        handle.write(b"replaced outside the app")
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+
+    puts = [key for method, key in cloud.media_requests if method == "PUT"]
+    assert puts, "the replaced file is uploaded"
+    acknowledged = _entries(obs_id)[image_id]["image"]["filepath"]
+    assert acknowledged["sha256"] == state.file_generation_now(_row("images", image_id)["filepath"])["sha256"]
+
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert not [r for r in cloud.media_requests if r[0] == "PUT"], "acknowledged: no upload loop"
