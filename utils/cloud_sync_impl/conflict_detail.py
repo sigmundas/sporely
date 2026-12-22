@@ -1376,13 +1376,29 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if pair.get('status') in {'local_only', 'cloud_only', 'possible_match', 'identity_conflict'}
     ]
 
+    # ── B3: filter out accepted-asymmetry items whose fingerprint is unchanged ──
+    # The cloud side from the baseline, this device's side from the rows' own
+    # records (§10.5 (a)).
+    accepted_asymmetry = accepted_asymmetry_with_kept(
+        snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None)
+    local_meas_all_raw = list(MeasurementDB.get_measurements_for_observation(int(local_id)) or [])
+    image_pairs, filtered_image_pair_ids = _filter_accepted_one_sided_images(
+        image_pairs, accepted_asymmetry, local_images_raw, remote_images,
+    )
+    measurement_pairs, filtered_measurement_pair_ids = _filter_accepted_one_sided_measurements(
+        measurement_pairs, accepted_asymmetry, local_meas_all_raw, remote_measurements,
+    )
     # A recompute is offered only when spore measurements exist on either side
     # (non-spore measurements give no statistics, and an Apply requesting a
     # recompute without a source is refused whole: R2a part 2 round 2 item 11).
     # (The spore types are ``MeasurementDB.statistics_from_measurements``'s.)
+    # A measurement kept only in the cloud is never downloaded, so it is no
+    # source (R2c round 2 item 12).
+    kept_in_cloud = {str(cloud or '').strip() for local, cloud in filtered_measurement_pair_ids if not local}
     measurement_data_available = any(
         m.get('measurement_type') in (None, '', 'manual', 'spore', 'spores') and m.get('length_um') is not None
-        for m in [*local_measurements, *remote_measurements])
+        for m in [*local_measurements, *(m for m in remote_measurements
+                                          if str(m.get('id') or '').strip() not in kept_in_cloud)])
     derived_statistics_rows = [
         row for row in field_rows if row.get('field') == 'spore_statistics'
     ]
@@ -1397,18 +1413,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         'rows': derived_statistics_rows,
     } if derived_statistics_rows else None
 
-    # ── B3: filter out accepted-asymmetry items whose fingerprint is unchanged ──
-    # The cloud side from the baseline, this device's side from the rows' own
-    # records (§10.5 (a)).
-    accepted_asymmetry = accepted_asymmetry_with_kept(
-        snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None)
-    local_meas_all_raw = list(MeasurementDB.get_measurements_for_observation(int(local_id)) or [])
-    image_pairs, filtered_image_pair_ids = _filter_accepted_one_sided_images(
-        image_pairs, accepted_asymmetry, local_images_raw, remote_images,
-    )
-    measurement_pairs, filtered_measurement_pair_ids = _filter_accepted_one_sided_measurements(
-        measurement_pairs, accepted_asymmetry, local_meas_all_raw, remote_measurements,
-    )
     # If a paired measurement is filtered we may still have its parent image
     # pair; drop empty measurement_conflicts referring to filtered rows.
     measurement_differences = [

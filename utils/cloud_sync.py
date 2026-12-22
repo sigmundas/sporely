@@ -3909,9 +3909,7 @@ def _local_media_prep_diagnostics(
     def _normalized_path_signature(path_value: object) -> dict:
         if not isinstance(path_value, dict):
             return {'path': '', 'exists': False}
-        normalized = dict(path_value)
-        normalized.pop('mtime_ns', None)
-        return normalized
+        return dict(path_value)      # (``mtime_ns`` included: a same-size replacement changed)
 
     if stored_payload and current_payload:
         stored_images = [dict(row or {}) for row in (stored_payload.get('images') or [])]

@@ -106,6 +106,44 @@ def test_no_recompute_is_offered_without_spore_measurements(two_desktops, tmp_pa
     assert statistics.get("status") != "recompute_from_measurements"
 
 
+def test_a_measurement_kept_only_in_the_cloud_is_no_recompute_source(two_desktops, tmp_path):
+    """Round 2 item 12: a spore measurement kept only in the cloud is never
+    downloaded, so it cannot be what a local recompute counts from."""
+    cloud, obs_id, image_id, measurement_id, obs_cloud_id = _linked_full(tmp_path)
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE spore_measurements SET measurement_type = 'hyphae' WHERE id = ?", (measurement_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    for row in cloud.rows("spore_measurements"):
+        cloud.edit_elsewhere("spore_measurements", row["id"], measurement_type="hyphae")
+    template = cloud.rows("spore_measurements")[0]
+    extra = cloud.insert_legacy_row(
+        "spore_measurements", **{k: v for k, v in template.items() if k not in ("id", "sync_key", "desktop_id",
+                                                                                 "row_version", "user_id")},
+    )
+    cloud.edit_elsewhere("spore_measurements", extra["id"], measurement_type="spore", length_um=9.5)
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+    specs = [spec for spec in cloud_sync.choice_specs(detail)
+             if spec["kind"] == "measurement" and str(spec.get("cloud_id") or "") == str(extra["id"])]
+    assert specs, "the cloud-only measurement is offered"
+    cloud_sync.apply_resolution(obs_id, {"baseline": detail["plan_baseline"],
+                                         "items": [{**spec, "choice": "keep_cloud"} for spec in specs]})
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE observations SET spore_statistics = 'old' WHERE id = ?", (obs_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    _review(obs_id, ["spore_statistics"])
+
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id, obs_cloud_id)
+
+    statistics = detail.get("derived_statistics") or {}
+    assert statistics.get("status") != "recompute_from_measurements"
+
+
 def test_apply_ends_the_review_of_a_linked_photo_the_cloud_no_longer_holds(two_desktops, tmp_path):
     """Round 1 item 10: the review is recorded under the photo's cloud key,
     the dialog offered the row under its local key, so Apply could not end
@@ -181,3 +219,19 @@ def test_a_settle_resend_without_an_answer_stops_only_its_observation(two_deskto
     assert seen == ["photo:1"], "the observation's other records wait"
     assert held and "no answer" in held[0]
     assert stopped, "and nothing else of the observation goes in this sync"
+
+
+def test_a_same_size_replacement_of_a_photo_file_is_a_media_change():
+    """Round 2 item 7: the preparation comparison dropped ``mtime_ns``, so a
+    file replaced by one of the same size read as unchanged."""
+    import json
+
+    from utils.cloud_sync_impl import media_signature
+
+    def _signature(mtime_ns):
+        path = {"path": "/p/a.jpg", "exists": True, "size": 1000, "mtime_ns": mtime_ns}
+        return json.dumps({"images": [{"id": 1, "filepath": path, "original_filepath": path}],
+                           "measurements": []})
+
+    assert media_signature._local_media_signatures_match(_signature(1), _signature(1))
+    assert not media_signature._local_media_signatures_match(_signature(1), _signature(2))

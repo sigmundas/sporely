@@ -80,12 +80,8 @@ def _normalized_local_media_signature_payload(
         image_payload.pop('sort_order', None)
         for key in _LOCAL_MEDIA_SIGNATURE_OPTIONAL_IMAGE_KEYS:
             image_payload.setdefault(key, None)
-        for path_key in ('filepath', 'original_filepath'):
-            path_payload = image_payload.get(path_key)
-            if isinstance(path_payload, dict):
-                normalized_path = dict(path_payload)
-                normalized_path.pop('mtime_ns', None)
-                image_payload[path_key] = normalized_path
+        # (The file's ``mtime_ns`` stays: a replacement of the same size is
+        # a change; R2c round 2 item 7.)
         images.append(image_payload)
     normalized['images'] = sorted(
         images,
