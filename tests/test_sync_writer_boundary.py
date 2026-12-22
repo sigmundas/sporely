@@ -50,7 +50,7 @@ class _Recorder:
 def _ticket(**over):
     args = dict(account="u1", method="PATCH", url=URL, json_body=BODY)
     args.update(over)
-    return legacy_ticket("photo.anchor_metadata", **args)
+    return legacy_ticket("photo.storage_keys", **args)
 
 
 # ── The ticket binds the request ───────────────────────────────────────────
@@ -93,7 +93,7 @@ def test_a_path_outside_the_inventory_cannot_mint():
     with pytest.raises(WriteTicketError, match="inventory"):
         legacy_ticket("photo.anything_else", account="u1", method="PATCH", url=URL, json_body=BODY)
     with pytest.raises(WriteTicketError, match="account"):
-        legacy_ticket("photo.anchor_metadata", account="", method="PATCH", url=URL, json_body=BODY)
+        legacy_ticket("photo.storage_keys", account="", method="PATCH", url=URL, json_body=BODY)
 
 
 def test_an_upload_binds_its_object_key_and_bytes():
@@ -156,7 +156,7 @@ def _client(*answers):
 def test_a_transient_gateway_answer_to_a_write_is_not_retried():
     client, recorder = _client(SimpleNamespace(status_code=503, ok=False, text="upstream", headers={}))
     with pytest.raises(WriteNoAnswerError):
-        client._patch("observation_images?id=eq.1", BODY, write="photo.anchor_metadata")
+        client._patch("observation_images?id=eq.1", BODY, write="photo.storage_keys")
     assert len(recorder.calls) == 1
 
 
@@ -282,9 +282,9 @@ def test_a_ticket_is_delivered_once_and_a_copy_is_not_issued():
 
 def test_a_path_covers_only_its_methods_and_resources():
     with pytest.raises(WriteTicketError, match="does not cover"):
-        legacy_ticket("photo.anchor_metadata", account="u1", method="DELETE", url=URL)
+        legacy_ticket("photo.storage_keys", account="u1", method="DELETE", url=URL)
     with pytest.raises(WriteTicketError, match="does not cover"):
-        legacy_ticket("photo.anchor_metadata", account="u1", method="PATCH",
+        legacy_ticket("photo.storage_keys", account="u1", method="PATCH",
                       url="https://example.invalid/rest/v1/observations?id=eq.1", json_body=BODY)
     with pytest.raises(WriteTicketError, match="one body"):
         legacy_ticket("media.upload", account="u1", method="PUT", url="https://m.invalid/upload/k",
@@ -322,12 +322,12 @@ def test_only_an_answer_that_proves_nothing_is_temporary(answer, outcome):
     client, recorder = _client(answer)
     if outcome == "unknown":
         with pytest.raises(WriteNoAnswerError):
-            client._patch("observation_images?id=eq.1", BODY, write="photo.anchor_metadata")
+            client._patch("observation_images?id=eq.1", BODY, write="photo.storage_keys")
     elif outcome == "definite":
         with pytest.raises(cloud_sync.CloudWriteRejectedError):
-            client._patch("observation_images?id=eq.1", BODY, write="photo.anchor_metadata")
+            client._patch("observation_images?id=eq.1", BODY, write="photo.storage_keys")
     else:
-        client._patch("observation_images?id=eq.1", BODY, write="photo.anchor_metadata")
+        client._patch("observation_images?id=eq.1", BODY, write="photo.storage_keys")
     assert len(recorder.calls) == 1
 
 

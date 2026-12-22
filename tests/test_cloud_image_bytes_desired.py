@@ -26,7 +26,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
-from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads, push_photos  # noqa: E402
 from utils.cloud_sync import (
     CloudImageBytesNotDesiredError,
     CloudSyncError,
@@ -534,7 +534,7 @@ def test_prepare_images_cb_none_skips_undesired_images(monkeypatch, tmp_path):
     #
     # We exercise the fallback branch directly by mimicking its logic on the
     # DB-side view of the observation. This is intentionally decoupled from
-    # ``_push_images_for_observation`` so the assertion is precise.
+    # the byte operation (``image_push.push_photo_bytes``) so the assertion is precise.
     images = models.ImageDB.get_images_for_observation(500)
     prepared_items: list[dict] = []
     for img in images:
@@ -744,8 +744,8 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
     """Fix 1 regression: sync-driven initialization.
 
     Reproduces the exact "background/headless sync before any UI touch"
-    scenario. Without the initializer running at the top of
-    ``_push_images_for_observation``, absent
+    scenario. Without the initializer running before the photo pass reads
+    any unlinked photo as wanted, absent
     ``sporely_cloud_image_storage_excluded_ids_<obs>`` means
     ``cloud_image_bytes_desired`` returns True for every image and every
     microscope frame would be shipped to Sporely Cloud on first sync.
@@ -794,35 +794,22 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
     for image_id in (*group_10x_ids, *group_40x_ids, field_id):
         assert cloud_image_bytes_desired(900, image_id) is True
 
-    # The observation is private so
-    # ``_ensure_metadata_anchors_for_public_spore_observation`` no-ops
-    # cleanly. The sync path uses the ``prepare_images_cb`` we pass to
-    # emit every microscope image as an upload candidate; the desired-state
-    # gate must then filter out the five that were seeded excluded.
-    all_ids = tuple(sorted((*group_10x_ids, *group_40x_ids, field_id)))
+    # The observation is private so the anchor rows no-op cleanly. The
+    # per-photo preparation prepares any photo it is asked for; the
+    # desired-state decision must never ask for the five seeded excluded.
+    prepared_ids: list[int] = []
 
-    def prepare_all(_obs, _progress_cb):
-        rows = models.ImageDB.get_images_for_observation(900)
-        # The initializer must run before this callback observes the
-        # prepared items. The sync path filters by desired state after
-        # preparation, but we also verify the initializer has seeded the
-        # excluded set at prepare_images_cb time — proving it runs above
-        # any candidate filter.
+    def prepare_one(_obs, image_row, _progress_cb=None):
+        # The initializer must run before any photo is prepared: the
+        # excluded set is seeded when the first preparation is asked for.
         excluded_after_prepare = cloud_sync._cloud_image_storage_excluded_image_ids(900)
         assert cloud_sync._cloud_image_storage_initialized(900) is True
         assert excluded_after_prepare, (
             "initializer must seed the storage-excluded set before "
-            "prepare_images_cb runs"
+            "any photo is prepared"
         )
-        return (
-            [
-                {"image_row": img, "upload_path": img.get("filepath")}
-                for img in rows
-                if int(img.get("id") or 0) in all_ids
-            ],
-            None,
-            [],
-        )
+        prepared_ids.append(int(image_row.get("id") or 0))
+        return ({"image_row": dict(image_row), "upload_path": image_row.get("filepath")}, None, [])
 
     upload_attempts: list[int] = []
     original_upload_attempts: list[int] = []
@@ -914,11 +901,11 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
         cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False
     )
 
-    result = cloud_sync._push_images_for_observation(
+    result = push_photos(
         _HeadlessClient(),
         {"id": 900, "spore_data_visibility": "private"},
         "cloud-900",
-        prepare_images_cb=prepare_all, remote_rows=_HeadlessClient().pull_image_metadata("cloud-900")
+        prepare_photo_cb=prepare_one,
     )
 
     assert result is True
@@ -931,9 +918,9 @@ def test_headless_sync_seeds_unchecked_microscope_default_before_byte_upload(
     # magnification group (owner 2026-11-15). The field photo stays desired.
     assert excluded_after == {11, 12, 13, 21, 22}
 
-    # And only the field photo was byte-uploaded — the frames are filtered
-    # by the sync path (either dropped from prepared_items or gated at the
-    # client boundary; the observable outcome is identical).
+    # And only the field photo was prepared and byte-uploaded — the frames
+    # are filtered by the sync path's per-photo decision.
+    assert prepared_ids == [field_id]
     assert sorted(upload_attempts) == [field_id]
     # Original upload is disabled globally by monkeypatch above.
     assert original_upload_attempts == []

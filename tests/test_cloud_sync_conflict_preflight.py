@@ -500,11 +500,29 @@ def _track_push_calls(monkeypatch):
         "measurements": [],
         "mosaic": [],
         "prepare": [],
+        "bytes": [],
+        "anchors": [],
     }
 
-    def fake_push_images_for_observation(client_arg, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        calls["images"].append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
-        return True
+    from utils.cloud_sync_impl import child_reconcile
+
+    real_reconcile_child_photos = child_reconcile.reconcile_child_photos
+
+    def tracked_reconcile_child_photos(client_arg, child_pass, *args, send=child_reconcile.CHILD_SEND_NONE, **kwargs):
+        # The media push's photo pass (R2b: each photo's row and bytes): the
+        # rows are decided for real; the byte operations are recorded below.
+        if send == child_reconcile.CHILD_SEND_ALL:
+            calls["images"].append((int(child_pass.observation_id), str(child_pass.obs_cloud_id),
+                                    child_pass.prepare_photo_cb is not None))
+        return real_reconcile_child_photos(client_arg, child_pass, *args, send=send, **kwargs)
+
+    def fake_send_photo_bytes(client_arg, ctx, img, remote, owed, generation):
+        # (A landed byte operation: the photo is acknowledged as sent.)
+        calls["bytes"].append((int(ctx.observation_id), int(img.get("id") or 0), owed))
+        ctx.photo_outcome(img.get("id"), "sent", file=generation)
+
+    def fake_reconcile_anchor_rows(client_arg, ctx):
+        calls["anchors"].append(int(ctx.observation_id))
 
     def fake_push_measurements(client, child_pass, *, send=False, **_kwargs):
         if send:                # (a push without media sends no measurement)
@@ -513,7 +531,9 @@ def _track_push_calls(monkeypatch):
     def fake_push_mosaic(client, obs_local_id, cloud_id):
         calls["mosaic"].append((int(obs_local_id), str(cloud_id)))
 
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_photos", tracked_reconcile_child_photos)
+    monkeypatch.setattr(child_reconcile, "_send_photo_bytes", fake_send_photo_bytes)
+    monkeypatch.setattr(child_reconcile, "_reconcile_anchor_rows", fake_reconcile_anchor_rows)
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", fake_push_measurements)
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", fake_push_mosaic)
     return calls

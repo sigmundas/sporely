@@ -14,7 +14,7 @@ import json
 import pytest
 
 from utils import cloud_sync
-from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
+from tests.sync_state_helpers import push_photo_pass  # noqa: E402
 from utils.cloud_sync_impl import baseline as baseline_mod
 from tests.sync_state_helpers import linked_observation_for
 from utils.cloud_sync_impl import reconcile_child
@@ -129,9 +129,7 @@ def _push(path, client, img, remote, monkeypatch):
         client.push_image_metadata(img, OBS, "", remote_row=remote)
     elif path == "drift":
         monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _o: [dict(img)])
-        monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _o: {})
-        monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_a: True)
-        reconcile_linked_photos(client, {"id": linked_observation_for(OBS)}, OBS, [remote])
+        push_photo_pass(client, {"id": linked_observation_for(OBS)}, OBS, [remote])
 
 
 @pytest.mark.parametrize("path", ["refresh", "replace", "drift", "resolution"])

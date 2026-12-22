@@ -888,18 +888,26 @@ def test_metadata_anchor_match_tolerates_cloud_float_rounding():
     )
 
 
-# ── Backfill integration with the helper ───────────────────────────────────
+# ── Backfill integration with the anchor rows ──────────────────────────────
+# (R2b: the backfill decides each anchor as a row of the child reconciler,
+# ``_reconcile_anchor_rows`` on a ``begin_child_pass``.)
+
+
+def _stub_anchor_pass(monkeypatch, anchor_rows):
+    """``begin_child_pass`` without a read; ``anchor_rows(client, ctx)`` stands
+    in for ``_reconcile_anchor_rows``."""
+    monkeypatch.setattr(
+        cloud_sync, 'begin_child_pass',
+        lambda client, local_id, cloud_id, *a, **kw: type('Pass', (), {'held': [], 'failed': []})(),
+    )
+    monkeypatch.setattr(cloud_sync, '_reconcile_anchor_rows', anchor_rows)
 
 
 def test_backfill_calls_metadata_helper_before_measurement_push(db, monkeypatch):
     _insert_obs(db, cloud_id='745', spore_data_visibility='public')
     order: list[str] = []
 
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda client, local_id, cloud_id: order.append('ensure') or {},
-    )
+    _stub_anchor_pass(monkeypatch, lambda client, ctx: order.append('ensure'))
     monkeypatch.setattr(
         cloud_sync,
         'push_observation_measurements',
@@ -919,11 +927,7 @@ def test_backfill_no_ensure_image_metadata_skips_helper(db, monkeypatch):
     _insert_obs(db, cloud_id='745')
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: calls.append('ensure') or {},
-    )
+    _stub_anchor_pass(monkeypatch, lambda *a, **kw: calls.append('ensure'))
     monkeypatch.setattr(
         cloud_sync,
         '_push_spore_mosaic_for_observation',
@@ -941,10 +945,10 @@ def test_backfill_metadata_helper_auth_error_aborts(db, monkeypatch):
     class AuthError(Exception):
         pass
 
-    def failing(client, local_id, cloud_id):
+    def failing(client, ctx):
         raise AuthError('token expired')
 
-    monkeypatch.setattr(cloud_sync, '_ensure_metadata_only_microscope_images_for_observation', failing)
+    _stub_anchor_pass(monkeypatch, failing)
     monkeypatch.setattr(cloud_sync, 'is_cloud_auth_error', lambda exc: isinstance(exc, AuthError))
     monkeypatch.setattr(cloud_sync, 'is_cloud_temporary_unavailable_error', lambda exc: False)
     monkeypatch.setattr(
@@ -960,11 +964,7 @@ def test_backfill_metadata_helper_auth_error_aborts(db, monkeypatch):
 def test_backfill_metadata_helper_non_auth_failure_does_not_stop_mosaic(db, monkeypatch, capfd):
     _insert_obs(db, cloud_id='1')
 
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('meta boom')),
-    )
+    _stub_anchor_pass(monkeypatch, lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('meta boom')))
     calls: list[int] = []
     monkeypatch.setattr(
         cloud_sync,
@@ -998,9 +998,9 @@ def test_ensure_wrapper_validates_linked_and_unlinked_microscope_images(db, monk
 
     seen: list[int] = []
 
-    def fake_helper(client, local_id, cloud_id, image_row, *, remote_images=None):
+    def fake_helper(client, local_id, cloud_id, image_row, *, remote_images=None, write_purpose=None):
         seen.append(image_row['id'])
-        return 'x'
+        return 'already-linked' if image_row['id'] == linked else None
 
     monkeypatch.setattr(
         cloud_sync,
@@ -1008,12 +1008,22 @@ def test_ensure_wrapper_validates_linked_and_unlinked_microscope_images(db, monk
         fake_helper,
     )
 
-    counts = cloud_sync._ensure_metadata_only_microscope_images_for_observation(
-        _FakeClient(), obs_local, '745',
+    retired: list[int] = []
+    monkeypatch.setattr(
+        cloud_sync,
+        'retire_unneeded_owner_sync_parent',
+        lambda client, obs_id, row, remote_images, remote_measurements: retired.append(row['id']) or False,
     )
+    from utils.cloud_sync_impl import child_reconcile
+
+    # (R2b: the anchor rows are the child reconciler's; one decision per
+    # local microscope row, the field photo never considered.)
+    ctx = child_reconcile.ChildPass(observation_id=obs_local, obs_cloud_id='745',
+                                    photos={'already-linked': {'id': 'already-linked'}}, measurements={})
+    child_reconcile._reconcile_anchor_rows(_FakeClient(), ctx)
     assert seen == [linked, unlinked]
-    assert counts['considered'] == 2
-    assert counts['ensured'] == 2
+    assert retired == [unlinked]            # no anchor ensured: its retirement is decided
+    assert ctx.settled
 
 
 # ── CLI smoke: --help parses ────────────────────────────────────────────────

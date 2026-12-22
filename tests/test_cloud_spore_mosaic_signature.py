@@ -839,105 +839,9 @@ def test_pusher_signature_skip_log_line(tmp_path, db, monkeypatch, capfd):
     assert f'Mosaic skip obs {obs_local}: signature unchanged' in stdout
 
 
-# ── Normal-sync metadata anchor helper ─────────────────────────────────────
-
-
-def test_ensure_metadata_anchors_calls_helper_for_public_observation(monkeypatch):
-    calls: list[tuple] = []
-
-    def fake(client, local_id, cloud_id, remote_images=None):
-        calls.append((local_id, cloud_id))
-        return {}
-
-    monkeypatch.setattr(cloud_sync, '_ensure_metadata_only_microscope_images_for_observation', fake)
-    cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-        object(), {'spore_data_visibility': 'public'}, 42, 'cloud-42',
-    )
-    assert calls == [(42, 'cloud-42')]
-
-
-def test_ensure_metadata_anchors_skips_when_visibility_private(monkeypatch):
-    calls: list[tuple] = []
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: calls.append(a),
-    )
-    cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-        object(), {'spore_data_visibility': 'private'}, 42, 'cloud-42',
-    )
-    assert calls == []
-
-
-def test_ensure_metadata_anchors_skips_when_no_cloud_id(monkeypatch):
-    calls: list[tuple] = []
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: calls.append(a),
-    )
-    cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-        object(), {'spore_data_visibility': 'public'}, 42, '',
-    )
-    assert calls == []
-
-
-def test_ensure_metadata_anchors_propagates_auth_error(monkeypatch):
-    class AuthError(Exception):
-        pass
-
-    def boom(*a, **kw):
-        raise AuthError('token')
-
-    monkeypatch.setattr(
-        cloud_sync, '_ensure_metadata_only_microscope_images_for_observation', boom,
-    )
-    monkeypatch.setattr(cloud_sync, 'is_cloud_auth_error', lambda exc: isinstance(exc, AuthError))
-    monkeypatch.setattr(cloud_sync, 'is_cloud_temporary_unavailable_error', lambda exc: False)
-
-    with pytest.raises(AuthError):
-        cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-            object(), {'spore_data_visibility': 'public'}, 42, 'cloud-42',
-        )
-
-
-def test_ensure_metadata_anchors_propagates_temporary_error(monkeypatch):
-    class Temp(Exception):
-        pass
-
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: (_ for _ in ()).throw(Temp('503')),
-    )
-    monkeypatch.setattr(cloud_sync, 'is_cloud_auth_error', lambda exc: False)
-    monkeypatch.setattr(
-        cloud_sync,
-        'is_cloud_temporary_unavailable_error',
-        lambda exc: isinstance(exc, Temp),
-    )
-
-    with pytest.raises(Temp):
-        cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-            object(), {'spore_data_visibility': 'public'}, 42, 'cloud-42',
-        )
-
-
-def test_ensure_metadata_anchors_swallows_other_errors_and_logs(monkeypatch, capfd):
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('meta blew up')),
-    )
-    monkeypatch.setattr(cloud_sync, 'is_cloud_auth_error', lambda exc: False)
-    monkeypatch.setattr(cloud_sync, 'is_cloud_temporary_unavailable_error', lambda exc: False)
-
-    cloud_sync._ensure_metadata_anchors_for_public_spore_observation(
-        object(), {'spore_data_visibility': 'public'}, 42, 'cloud-42',
-    )
-    stdout, _stderr = capfd.readouterr()
-    assert 'Mosaic image metadata: observation failed' in stdout
-    assert 'meta blew up' in stdout
+# (R2b: the normal-sync anchor helper ``_ensure_metadata_anchors_for_public_
+# spore_observation`` is gone; each anchor is a row of the child reconciler,
+# ``child_reconcile._reconcile_anchor_rows``.)
 
 
 def test_backfill_bypasses_signature_and_rebuilds(tmp_path, db, monkeypatch):
@@ -955,12 +859,10 @@ def test_backfill_bypasses_signature_and_rebuilds(tmp_path, db, monkeypatch):
         return cloud_sync.MOSAIC_STATUS_GENERATED
 
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', fake_push)
-    monkeypatch.setattr(cloud_sync, 'reconcile_child_measurements', lambda *a, **kw: None)
-    monkeypatch.setattr(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        lambda *a, **kw: {},
-    )
+    monkeypatch.setattr(cloud_sync, 'push_observation_measurements', lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, 'begin_child_pass',
+                        lambda *a, **kw: type('Pass', (), {'held': [], 'failed': []})())
+    monkeypatch.setattr(cloud_sync, '_reconcile_anchor_rows', lambda *a, **kw: None)
 
     result = cloud_sync.backfill_public_spore_mosaics(type('C', (), {'user_id': 'u'})())
     assert calls == [obs_cloud]

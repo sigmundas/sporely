@@ -52,15 +52,18 @@ def test_negative_sort_order_clamped():
 
 def test_existing_legacy_key_is_reused_not_rebuilt():
     """The sync path keeps a remote row's existing storage_path verbatim
-    (``existing_storage_path or _build_worker_storage_path(...)``), so legacy
+    (``remote storage_path or _build_worker_storage_path(...)``), so legacy
     timestamp keys are untouched and retries after a reserved row reuse the
     persisted random key instead of minting a new one."""
     import inspect
 
-    # The image push moved to utils/cloud_sync_impl/image_push.py (Stage S6 of
-    # the cloud-sync extraction); inspect the function, not the facade module.
-    src = inspect.getsource(cloud_sync._push_images_for_observation)
-    assert "storage_path = existing_storage_path or _build_worker_storage_path(" in src
+    # R2b: each photo's bytes are pushed by image_push.push_photo_bytes;
+    # inspect the function, not the facade module.
+    from utils.cloud_sync_impl import image_push
+
+    src = inspect.getsource(image_push.push_photo_bytes)
+    assert ("storage_path = _normalize_cloud_media_key((remote or {}).get('storage_path')) "
+            "or _build_worker_storage_path(") in src
     legacy = f"{USER}/{OBS}/0_1717227733123.jpg"
     assert cloud_sync._normalize_cloud_media_key(legacy) == legacy
     assert not hasattr(cloud_sync, "_image_storage_timestamp_ms")

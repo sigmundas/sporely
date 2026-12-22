@@ -77,9 +77,24 @@ class _OwnerSyncChainClient(_ChainClient):
     def _observation_images_support_metadata_purpose(self):
         return self.capability
 
+    def _post(self, path, payload, **_write_kw):
+        result = super()._post(path, payload, **_write_kw)
+        if str(path or "") == "observation_images":
+            # The server's row version (R2b: an anchor's purpose is an
+            # ordinary version-pinned child PATCH).
+            self.remote_images[-1].setdefault("row_version", 1)
+        return result
+
     def _patch(self, path, payload, **_write_kw):
         self.patches.append((str(path), dict(payload or {})))
-        return super()._patch(path, payload)
+        super()._patch(path, payload)
+        match = _ID_FILTER.search(str(path or ""))
+        row = self._row_for_cloud_id(match.group(1)) if match else None
+        if row is not None and "row_version" in row:
+            row["row_version"] = int(row["row_version"]) + 1
+        if _write_kw.get("returning"):
+            return [dict(row)] if row is not None else []
+        return None
 
     def push_measurement(self, meas, cloud_image_id, remote_measurement_cache=None):
         cloud_id = super().push_measurement(meas, cloud_image_id, remote_measurement_cache)

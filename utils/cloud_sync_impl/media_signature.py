@@ -81,7 +81,12 @@ def _normalized_local_media_signature_payload(
         for key in _LOCAL_MEDIA_SIGNATURE_OPTIONAL_IMAGE_KEYS:
             image_payload.setdefault(key, None)
         # (The file's ``mtime_ns`` stays: a replacement of the same size is
-        # a change; R2c round 2 item 7.)
+        # a change; R2c round 2 item 7. Its acknowledged digest is evidence
+        # for the byte decision, not part of what is compared here.)
+        for file_key in _FILE_KEYS:
+            if isinstance(image_payload.get(file_key), dict):
+                image_payload[file_key] = {key: value for key, value in image_payload[file_key].items()
+                                           if key != 'sha256'}
         images.append(image_payload)
     normalized['images'] = sorted(
         images,
@@ -174,26 +179,28 @@ def _store_local_media_signature_if_equivalent(
 #: ``pending``   its bytes are another operation's this sync (the byte upload);
 #: ``wait``      held, reviewed, failed or left unsent: nothing is acknowledged.
 #: ``wait`` is final for the sync.
-PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA, PHOTO_PENDING, PHOTO_WAIT = (
-    'sent', 'installed', 'metadata', 'pending', 'wait')
+PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA, PHOTO_WAIT = ('sent', 'installed', 'metadata', 'wait')
 _FILE_KEYS = ('filepath', 'original_filepath')
 
 
 def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before: str | None,
-                            edit_seq: int | None = None, link: tuple | None = None) -> int:
+                            files: dict | None = None, edit_seq: int | None = None,
+                            link: tuple | None = None) -> int:
     """Acknowledge each photo's media entry from its own outcome this sync
     (redesign §11.4 R2b), never from the observation's state at the end of a
-    pass. ``outcomes``: local photo id -> ``PHOTO_*``. ``before``: the
+    pass. ``outcomes``: local photo id -> ``PHOTO_*``. ``files``: local photo
+    id -> the file generation the photo's own work read before sending its
+    bytes (``sent``) or installed (``installed``); that generation is the
+    file acknowledged, never the file read afterwards. ``before``: the
     observation's media signature read before the work; ``edit_seq``: its
     local revision read then. The metadata acknowledged is the photo's as it
     is now (cloud values this sync applied included) only while no local
     edit was made since (the revision is unchanged, checked again in the
-    writing transaction); otherwise as read before. The file is the one read
-    before the work (``sent``), the one acknowledged earlier (``metadata``)
-    or the one installed (``installed``). Returns the entries stored. A
-    ``sent`` photo whose file changed meanwhile owes the next media sync (R2c
-    round 1 item 7). ``link``: ``(cloud id, link generation)`` the work was
-    done under; an unlink, relink or account reset since stores nothing."""
+    writing transaction); otherwise as read before. A ``metadata`` photo
+    keeps the file acknowledged earlier. Returns the entries stored. A
+    ``sent`` photo whose file changed meanwhile owes the next media sync.
+    ``link``: ``(cloud id, link generation)`` the work was done under; an
+    unlink, relink or account reset since stores nothing."""
     from database import observation_sync_state as state
     from utils.cloud_sync_impl.sync_state import _with_state_cursor
 
@@ -202,6 +209,7 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
               if v in (PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA) and _safe_int(k) > 0}
     if obs_id <= 0 or not wanted:
         return 0
+    generations = {int(k): dict(v) for k, v in (files or {}).items() if isinstance(v, dict)}
 
     def _revision(cursor):
         row = cursor.execute('SELECT sync_edit_seq FROM observations WHERE id = ?', (obs_id,)).fetchone()
@@ -232,20 +240,21 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
             entry = now if fresh else earlier.get(image_id)
             if entry is None:
                 continue            # nothing read proves what was sent or installed
-            if outcome == PHOTO_SENT:
-                files = ((earlier.get(image_id) or {}).get('image')) if image_id in earlier else None
-            elif outcome == PHOTO_METADATA:
-                files = (state.photo_media_entry(cursor, image_id) or {}).get('image')
+            now_files = dict((now or {}).get('image') or {})
+            if outcome == PHOTO_METADATA:
+                files_of = (state.photo_media_entry(cursor, image_id) or {}).get('image')
+                if not isinstance(files_of, dict):
+                    continue        # no file acknowledged earlier
+                acknowledged = {key: files_of.get(key) for key in _FILE_KEYS}
+            elif image_id in generations:
+                acknowledged = {'filepath': generations[image_id],
+                                'original_filepath': now_files.get('original_filepath')}
             else:
-                files = (now or {}).get('image')
-            if not isinstance(files, dict):
-                continue            # no file read before, acknowledged earlier or installed
-            files = {key: files.get(key) for key in _FILE_KEYS}
-            if outcome == PHOTO_SENT and any(files[key] != ((now or {}).get('image') or {}).get(key)
-                                             for key in _FILE_KEYS):
-                replaced = True
+                continue            # no file read before the work or installed by it
+            if outcome == PHOTO_SENT and not _same_stat(acknowledged.get('filepath'), now_files.get('filepath')):
+                replaced = True     # replaced after its bytes were read: the next media sync owes it
             state.store_photo_media_entry(cursor, obs_id, image_id,
-                                          {**entry, 'image': {**dict(entry.get('image') or {}), **files}})
+                                          {**entry, 'image': {**dict(entry.get('image') or {}), **acknowledged}})
             stored += 1
         return stored
 
@@ -253,6 +262,11 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
     if replaced:
         mark_observation_child_pending(obs_id)
     return int(stored or 0)
+
+
+def _same_stat(left, right) -> bool:
+    left, right = dict(left or {}), dict(right or {})
+    return all(left.get(key) == right.get(key) for key in ('path', 'size', 'mtime_ns'))
 
 
 def _path_stat_signature(path_value: str | None) -> dict:

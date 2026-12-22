@@ -23,7 +23,8 @@ from pathlib import Path
 
 from database import models, schema
 from utils import cloud_sync
-from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
+from tests.sync_state_helpers import push_photos  # noqa: E402
+from utils.cloud_sync_impl import child_reconcile  # noqa: E402
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
@@ -52,6 +53,23 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 micro_category TEXT,
                 sort_order INTEGER,
                 notes TEXT,
+                objective_name TEXT,
+                scale_microns_per_pixel REAL,
+                resample_scale_factor REAL,
+                mount_medium TEXT,
+                stain TEXT,
+                sample_type TEXT,
+                contrast TEXT,
+                measure_color TEXT,
+                crop_mode TEXT,
+                gps_source INTEGER,
+                ai_crop_x1 REAL,
+                ai_crop_y1 REAL,
+                ai_crop_x2 REAL,
+                ai_crop_y2 REAL,
+                ai_crop_source_w INTEGER,
+                ai_crop_source_h INTEGER,
+                ai_crop_is_custom INTEGER,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 synced_at TEXT
             );
@@ -137,6 +155,9 @@ class _MemorySyncClient(cloud_sync.SporelyCloudClient):
             for row in self.remote_images
             if str(row.get("observation_id") or "").strip() == str(obs_cloud_id or "").strip()
         ]
+
+    def pull_measurements_for_images(self, image_cloud_ids) -> list[dict]:
+        return []
 
     def upload_image_file(
         self,
@@ -292,11 +313,16 @@ def test_prepared_upload_omission_preserves_all_existing_remote_images(tmp_path,
         filepath=str(second_path), source_role="local_canonical", file_purpose="field",
         image_type="field", sort_order=1,
     )
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT INTO observations (id, cloud_id, sync_status) VALUES (500, 'cloud-obs-500', 'dirty')")
+        conn.commit()
+    finally:
+        conn.close()
     _patch_db_connections(monkeypatch, db_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "changed")
-    monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args: "old")
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args: None)
+    # Neither photo has an acknowledged file generation: both owe their
+    # bytes once (to their own keys).
 
     remote_rows = [
         {
@@ -312,17 +338,22 @@ def test_prepared_upload_omission_preserves_all_existing_remote_images(tmp_path,
     ]
     client = _MemorySyncClient(remote_rows)
 
-    def prepare_only_first(observation, progress_cb=None):
-        image_row = next(
-            row for row in cloud_sync.ImageDB.get_images_for_observation(500)
-            if int(row["id"]) == 21
-        )
-        return [{"image_row": image_row, "upload_path": str(first_path)}], None, []
+    def prepare_only_first(observation, image_row, progress_cb=None):
+        # The UI could not prepare photo 22: no item for it.
+        if int(image_row["id"]) != 21:
+            return None, None, []
+        return {"image_row": dict(image_row), "upload_path": str(first_path)}, None, []
 
-    assert cloud_sync._push_images_for_observation(
-        client, {"id": 500}, "cloud-obs-500", prepare_images_cb=prepare_only_first, remote_rows=client.pull_image_metadata("cloud-obs-500")
-    ) is True
+    child_pass_failed: list[str] = []
+    # Photo 22 was not prepared: it fails (stays owed) and nothing of it,
+    # nor of any other row, is removed from the cloud.
+    assert push_photos(
+        client, {"id": 500}, "cloud-obs-500", prepare_photo_cb=prepare_only_first,
+        summary_warnings=child_pass_failed,
+    ) is False
+    assert any("image 22" in message for message in child_pass_failed), child_pass_failed
     assert len(client.upload_image_calls) == 1
+    assert client.upload_image_calls[0]["local_path"] == str(first_path)
     assert client.storage_remove_calls == []
     assert client.delete_calls == []
     assert _cloud_id(db_path, 21) == "cloud-image-21"
@@ -475,7 +506,11 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
         conn.executescript(
             """
             CREATE TABLE spore_measurements (
-                id INTEGER PRIMARY KEY, image_id INTEGER, notes TEXT
+                id INTEGER PRIMARY KEY, image_id INTEGER, notes TEXT,
+                length_um REAL, width_um REAL, measurement_type TEXT,
+                p1_x REAL, p1_y REAL, p2_x REAL, p2_y REAL,
+                p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
+                gallery_rotation INTEGER
             );
             CREATE TABLE spore_annotations (
                 id INTEGER PRIMARY KEY, image_id INTEGER, measurement_id INTEGER
@@ -597,32 +632,22 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
 
     encoded_ids: list[int] = []
 
-    def prepare_only_requested(observation, progress_cb=None):
-        skipped = {
-            int(value)
-            for value in observation.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY, [])
-        }
-        items = []
-        for image in models.ImageDB.get_images_for_observation(704):
-            image_id = int(image["id"])
-            if image_id in skipped:
-                continue
-            encoded_ids.append(image_id)
-            items.append({"image_row": image, "upload_path": image["filepath"]})
-        return items, None, []
+    def prepare_only_requested(observation, image_row, progress_cb=None):
+        encoded_ids.append(int(image_row["id"]))
+        return {"image_row": dict(image_row), "upload_path": image_row["filepath"]}, None, []
 
     client = _MemorySyncClient(remote_rows)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
-    # The child reconciler decides the unchanged siblings first (R2a); the
-    # byte pass then visits only the rest.
-    decided = reconcile_linked_photos(client, {"id": 704}, "cloud-obs-704", client.pull_image_metadata("cloud-obs-704"))
-    assert cloud_sync._push_images_for_observation(
-        client,
-        {"id": 704},
-        "cloud-obs-704",
-        prepare_images_cb=prepare_only_requested, remote_rows=client.pull_image_metadata("cloud-obs-704"),
-        decided_image_ids=decided,
-    ) is True
+    # Each photo's bytes are decided on their own (R2b): the acknowledged,
+    # unchanged siblings owe nothing and are never prepared.
+    # (The media push's photo pass, with what it reads before the work and
+    # the acknowledgement of each photo's media from its own outcome.)
+    first_pass = child_reconcile.begin_child_pass(client, 704, "cloud-obs-704")
+    first_pass.prepare_photo_cb = prepare_only_requested
+    first_pass.media_before = cloud_sync._local_cloud_media_signature(704)
+    child_reconcile.reconcile_child_photos(client, first_pass, send=child_reconcile.CHILD_SEND_ALL)
+    assert first_pass.settled is True, first_pass.failed + first_pass.held
+    child_reconcile.acknowledge_child_media(first_pass)
 
     assert encoded_ids == [4990]
     assert len(client.upload_image_calls) == 1
@@ -651,13 +676,11 @@ def test_p11_recheck_prepares_and_uploads_only_the_tombstoned_target(
 
     encoded_ids.clear()
     client.upload_image_calls.clear()
-    decided = reconcile_linked_photos(client, {"id": 704}, "cloud-obs-704", client.pull_image_metadata("cloud-obs-704"))
-    assert cloud_sync._push_images_for_observation(
+    assert push_photos(
         client,
         {"id": 704},
         "cloud-obs-704",
-        prepare_images_cb=prepare_only_requested, remote_rows=client.pull_image_metadata("cloud-obs-704"),
-        decided_image_ids=decided,
+        prepare_photo_cb=prepare_only_requested,
     ) is True
     assert encoded_ids == []
     assert client.upload_image_calls == []
@@ -675,18 +698,25 @@ def test_actual_upload_when_no_remote_match_exists(tmp_path, monkeypatch, capsys
         source_role="local_canonical", file_purpose="field", image_type="field", sort_order=0,
     )
 
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT INTO observations (id, cloud_id, sync_status) VALUES (433, 'cloud-obs-433', 'dirty')")
+        conn.commit()
+    finally:
+        conn.close()
     _patch_db_connections(monkeypatch, db_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
+    cloud_sync._set_cloud_image_storage_intent_initialized_ids(433, {9})
 
     client = _MemorySyncClient([])
-    result = cloud_sync._push_images_for_observation(client, {"id": 433}, "cloud-obs-433", remote_rows=client.pull_image_metadata("cloud-obs-433"))
+    result = push_photos(client, {"id": 433}, "cloud-obs-433")
     output = capsys.readouterr().out
 
     assert result is True
     assert len(client.upload_image_calls) == 1
     assert _cloud_id(db_path, 9)  # got a fresh cloud id
-    assert "actual_upload=True" in output
-    assert "Uploading cloud image request" in output
+    assert "uploading cloud image bytes image_id=9" in output
+    assert "owed=create" in output
 
 
 def _set_sync_status(db_path: Path, observation_id: int, status: str) -> None:

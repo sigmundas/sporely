@@ -119,23 +119,6 @@ def test_portable_measurement_guard_ignores_desktop_cache_and_posts_without_reve
     assert "desktop_id" not in calls["post"][0][1]
 
 
-def test_portable_image_guard_selects_only_verified_direct_cache_identity():
-    # desktop_id is retired as an identity: an unlinked image has no listed
-    # candidate at all, and a linked one only its verified cloud_id row.
-    direct_match = {"id": "fresh-image", "desktop_id": None}
-    desktop_collision = {"id": "unrelated", "desktop_id": 92}
-    existing_by_id = {"fresh-image": direct_match, "unrelated": desktop_collision}
-
-    assert cloud_sync._select_remote_image_identity_candidate(
-        local_cloud_id="",
-        existing_by_id=existing_by_id,
-    ) is None
-    assert cloud_sync._select_remote_image_identity_candidate(
-        local_cloud_id="fresh-image",
-        existing_by_id=existing_by_id,
-    ) == direct_match
-
-
 def test_portable_image_guard_applies_to_public_spore_metadata_anchor(monkeypatch):
     from tests.sync_state_helpers import stub_child_create_records
 

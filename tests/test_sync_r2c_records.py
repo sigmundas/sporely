@@ -229,7 +229,7 @@ def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_
 
 # ── (c) the local media signature per photo ─────────────────────────────────
 
-from utils.cloud_sync_impl import media_signature  # noqa: E402
+from utils.cloud_sync_impl import image_push, media_signature  # noqa: E402
 
 
 def _entries(obs_id: int) -> dict[int, dict]:
@@ -264,10 +264,12 @@ def test_a_photo_whose_file_changed_during_the_push_is_not_acknowledged(two_desk
     acknowledged = _entries(obs_id)[image_id]
     before = media_signature._local_cloud_media_signature(obs_id)
     path = _row("images", image_id)["filepath"]
+    generation = image_push.file_generation(path)        # what its byte operation read (R2b)
     with open(path, "ab") as handle:
         handle.write(b"replaced while its bytes were prepared")
 
-    media_signature.acknowledge_photo_media(obs_id, {image_id: media_signature.PHOTO_SENT}, before=before)
+    media_signature.acknowledge_photo_media(obs_id, {image_id: media_signature.PHOTO_SENT}, before=before,
+                                            files={image_id: generation})
 
     assert _entries(obs_id)[image_id] == acknowledged, "acknowledged as read before its bytes were sent"
     assert not cloud_sync._local_media_signatures_match(cloud_sync._load_local_cloud_media_signature(obs_id),
@@ -282,9 +284,7 @@ def test_a_moved_photo_keeps_its_file_signature_and_both_observations_read_as_ch
 
     assert ImageDB.move_images_to_observation([second], obs_id, target) == 1
 
-    from utils.cloud_sync_impl.image_push import _stored_local_media_signature_image_stats
-
-    assert second in _stored_local_media_signature_image_stats(target), "its file signature moved with it"
+    assert image_push.acknowledged_file(second) is not None, "its file signature moved with it"
     # R2b: the target reads as changed (a photo without its entry); the moved
     # photo's entry is no longer the source's (its removal is its own work).
     assert not cloud_sync._local_media_signatures_match(
@@ -339,9 +339,11 @@ def test_a_photo_replaced_during_the_push_is_owed_to_the_next_media_sync(two_des
     cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
     _sql("UPDATE observations SET sync_child_pending = 0 WHERE id = ?", obs_id)
     before = media_signature._local_cloud_media_signature(obs_id)
+    generation = image_push.file_generation(_row("images", image_id)["filepath"])  # read by its byte operation
     with open(_row("images", image_id)["filepath"], "ab") as handle:
         handle.write(b"replaced")
 
-    media_signature.acknowledge_photo_media(obs_id, {image_id: media_signature.PHOTO_SENT}, before=before)
+    media_signature.acknowledge_photo_media(obs_id, {image_id: media_signature.PHOTO_SENT}, before=before,
+                                            files={image_id: generation})
 
     assert int(_row("observations", obs_id)["sync_child_pending"] or 0) > 0

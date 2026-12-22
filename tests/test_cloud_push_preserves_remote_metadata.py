@@ -22,7 +22,7 @@ from __future__ import annotations
 from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
 from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
-from tests.sync_state_helpers import apply_cloud_photos, reconcile_linked_photos  # noqa: E402
+from tests.sync_state_helpers import apply_cloud_photos, push_photo_pass  # noqa: E402
 
 
 USER_ID = "user-123"
@@ -491,12 +491,11 @@ def test_local_edit_of_other_field_is_reviewed_not_merged(monkeypatch):
     _store_baseline("cloud-obs-9103", [_cloud_image("c-9203", "cloud-obs-9103", notes="old note")])
     remote = _cloud_image("c-9203", "cloud-obs-9103", notes="web note")
     client, patches = _client(monkeypatch)
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
 
-    skipped = reconcile_linked_photos(client, {"id": 9103}, "cloud-obs-9103", [remote])
+    child_pass = push_photo_pass(client, {"id": 9103}, "cloud-obs-9103", [remote])
 
-    assert skipped == {9203}               # held: its bytes wait with it
+    assert child_pass.media_outcomes.get(9203) == "wait"     # held: its bytes wait with it
+    assert not child_pass.settled
     assert [b for p, b in patches if p.startswith("observation_images?id=eq.c-9203")] == []
     assert _photo_reviews(9103) == {"photo:c-9203"}
     _run_post_push_baseline("cloud-obs-9103", 9103, [remote])
@@ -507,9 +506,7 @@ def _reconcile_with_baseline(monkeypatch, local_image: dict, baseline_image: dic
     _store_baseline(obs_cloud_id, [baseline_image])
     client, patches = _client(monkeypatch)
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-    reconcile_linked_photos(
+    push_photo_pass(
         client, {"id": linked_observation_for(obs_cloud_id)}, obs_cloud_id, [remote_image])
     return [b for p, b in patches if p.startswith("observation_images?")]
 

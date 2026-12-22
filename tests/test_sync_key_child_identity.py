@@ -404,15 +404,10 @@ def _measurement(image_id: int, length: float = 10.0, width: float = 6.0) -> int
     )
 
 
-def _prepare_all(observation, progress_cb=None):
-    """The desktop's prepare step, minus WebP encoding: every image not skipped."""
-    skip = set(observation.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY) or [])
-    items = [
-        {"image_row": row, "upload_path": row["filepath"]}
-        for row in ImageDB.get_images_for_observation(int(observation["id"]))
-        if int(row["id"]) not in skip
-    ]
-    return items, None, []
+def _prepare_all(observation, image_row, progress_cb=None):
+    """The desktop's per-photo prepare step, minus WebP encoding."""
+    row = ImageDB.get_image(int(image_row["id"])) or dict(image_row)
+    return {"image_row": row, "upload_path": row["filepath"]}, None, []
 
 
 def _push(client, *, images: bool = True) -> dict:
@@ -1161,10 +1156,12 @@ def test_an_upload_timeout_keeps_the_reserved_row_and_key_for_the_retry(two_desk
     assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
-def test_a_definite_upload_refusal_still_rolls_back_the_new_row(two_desktops, tmp_path):
+def test_a_definite_upload_refusal_keeps_the_new_row_for_the_next_sync(two_desktops, tmp_path):
+    """R2b: a failed upload keeps the row it created (no DELETE rollback);
+    the next sync adopts the row by its sync_key and uploads to its key."""
     cloud = ChildCloud()
     obs_id = _observation()
-    _image(obs_id, tmp_path, image_type="field")
+    image_id = _image(obs_id, tmp_path, image_type="field")
     real_media = cloud.media
 
     def refuse_put(method, url, **kwargs):
@@ -1174,9 +1171,23 @@ def test_a_definite_upload_refusal_still_rolls_back_the_new_row(two_desktops, tm
 
     client = cloud.client()
     client._get_media_worker()._session.request = refuse_put
-    assert _push(client)["errors"]
-    assert cloud.rows("observation_images") == []
-    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST", "DELETE"]
+    try:
+        result = _push(client)
+    except cloud_sync.CloudSyncError:
+        pass                    # (a refusal may stop the whole sync)
+    else:
+        assert result["errors"]
+    [kept] = cloud.rows("observation_images")
+    assert kept["storage_path"]
+    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST"], "never rolled back"
+    assert cloud.objects == {}
+    assert _row("images", image_id)["cloud_id"] is None
+
+    assert _push(cloud.client())["errors"] == []
+    [row] = cloud.rows("observation_images")
+    assert (row["id"], row["storage_path"]) == (kept["id"], kept["storage_path"])
+    assert set(cloud.objects) == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
+    assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
 def test_a_linked_anchor_deleted_in_the_cloud_is_never_resurrected(two_desktops, tmp_path):
@@ -1190,12 +1201,15 @@ def test_a_linked_anchor_deleted_in_the_cloud_is_never_resurrected(two_desktops,
 
     cloud.requests.clear()
     # The anchor step itself refuses, whoever reaches it first ...
+    # (R2b: anchors are rows of the child pass, each failure that photo's.)
+    from utils.cloud_sync_impl import child_reconcile
+
     client = cloud.client()
-    anchors = cloud_sync._ensure_metadata_only_microscope_images_for_observation(
-        client, obs_id, str(_row("observations", obs_id)["cloud_id"]),
-    )
-    assert anchors["failed"] == 1
-    assert any("never resurrected" in failure for failure in anchors["failures"])
+    ctx = child_reconcile.begin_child_pass(client, obs_id, str(_row("observations", obs_id)["cloud_id"]))
+    child_reconcile._reconcile_anchor_rows(client, ctx)
+    assert len(ctx.failed) == 1
+    assert any("never resurrected" in failure for failure in ctx.failed)
+    assert ctx.media_outcomes.get(image_id) == "wait"
     # ... and a full push holds the observation for review.
     result = _push(client)
     assert result["errors"]

@@ -657,10 +657,17 @@ def test_a_recovery_copy_without_a_cloud_object_is_reconciled_by_the_child_pass(
         stored["storage_path"] = None
     _edit_locally(image_id, notes="device note")
     cloud.requests.clear()
+    objects_before = dict(cloud.objects)
     from utils.cloud_sync_impl import child_reconcile
 
+    def never_prepared(*_a, **_k):
+        raise AssertionError("a recovery copy's bytes are the cloud's: never prepared")
+
     child_pass = child_reconcile.begin_child_pass(cloud.client(), obs_id, _row("observations", obs_id)["cloud_id"])
+    child_pass.prepare_photo_cb = never_prepared
     child_reconcile.reconcile_child_photos(cloud.client(), child_pass, send=child_reconcile.CHILD_SEND_ALL)
 
-    assert image_id in child_pass.decided_photo_ids, "decided here: the byte pass never prepares it"
+    # R2b: decided here (its row), no bytes owed (its bytes are the cloud's).
+    assert child_pass.settled, child_pass.failed + child_pass.held
+    assert cloud.objects == objects_before, "no upload for a recovery copy"
     assert [p["payload"].get("notes") for p in _photo_patches(cloud)] == ["device note"]

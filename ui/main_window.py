@@ -18577,18 +18577,19 @@ class MainWindow(GeometryMixin, QMainWindow):
         except Exception:
             return False
 
-    def prepare_cloud_sync_image_uploads(self, observation: dict, progress_cb=None):
+    def prepare_cloud_sync_image_upload(self, observation: dict, image_row: dict, progress_cb=None):
         if not hasattr(self, "observations_tab") or self.observations_tab is None:
-            return [], None, []
+            return None, None, []
         try:
-            return self.observations_tab.prepare_cloud_sync_image_uploads(
+            return self.observations_tab.prepare_cloud_sync_image_upload(
                 observation,
+                image_row,
                 progress_cb=progress_cb,
             )
         except Exception as exc:
             if "image too large for plan" in str(exc).lower():
                 raise
-            return [], None, [str(exc)]
+            return None, None, [str(exc)]
 
     def open_artsobservasjoner_settings_dialog(self):
         """Open online publishing settings dialog."""

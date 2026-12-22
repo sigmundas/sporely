@@ -26,7 +26,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
-from tests.sync_state_helpers import seed_baseline  # noqa: E402
+from tests.sync_state_helpers import acknowledge_current_media, seed_baseline  # noqa: E402
 from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 
 
@@ -581,8 +581,9 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     image_path.write_bytes(b"stable-bytes")
     _seed_observation_with_synced_image(db_path, image_path)
 
-    # Baseline signature reflects "no AI crop yet".
-    baseline_signature = cloud_sync._local_cloud_media_signature(1)
+    # Baseline signature reflects "no AI crop yet"; the photo's file is the
+    # generation a completed media sync acknowledged (R2b's only evidence).
+    baseline_signature = acknowledge_current_media(1)
 
     # Apply a local-only AI crop change and mark the observation dirty.
     conn = sqlite3.connect(db_path)
@@ -615,18 +616,12 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     client = _StubClient(remote_obs, [remote_image])
 
     prepare_calls: list[int] = []
-    image_prep_calls: list[tuple[int, str, bool]] = []
     measurement_push_calls: list[int] = []
 
-    def prepare_images_cb(obs, progress_cb):
-        prepare_calls.append(int(obs["id"]))
-        return ([], None, [])
+    def prepare_images_cb(obs, image_row, progress_cb=None):
+        prepare_calls.append(int(image_row["id"]))
+        return (None, None, [])
 
-    def fake_push_images_for_observation(client_arg, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        image_prep_calls.append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
-        return True
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -642,9 +637,10 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     )
 
     assert result["errors"] == []
+    # R2b: the photo's file is the acknowledged generation, so no bytes are
+    # owed: it is never prepared nor uploaded (its metadata goes alone).
     assert prepare_calls == []
-    # _push_images_for_observation is invoked WITHOUT prepare_images_cb.
-    assert image_prep_calls == [(1, "cloud-obs-1", False)]
+    assert client.uploaded_bytes == []
     assert measurement_push_calls == [1]
 
 
@@ -659,11 +655,9 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
     image_path.write_bytes(b"stable-bytes")
     _seed_observation_with_synced_image(db_path, image_path)
 
-    # Record a stored file signature so file_matches is True at push time.
-    file_sig = cloud_sync._file_content_signature(str(image_path))
-    cloud_sync._store_cloud_image_file_signature(1, 11, file_sig)
-
-    baseline_signature = cloud_sync._local_cloud_media_signature(1)
+    # The photo's file is the acknowledged generation (R2b: the only
+    # evidence that its bytes are unchanged).
+    baseline_signature = acknowledge_current_media(1)
 
     conn = sqlite3.connect(db_path)
     try:
@@ -700,7 +694,7 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
 
     client = _StubClient(remote_obs, [remote_image])
 
-    def prepare_images_cb(obs, progress_cb):
+    def prepare_images_cb(obs, image_row, progress_cb=None):
         raise AssertionError("prepare_images_cb must not be called for metadata-only sync")
 
     result = cloud_sync.push_all(

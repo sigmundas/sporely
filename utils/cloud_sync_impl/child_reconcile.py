@@ -18,9 +18,17 @@ the local row, the cloud row and the row's own acknowledged baseline
   ``push_linked_measurement``); only a push sends;
 * ``review`` — both changed it, or it has no baseline and the sides differ,
   or the cloud observation no longer holds it;
-* ``create`` — a local measurement without a cloud row (a photo's create is
-  its byte upload, R2b); its link and baseline are installed in the commit
-  that consumes its record;
+* ``create`` — a local measurement without a cloud row; its link and
+  baseline are installed in the commit that consumes its record. A photo's
+  create is its byte operation;
+* ``bytes``  — a media push sends a photo's bytes as that photo's own
+  operation (``image_push.bytes_owed`` / ``push_photo_bytes``: a create, a
+  key attached to a file-less row, a replaced object, or the original);
+  its outcome, with the file generation it read, is the photo's media
+  acknowledgement;
+* ``anchor`` — a measured microscope photo whose bytes stay here gets a
+  file-less cloud row (``anchors``), created, linked or kept current like
+  any other row; its failure is that row's outcome;
 * ``insert-local`` — a cloud row without a local row (pull, Download from
   Cloud);
 * ``tombstone`` — a queued removal of one of this observation's photos
@@ -55,7 +63,6 @@ from utils.cloud_sync_impl.image_policy import (
 from utils.cloud_sync_impl.media_signature import (
     PHOTO_INSTALLED,
     PHOTO_METADATA,
-    PHOTO_PENDING,
     PHOTO_SENT,
     PHOTO_WAIT,
 )
@@ -72,8 +79,8 @@ from utils.cloud_sync_impl.sync_commit import AUTOMATIC, commit_child_apply, rec
 from utils.cloud_sync_impl.sync_writer import ChildOpHeld
 
 #: What a push may send for photos: nothing (a pull), the metadata-only
-#: microscope anchors (a push that sends no media), or every linked photo
-#: whose bytes are unchanged (a media push; changed bytes are the byte pass's).
+#: microscope anchors (a push that sends no media), or every photo with its
+#: bytes (a media push).
 CHILD_SEND_NONE, CHILD_SEND_ANCHORS, CHILD_SEND_ALL = 'none', 'anchors', 'all'
 
 
@@ -91,11 +98,19 @@ class ChildPass:
     changed_local: bool = False             # a local child row took a cloud value
     downloaded: int = 0                     # photo objects downloaded (inserted or restored files)
     inserted_measurements: int = 0
-    #: Local photos whose metadata this pass decided (the byte pass skips them).
-    decided_photo_ids: set[int] = field(default_factory=set)
-    #: What each photo's own work came to (``media_signature.PHOTO_*``): the
-    #: only source of its media acknowledgement (R2b).
+    #: What each photo's own work came to (``media_signature.PHOTO_*``) and
+    #: the file generation that work read or installed: the only source of
+    #: its media acknowledgement (R2b).
     media_outcomes: dict[int, str] = field(default_factory=dict)
+    media_files: dict[int, dict] = field(default_factory=dict)
+    #: A media push's byte options: the UI's per-photo preparation
+    #: (``prepare_photo_cb(observation, image_row, progress_cb)``), its
+    #: progress callback and the original-upload summary.
+    #: Photos this pass linked to an existing cloud row without a write.
+    linked_without_write: set[int] = field(default_factory=set)
+    prepare_photo_cb: object = None
+    progress: object = None
+    original_summary: dict | None = None
     #: The observation's local revision read before any of the work, and (a
     #: media push) its local media signature read before its bytes are sent.
     edit_seq_before: int | None = None
@@ -113,16 +128,18 @@ class ChildPass:
         self.held.append(f'obs {self.observation_id}: {message}')
 
     def wait_photo(self, local_id) -> None:
-        """A photo this pass held, reviewed or failed: the byte pass skips
-        it and its media is not acknowledged."""
-        self.decided_photo_ids.add(_safe_int(local_id))
+        """A photo this pass held, reviewed or failed: its media is not
+        acknowledged."""
         self.photo_outcome(local_id, 'wait')
 
-    def photo_outcome(self, local_id, outcome: str) -> None:
-        """Record what the photo's own work came to (``wait`` is final)."""
+    def photo_outcome(self, local_id, outcome: str, *, file: dict | None = None) -> None:
+        """Record what the photo's own work came to (``wait`` is final),
+        with the file generation it sent or installed."""
         local_id = _safe_int(local_id)
         if local_id > 0 and self.media_outcomes.get(local_id) != 'wait':
             self.media_outcomes[local_id] = outcome
+            if file is not None:
+                self.media_files[local_id] = dict(file)
 
     def fail(self, message: str) -> None:
         self.failed.append(f'obs {self.observation_id}: {message}')
@@ -238,16 +255,29 @@ def _raise_if_fatal_child_error(exc: Exception) -> None:
 # ── Photos ───────────────────────────────────────────────────────────────────
 
 def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NONE, insert: bool = False,
-                     materialize: bool = False) -> None:
+                     materialize: bool = False, create_anchors: bool | None = None) -> None:
     """Every photo of the observation, one decision each (module docstring).
 
-    ``send``: what a push may send (``SEND_*``). ``insert``: cloud-only
-    photos are inserted here (the pull). ``materialize``: missing bytes are
-    downloaded (inserts and linked photos without their file)."""
+    ``send``: what a push may send (``SEND_*``); a media push
+    (``CHILD_SEND_ALL``) sends each photo's bytes with its row.
+    ``insert``: cloud-only photos are inserted here (the pull).
+    ``materialize``: missing bytes are downloaded (inserts and linked photos
+    without their file). ``create_anchors``: the file-less anchor rows the
+    measured microscope photos need are created first (by default with a
+    media push)."""
     from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids, _record_remote_image_tombstones
 
+    if create_anchors is None:
+        create_anchors = send == CHILD_SEND_ALL
     if send == CHILD_SEND_ALL:
-        _ensure_child_pass_anchors(client, ctx)
+        from utils.cloud_sync_impl.image_policy import _ensure_cloud_image_storage_intent_initialized
+
+        # Storage intent is recorded before any photo's bytes are read as
+        # wanted (an unseeded ledger makes every row look desired; the
+        # 2026-08-19 mass microscope upload).
+        _ensure_cloud_image_storage_intent_initialized(ctx.observation_id)
+    if create_anchors:
+        _reconcile_anchor_rows(client, ctx)
     # A removal observed in the cloud is recorded (already synced: never
     # sent from here); the local photo stays (its tombstone blocks a re-upload).
     _record_remote_image_tombstones(list(ctx.photos.values()), local_observation_id=ctx.observation_id,
@@ -268,10 +298,6 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
     linked = {str(img.get('cloud_id') or '').strip(): img for img in local_rows
               if str(img.get('cloud_id') or '').strip()}
     tombstoned = _local_tombstoned_cloud_image_ids(sorted(set(ctx.photos) | set(linked)))
-    stored_stats = None
-    if send == CHILD_SEND_ALL:
-        from utils.cloud_sync_impl.image_push import _stored_local_media_signature_image_stats
-        stored_stats = _stored_local_media_signature_image_stats(ctx.observation_id)
     for cloud_id, img in linked.items():
         remote = ctx.photos.get(cloud_id)
         unit = state.photo_unit(cloud_id)
@@ -296,21 +322,18 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
         if cloud_id in tombstoned:
             continue                # its removal is queued here: it keeps the baseline it was removed against
         try:
-            _reconcile_linked_photo(client, ctx, img, remote, binding, send=send, stored_stats=stored_stats,
-                                    materialize=materialize)
+            _reconcile_linked_photo(client, ctx, img, remote, binding, send=send, materialize=materialize)
         except ChildOpHeld as exc:
             ctx.hold(str(exc))
             ctx.wait_photo(img.get('id'))       # (its bytes wait with its row)
         except Exception as exc:
-            _raise_if_fatal_child_error(exc)
+            _raise_if_fatal_byte_error(exc)
+            if isinstance(exc, ChildAdoptionConflictError):
+                ctx.adoption_conflicts.append(exc)
             ctx.fail(f'photo {img.get("id")} (cloud {cloud_id}): {type(exc).__name__}: {exc}')
             ctx.wait_photo(img.get('id'))
     if send == CHILD_SEND_ALL:
-        for img in local_rows:
-            if not str(img.get('cloud_id') or '').strip() and _no_bytes_to_send(ctx, img):
-                # Nothing to create or upload, ever: its decision is "none".
-                # (A photo to create is the byte upload's operation.)
-                ctx.photo_outcome(img.get('id'), PHOTO_SENT)
+        _create_unlinked_photos(client, ctx, [img for img in local_rows if not str(img.get('cloud_id') or '').strip()])
     if insert:
         for cloud_id, remote in ctx.photos.items():
             if cloud_id in linked or cloud_id in tombstoned or not should_pull_cloud_image_to_desktop(remote):
@@ -322,51 +345,109 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                 ctx.fail(f'cloud photo {cloud_id} not imported: {type(exc).__name__}: {exc}')
 
 
-def _photo_send_allowed(img: dict, remote: dict, send: str, stored_stats) -> bool:
+def _raise_if_fatal_byte_error(exc: Exception) -> None:
+    """Errors that stop the whole sync, not one photo: the session, the
+    server, the plan's size limit and a missing WebP encoder."""
+    from utils.cloud_sync_impl.errors import (
+        is_image_too_large_for_plan_error,
+        is_webp_support_required_for_cloud_media_upload_error,
+    )
+
+    _raise_if_fatal_child_error(exc)
+    if is_image_too_large_for_plan_error(exc) or is_webp_support_required_for_cloud_media_upload_error(exc):
+        raise exc
+
+
+def _observation_row(ctx: ChildPass) -> dict:
+    import sqlite3
+
+    conn = get_connection()
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute('SELECT * FROM observations WHERE id = ?', (ctx.observation_id,)).fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    return dict(row) if row is not None else {'id': ctx.observation_id}
+
+
+def _send_photo_bytes(client, ctx: ChildPass, img: dict, remote: dict | None, owed: str, generation) -> None:
+    """One photo's byte operation; its outcome is the photo's (``sent`` with
+    the generation the decision read). Raises what the operation raised."""
+    from utils.cloud_sync_impl.image_push import push_photo_bytes
+
+    local_id = _safe_int(img.get('id'))
+    push_photo_bytes(client, _observation_row(ctx), ctx.obs_cloud_id, dict(ImageDB.get_image(local_id) or img),
+                     remote, owed, prepare_photo_cb=ctx.prepare_photo_cb, progress=ctx.progress,
+                     original_summary=ctx.original_summary)
+    ctx.photo_outcome(local_id, PHOTO_SENT, file=generation)
+
+
+def _create_unlinked_photos(client, ctx: ChildPass, unlinked: list[dict]) -> None:
+    """A media push's unlinked photos, one decision each: nothing to send
+    (kept here, or bytes not wanted), a create with its upload (the
+    pending-upload rule selects it), or nothing yet."""
+    from utils.cloud_sync_impl.image_push import bytes_owed
+    from utils.cloud_sync_impl.media_signature import _path_stat_signature
+    from utils.cloud_sync_impl.pending_images import _pending_cloud_pushable_image_ids
+    from utils.cloud_sync_impl.tombstones import _local_tombstoned_local_image_ids
+
+    if not unlinked:
+        return
+    pending = set(_pending_cloud_pushable_image_ids(ctx.observation_id))
+    pending -= set(_local_tombstoned_local_image_ids(sorted(pending)))
+    for img in unlinked:
+        local_id = _safe_int(img.get('id'))
+        if _no_bytes_to_send(ctx, img):
+            # Nothing to create or upload, ever: its decision is "none".
+            ctx.photo_outcome(local_id, PHOTO_SENT, file=_path_stat_signature(img.get('filepath')))
+            continue
+        owed, generation = bytes_owed(client, ctx.observation_id, img, None, pending_unlinked=pending)
+        if not owed:
+            continue
+        try:
+            _send_photo_bytes(client, ctx, img, None, owed, generation)
+        except ChildOpHeld as exc:
+            ctx.hold(str(exc))
+            ctx.wait_photo(local_id)
+        except Exception as exc:
+            _raise_if_fatal_byte_error(exc)
+            if isinstance(exc, ChildAdoptionConflictError):
+                ctx.adoption_conflicts.append(exc)
+            ctx.fail(f'photo {local_id} not uploaded: {type(exc).__name__}: {exc}')
+            ctx.wait_photo(local_id)
+
+
+def _photo_send_allowed(img: dict, send: str, owed: str | None) -> bool:
     """Whether a push sends this linked photo's metadata here: a media push
-    every photo whose bytes did not change (changed bytes, a key reservation
-    to finish and an anchor to promote go with their upload, in the byte
-    pass), a push without media the file-less anchors."""
+    every photo whose bytes owe no upload (a create, an attachment or a
+    replaced object send its metadata with them), a push without media the
+    file-less anchors."""
     if send == CHILD_SEND_NONE:
         return False
     if send == CHILD_SEND_ANCHORS:
         return _is_local_metadata_only_microscope_anchor(img)
-    from utils.cloud_sync_impl.common import _normalize_cloud_media_key
-    from utils.cloud_sync_impl.image_push import _local_image_source_bytes_unchanged, should_push_local_image_to_cloud
-    from utils.cloud_sync_impl.sync_state import _load_pending_image_promotion_key
+    from utils.cloud_sync_impl.image_push import OWED_ORIGINAL, should_push_local_image_to_cloud
 
-    local_id = _safe_int(img.get('id'))
     if not should_push_local_image_to_cloud(img) or not str(img.get('synced_at') or '').strip():
         return False
-    if _load_pending_image_promotion_key(img.get('observation_id'), local_id):
-        return False                # an unconfirmed key reservation: the byte pass finishes it
-    cache = str(img.get('source_role') or '').strip().lower() == 'cloud_recovery_cache' \
-        or str(img.get('file_purpose') or '').strip().lower() == 'cache'
-    if cache:
-        return True                 # (a recovery copy's bytes are the cloud's: never prepared)
-    if not _normalize_cloud_media_key(remote.get('storage_path')):
-        return False                # a cloud row without an object: the byte pass decides its bytes
-    return _local_image_source_bytes_unchanged(stored_stats or {}, img)
+    return owed in (None, OWED_ORIGINAL)
 
 
 def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, binding: tuple[int, int], *,
-                            send: str, stored_stats, materialize: bool) -> None:
+                            send: str, materialize: bool) -> None:
     from utils.cloud_sync_impl.image_payloads import _remote_image_payload
     from utils.cloud_sync_impl.image_pull import (
         _adopt_remote_ingest_method,
         local_photo_file_missing,
         restore_missing_photo_file,
     )
+    from utils.cloud_sync_impl.image_push import bytes_owed
     from utils.cloud_sync_impl.reconcile_child import _photo_apply, photo_baseline_of, settle_outstanding
 
     cloud_id = str(remote.get('id') or '').strip()
     unit = state.photo_unit(cloud_id)
     local_id = _safe_int(img.get('id'))
-    allowed = _photo_send_allowed(img, remote, send, stored_stats)
-    if allowed:
-        # This pass decides the photo (held or not): the byte pass never
-        # visits it, so its bytes wait with its row.
-        ctx.decided_photo_ids.add(local_id)
     outstanding, locked, baseline = _child_row_state('photo', ctx.observation_id, unit, cloud_id)
     if outstanding:
         if send == CHILD_SEND_NONE:
@@ -384,7 +465,16 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         ctx.hold(f'photo {local_id} (cloud {cloud_id}) is under review')
         ctx.wait_photo(local_id)        # (nor are its bytes sent: the review decides)
         return
-    generation, edit_seq = binding
+    # The photo's bytes are decided with its row (a media push only).
+    owed, generation = (bytes_owed(client, ctx.observation_id, img, remote, pending_unlinked=set())
+                        if send == CHILD_SEND_ALL else (None, None))
+    if local_id in ctx.linked_without_write and str(remote.get('storage_path') or '').strip():
+        # Linked to an existing byte-backed row by this pass without a write
+        # (an anchor's legacy recovery or validated link): that row's object
+        # is never written; its file is acknowledged as it is now.
+        owed = None
+    allowed = _photo_send_allowed(img, send, owed)
+    generation_seq, edit_seq = binding
     decision = classify_photo(img, remote, baseline)
     if decision.action == REVIEW:
         _review_child_row(ctx, unit, [f'photo_{decision.reason}', *decision.fields],
@@ -404,10 +494,10 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
             return True
 
         result = commit_child_apply(
-            observation_id=ctx.observation_id, cloud_observation_id=ctx.obs_cloud_id, link_generation=generation,
-            kind='photo', unit_key=unit, cloud_id=cloud_id, local_id=local_id, row_version=_child_row_version(remote),
-            baseline=photo_baseline_of(remote), apply=_apply, authority=AUTOMATIC, edit_seq=edit_seq,
-            expected_baseline=baseline,
+            observation_id=ctx.observation_id, cloud_observation_id=ctx.obs_cloud_id,
+            link_generation=generation_seq, kind='photo', unit_key=unit, cloud_id=cloud_id, local_id=local_id,
+            row_version=_child_row_version(remote), baseline=photo_baseline_of(remote), apply=_apply,
+            authority=AUTOMATIC, edit_seq=edit_seq, expected_baseline=baseline,
         )
         if result.committed:
             ctx.changed_local = True
@@ -423,7 +513,8 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
             ctx.wait_photo(local_id)
             return
     elif decision.action != SEND and decision.order != SEND:
-        _keep_child_baseline_current(ctx, 'photo', unit, cloud_id, local_id, remote, baseline, edit_seq, generation)
+        _keep_child_baseline_current(ctx, 'photo', unit, cloud_id, local_id, remote, baseline, edit_seq,
+                                     generation_seq)
     # Provenance the desktop never sends: taken as the cloud holds it (an
     # explicit NULL included; a row read without the column changes nothing).
     _adopt_remote_ingest_method(local_id, remote, img)
@@ -432,13 +523,17 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         # One version-pinned PATCH of what this desktop changed (and the
         # fill-only file name), decided again on the same read.
         client.push_image_metadata(img, ctx.obs_cloud_id, str(remote.get('storage_path') or ''), remote_row=remote)
+    if owed:
+        # Its bytes, as its own operation (its metadata goes with them).
+        _send_photo_bytes(client, ctx, img, remote, owed, generation)
+        return
     # (Otherwise a local change waits for a media push: the row stays pending.)
     unsent = (decision.action == SEND or decision.order == SEND) and not allowed
-    installed = False
+    installed = None
     if materialize and local_photo_file_missing(img, remote):
-        if restore_missing_photo_file(client, ctx.observation_id, img, remote):
+        installed = restore_missing_photo_file(client, ctx.observation_id, img, remote)
+        if installed:
             ctx.downloaded += 1
-            installed = True
         else:
             ctx.note(f'cloud photo {cloud_id}: its object is missing from storage')
             ctx.photo_outcome(local_id, PHOTO_WAIT)
@@ -446,16 +541,18 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         ctx.media_missing = True
         ctx.photo_outcome(local_id, PHOTO_WAIT)
     if unsent:
-        # A media push's byte upload carries it (its outcome decides), any
-        # other sync leaves it pending.
-        ctx.photo_outcome(local_id, PHOTO_PENDING if send == CHILD_SEND_ALL else PHOTO_WAIT)
+        ctx.photo_outcome(local_id, PHOTO_WAIT)     # a media push sends it
     elif installed:
-        ctx.photo_outcome(local_id, PHOTO_INSTALLED)
+        ctx.photo_outcome(local_id, PHOTO_INSTALLED, file=installed)
+    elif send == CHILD_SEND_ALL and generation is not None:
+        # Its bytes are the ones acknowledged (or wanted nowhere): the file
+        # read now is acknowledged with its metadata.
+        ctx.photo_outcome(local_id, PHOTO_SENT, file=generation)
     elif send == CHILD_SEND_ALL and _no_bytes_to_send(ctx, img):
-        ctx.photo_outcome(local_id, PHOTO_SENT)
+        from utils.cloud_sync_impl.media_signature import _path_stat_signature
+        ctx.photo_outcome(local_id, PHOTO_SENT, file=_path_stat_signature(img.get('filepath')))
     else:
-        # Its metadata is decided; a changed file waits for the byte upload,
-        # which overrides this outcome.
+        # Its metadata is decided; its file stays the one acknowledged earlier.
         ctx.photo_outcome(local_id, PHOTO_METADATA)
 
 
@@ -561,8 +658,6 @@ def reconcile_child_measurements(client, ctx: ChildPass, *, send: bool = False, 
     ``insert``: cloud-only rows are inserted under their local photo."""
     from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
 
-    if send:
-        _ensure_child_pass_anchors(client, ctx)
     binding = _child_pass_binding(ctx.observation_id)
     if binding is None:
         return
@@ -638,33 +733,86 @@ def _measured_on_microscope(meas: dict) -> bool:
     return str(meas.get('image_type') or '').strip().lower() == 'microscope'
 
 
-def _ensure_child_pass_anchors(client, ctx: ChildPass) -> None:
-    """The metadata-only microscope anchors a public spore observation's
-    measurements need (R2b makes them rows of this reconciler), before any
-    of the pass's rows is decided."""
+def _reconcile_anchor_rows(client, ctx: ChildPass) -> None:
+    """The file-less anchor rows of the observation's measured microscope
+    photos, one row each, before any photo is decided: a missing anchor is
+    created (or this database's own row linked), a linked anchor's purpose
+    kept current by its pinned write, and an owner-sync parent nothing needs
+    queued for removal. A row's failure is that photo's outcome; an anchor
+    created or linked after the read makes the pass read the children again,
+    so every row is decided on one read."""
     import sqlite3
 
-    from utils.cloud_sync_impl.anchors import _ensure_metadata_anchors_for_public_spore_observation
+    from utils.cloud_sync_impl.anchors import (
+        _ensure_metadata_only_microscope_image_for_public_spores,
+        retire_unneeded_owner_sync_parent,
+    )
 
     conn = get_connection()
     conn.row_factory = sqlite3.Row
     try:
-        row = conn.execute('SELECT * FROM observations WHERE id = ?', (ctx.observation_id,)).fetchone()
+        rows = [dict(row) for row in conn.execute(
+            "SELECT * FROM images WHERE observation_id = ? AND image_type = 'microscope' ORDER BY id",
+            (ctx.observation_id,)).fetchall()]
+        kept = state.kept_local_ids(conn.cursor(), 'photo')
         conn.commit()
+    except sqlite3.OperationalError as exc:
+        if 'no such table' not in str(exc):
+            raise
+        rows, kept = [], set()
     finally:
         conn.close()
-    if row is None:
-        return
-    result = _ensure_metadata_anchors_for_public_spore_observation(
-        client, dict(row), ctx.observation_id, ctx.obs_cloud_id, list(ctx.photos.values())) or {}
-    for conflict in result.get('adoption_conflicts') or []:
-        ctx.adoption_conflicts.append(conflict)
-        ctx.hold(f'anchor: {conflict}')
-    if {str(cloud_id) for cloud_id in result.get('cloud_ids') or []} - ctx.live_photo_ids:
-        # An anchor row created or linked after the read: the pass reads the
-        # observation's children again, so every row is decided on one read.
+    remote_rows = list(ctx.photos.values())
+    remote_measurements = list(ctx.measurements.values())
+    ensured: set[str] = set()
+    for row in rows:
+        local_id = _safe_int(row.get('id'))
+        if local_id in kept and not str(row.get('cloud_id') or '').strip():
+            continue                # kept only on this device: no cloud row, not even an anchor
+        try:
+            cloud_id = _ensure_metadata_only_microscope_image_for_public_spores(
+                client, ctx.observation_id, ctx.obs_cloud_id, row, remote_images=remote_rows,
+                write_purpose=lambda remote, purpose, local_id=local_id: _write_anchor_purpose(
+                    client, ctx, local_id, remote, purpose))
+            if cloud_id:
+                ensured.add(str(cloud_id))
+                if not str(row.get('cloud_id') or '').strip():
+                    ctx.linked_without_write.add(local_id)
+            else:
+                retire_unneeded_owner_sync_parent(client, ctx.observation_id, row, remote_rows,
+                                                  remote_measurements)
+        except ChildOpHeld as exc:
+            ctx.hold(f'anchor: {exc}')
+            ctx.wait_photo(local_id)
+        except Exception as exc:
+            _raise_if_fatal_child_error(exc)
+            if isinstance(exc, ChildAdoptionConflictError):
+                ctx.adoption_conflicts.append(exc)      # an owner decision (the caller routes it)
+            ctx.fail(f'anchor of photo {local_id}: {type(exc).__name__}: {exc}')
+            ctx.wait_photo(local_id)
+    if ensured - ctx.live_photo_ids:
         fresh = begin_child_pass(client, ctx.observation_id, ctx.obs_cloud_id)
         ctx.photos, ctx.measurements = fresh.photos, fresh.measurements
+
+
+def _write_anchor_purpose(client, ctx: ChildPass, local_id: int, remote_row: dict, purpose: str) -> None:
+    """An anchor's ``metadata_purpose``, as the row's own version-pinned
+    write (its review lock and the privacy hold apply)."""
+    from utils.cloud_sync_impl.reconcile_child import (
+        _link_generation,
+        baseline_photos,
+        photo_baseline_of,
+        send_child_patch,
+    )
+
+    cloud_id = str(remote_row.get('id') or '').strip()
+    send_child_patch(
+        client, observation_id=ctx.observation_id, obs_cloud_id=ctx.obs_cloud_id,
+        link_generation=_link_generation(ctx.observation_id), kind='photo', cloud_id=cloud_id,
+        local_id=int(local_id), body={'metadata_purpose': purpose}, remote_row=remote_row,
+        authority=AUTOMATIC, baseline_of=photo_baseline_of,
+        previous_baseline=baseline_photos(ctx.obs_cloud_id).get(cloud_id),
+    )
 
 
 def _kept_measurement_ids(ctx: ChildPass) -> set[int]:
@@ -847,7 +995,7 @@ def acknowledge_child_media(ctx: ChildPass) -> int:
 
     try:
         return acknowledge_photo_media(ctx.observation_id, ctx.media_outcomes, before=ctx.media_before,
-                                       edit_seq=ctx.edit_seq_before,
+                                       files=ctx.media_files, edit_seq=ctx.edit_seq_before,
                                        link=(ctx.obs_cloud_id, ctx.link_generation_before))
     except Exception as exc:
         _raise_if_fatal_child_error(exc)
@@ -873,6 +1021,8 @@ def push_observation_measurements(client, observation_id: int) -> ChildPass:
     if not obs_cloud_id:
         raise CloudSyncError(f'obs {observation_id}: not linked to the cloud; measurements not pushed')
     ctx = begin_child_pass(client, int(observation_id), obs_cloud_id)
+    # The anchor rows its measurements need first (each a row decision).
+    _reconcile_anchor_rows(client, ctx)
     reconcile_child_measurements(client, ctx, send=True)
     if ctx.adoption_conflicts:
         raise ctx.adoption_conflicts[0]

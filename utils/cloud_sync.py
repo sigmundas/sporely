@@ -389,7 +389,12 @@ from utils.cloud_sync_impl.child_reconcile import (  # noqa: F401  (facade re-ex
     acknowledge_child_media,
     _child_row_state,
     _child_row_version,
-    _ensure_child_pass_anchors,
+    _reconcile_anchor_rows,
+    _create_unlinked_photos,
+    _observation_row,
+    _raise_if_fatal_byte_error,
+    _send_photo_bytes,
+    _write_anchor_purpose,
     _insert_cloud_measurement,
     _insert_cloud_photo_row,
     _keep_child_baseline_current,
@@ -729,11 +734,11 @@ from utils.cloud_sync_impl.media_signature import (  # noqa: F401  (facade re-ex
     _path_stat_signature,
     PHOTO_INSTALLED,
     PHOTO_METADATA,
-    PHOTO_PENDING,
     PHOTO_SENT,
     PHOTO_WAIT,
     _FILE_KEYS,
     acknowledge_photo_media,
+    _same_stat,
     _store_local_media_signature_if_equivalent,
 )
 from utils.cloud_sync_impl.preflight import (  # noqa: F401  (facade re-export)
@@ -1009,16 +1014,13 @@ from utils.sync_client_identity import (
 from utils.cloud_sync_impl.anchors import (  # noqa: F401  (facade re-export)
     _cancel_microscope_anchor_tombstones,
     _commit_anchor_link,
-    _ensure_metadata_anchors_for_public_spore_observation,
     _ensure_metadata_only_microscope_image_for_public_spores,
-    _ensure_metadata_only_microscope_images_for_observation,
     _METADATA_ONLY_IMG_FIELDS,
     _metadata_only_microscope_image_payload,
-    _observation_has_owner_sync_candidates,
     _remote_image_row_matches_anchor_payload,
     _reserve_anchor_promotion_key,
-    _retire_unneeded_owner_sync_parent,
     _rollback_anchor_promotion,
+    retire_unneeded_owner_sync_parent,
 )
 from utils.cloud_sync_impl.exif import (  # noqa: F401  (facade re-export)
     _exif_datetime_from_text,
@@ -1155,17 +1157,26 @@ from utils.cloud_sync_impl.observation_delete import (  # noqa: F401  (facade re
     retry_pending_observation_deletes,
 )
 from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
-    _outstanding_child_units,
+    GENERATION_STAT_KEYS,
+    OWED_ATTACH,
+    OWED_CREATE,
+    OWED_ORIGINAL,
+    OWED_REPLACE,
     _IMAGE_CREATE_COMPARE_EXCLUDED_KEYS,
     _image_create_content_matches,
     _upload_outcome_uncertain,
-    _local_image_source_bytes_unchanged,
     _remote_image_compare_payload,
     _prepared_item_remote_payload,
-    _push_images_for_observation,
-    _select_remote_image_identity_candidate,
-    _stored_local_media_signature_image_stats,
-    CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
+    _commit_photo_link,
+    _original_owed,
+    _prepare_photo,
+    _push_original,
+    _record_original_skip,
+    acknowledged_file,
+    bytes_owed,
+    file_generation,
+    push_photo_bytes,
+    same_generation,
     should_push_local_image_to_cloud,
 )
 from utils.cloud_sync_impl.sync_lock import (  # noqa: F401  (facade re-export)
@@ -2066,49 +2077,11 @@ _REMOTE_SYNC_TIMESTAMP_GRACE_SECONDS = 5.0
 _CLOUD_THUMB_MAX_EDGE = 400
 _CALIBRATION_REFERENCE_MAX_EDGE = 2048
 
-# Fields whose change forces re-encoding of the uploaded WebP. AI crop is
-# stored as descriptive metadata alongside the image — _prepare_cloud_image_upload_file
-# does NOT apply it to the uploaded bytes — so a change to any AI crop field
-# only patches the cloud row and must NOT force prepare_images_cb / WebP prep.
-# Everything in this set must actually change the encoded bytes.
-_LOCAL_MEDIA_PREP_RENDER_AFFECTING_IMAGE_FIELDS = frozenset()
-
-# Descriptive image-row fields we may sync via a metadata-only patch (no WebP
-# encoded, no bytes uploaded). Used both to classify sync changes and to
-# document what the "metadata-only image sync" decision covers.
-_IMAGE_METADATA_ONLY_FIELDS = frozenset({
-    'captured_at',
-    'ai_crop_x1',
-    'ai_crop_y1',
-    'ai_crop_x2',
-    'ai_crop_y2',
-    'ai_crop_source_w',
-    'ai_crop_source_h',
-    'ai_crop_is_custom',
-    'crop_mode',
-    'notes',
-    'calibration_uuid',
-    'sort_order',
-    'image_type',
-    'micro_category',
-    'objective_name',
-    'scale_microns_per_pixel',
-    'mount_medium',
-    'stain',
-    'sample_type',
-    'sample_source',
-    'contrast',
-    'measure_color',
-    'gps_source',
-})
-
-_LOCAL_MEDIA_PREP_RENDER_AFFECTING_TOP_LEVEL_FIELDS = frozenset({
-    'render_version',
-    'cloud_image_size_mode',
-})
-
-
-PreparedImagesCallback = Callable[[dict, ProgressCallback | None], tuple[list[dict], object | None, list[str]]]
+#: The UI's preparation of one photo's upload file: ``(observation,
+#: image_row, progress_cb) -> (item | None, cleanup, warnings)``, ``item``
+#: holding ``upload_path`` and ``cloud_upload_meta`` (R2b: one photo at a
+#: time, for the photo whose bytes are being sent).
+PreparedImagesCallback = Callable[[dict, dict, ProgressCallback | None], tuple[dict | None, object | None, list[str]]]
 
 
 ACCOUNT_MISMATCH_MESSAGE = (
@@ -3817,171 +3790,6 @@ def _clear_explicit_image_restore_source(image_id: int | str) -> None:
     image_id = _safe_int(image_id)
     if image_id > 0:
         SettingsDB.set_setting(_explicit_image_restore_source_key(image_id), "")
-
-
-def _local_media_signatures_match_ignoring_tombstoned_images(
-    stored_signature: str | None,
-    current_signature: str | None,
-) -> bool:
-    stored_text = str(stored_signature or '').strip()
-    current_text = str(current_signature or '').strip()
-    if not stored_text or not current_text:
-        return stored_text == current_text
-    if stored_text == current_text:
-        return True
-
-    tombstoned_local_ids = _local_tombstoned_local_image_ids()
-    if not tombstoned_local_ids:
-        return False
-
-    stored_payload = _parsed_local_media_signature(stored_text)
-    current_payload = _parsed_local_media_signature(current_text)
-    if not stored_payload or not current_payload:
-        return False
-
-    def _filtered_payload(payload: dict) -> dict:
-        filtered = dict(payload or {})
-        images: list[dict] = []
-        for row in list(filtered.get('images') or []):
-            if not isinstance(row, dict):
-                continue
-            if _safe_int(row.get('id')) in tombstoned_local_ids:
-                continue
-            images.append(dict(row))
-        filtered['images'] = images
-        return filtered
-
-    return _normalized_local_media_signature_payload(
-        _filtered_payload(stored_payload),
-        include_measurements=False,
-    ) == _normalized_local_media_signature_payload(
-        _filtered_payload(current_payload),
-        include_measurements=False,
-    )
-
-
-def _local_media_prep_diagnostics(
-    observation_id: int | str,
-    stored_signature: str | None,
-    current_signature: str | None,
-) -> dict:
-    stored_text = str(stored_signature or '').strip()
-    current_text = str(current_signature or '').strip()
-    stored_payload = _parsed_local_media_signature(stored_text)
-    current_payload = _parsed_local_media_signature(current_text)
-    image_render_signature_matched = bool(
-        stored_text
-        and current_text
-        and _local_media_signatures_match(
-            stored_text,
-            current_text,
-            include_measurements=False,
-        )
-    )
-    tombstone_aware_signature_matched = bool(
-        stored_text
-        and current_text
-        and _local_media_signatures_match_ignoring_tombstoned_images(
-            stored_text,
-            current_text,
-        )
-    )
-    measurement_only_matched = bool(
-        stored_text
-        and current_text
-        and image_render_signature_matched
-        and not _local_media_signatures_match(stored_text, current_text)
-    )
-
-    local_image_rows: list[dict] = []
-    obs_id = _safe_int(observation_id)
-    if obs_id > 0:
-        try:
-            local_image_rows = [dict(row or {}) for row in ImageDB.get_images_for_observation(obs_id) or []]
-        except Exception:
-            local_image_rows = []
-    has_local_image_cloud_id_null = any(not str(row.get('cloud_id') or '').strip() for row in local_image_rows)
-
-    changed_keys: list[str] = []
-    any_image_file_signature_changed = False
-    any_render_affecting_field_changed = False
-    only_metadata_fields_changed = False
-
-    def _normalized_path_signature(path_value: object) -> dict:
-        if not isinstance(path_value, dict):
-            return {'path': '', 'exists': False}
-        return dict(path_value)      # (``mtime_ns`` included: a same-size replacement changed)
-
-    if stored_payload and current_payload:
-        stored_images = [dict(row or {}) for row in (stored_payload.get('images') or [])]
-        current_images = [dict(row or {}) for row in (current_payload.get('images') or [])]
-        image_changes = _analyze_image_changes(current_images, stored_images)
-        changed_keys.extend(f'+{key}' for key in (image_changes.get('added_keys') or []))
-        changed_keys.extend(f'-{key}' for key in (image_changes.get('removed_keys') or []))
-
-        current_map = {_image_compare_key(row): row for row in current_images}
-        stored_map = {_image_compare_key(row): row for row in stored_images}
-        shared_keys = [key for key in current_map if key in stored_map]
-        metadata_changed_field_count = 0
-
-        for key in shared_keys:
-            current_row = current_map[key]
-            stored_row = stored_map[key]
-
-            for path_key in ('filepath', 'original_filepath'):
-                if _normalized_path_signature(current_row.get(path_key)) != _normalized_path_signature(stored_row.get(path_key)):
-                    any_image_file_signature_changed = True
-                    changed_keys.append(f'{key}:{path_key}')
-
-            current_meta = _image_metadata_payload(current_row)
-            stored_meta = _image_metadata_payload(stored_row)
-            for field, current_value in current_meta.items():
-                if current_value == stored_meta.get(field):
-                    continue
-                metadata_changed_field_count += 1
-                changed_keys.append(f'{key}:{field}')
-                if field in _LOCAL_MEDIA_PREP_RENDER_AFFECTING_IMAGE_FIELDS:
-                    any_render_affecting_field_changed = True
-
-        for field in _LOCAL_MEDIA_PREP_RENDER_AFFECTING_TOP_LEVEL_FIELDS:
-            if current_payload.get(field) != stored_payload.get(field):
-                any_render_affecting_field_changed = True
-                changed_keys.append(field)
-
-        if image_changes.get('added_keys') or image_changes.get('removed_keys'):
-            any_image_file_signature_changed = True
-
-        only_metadata_fields_changed = bool(
-            metadata_changed_field_count
-            and not any_image_file_signature_changed
-            and not any_render_affecting_field_changed
-            and not image_changes.get('added_keys')
-            and not image_changes.get('removed_keys')
-        )
-
-    changed_keys = list(dict.fromkeys(str(key).strip() for key in changed_keys if str(key).strip()))
-
-    return {
-        'image_render_signature_matched': image_render_signature_matched,
-        'tombstone_aware_signature_matched': tombstone_aware_signature_matched,
-        'measurement_only_matched': measurement_only_matched,
-        'has_local_image_cloud_id_null': has_local_image_cloud_id_null,
-        'any_image_file_signature_changed': any_image_file_signature_changed,
-        'any_render_affecting_field_changed': any_render_affecting_field_changed,
-        'only_metadata_fields_changed': only_metadata_fields_changed,
-        'changed_keys': changed_keys,
-    }
-
-
-def _format_local_media_prep_diagnostic_keys(keys: list[str], *, limit: int = 8) -> str:
-    normalized_keys = [str(key).strip() for key in (keys or []) if str(key or '').strip()]
-    if not normalized_keys:
-        return '[]'
-    display_keys = normalized_keys[: max(1, int(limit))]
-    suffix = ''
-    if len(normalized_keys) > len(display_keys):
-        suffix = f', … (+{len(normalized_keys) - len(display_keys)} more)'
-    return f"[{', '.join(display_keys)}{suffix}]"
 
 
 _OBSERVATION_SELECT_COLUMNS = _join_select_columns(
@@ -9930,16 +9738,6 @@ def _push_all_once(
             # is False.
             local_obs_id = _safe_int(obs.get('id'))
 
-            # (The metadata-only stored-signature refresh used to happen HERE,
-            # right after stamping the observation synced. That was too eager:
-            # it wiped the image-signature drift BEFORE the metadata-only
-            # image PATCH branch below could detect it, so image tag edits
-            # never reached cloud on a Refresh. Moved to run AFTER the
-            # metadata-only PATCH branch — see the trailing refresh block
-            # below the `if not sync_images ...` guard.)
-
-            images_synced = True
-            child_adoption_conflicts: list[ChildAdoptionConflictError] = []
             if child_pass is None and cloud_id:
                 # Created or linked by this push: its one child read now.
                 child_pass = begin_child_pass(client, local_obs_id, str(cloud_id))
@@ -9952,192 +9750,17 @@ def _push_all_once(
                 # reconciler, one row at a time; a push without media sends
                 # only the file-less anchors' metadata.
                 reconcile_child_photos(client, child_pass, send=CHILD_SEND_ANCHORS)
-            if sync_images:
-                pending_cloud_image_ids: list[int] = []
-                pending_image_uploads_complete = True
-                if had_existing_cloud and local_obs_id > 0:
-                    try:
-                        # Intent seeding must run BEFORE desiredness is read:
-                        # an unseeded ledger makes every row "uninitialized"
-                        # (never pending), and an unseeded excluded set makes
-                        # every row look desired. The initializer is
-                        # incremental, idempotent and local-only; it is run
-                        # again inside `_push_images_for_observation`.
-                        # Seeding here is strictly conservative relative to
-                        # that later call: the only rows it can decide
-                        # differently are cloud-identified rows carrying an
-                        # active tombstone, which are never pending anyway.
-                        _ensure_cloud_image_storage_intent_initialized(local_obs_id)
-                        pending_cloud_image_ids = _pending_cloud_pushable_image_ids(
-                            local_obs_id
-                        )
-                    except Exception as exc:
-                        # Fail closed. An unknown pending state must not buy a
-                        # fast path; full image preparation is the pre-existing
-                        # default whenever completeness cannot be established.
-                        print(
-                            f'[cloud_sync] Observation {obs["id"]}: could not establish '
-                            f'cloud image upload completeness '
-                            f'({type(exc).__name__}: {exc}); running full image prep',
-                            flush=True,
-                        )
-                        pending_image_uploads_complete = False
-                    else:
-                        pending_image_uploads_complete = not pending_cloud_image_ids
-                        if pending_cloud_image_ids:
-                            print(
-                                f'[cloud_sync] Observation {obs["id"]}: '
-                                f'{len(pending_cloud_image_ids)} selected cloud image(s) '
-                                f'still pending upload '
-                                f'(image_ids={sorted(pending_cloud_image_ids)}); '
-                                f'image-prep fast paths disabled',
-                                flush=True,
-                            )
-
-                stored_local_media_signature = (
-                    _load_local_cloud_media_signature(local_obs_id)
-                    if had_existing_cloud and local_obs_id > 0
-                    else ''
-                )
-                current_local_image_signature = ''
-                if had_existing_cloud and local_obs_id > 0 and stored_local_media_signature:
-                    current_local_image_signature = _local_cloud_image_media_signature(local_obs_id)
-                image_render_unchanged = (
-                    pending_image_uploads_complete
-                    and had_existing_cloud
-                    and local_obs_id > 0
-                    and stored_local_media_signature
-                    and current_local_image_signature
-                    and _local_media_signatures_match(
-                        stored_local_media_signature,
-                        current_local_image_signature,
-                        include_measurements=False,
-                    )
-                )
-                tombstone_cleanup_only = (
-                    pending_image_uploads_complete
-                    and not image_render_unchanged
-                    and had_existing_cloud
-                    and local_obs_id > 0
-                    and stored_local_media_signature
-                    and current_local_image_signature
-                    and _local_media_signatures_match_ignoring_tombstoned_images(
-                        stored_local_media_signature,
-                        current_local_image_signature,
-                    )
-                )
-                prep_diagnostics = (
-                    _local_media_prep_diagnostics(
-                        local_obs_id,
-                        stored_local_media_signature,
-                        current_local_image_signature,
-                    )
-                    if had_existing_cloud
-                    and local_obs_id > 0
-                    and stored_local_media_signature
-                    and current_local_image_signature
-                    else None
-                )
-                metadata_only_image_sync = bool(
-                    pending_image_uploads_complete
-                    and prep_diagnostics
-                    and not image_render_unchanged
-                    and not tombstone_cleanup_only
-                    and prep_diagnostics.get('only_metadata_fields_changed')
-                    and not prep_diagnostics.get('has_local_image_cloud_id_null')
-                )
-                prep_decision = (
-                    'skip prep'
-                    if image_render_unchanged
-                    else 'metadata-only image sync (tombstone_cleanup)'
-                    if tombstone_cleanup_only
-                    else 'metadata-only image sync'
-                    if metadata_only_image_sync
-                    else 'full image prep'
-                )
-                if prep_diagnostics is not None and (
-                    _cloud_sync_debug_enabled() or metadata_only_image_sync
-                ):
-                    print(
-                        (
-                            f'[cloud_sync] Observation {obs["id"]}: image prep diagnostics '
-                            f'image_render_signature_matched={prep_diagnostics["image_render_signature_matched"]} '
-                            f'tombstone_aware_signature_matched={prep_diagnostics["tombstone_aware_signature_matched"]} '
-                            f'measurement_only_matched={prep_diagnostics["measurement_only_matched"]} '
-                            f'has_local_image_cloud_id_null={prep_diagnostics["has_local_image_cloud_id_null"]} '
-                            f'image_file_signature_changed={prep_diagnostics["any_image_file_signature_changed"]} '
-                            f'render_affecting_field_changed={prep_diagnostics["any_render_affecting_field_changed"]} '
-                            f'only_metadata_fields_changed={prep_diagnostics["only_metadata_fields_changed"]} '
-                            f'pending_cloud_image_uploads={len(pending_cloud_image_ids)} '
-                            f'image_uploads_complete={pending_image_uploads_complete} '
-                            f'decision={prep_decision} '
-                            f'changed_keys={_format_local_media_prep_diagnostic_keys(prep_diagnostics["changed_keys"])}'
-                        ),
-                        flush=True,
-                    )
-                # R2a: every linked photo whose bytes did not change is decided
-                # by the child reconciler (after the anchors this push owes);
-                # a photo whose bytes changed goes with its upload below.
+            else:
+                # Every photo with its bytes, one row and one byte operation
+                # at a time (R2b): the UI prepares only the photo being sent.
+                child_pass.prepare_photo_cb = prepare_images_cb
+                child_pass.progress = lambda message, *_args: _emit_progress(progress_cb, message, progress_state)
+                child_pass.original_summary = original_upload_summary
                 reconcile_child_photos(client, child_pass, send=CHILD_SEND_ALL)
-                if image_render_unchanged:
-                    measurement_only = bool(
-                        stored_local_media_signature and current_local_image_signature
-                        and not _local_media_signatures_match(stored_local_media_signature,
-                                                              current_local_image_signature)
-                    )
-                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
-                        f"Image/render media unchanged; skipping image prep for "
-                        f"observation {i + 1}/{max(1, total)} "
-                        f"(reason={'measurement_only' if measurement_only else 'unchanged'}, "
-                        f"no prepared upload candidates)"
-                    )), progress_state)
-                elif tombstone_cleanup_only:
-                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
-                        f"Image/render media unchanged after tombstone cleanup; "
-                        f"skipping image prep for observation {i + 1}/{max(1, total)} "
-                        f"(reason=tombstone_only, metadata-only image sync)"
-                    )), progress_state)
-                elif metadata_only_image_sync:
-                    _emit_progress(progress_cb, _format_cloud_sync_observation_status(obs, (
-                        f"Image bytes unchanged; syncing image metadata only for "
-                        f"observation {i + 1}/{max(1, total)} "
-                        f"(reason=metadata_only, no prepared upload candidates)"
-                    )), progress_state)
-                if not image_render_unchanged:
-                    original_upload_warnings: list[str] = []
-                    images_synced = _push_images_for_observation(
-                        client,
-                        obs,
-                        cloud_id,
-                        prepare_images_cb=(
-                            None if tombstone_cleanup_only or metadata_only_image_sync else prepare_images_cb
-                        ),
-                        progress_cb=progress_cb,
-                        progress_state=progress_state,
-                        observation_index=i + 1,
-                        observation_total=total,
-                        summary_warnings=original_upload_warnings,
-                        original_summary=original_upload_summary,
-                        adoption_conflicts=child_adoption_conflicts,
-                        remote_rows=list(child_pass.photos.values()),
-                        decided_image_ids=child_pass.decided_photo_ids,
-                        photo_outcome=child_pass.photo_outcome,
-                    )
-                if local_obs_id > 0:
-                    if not images_synced:
-                        work_failed.append('images')
-                        mark_observation_dirty(local_obs_id)
-                        if original_upload_warnings:
-                            errors.append(
-                                f"obs {obs['id']}: image push failures: "
-                                + '; '.join(original_upload_warnings)
-                            )
                 # A keyed cloud copy that differs is reviewed, never linked;
                 # no baseline is stored for this observation.
-                reviewable_conflicts = [
-                    exc for exc in child_adoption_conflicts
-                    if _is_reviewable_child_adoption_conflict(exc)
-                ]
+                reviewable_conflicts = [exc for exc in child_pass.adoption_conflicts
+                                        if _is_reviewable_child_adoption_conflict(exc)]
                 if reviewable_conflicts:
                     raise reviewable_conflicts[0]
             if local_obs_id > 0:

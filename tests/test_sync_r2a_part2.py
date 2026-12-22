@@ -502,13 +502,19 @@ def test_a_photo_under_review_is_left_out_of_the_byte_pass(two_desktops, tmp_pat
     """Item 6: a held or reviewed photo's bytes wait with its row."""
     cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
     [photo] = cloud.rows("observation_images")
+    # Its file changes here: unreviewed, its bytes would be owed (R2b).
+    path = Path(_row("images", image_id)["filepath"])
+    path.write_bytes(path.read_bytes() + b"edited")
+    objects_before = dict(cloud.objects)
     cloud_sync.record_child_review(obs_id, [state.photo_unit(photo["id"])], reasons=["test"])
     client = cloud.client()
     ctx = cloud_sync.begin_child_pass(client, obs_id, obs_cloud_id)
 
     cloud_sync.reconcile_child_photos(client, ctx, send=cloud_sync.CHILD_SEND_ALL)
 
-    assert image_id in ctx.decided_photo_ids
+    assert ctx.media_outcomes.get(image_id) == "wait"
+    assert not ctx.settled
+    assert cloud.objects == objects_before, "no bytes for a photo under review"
 
 
 def test_an_incoming_measurement_is_not_inserted_under_a_photo_that_moved_here_meanwhile(

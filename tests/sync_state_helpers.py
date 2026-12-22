@@ -219,21 +219,58 @@ def inventory_from_reads(client, obs_cloud_id):
             "measurements": measurements}
 
 
-def reconcile_linked_photos(client, obs, obs_cloud_id, remote_rows, *, held=None) -> set[int]:
-    """The child reconciler's photo pass of a media push over ``remote_rows``
-    (the observation's inventory photos, given by a test without a server):
-    returns the local photos it decided (the byte pass skips them)."""
+def push_photo_pass(client, obs, obs_cloud_id, remote_rows=None, *, prepare_photo_cb=None, held=None,
+                    original_summary=None, summary_warnings=None, adoption_conflicts=None):
+    """The child reconciler's photo pass of a media push for one observation
+    (anchors, each photo's row and its bytes) over ``remote_rows`` (the
+    observation's inventory photos; read from the double when not given).
+    Returns the pass."""
     from utils.cloud_sync_impl import child_reconcile
 
+    if remote_rows is None:
+        remote_rows = inventory_from_reads(client, obs_cloud_id).get("images") or []
+    measurements = []
+    fetch = getattr(client, "pull_measurements_for_images", None)
+    ids = [str(row.get("id")) for row in remote_rows or [] if str(row.get("id") or "")]
+    if callable(fetch) and ids:
+        try:
+            measurements = [dict(row or {}) for row in (fetch(ids) or [])]
+        except Exception:
+            measurements = []
     child_pass = child_reconcile.ChildPass(
         observation_id=int(obs["id"]), obs_cloud_id=str(obs_cloud_id),
         photos={str(row.get("id")): dict(row) for row in remote_rows or [] if str(row.get("id") or "")},
-        measurements={},
+        measurements={str(row.get("id")): dict(row) for row in measurements if str(row.get("id") or "")},
+        prepare_photo_cb=prepare_photo_cb, original_summary=original_summary,
     )
     child_reconcile.reconcile_child_photos(client, child_pass, send=child_reconcile.CHILD_SEND_ALL)
     if isinstance(held, list):
         held.extend(child_pass.held)
-    return child_pass.decided_photo_ids
+    if isinstance(summary_warnings, list):
+        summary_warnings.extend(child_pass.held + child_pass.failed)
+    if isinstance(adoption_conflicts, list):
+        adoption_conflicts.extend(child_pass.adoption_conflicts)
+    return child_pass
+
+
+def push_photos(client, obs, obs_cloud_id, remote_rows=None, **kwargs) -> bool:
+    """``push_photo_pass``, settled: whether every photo's row and bytes went."""
+    return push_photo_pass(client, obs, obs_cloud_id, remote_rows, **kwargs).settled
+
+
+def one_photo_prepare(prepared_items, cleanup=None, warnings=()):
+    """A per-photo preparation callback over a test's prepared items (the
+    UI's ``prepare_cloud_sync_image_upload``): the item of the photo asked
+    for, or ``None``."""
+    by_id = {int(dict(item.get("image_row") or {}).get("id") or 0): item for item in prepared_items or []}
+
+    def _prepare(observation, image_row, progress_cb=None):
+        item = by_id.get(int(dict(image_row or {}).get("id") or 0))
+        if item is not None:
+            item = {**item, "image_row": {**dict(item.get("image_row") or {}), **dict(image_row or {})}}
+        return item, cleanup, list(warnings)
+
+    return _prepare
 
 
 def seed_rows_baseline(cloud_id, remote, remote_images=None, remote_measurements=None, accepted_asymmetry=None) -> None:

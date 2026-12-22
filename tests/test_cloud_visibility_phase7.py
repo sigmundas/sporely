@@ -12,11 +12,16 @@ import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 from tests.sync_state_helpers import send_queued_removals  # noqa: E402
 from tests.sync_state_helpers import (  # noqa: E402
+    acknowledge_current_media,
     empty_child_pass,
     inventory_from_photo_rows,
     inventory_from_reads,
     link_created_measurement,
+    one_photo_prepare,
+    push_photo_pass,
+    push_photos,
     seed_baseline,
+    seed_rows_baseline,
 )
 
 
@@ -451,6 +456,9 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     stored_signature = cloud_sync._local_cloud_media_signature(1)
+    # The synced photo's media is acknowledged (R2b: the only evidence that
+    # its bytes are unchanged).
+    acknowledge_current_media(1)
     progress_messages: list[str] = []
     refresh_calls: list[int] = []
 
@@ -695,6 +703,9 @@ def _setup_push_all_tombstone_cleanup_case(
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     stored_signature = cloud_sync._local_cloud_media_signature(1)
+    # The synced photos' media is acknowledged (R2b: the only evidence that
+    # their bytes are unchanged).
+    acknowledge_current_media(1)
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1359,7 +1370,7 @@ def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fai
     monkeypatch.setattr(client, "_storage_remove", lambda *args, **kwargs: storage_remove_calls.append((args, kwargs)) or True)
     monkeypatch.setattr(client, "_delete", lambda path, *args, **kwargs: delete_calls.append(path) or True)
 
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
+    result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"))
 
     conn = sqlite3.connect(db_path)
     try:
@@ -1371,11 +1382,12 @@ def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fai
         conn.close()
 
     assert result is False
-    # Pinned invariant (commits 2a1ebe3/56fee93): row is reserved via
-    # push_metadata BEFORE bytes upload, and on upload failure the reserved
-    # row is rolled back via _delete targeting observation_images.
-    assert "push_metadata" in order
-    assert any("observation_images" in p for p in delete_calls), delete_calls
+    # The row is created via push_metadata BEFORE the bytes upload. R2b: a
+    # failed upload keeps the row it created (no DELETE rollback; the next
+    # sync adopts it by sync_key and uploads to its key), and the local
+    # photo stays unlinked and pending.
+    assert order.index("push_metadata") < order.index("upload_file")
+    assert delete_calls == []
     assert row == (None, None)
 
 
@@ -1429,8 +1441,6 @@ def test_push_images_for_observation_skips_already_synced_image_without_uploadin
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
-    monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig-1")
-    monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "sig-1")
     monkeypatch.setattr(
         cloud_sync,
         "_prepared_item_remote_payload",
@@ -1470,27 +1480,17 @@ def test_push_images_for_observation_skips_already_synced_image_without_uploadin
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
 
+    # R2b: "already synced" is the photo's acknowledged file generation
+    # (synced_at alone no longer stands in for a content match).
+    acknowledge_current_media(1)
+
     summary = cloud_sync._new_sync_summary()
     with cloud_sync._cloud_sync_summary_scope(summary):
-        result = cloud_sync._push_images_for_observation(
-            client,
-            {"id": 1},
-            "cloud-obs-1",
-            progress_cb=lambda message, current, total: progress_messages.append(str(message)),
-            progress_state={"done": 0, "total": 0},
-            observation_index=1,
-            observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
-        )
-
-    output = capsys.readouterr().out
+        result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"))
 
     assert result is True
-    assert any("Checking cloud image" in message for message in progress_messages)
-    assert not any("Uploading cloud image" in message for message in progress_messages)
-    assert "skipped already synced cloud image" in output
-    assert summary["images_checked"] == 1
-    assert summary["images_skipped_already_synced"] == 1
-    assert summary["images_uploaded"] == 0
+    # No byte operation ran for the photo (upload/metadata stubs fail the test).
+    assert summary["images_checked"] == 0
 
 
 def test_push_images_for_observation_metadata_patch_does_not_emit_uploading_progress(
@@ -1554,9 +1554,6 @@ def test_push_images_for_observation_metadata_patch_does_not_emit_uploading_prog
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig")
-    monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "sig")
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cloud_sync.ImageDB,
         "get_images_for_observation",
@@ -1581,35 +1578,30 @@ def test_push_images_for_observation_metadata_patch_does_not_emit_uploading_prog
         upload_calls.append((str(local_path), str(obs_cloud_id), str(img_cloud_id), storage_path))
         return storage_path
 
-    def fake_push_image_metadata(img, obs_cloud_id, storage_path, *, remote_row=None):
+    def fake_push_image_metadata(img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         metadata_patch_calls.append((str(obs_cloud_id), dict(img)))
         return "cloud-image-1"
 
     monkeypatch.setattr(client, "upload_image_file", fake_upload_image_file)
     monkeypatch.setattr(client, "push_image_metadata", fake_push_image_metadata)
 
+    # The file is the acknowledged generation; the note changed here since
+    # the photo's baseline (the cloud still holds the baseline's note).
+    acknowledge_current_media(1)
+    remote_rows = client.pull_image_metadata("cloud-obs-1")
+    seed_rows_baseline("cloud-obs-1", {"id": "cloud-obs-1"}, remote_images=remote_rows)
+
     summary = cloud_sync._new_sync_summary()
     with cloud_sync._cloud_sync_summary_scope(summary):
-        result = cloud_sync._push_images_for_observation(
-            client,
-            {"id": 1},
-            "cloud-obs-1",
-            progress_cb=lambda message, current, total: progress_messages.append(str(message)),
-            progress_state={"done": 0, "total": 0},
-            observation_index=1,
-            observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
-        )
-
-    output = capsys.readouterr().out
+        result = push_photos(client, {"id": 1}, "cloud-obs-1", remote_rows)
 
     assert result is True
     assert upload_calls == []
     assert metadata_patch_calls
-    assert any("Checking cloud image" in message for message in progress_messages)
-    assert not any("Uploading cloud image" in message for message in progress_messages)
-    assert "metadata patch for cloud image" in output
-    assert summary["images_checked"] == 1
-    assert summary["images_uploaded"] == 0
+    assert metadata_patch_calls[0][1]["notes"] == "local note"
+    # No byte operation ran (R2b: the per-image progress messages went with
+    # the observation-wide byte pass).
+    assert summary["images_checked"] == 0
 
 
 def test_push_images_for_observation_emits_uploading_when_file_bytes_are_sent(
@@ -1650,9 +1642,6 @@ def test_push_images_for_observation_emits_uploading_when_file_bytes_are_sent(
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
-    monkeypatch.setattr(cloud_sync, "_file_content_signature", lambda path: "sig-2")
-    monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_prepared_item_remote_payload", lambda *args, **kwargs: {})
     monkeypatch.setattr(cloud_sync, "_remote_image_payload", lambda *args, **kwargs: {})
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda observation_id: [
@@ -1688,22 +1677,18 @@ def test_push_images_for_observation_emits_uploading_when_file_bytes_are_sent(
     monkeypatch.setattr(client, "upload_image_file", fake_upload_image_file)
     monkeypatch.setattr(client, "push_image_metadata", lambda img, obs_cloud_id, storage_path, **kwargs: "cloud-image-11")
 
-    result = cloud_sync._push_images_for_observation(
-        client,
-        {"id": 1},
-        "cloud-obs-1",
-        progress_cb=lambda message, current, total: progress_messages.append(str(message)),
-        progress_state={"done": 0, "total": 0},
-        observation_index=1,
-        observation_total=1, remote_rows=client.pull_image_metadata("cloud-obs-1")
-    )
+    summary = cloud_sync._new_sync_summary()
+    with cloud_sync._cloud_sync_summary_scope(summary):
+        result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"))
 
     output = capsys.readouterr().out
 
     assert result is True
     assert upload_calls
-    assert any("Uploading cloud image" in message for message in progress_messages)
-    assert "uploading cloud image" in output
+    # (R2b: the photo's own byte operation logs its upload; the per-image
+    # progress messages went with the observation-wide byte pass.)
+    assert "uploading cloud image bytes image_id=11" in output
+    assert summary["images_checked"] == 1
 
 
 def test_upload_image_file_records_summary_and_quota_rpc_calls(monkeypatch, tmp_path, capsys):
@@ -2241,10 +2226,13 @@ def test_push_all_marks_image_upload_plan_limit_retryable_and_keeps_observation_
     assert client.upload_original_calls == []
 
 
-def test_push_all_keeps_optional_original_upload_failure_out_of_top_level_errors_and_dirty_state(
+def test_push_all_keeps_observation_pending_when_original_upload_fails(
     tmp_path,
     monkeypatch,
 ):
+    """R2b: a failed original upload fails the photo (the observation stays
+    pending); the photo's row and derivative are linked, and its original
+    stays owed while the cloud row names none."""
     db_path = _init_push_all_sync_db(tmp_path)
     image_path = tmp_path / "image.jpg"
     image_path.write_bytes(b"image-bytes")
@@ -2291,8 +2279,6 @@ def test_push_all_keeps_optional_original_upload_failure_out_of_top_level_errors
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_media_changes", lambda: None)
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_load_cloud_image_file_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_store_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
@@ -2325,70 +2311,40 @@ def test_push_all_keeps_optional_original_upload_failure_out_of_top_level_errors
         conn.close()
 
     assert result["pushed"] == 1
-    assert result["errors"] == []
-    assert summary["retryable_count"] == 0
+    assert any("original upload failed for image 11" in e for e in result["errors"]), result["errors"]
     assert summary["blocked_count"] == 0
-    assert summary["other_count"] == 0
     assert result["original_sync"]["failed_uploads"] == 1
     assert row[0] == "cloud-obs-1"
-    assert row[1] == "synced"
-    assert row[2] is None
-    assert row[3] is None
+    assert row[1] != "synced"          # the failed photo keeps the observation pending
     assert row[4] is None
     assert row[5] is None
-    assert image_row[0] is not None
+    assert image_row[0] is not None    # the row and its derivative went
     assert image_row[1] is not None
     assert len(client.upload_image_calls) == 1
     assert len(client.upload_original_calls) == 1
 
 
-def test_push_all_announces_cloud_media_check_before_skip_message(
-    tmp_path,
-    monkeypatch,
-    capsys,
-):
-    ctx = _setup_push_all_existing_media_case(tmp_path, monkeypatch)
-    measurement_push_calls: list[int] = []
+# (R2b: test_push_all_announces_cloud_media_check_before_skip_message went
+# with the observation-wide byte pass: its "Checking cloud media" / "skipping
+# image prep" progress messages no longer exist.)
 
-    def fail_push_images(*args, **kwargs):
-        pytest.fail("image prep should not run")
 
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fail_push_images)
-    monkeypatch.setattr(
-        cloud_sync,
-        "reconcile_child_measurements",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
-    )
+def _spy_photo_bytes(monkeypatch) -> list:
+    """Record each photo byte operation (``push_photo_bytes``) as
+    ``(image id, owed)`` instead of sending it; the per-photo preparation
+    callback, when given, is called as the real operation would."""
+    from utils.cloud_sync_impl import image_push
 
-    result = cloud_sync.push_all(
-        ctx.client,
-        progress_cb=lambda text, current, total: ctx.progress_messages.append(text),
-        remote_obs=[dict(ctx.remote_obs)],
-        sync_images=True,
-        sync_calibrations=False,
-    )
+    calls: list = []
 
-    output = capsys.readouterr().out
-    check_index = next(
-        i for i, message in enumerate(ctx.progress_messages)
-        if "Checking cloud media for observation 1/1" in message
-    )
-    skip_index = next(
-        i for i, message in enumerate(ctx.progress_messages)
-        if "Image/render media unchanged; skipping image prep for observation 1/1" in message
-    )
-    measurements_index = next(
-        i for i, message in enumerate(ctx.progress_messages)
-        if "Syncing measurements for observation 1/1" in message
-    )
+    def _fake(client, obs, obs_cloud_id, img, remote, owed, *, prepare_photo_cb=None, progress=None, **_kw):
+        calls.append((int(img["id"]), owed))
+        if callable(prepare_photo_cb) and owed != image_push.OWED_ORIGINAL:
+            item, _cleanup, _warnings = prepare_photo_cb(obs, img, progress)
+            assert item and int(item["image_row"]["id"]) == int(img["id"])
 
-    assert result["pushed"] == 1
-    assert result["errors"] == []
-    assert measurement_push_calls == [1]
-    assert ctx.refresh_calls == [1]
-    assert check_index < skip_index < measurements_index
-    assert any("no prepared upload candidates" in message for message in ctx.progress_messages)
-    assert "measurements pushed" in output
+    monkeypatch.setattr(image_push, "push_photo_bytes", _fake)
+    return calls
 
 
 def test_push_all_skips_image_prep_for_measurement_only_change_but_pushes_measurements(
@@ -2406,10 +2362,7 @@ def test_push_all_skips_image_prep_for_measurement_only_change_but_pushes_measur
 
     measurement_push_calls: list[int] = []
 
-    def fail_push_images(*args, **kwargs):
-        pytest.fail("image prep should not run for measurement-only changes")
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fail_push_images)
+    byte_calls = _spy_photo_bytes(monkeypatch)
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -2425,22 +2378,15 @@ def test_push_all_skips_image_prep_for_measurement_only_change_but_pushes_measur
     )
 
     output = capsys.readouterr().out
-    skip_index = next(
-        i for i, message in enumerate(ctx.progress_messages)
-        if "Image/render media unchanged; skipping image prep for observation 1/1" in message
-    )
-    measurements_index = next(
-        i for i, message in enumerate(ctx.progress_messages)
-        if "Syncing measurements for observation 1/1" in message
-    )
 
     assert result["pushed"] == 1
     assert result["errors"] == []
+    # No photo byte operation for a measurement-only change (R2b: each
+    # photo's acknowledged file is unchanged).
+    assert byte_calls == []
     assert measurement_push_calls == [1]
     assert ctx.refresh_calls == [1]
-    assert skip_index < measurements_index
-    assert any("no prepared upload candidates" in message for message in ctx.progress_messages)
-    assert "image prep diagnostics" not in output
+    assert any("Syncing measurements for observation 1/1" in message for message in ctx.progress_messages)
     assert "measurements pushed" in output
 
 
@@ -2453,37 +2399,14 @@ def test_push_all_prepares_images_for_source_file_changes(
     ctx = _setup_push_all_existing_media_case(tmp_path, monkeypatch)
     ctx.image_path.write_bytes(b"changed-image-bytes")
 
-    image_prep_calls: list[tuple[int, str]] = []
-    prepare_cb_calls: list[int] = []
+    prepare_cb_calls: list[tuple[int, int]] = []
     measurement_push_calls: list[int] = []
 
-    def prepare_images_cb(obs, progress_cb):
-        prepare_cb_calls.append(int(obs["id"]))
-        return (
-            [
-                {
-                    "image_row": {
-                        "id": 11,
-                        "cloud_id": "cloud-image-11",
-                        "filepath": str(ctx.image_path),
-                        "image_type": "field",
-                        "sort_order": 0,
-                    },
-                    "upload_path": str(ctx.image_path),
-                }
-            ],
-            None,
-            [],
-        )
+    def prepare_images_cb(obs, image_row, progress_cb=None):
+        prepare_cb_calls.append((int(obs["id"]), int(image_row["id"])))
+        return {"image_row": dict(image_row), "upload_path": str(ctx.image_path)}, None, []
 
-    def fake_push_images_for_observation(client, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        image_prep_calls.append((int(obs["id"]), str(cloud_id)))
-        assert callable(prepare_images_cb)
-        prepared_items, _cleanup, _warnings = prepare_images_cb(obs, kwargs.get("progress_cb"))
-        assert prepared_items
-        return True
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
+    byte_calls = _spy_photo_bytes(monkeypatch)
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -2501,17 +2424,16 @@ def test_push_all_prepares_images_for_source_file_changes(
 
     output = capsys.readouterr().out
 
+    from utils.cloud_sync_impl.image_push import OWED_REPLACE
+
     assert result["pushed"] == 1
     assert result["errors"] == []
-    assert image_prep_calls == [(1, "cloud-obs-1")]
-    assert prepare_cb_calls == [1]
+    # The changed file is not the acknowledged generation: its bytes are
+    # replaced, and only that photo is prepared (R2b).
+    assert byte_calls == [(11, OWED_REPLACE)]
+    assert prepare_cb_calls == [(1, 11)]
     assert measurement_push_calls == [1]
     assert ctx.refresh_calls == [1]
-    assert "image prep diagnostics" in output
-    assert "decision=full image prep" in output
-    assert "changed_keys=[" in output
-    assert "image_file_signature_changed=True" in output
-    assert not any("no prepared upload candidates" in message for message in ctx.progress_messages)
     assert "measurements pushed" in output
 
 
@@ -2524,9 +2446,10 @@ def test_push_all_uses_metadata_only_image_sync_for_metadata_mutations(
 ):
     """AI crop / notes / crop_mode / calibration reference are metadata-only.
 
-    A change to any of these must go through the metadata-only image sync
-    branch — no WebP preparation, no prepare_images_cb call — and the
-    diagnostic log line must name the decision so the sync can be debugged.
+    A change to any of these sends the photo's metadata, never its bytes:
+    no byte operation and no preparation (R2b: the photo's file is the
+    acknowledged generation; the metadata-only branch and its diagnostic
+    went with the observation-wide byte pass).
     """
     ctx = _setup_push_all_existing_media_case(tmp_path, monkeypatch)
     if mutation_name == "notes":
@@ -2555,19 +2478,15 @@ def test_push_all_uses_metadata_only_image_sync_for_metadata_mutations(
     else:
         raise AssertionError(mutation_name)
 
-    image_prep_calls: list[tuple[int, str, bool]] = []
     prepare_cb_calls: list[int] = []
     measurement_push_calls: list[int] = []
 
-    def prepare_images_cb(obs, progress_cb):
-        prepare_cb_calls.append(int(obs["id"]))
-        return ([], None, [])
+    def prepare_images_cb(obs, image_row, progress_cb=None):
+        prepare_cb_calls.append(int(image_row["id"]))
+        return None, None, []
 
-    def fake_push_images_for_observation(client, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        image_prep_calls.append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
-        return True
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
+    byte_calls = _spy_photo_bytes(monkeypatch)
+    ctx.client.metadata_pushes.clear()
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -2583,22 +2502,13 @@ def test_push_all_uses_metadata_only_image_sync_for_metadata_mutations(
         prepare_images_cb=prepare_images_cb,
     )
 
-    output = capsys.readouterr().out
     assert result["pushed"] == 1
     assert result["errors"] == []
-    # Metadata-only branch runs _push_images_for_observation WITHOUT
-    # prepare_images_cb — no WebP is prepared, no bytes are uploaded.
-    assert image_prep_calls == [(1, "cloud-obs-1", False)]
+    # No WebP is prepared, no bytes are uploaded; the metadata is sent.
+    assert byte_calls == []
     assert prepare_cb_calls == []
+    assert ctx.client.metadata_pushes == [(11, "cloud-obs-1")]
     assert measurement_push_calls == [1]
-    # The metadata-only decision emits a diagnostic even without debug env.
-    assert "decision=metadata-only image sync" in output
-    assert "only_metadata_fields_changed=True" in output
-    assert "changed_keys=[" in output
-    assert any(
-        "metadata_only" in message and "no prepared upload candidates" in message
-        for message in ctx.progress_messages
-    )
 
 
 def test_push_all_prepares_images_for_new_image(
@@ -2636,47 +2546,14 @@ def test_push_all_prepares_images_for_new_image(
         )
         conn.commit()
 
-    image_prep_calls: list[tuple[int, str]] = []
     prepare_cb_calls: list[int] = []
     measurement_push_calls: list[int] = []
 
-    def prepare_images_cb(obs, progress_cb):
-        prepare_cb_calls.append(int(obs["id"]))
-        return (
-            [
-                {
-                    "image_row": {
-                        "id": 11,
-                        "cloud_id": "cloud-image-11",
-                        "filepath": str(ctx.image_path),
-                        "image_type": "field",
-                        "sort_order": 0,
-                    },
-                    "upload_path": str(ctx.image_path),
-                },
-                {
-                    "image_row": {
-                        "id": 12,
-                        "cloud_id": None,
-                        "filepath": str(new_image_path),
-                        "image_type": "field",
-                        "sort_order": 1,
-                    },
-                    "upload_path": str(new_image_path),
-                },
-            ],
-            None,
-            [],
-        )
+    def prepare_images_cb(obs, image_row, progress_cb=None):
+        prepare_cb_calls.append(int(image_row["id"]))
+        return {"image_row": dict(image_row), "upload_path": str(image_row["filepath"])}, None, []
 
-    def fake_push_images_for_observation(client, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        image_prep_calls.append((int(obs["id"]), str(cloud_id)))
-        assert callable(prepare_images_cb)
-        prepared_items, _cleanup, _warnings = prepare_images_cb(obs, kwargs.get("progress_cb"))
-        assert len(prepared_items) == 2
-        return True
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
+    byte_calls = _spy_photo_bytes(monkeypatch)
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -2694,13 +2571,16 @@ def test_push_all_prepares_images_for_new_image(
 
     output = capsys.readouterr().out
 
+    from utils.cloud_sync_impl.image_push import OWED_CREATE
+
     assert result["pushed"] == 1
     assert result["errors"] == []
-    assert image_prep_calls == [(1, "cloud-obs-1")]
-    assert prepare_cb_calls == [1]
+    # Only the new photo is created and prepared (R2b: the acknowledged
+    # photo 11 owes nothing).
+    assert byte_calls == [(12, OWED_CREATE)]
+    assert prepare_cb_calls == [12]
     assert measurement_push_calls == [1]
     assert ctx.refresh_calls == [1]
-    assert not any("no prepared upload candidates" in message for message in ctx.progress_messages)
     assert "measurements pushed" in output
 
 
@@ -2717,19 +2597,7 @@ def test_push_all_skips_image_prep_for_tombstone_only_cleanup(
     )
 
     measurement_push_calls: list[int] = []
-    real_push_images_for_observation = cloud_sync._push_images_for_observation
-
-    def fake_push_images_for_observation(client, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        assert prepare_images_cb is None
-        return real_push_images_for_observation(
-            client,
-            obs,
-            cloud_id,
-            prepare_images_cb=prepare_images_cb,
-            **kwargs,
-        )
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
+    byte_calls = _spy_photo_bytes(monkeypatch)
     monkeypatch.setattr(
         cloud_sync,
         "reconcile_child_measurements",
@@ -2764,12 +2632,9 @@ def test_push_all_skips_image_prep_for_tombstone_only_cleanup(
     assert ctx.refresh_calls == [1]
     assert ctx.client.soft_delete_calls and ctx.client.soft_delete_calls[0][0] == "cloud-image-11"
     assert ctx.client.upload_image_calls == []
+    # No photo byte operation for a tombstone-only cleanup (R2b).
+    assert byte_calls == []
     assert tombstone_row is not None and tombstone_row[0] is not None
-    assert "image prep diagnostics" in output
-    assert "decision=metadata-only image sync" in output
-    assert "tombstone_aware_signature_matched=True" in output
-    assert any("reason=tombstone_only" in message for message in ctx.progress_messages)
-    assert any("metadata-only image sync" in message for message in ctx.progress_messages)
     assert "measurements pushed" in output
 
 
@@ -2785,20 +2650,6 @@ def test_measurement_cleanup_preserves_unchecked_cloud_backed_microscope(
         monkeypatch,
         include_deleted_measurement=True,
     )
-
-    real_push_images_for_observation = cloud_sync._push_images_for_observation
-
-    def fake_push_images_for_observation(client, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        assert prepare_images_cb is None
-        return real_push_images_for_observation(
-            client,
-            obs,
-            cloud_id,
-            prepare_images_cb=prepare_images_cb,
-            **kwargs,
-        )
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
 
     result = cloud_sync.push_all(
         ctx.client,
@@ -2856,7 +2707,7 @@ def test_measurement_cleanup_preserves_unchecked_cloud_backed_microscope(
     )
 
     # ── Diagnostics confirm measurement sync without a downgrade ──────────
-    assert "image prep diagnostics" in output
+    assert ctx.client.upload_image_calls == []
     assert "Cancelled tombstone for microscope image 11" in output
     assert "measurements pushed" in output
     assert "converted local_image=11" not in output
@@ -3101,22 +2952,33 @@ def test_checked_metadata_only_anchor_is_not_protected_from_byte_promotion(
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    from utils.cloud_sync_impl import child_reconcile, image_push
+
     with sqlite3.connect(ctx.db_path) as conn:
         conn.execute(
             "DELETE FROM settings WHERE key = 'artsobs_publish_excluded_image_ids_1'"
+        )
+        # The user checked image 11 for cloud byte storage.
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            ("sporely_cloud_image_storage_intent_ids_1", "[11]"),
         )
         conn.commit()
     anchor = next(row for row in ctx.client.remote_images if row["id"] == "cloud-image-11")
     anchor["storage_path"] = None
     anchor["original_storage_path"] = None
 
-    result = cloud_sync._ensure_metadata_only_microscope_images_for_observation(
-        ctx.client, 1, "cloud-obs-1",
-    )
+    # R2b: the anchor is a row of the child reconciler; a checked anchor is
+    # not protected from promotion (its bytes are owed to its row).
+    pass_ = child_reconcile.begin_child_pass(ctx.client, 1, "cloud-obs-1")
+    child_reconcile._reconcile_anchor_rows(ctx.client, pass_)
 
-    assert "cloud-image-11" in result["cloud_ids"]
-    assert "cloud-image-11" not in result["metadata_only_cloud_ids"]
+    assert pass_.settled, pass_.failed + pass_.held
     assert 11 in cloud_sync._cloud_metadata_only_image_ids(1)
+    owed, _generation = image_push.bytes_owed(
+        ctx.client, 1, cloud_sync.ImageDB.get_image(11), pass_.photos["cloud-image-11"], pending_unlinked=set(),
+    )
+    assert owed == image_push.OWED_ATTACH
 
 
 def test_checked_metadata_only_anchor_uploads_bytes_and_clears_anchor_state(
@@ -3145,20 +3007,23 @@ def test_checked_metadata_only_anchor_uploads_bytes_and_clears_anchor_state(
     anchor["original_storage_path"] = None
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
-    def prepare_images(observation, progress_cb=None):
+    def prepare_images(observation, image_row, progress_cb=None):
         image = cloud_sync.ImageDB.get_image(11)
-        return ([{
+        assert int(image_row["id"]) == 11
+        return {
             "image_row": image,
             "upload_path": image["filepath"],
             "cloud_upload_meta": {},
-        }], None, [])
+        }, None, []
 
-    assert cloud_sync._push_images_for_observation(
+    child_pass = push_photo_pass(
         ctx.client,
         {"id": 1, "spore_data_visibility": "public"},
         "cloud-obs-1",
-        prepare_images_cb=prepare_images, remote_rows=ctx.client.pull_image_metadata("cloud-obs-1")
-    ) is True
+        ctx.client.pull_image_metadata("cloud-obs-1", include_deleted_for_sync=True),
+        prepare_photo_cb=prepare_images,
+    )
+    assert child_pass.settled, child_pass.failed + child_pass.held
 
     assert [call["img_cloud_id"] for call in ctx.client.upload_image_calls] == [
         "cloud-image-11"
@@ -3265,16 +3130,22 @@ def test_metadata_anchor_never_recreates_or_relinks_a_stale_local_image_cloud_id
     }
     client = _PushAllImageClient(remote_images=[dict(other_device_row)])
 
-    result = cloud_sync._ensure_metadata_only_microscope_images_for_observation(
-        client, 1, "cloud-obs-1",
+    from utils.cloud_sync_impl import child_reconcile
+
+    # R2b: the anchor is a row of the child reconciler; its failure is the
+    # photo's own.
+    pass_ = child_reconcile.ChildPass(
+        observation_id=1, obs_cloud_id="cloud-obs-1",
+        photos={"other-device-image-id": dict(other_device_row)}, measurements={},
     )
+    child_reconcile._reconcile_anchor_rows(client, pass_)
 
     with sqlite3.connect(db_path) as conn:
         local_cloud_id = conn.execute(
             "SELECT cloud_id FROM images WHERE id = 11"
         ).fetchone()[0]
-    assert result["cloud_ids"] == []
-    assert result["failed"] == 1
+    assert len(pass_.failed) == 1 and "photo 11" in pass_.failed[0], pass_.failed
+    assert pass_.media_outcomes.get(11) == "wait"
     assert local_cloud_id == "stale-image-id"
     assert client.remote_images == [other_device_row]
     assert client.upload_image_calls == []
@@ -4110,7 +3981,7 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_patch", lambda *args, **kwargs: None)
 
-    def fake_push_image_metadata(img, obs_cloud_id, storage_path, *, remote_row=None):
+    def fake_push_image_metadata(img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         pushed_ids.append(int(img["id"]))
         return f"cloud-image-{int(img['id'])}"
 
@@ -4118,23 +3989,18 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
         uploaded_paths.append(str(local_path))
         return storage_path
 
-    def prepare_images_cb(obs, progress_cb):
-        return (
-            [
-                {
-                    "image_row": {
-                        "id": 11,
-                        "cloud_id": None,
-                        "filepath": str(image_path),
-                        "image_type": "field",
-                        "sort_order": 0,
-                    },
-                    "upload_path": str(image_path),
-                }
-            ],
-            None,
-            [],
-        )
+    prepare_images_cb = one_photo_prepare([
+        {
+            "image_row": {
+                "id": 11,
+                "cloud_id": None,
+                "filepath": str(image_path),
+                "image_type": "field",
+                "sort_order": 0,
+            },
+            "upload_path": str(image_path),
+        }
+    ])
 
     monkeypatch.setattr(client, "push_image_metadata", fake_push_image_metadata)
     monkeypatch.setattr(client, "upload_image_file", fake_upload_image_file)
@@ -4144,19 +4010,14 @@ def test_push_images_for_observation_skips_tombstoned_local_image_id(monkeypatch
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
 
-    result = cloud_sync._push_images_for_observation(
-        client,
-        {"id": 1},
-        "cloud-obs-1",
-        prepare_images_cb=prepare_images_cb, remote_rows=client.pull_image_metadata("cloud-obs-1")
-    )
-
-    output = capsys.readouterr().out
+    result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"),
+                         prepare_photo_cb=prepare_images_cb)
 
     assert result is True
+    # (R2b: the photo is never selected for a create; the old skip log line
+    # went with the observation-wide byte pass.)
     assert pushed_ids == []
     assert uploaded_paths == []
-    assert "skipped local image 11 because it has a local tombstone" in output
 
 
 def test_mark_cloud_observations_dirty_for_pending_local_images_counts_re_dirtied_observations(
@@ -4376,11 +4237,7 @@ def test_push_images_for_observation_skips_tombstoned_cloud_image_and_keeps_unre
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
 
-    result = cloud_sync._push_images_for_observation(
-        client,
-        {"id": 1},
-        "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1")
-    )
+    result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"))
 
     output = capsys.readouterr().out
     conn = sqlite3.connect(db_path)
@@ -4486,11 +4343,7 @@ def test_push_images_for_observation_keeps_cloud_recovery_cache_image(monkeypatc
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
 
-    result = cloud_sync._push_images_for_observation(
-        client,
-        {"id": 1},
-        "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1")
-    )
+    result = push_photos(client, {"id": 1}, "cloud-obs-1", client.pull_image_metadata("cloud-obs-1"))
 
     conn = sqlite3.connect(db_path)
     try:

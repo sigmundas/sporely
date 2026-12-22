@@ -621,11 +621,11 @@ def test_cloud_sync_helpers_include_microscope_media_and_allow_recovery_cache():
     ) is True
 
 
-def test_prepare_cloud_sync_image_uploads_respects_gallery_checkmarks(tmp_path, monkeypatch):
+def test_prepare_cloud_sync_image_upload_prepares_only_the_photo_asked_for(tmp_path, monkeypatch):
+    # R2b: which photos owe bytes is the sync's decision (``bytes_owed``);
+    # the UI prepares the one photo it is asked for and reads no other row.
     field_path = tmp_path / "field.jpg"
-    microscope_path = tmp_path / "microscope.jpg"
     field_path.write_bytes(b"field")
-    microscope_path.write_bytes(b"microscope")
 
     field_row = {
         "id": 1,
@@ -635,16 +635,10 @@ def test_prepare_cloud_sync_image_uploads_respects_gallery_checkmarks(tmp_path, 
         "source_role": "local_canonical",
         "file_purpose": "field",
     }
-    microscope_row = {
-        "id": 2,
-        "filepath": str(microscope_path),
-        "original_filepath": None,
-        "image_type": "microscope",
-        "source_role": "local_canonical",
-        "file_purpose": "microscope",
-    }
+    prepared_sources: list[tuple[str, int]] = []
 
     def _fake_prepare_clean_cloud_image_file(*, source_path, temp_dir, image_id, upload_policy):
+        prepared_sources.append((str(source_path), int(image_id)))
         out_path = temp_dir / f"cloud_{image_id}.webp"
         out_path.write_bytes(b"webp")
         return out_path, 100, 100, 100, 100, "image/webp", 80
@@ -652,76 +646,37 @@ def test_prepare_cloud_sync_image_uploads_respects_gallery_checkmarks(tmp_path, 
     monkeypatch.setattr(
         observations_tab.ImageDB,
         "get_images_for_observation",
-        lambda observation_id: [field_row, microscope_row],
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_cloud_explicit_media_upload_selection",
-        lambda observation_id: {1},
+        lambda observation_id: pytest.fail("the per-photo preparation reads no observation rows"),
     )
 
     fake_tab = SimpleNamespace(
         tr=lambda text: text,
         _is_main_gui_thread=lambda: True,
         _cloud_sync_upload_policy=lambda: {"uploadMode": "full"},
+        _cloud_sync_upload_policy_for_run=lambda: {"uploadMode": "full"},
         _publish_path_key=observations_tab.ObservationsTab._publish_path_key,
         _prepare_clean_cloud_image_file=_fake_prepare_clean_cloud_image_file,
         _cleanup_publish_temp_dir=lambda temp_dir: None,
         _yield_background_sync_ui=lambda: None,
     )
-    fake_tab._collect_cloud_sync_image_rows = lambda observation_id, _tab=fake_tab: observations_tab.ObservationsTab._collect_cloud_sync_image_rows(
-        _tab,
-        observation_id,
-    )
 
-    prepared, cleanup, warnings = observations_tab.ObservationsTab.prepare_cloud_sync_image_uploads(
+    item, cleanup, warnings = observations_tab.ObservationsTab.prepare_cloud_sync_image_upload(
         fake_tab,
         {"id": 631},
+        field_row,
     )
 
-    # Image 2 has measurements but is unchecked, so only its metadata may
-    # sync through the metadata-only anchor path; its bytes are not prepared.
-    assert [item["image_row"]["id"] for item in prepared] == [1]
+    assert item is not None
+    assert item["image_row"]["id"] == 1
+    assert item["upload_path"].endswith("cloud_1.webp")
+    assert isinstance(item["cloud_upload_meta"], dict)
+    assert prepared_sources == [(str(field_path), 1)]
     assert warnings == []
     assert cleanup is not None
     cleanup()
 
 
-def test_cloud_sync_collector_includes_persisted_checked_unmeasured_microscope(tmp_path, monkeypatch):
-    microscope_path = tmp_path / "microscope.jpg"
-    microscope_path.write_bytes(b"microscope")
-    microscope_row = {
-        "id": 2,
-        "filepath": str(microscope_path),
-        "original_filepath": None,
-        "image_type": "microscope",
-        "source_role": "local_canonical",
-        "file_purpose": "microscope",
-    }
-
-    monkeypatch.setattr(
-        observations_tab.ImageDB,
-        "get_images_for_observation",
-        lambda observation_id: [microscope_row],
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_cloud_explicit_media_upload_selection",
-        lambda observation_id: {2},
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_measurement_counts_for_observation_images",
-        lambda observation_id: {},
-    )
-
-    fake_tab = SimpleNamespace()
-    rows = observations_tab.ObservationsTab._collect_cloud_sync_image_rows(fake_tab, 631)
-
-    assert [row["id"] for row in rows] == [2]
-
-
-def test_prepare_cloud_sync_image_uploads_prefixes_progress_messages(tmp_path, monkeypatch):
+def test_prepare_cloud_sync_image_upload_prefixes_progress_messages(tmp_path, monkeypatch):
     field_path = tmp_path / "field.jpg"
     field_path.write_bytes(b"field")
 
@@ -739,42 +694,30 @@ def test_prepare_cloud_sync_image_uploads_prefixes_progress_messages(tmp_path, m
         out_path.write_bytes(b"webp")
         return out_path, 100, 100, 100, 100, "image/webp", 80
 
-    progress_calls: list[tuple[str, int, int]] = []
-    monkeypatch.setattr(
-        observations_tab.ImageDB,
-        "get_images_for_observation",
-        lambda observation_id: [field_row],
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_cloud_explicit_media_upload_selection",
-        lambda observation_id: {1},
-    )
+    progress_calls: list[tuple] = []
 
     fake_tab = SimpleNamespace(
         tr=lambda text: text,
         _is_main_gui_thread=lambda: True,
         _cloud_sync_upload_policy=lambda: {"uploadMode": "full"},
+        _cloud_sync_upload_policy_for_run=lambda: {"uploadMode": "full"},
         _publish_path_key=observations_tab.ObservationsTab._publish_path_key,
         _prepare_clean_cloud_image_file=_fake_prepare_clean_cloud_image_file,
         _cleanup_publish_temp_dir=lambda temp_dir: None,
         _yield_background_sync_ui=lambda: None,
     )
-    fake_tab._collect_cloud_sync_image_rows = lambda observation_id, _tab=fake_tab: observations_tab.ObservationsTab._collect_cloud_sync_image_rows(
-        _tab,
-        observation_id,
-    )
 
     summary = cloud_sync._new_sync_summary()
     with cloud_sync._cloud_sync_summary_scope(summary):
-        prepared, cleanup, warnings = observations_tab.ObservationsTab.prepare_cloud_sync_image_uploads(
+        item, cleanup, warnings = observations_tab.ObservationsTab.prepare_cloud_sync_image_upload(
             fake_tab,
             {"id": 631, "genus": "Agaricus", "species": "campestris"},
-            progress_cb=lambda message, current, total: progress_calls.append((str(message), int(current), int(total))),
+            field_row,
+            progress_cb=lambda *args: progress_calls.append(tuple(args)),
         )
 
-    assert [item["image_row"]["id"] for item in prepared] == [1]
-    assert progress_calls == [("Observation 631 (Agaricus campestris): Preparing upload 1/1...", 1, 1)]
+    assert item["image_row"]["id"] == 1
+    assert progress_calls == [("Observation 631 (Agaricus campestris): Preparing upload of image 1...",)]
     assert summary["images_prepared_local"] == 1
     assert warnings == []
     assert cleanup is not None

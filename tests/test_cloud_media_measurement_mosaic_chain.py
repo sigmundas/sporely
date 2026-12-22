@@ -6,7 +6,7 @@ public spore mosaic — not merely "some bytes were uploaded". These tests run
 the production chain end to end for one observation:
 
     push_all
-      → _push_images_for_observation   (anchors, intent, byte upload)
+      → the photo pass (child_reconcile: anchors, intent, each photo's bytes)
       → the measurement pass (child_reconcile)
       → _push_spore_mosaic_for_observation
 
@@ -28,7 +28,7 @@ image to upload its bytes.
 """
 
 from __future__ import annotations
-from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads, link_created_measurement, seed_rows_baseline  # noqa: E402,F401
+from tests.sync_state_helpers import acknowledge_current_media, inventory_from_photo_rows, inventory_from_reads, link_created_measurement, seed_rows_baseline  # noqa: E402,F401
 
 from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import re
@@ -572,7 +572,7 @@ class _ChainHarness:
     def __init__(self, monkeypatch, db_path: Path, tmp_path: Path):
         self.db_path = db_path
         self.tmp_path = tmp_path
-        # Which observation reached full image preparation (True) at all.
+        # Which photos the per-photo preparation was asked for.
         self.image_prep_calls: list[int] = []
         # Rows the mosaic pusher's own eligibility query handed to the
         # mosaic pipeline, per invocation.
@@ -581,9 +581,9 @@ class _ChainHarness:
         self.remote_obs = remote_obs
         self.client = _ChainClient(remote_obs, [_synced_field_image_row()])
 
-        # Stored signature == current signature: unchanged local render
-        # inputs, which is the exact state the image-prep fast paths key on.
-        baseline_signature = cloud_sync._local_cloud_media_signature(1)
+        # The photos as they are now are acknowledged (what a completed media
+        # sync leaves): the synced field photo owes no bytes.
+        acknowledge_current_media(1)
         # Real remote snapshot bookkeeping (stored in `settings`), seeded with
         # the pre-sync cloud state. Keeping the production store/load in the
         # loop is what lets a second sync see a consistent baseline instead of
@@ -605,23 +605,7 @@ class _ChainHarness:
             lambda *a, **k: {"pushed": 0, "total": 0, "errors": []},
         )
         monkeypatch.setattr(
-            cloud_sync,
-            "_load_local_cloud_media_signature",
-            lambda observation_id: baseline_signature,
-        )
-        monkeypatch.setattr(
             cloud_sync, "push_observation_photo_removals", lambda *a, **k: []
-        )
-
-        real_push_images = cloud_sync._push_images_for_observation
-
-        def recording_push_images(client_arg, obs, cloud_id, **kwargs):
-            if kwargs.get("prepare_images_cb") is not None:
-                self.image_prep_calls.append(int(obs["id"]))
-            return real_push_images(client_arg, obs, cloud_id, **kwargs)
-
-        monkeypatch.setattr(
-            cloud_sync, "_push_images_for_observation", recording_push_images
         )
 
         def recording_sources(rows, image_dir=None, **kwargs):
@@ -634,31 +618,14 @@ class _ChainHarness:
             cloud_spore_mosaic, "sources_from_measurement_rows", recording_sources
         )
 
-    def _prepare_images_cb(self, obs, progress_cb):
-        """Stand in for the desktop's WebP preparation step.
-
-        Mirrors production semantics: images the sync told us to skip are not
-        prepared, and only images whose cloud bytes are desired produce an
-        upload candidate.
-        """
-        observation_id = int(obs["id"])
-        skip_ids = {
-            int(value)
-            for value in (obs.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY) or [])
-        }
-        prepared: list[dict] = []
-        for image_row in models.ImageDB.get_images_for_observation(observation_id):
-            image_id = int(image_row.get("id") or 0)
-            if image_id <= 0 or image_id in skip_ids:
-                continue
-            if not cloud_sync.cloud_image_bytes_desired(
-                observation_id, image_id, image_row
-            ):
-                continue
-            upload_path = self.tmp_path / f"prepared-{image_id}.webp"
-            upload_path.write_bytes(b"prepared-webp-bytes-%d" % image_id)
-            prepared.append({"image_row": dict(image_row), "upload_path": str(upload_path)})
-        return (prepared, None, [])
+    def _prepare_image_cb(self, obs, image_row, progress_cb=None):
+        """Stand in for the desktop's per-photo WebP preparation step (the
+        sync decides which photos owe bytes; this only prepares one)."""
+        image_id = int(image_row.get("id") or 0)
+        self.image_prep_calls.append(image_id)
+        upload_path = self.tmp_path / f"prepared-{image_id}.webp"
+        upload_path.write_bytes(b"prepared-webp-bytes-%d" % image_id)
+        return ({"image_row": dict(image_row), "upload_path": str(upload_path)}, None, [])
 
     def run(self, *, sync_images: bool = True) -> dict:
         return cloud_sync.push_all(
@@ -666,12 +633,8 @@ class _ChainHarness:
             remote_obs=[dict(self.remote_obs)],
             sync_images=sync_images,
             sync_calibrations=False,
-            prepare_images_cb=self._prepare_images_cb,
+            prepare_images_cb=self._prepare_image_cb,
         )
-
-    @property
-    def took_image_prep_fast_path(self) -> bool:
-        return self.image_prep_calls == []
 
     def mosaic_measurement_ids(self, invocation: int = 0) -> list[int]:
         return [int(row["id"]) for row in self.mosaic_source_rows[invocation]]
@@ -719,8 +682,9 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
     result = harness.run()
 
     assert result["errors"] == []
-    # 1. Full image preparation ran instead of the render-signature fast path.
-    assert harness.image_prep_calls == [1]
+    # 1. Only the pending photo was prepared (the acknowledged field photo
+    #    owes no bytes).
+    assert harness.image_prep_calls == [12]
 
     # 2. Intended cloud image identity: one remote row for local image 12,
     #    byte-backed, and the local row points at exactly that row.
@@ -751,8 +715,8 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
         assert str(row["cloud_id"]).startswith("cloud-meas-")
 
     # 5. Convergence, not a loop: nothing is pending any more, and a second
-    #    explicit sync re-takes the fast path without re-uploading bytes or
-    #    creating a second cloud image row.
+    #    explicit sync prepares nothing, re-uploads no bytes and creates no
+    #    second cloud image row.
     assert cloud_sync._pending_cloud_pushable_image_ids(1) == []
     assert _observation_status(db_path) == "synced"
 
@@ -760,7 +724,7 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
     second = harness.run()
 
     assert second["errors"] == []
-    assert harness.image_prep_calls == [1]
+    assert harness.image_prep_calls == [12]
     assert harness.client.uploaded_bytes == [(12, storage_path)]
     assert len(harness.client.rows_for_sync_key(_image_sync_key(db_path, 12))) == 1
     assert _observation_status(db_path) == "synced"
@@ -798,8 +762,9 @@ def test_unselected_microscope_image_syncs_measurements_without_any_bytes(
     result = harness.run()
 
     assert result["errors"] == []
-    # No byte upload anywhere — the no-op image-prep fast path is preserved.
+    # No byte upload anywhere, and no photo was prepared.
     assert harness.client.uploaded_bytes == []
+    assert harness.image_prep_calls == []
 
     # A metadata-only anchor exists: cloud identity without cloud bytes.
     image_cloud_id = _image_cloud_id(db_path, 12)

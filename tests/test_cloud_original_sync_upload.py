@@ -5,7 +5,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
-from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads, push_photos  # noqa: E402
 from utils import original_sync_policy as policy
 
 
@@ -29,6 +29,11 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 synced_at TEXT
             );
+            CREATE TABLE observations (
+                id INTEGER PRIMARY KEY,
+                cloud_id TEXT
+            );
+            INSERT INTO observations (id, cloud_id) VALUES (1, 'cloud-obs-1');
             CREATE TABLE settings (
                 key TEXT PRIMARY KEY,
                 value TEXT
@@ -247,7 +252,7 @@ def test_original_upload_skips_when_setting_is_disabled_and_keeps_derivative_flo
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -276,7 +281,7 @@ def test_raw_lineage_does_not_upload_originals_by_default(monkeypatch, tmp_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -304,11 +309,11 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
 
     client = _MemoryOriginalSyncClient()
     summary_warnings: list[str] = []
-    result = cloud_sync._push_images_for_observation(
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
+        summary_warnings=summary_warnings
     )
 
     expected_key = client._build_original_storage_path("cloud-obs-1", "cloud-image-1", source_path)
@@ -348,7 +353,7 @@ def test_converted_local_original_upload_prefers_original_filepath(monkeypatch, 
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -385,13 +390,18 @@ def test_ineligible_original_rows_are_skipped(monkeypatch, tmp_path, source_role
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1", remote_rows=client.pull_image_metadata("cloud-obs-1"))
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
-    assert len(client.upload_image_calls) == 1
+    if source_role == "cloud_recovery_cache":
+        # A recovery copy's bytes are the cloud's: nothing is created or uploaded.
+        assert client.upload_image_calls == []
+        assert client.remote_images == []
+    else:
+        assert len(client.upload_image_calls) == 1
+        assert client.remote_images[0]["original_storage_path"] is None
     assert client.upload_original_calls == []
     assert client.original_patch_calls == []
-    assert client.remote_images[0]["original_storage_path"] is None
 
 
 def test_original_upload_failure_does_not_write_original_storage_path(monkeypatch, tmp_path):
@@ -413,14 +423,17 @@ def test_original_upload_failure_does_not_write_original_storage_path(monkeypatc
     client.fail_original_upload = True
     summary_warnings: list[str] = []
 
-    result = cloud_sync._push_images_for_observation(
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
+        summary_warnings=summary_warnings
     )
 
-    assert result is True
+    # A failed original fails the photo (the observation stays pending); its
+    # row and working bytes went, and the original stays owed while the
+    # cloud row names none.
+    assert result is False
     assert len(client.upload_image_calls) == 1
     assert len(client.push_metadata_calls) == 2
     assert len(client.upload_original_calls) == 1
@@ -450,16 +463,18 @@ def test_too_large_original_is_skipped(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sync, "FULL_RESOLUTION_ORIGINAL_UPLOAD_MAX_BYTES", 1)
 
     client = _MemoryOriginalSyncClient()
-    summary_warnings: list[str] = []
-    result = cloud_sync._push_images_for_observation(
+    original_summary: dict = {}
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings, remote_rows=client.pull_image_metadata("cloud-obs-1")
+        original_summary=original_summary
     )
 
     assert result is True
     assert len(client.upload_image_calls) == 1
     assert client.upload_original_calls == []
     assert client.original_patch_calls == []
-    assert any("too large" in warning for warning in summary_warnings)
+    # (The skip is counted in the sync summary; a photo's warnings no
+    # longer reach the pass.)
+    assert original_summary.get("skipped_too_large") == 1

@@ -132,9 +132,8 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
     pass
     monkeypatch.setattr(cloud_sync, "reconcile_child_measurements",
                         lambda *a, **k: push_measurements_calls.append(k.get('measurement_ids')))
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation",
-                        lambda *a, **k: (push_images_calls.append(k.get('include_image_ids'))
-                                         or True))
+    monkeypatch.setattr(cloud_sync, "reconcile_child_photos",
+                        lambda *a, **k: push_images_calls.append(k.get('send')))
     monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
                         lambda _id, value, **_k: None)
     monkeypatch.setattr(cloud_sync, "acknowledge_child_media",
@@ -879,7 +878,7 @@ class _GateEnv:
         pass
         monkeypatch.setattr(cloud_sync, "reconcile_child_measurements",
                             lambda *a, **k: env._push_measurements(a, k))
-        monkeypatch.setattr(cloud_sync, "_push_images_for_observation",
+        monkeypatch.setattr(cloud_sync, "reconcile_child_photos",
                             lambda *a, **k: env._push_images(a, k))
         _patch_commit(monkeypatch, lambda *a: env.calls['stamp'].append(tuple(a)))
         monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
@@ -1015,7 +1014,7 @@ class _GateEnv:
                         })
 
     def _push_images(self, args, kwargs):
-        self.calls['push_images'].append(kwargs.get('include_image_ids'))
+        self.calls['push_images'].append(kwargs.get('send'))
         for lid in (kwargs.get('include_image_ids') or []):
             for row in self.local_images:
                 if int(row.get('id') or 0) == int(lid):

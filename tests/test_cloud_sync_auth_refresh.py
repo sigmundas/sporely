@@ -8,7 +8,7 @@ import pytest
 from types import SimpleNamespace
 
 import utils.cloud_sync as cloud_sync
-from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.test_sync_key_child_identity import two_desktops  # noqa: E402,F401  (fixture)
 
 
 def _b64url(payload: bytes) -> str:
@@ -367,23 +367,31 @@ def test_from_stored_credentials_refreshes_from_saved_refresh_token(monkeypatch)
     assert save_calls == [{}]
 
 
-def test_push_images_for_observation_surfaces_auth_errors(monkeypatch):
-    class DummyClient:
-        get_observation_child_inventory = inventory_from_reads
-        def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
-            raise cloud_sync.CloudSyncError(
-                'GET observation_images?observation_id=eq.26&select=*: {"code":"PGRST303","message":"JWT expired"}'
-            )
+def test_a_photo_byte_operation_surfaces_auth_errors(two_desktops, tmp_path, monkeypatch):
+    """R2b: an expired session during one photo's bytes stops the sync
+    (raised), never a per-photo failure that lets the push go on."""
+    from pathlib import Path
 
-    monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
+    from tests.sync_state_helpers import push_photos
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _push, _row
+
+    cloud = ChildCloud()
+    obs_id, image_id, _measurement_id = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    path = Path(_row("images", image_id)["filepath"])
+    path.write_bytes(path.read_bytes() + b"edited")        # its bytes are owed again
+    client = cloud.client()
+
+    def expired(*_a, **_k):
+        raise cloud_sync.CloudSyncError(
+            'POST storage upload: {"code":"PGRST303","message":"JWT expired"}'
+        )
+
+    monkeypatch.setattr(client, "upload_image_file", expired)
 
     with pytest.raises(cloud_sync.CloudSyncError, match="JWT expired"):
-        cloud_sync._push_images_for_observation(
-            DummyClient(),
-            {"id": 1},
-            "cloud-obs-1",
-            prepare_images_cb=lambda obs, progress_cb: ([], None, []), remote_rows=DummyClient().pull_image_metadata("cloud-obs-1")
-        )
+        push_photos(client, {"id": obs_id}, obs_cloud_id)
 
 
 # ---------------------------------------------------------------------

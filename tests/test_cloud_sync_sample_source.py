@@ -79,14 +79,6 @@ def test_local_image_snapshot_diff_detects_sample_source_change():
     assert changes["metadata_changed_keys"] == ["cloud:cloud-image-42"]
 
 
-def test_image_metadata_only_fields_include_sample_source():
-    """sample_source is a descriptive tag — it must patch via metadata-only
-    sync, not force a byte re-upload."""
-    from utils.cloud_sync import _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_source" in _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_type" in _IMAGE_METADATA_ONLY_FIELDS
-
-
 # ---------------------------------------------------------------------------
 # Legacy split helper
 # ---------------------------------------------------------------------------
@@ -478,16 +470,6 @@ def test_metadata_only_microscope_anchor_null_local_omits_sample_source():
     )
     assert "sample_source" not in payload
     assert payload["sample_type"] is None
-
-
-def test_metadata_only_field_list_carries_sample_source():
-    """The classifier that decides "metadata-only image sync" (no byte upload,
-    just a PATCH) must include sample_source. Otherwise a lone sample_source
-    change on a microscope anchor would force a byte re-upload attempt on
-    a row whose local file isn't slated for cloud storage."""
-    from utils.cloud_sync import _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_source" in _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_type" in _IMAGE_METADATA_ONLY_FIELDS
 
 
 def test_local_media_signature_includes_sample_source_for_signature_drift_detection():

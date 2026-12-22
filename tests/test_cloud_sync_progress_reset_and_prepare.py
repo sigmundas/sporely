@@ -8,8 +8,9 @@ Issue 1 — progress-bar reset:
 Issue 2 — per-image prepare gating:
   When only one image in an observation needs a byte upload (e.g. the sibling
   images are already linked and unchanged), WebP encoding must run only for
-  the image that actually needs it. Already-linked sibling images should be
-  patched via metadata-only requests without ever being encoded.
+  the image that actually needs it. Each photo's bytes are decided on their
+  own (R2b): the per-photo preparation is asked only for a photo that owes
+  bytes, never for an acknowledged, unchanged sibling.
 """
 
 from __future__ import annotations
@@ -24,7 +25,18 @@ import pytest
 from database import models
 from utils import cloud_sync
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
-from tests.sync_state_helpers import reconcile_linked_photos  # noqa: E402
+from tests.sync_state_helpers import push_photo_pass  # noqa: E402
+
+
+def _recording_prepare(prepared: list[int]):
+    """A per-photo preparation that records which photos it was asked for
+    and prepares none of them (so nothing is written for them)."""
+
+    def _prepare(observation, image_row, progress_cb=None):
+        prepared.append(int(image_row["id"]))
+        return None, None, []
+
+    return _prepare
 
 
 # --- helpers ------------------------------------------------------------------
@@ -238,10 +250,9 @@ def test_progress_bar_never_clamps_to_previous_value_within_run():
 def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypatch, tmp_path):
     """3 images: 2 already linked & unchanged, 1 cloud_id NULL.
 
-    The metadata-only prepass should:
-    - patch metadata for the 2 unchanged linked images without preparing WebPs
-    - leave the cloud_id-NULL image in the prepare/upload path
-    - return the linked images' cloud_ids as kept so they are not deleted
+    The photo pass should:
+    - decide the 2 unchanged linked images without preparing WebPs
+    - ask the per-photo preparation only for the cloud_id-NULL image
     """
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
@@ -340,12 +351,13 @@ def test_push_linked_photos_without_new_bytes_skips_unchanged_siblings(monkeypat
 
     client = _StubClient()
     obs = {"id": 481}
-    skip_ids = reconcile_linked_photos(
-        client, obs, "cloud-obs-481", existing_rows
+    prepared: list[int] = []
+    push_photo_pass(
+        client, obs, "cloud-obs-481", existing_rows, prepare_photo_cb=_recording_prepare(prepared),
     )
 
-    # Both already-linked images are skipped for WebP prep.
-    assert skip_ids == {1825, 1826}
+    # Only the new image is prepared; both already-linked images are skipped.
+    assert prepared == [1898]
     # R2a: each linked row has its one decision in the child reconciler;
     # neither has a baseline, so the differing one is reviewed and the equal
     # one needs nothing: no write is sent for either.
@@ -363,7 +375,7 @@ def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeyp
     """If the local source bytes changed, keep the image in the prepare path.
 
     Guards against a stale WebP being kept when the user replaces a file:
-    the mtime moves and the pass must decline to add the image to skip_ids.
+    the mtime moves and the pass must ask for the image to be prepared.
     """
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
@@ -443,34 +455,31 @@ def test_push_linked_photos_without_new_bytes_leaves_changed_bytes_alone(monkeyp
     ]
 
     client = _StubClient()
-    skip_ids = reconcile_linked_photos(
-        client, {"id": 91}, "cloud-obs-91", existing_rows
+    prepared: list[int] = []
+    push_photo_pass(
+        client, {"id": 91}, "cloud-obs-91", existing_rows, prepare_photo_cb=_recording_prepare(prepared),
     )
 
     # Bytes changed → do NOT metadata-skip. The image must flow through the
     # normal prepare-and-upload path so the new bytes actually reach the
-    # cloud.
-    assert skip_ids == set()
+    # cloud (not prepared here: nothing is written).
+    assert prepared == [701]
     assert client.push_image_metadata_calls == []
 
 
 @pytest.mark.parametrize(
-    ("synced_at", "expect_skipped"),
-    [
-        ("2999-01-01T00:00:00Z", True),
-        ("2000-01-01T00:00:00Z", False),
-    ],
+    "synced_at",
+    ["2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"],
 )
-def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
+def test_linked_image_without_acknowledged_file_is_reuploaded_whatever_its_sync_time(
     monkeypatch,
     tmp_path,
     synced_at,
-    expect_skipped,
 ):
-    """A cleared observation signature must not itself force linked reuploads.
-
-    The image's own sync timestamp still distinguishes an unchanged source
-    from a file modified after its last successful upload.
+    """R2b: the only evidence that a linked photo's bytes are unchanged is
+    its acknowledged file generation. Without one, the photo's own
+    ``synced_at`` stands in for nothing: it is re-uploaded once (to its
+    key), however recent the timestamp.
     """
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
@@ -521,7 +530,8 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
         def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             return "cloud-image-703"
 
-    skip_ids = reconcile_linked_photos(
+    prepared: list[int] = []
+    push_photo_pass(
         _StubClient(),
         {"id": 93},
         "cloud-obs-93",
@@ -535,9 +545,10 @@ def test_reconcile_linked_image_without_broad_signature_uses_image_sync_time(
                 "original_filename": image_path.name,
             }
         ],
+        prepare_photo_cb=_recording_prepare(prepared),
     )
 
-    assert skip_ids == ({703} if expect_skipped else set())
+    assert prepared == [703]
 
 
 def test_push_linked_photos_without_new_bytes_never_prepares_recovery_cache_bytes(
@@ -607,8 +618,11 @@ def test_push_linked_photos_without_new_bytes_never_prepares_recovery_cache_byte
         }
     ]
 
-    skip_ids = reconcile_linked_photos(
-        _StubClient(), {"id": 92}, "cloud-obs-92", existing_rows
+    prepared: list[int] = []
+    push_photo_pass(
+        _StubClient(), {"id": 92}, "cloud-obs-92", existing_rows,
+        prepare_photo_cb=_recording_prepare(prepared),
     )
 
-    assert skip_ids == {702}
+    # Its bytes are the cloud's: never prepared or uploaded.
+    assert prepared == []

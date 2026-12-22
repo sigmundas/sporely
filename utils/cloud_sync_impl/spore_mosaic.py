@@ -13,11 +13,12 @@ from datetime import datetime, timezone
 
 from database.schema import get_connection, get_images_dir
 
-from utils.cloud_sync_impl.anchors import (
-    _ensure_metadata_only_microscope_images_for_observation,
-)
 from utils.cloud_sync_impl.capabilities import _require_child_versions
-from utils.cloud_sync_impl.child_reconcile import push_observation_measurements
+from utils.cloud_sync_impl.child_reconcile import (
+    _reconcile_anchor_rows,
+    begin_child_pass,
+    push_observation_measurements,
+)
 from utils.cloud_sync_impl.common import _normalize_cloud_media_key
 from utils.cloud_sync_impl.sync_writer import WriteNoAnswerError
 from utils.cloud_sync_impl.sync_lock import exclusive_sync_entry
@@ -1145,9 +1146,12 @@ def backfill_public_spore_mosaics(
         # uploaded. No image bytes are uploaded here — only metadata.
         if ensure_image_metadata:
             try:
-                _ensure_metadata_only_microscope_images_for_observation(
-                    client, local_id, cloud_id,
-                )
+                # Each anchor is a row of the child reconciler (R2b), decided
+                # on the observation's one inventory read.
+                anchor_pass = begin_child_pass(client, local_id, cloud_id)
+                _reconcile_anchor_rows(client, anchor_pass)
+                for message in anchor_pass.held + anchor_pass.failed:
+                    print(f'[cloud_sync] Mosaic image metadata: {message}', flush=True)
             except Exception as exc:
                 if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                     raise

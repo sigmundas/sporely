@@ -54,10 +54,8 @@ LEGACY_PATHS: dict[str, str] = {
     'observation.delete': 'W21: account-bound delete of a cloud observation and its photos',
     'observation.reference_use': 'W21: sync_observation_reference_use RPC',
     # Photo rows.
-    'photo.anchor_metadata': 'W10: PATCH an existing metadata-only anchor row',
     'photo.storage_keys': 'W17: set a photo row storage_path / original_storage_path',
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
-    'photo.upload_rollback': 'byte pipeline: hard-delete a photo row after a failed upload (S4 removes it)',
     # Measurement rows.
     'measurement.delete_for_photo': 'W16: delete the measurements of a photo',
     # Derived rows and media.
@@ -92,10 +90,8 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.cover_keys_restore': (frozenset({'PATCH'}), r'rest/v1/observations'),
     'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
-    'photo.anchor_metadata': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
-    'photo.upload_rollback': (frozenset({'DELETE'}), r'rest/v1/observation_images'),
     'measurement.delete_for_photo': (frozenset({'DELETE'}), r'rest/v1/spore_measurements'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),
