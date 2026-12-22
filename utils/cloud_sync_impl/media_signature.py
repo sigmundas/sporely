@@ -262,7 +262,11 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
         for image_id, generation in sorted((byte_receipts or {}).items()):
             if int(image_id) in wanted or not isinstance(generation, dict):
                 continue
-            previous = state.photo_media_entry(cursor, int(image_id)) or earlier.get(int(image_id))
+            previous = state.photo_media_entry(cursor, int(image_id))
+            if previous is None and int(image_id) in earlier:
+                # First receipt: the file only; its measurements are not
+                # acknowledged before their own decision succeeds.
+                previous = {**earlier[int(image_id)], 'measurements': []}
             if previous is None:
                 continue
             state.store_photo_media_entry(cursor, obs_id, int(image_id), {

@@ -271,3 +271,34 @@ def test_an_original_upload_that_sends_nothing_is_a_failure(tmp_path, monkeypatc
         image_push._push_original(_Client(), {"id": 1}, "obs", {"id": 7}, "img", {}, [], summary)
     assert ("clear", {"original_storage_path": None}) in patches
     assert summary.get("uploaded") is None and summary.get("failed_uploads") == 1
+
+
+# ── Codex challenge round 2 (R2b part 2): regressions of the round-1 fixes ───
+
+
+def test_a_receipt_from_before_the_photo_had_a_cloud_row_never_vouches_for_its_object(two_desktops, tmp_path):
+    """Round 2 item 1: an unchecked photo gets a file receipt (no bytes to
+    send); checked, created and linked, then its upload fails: the next
+    media sync still owes its bytes."""
+    from tests.test_cloud_sync_baseline_loop import _linked_field_image
+    from tests.test_sync_key_child_identity import _image, _push
+    from utils import cloud_sync as cs
+
+    cloud, obs_id, _first, _obs_cloud_id, _c = _linked_field_image(tmp_path)
+    image_id = _image(obs_id, tmp_path, name="second.jpg")
+    cs.set_image_cloud_selected(image_id, False)
+    assert _push(cloud.client())["errors"] == []
+    assert _row("images", image_id)["cloud_id"] is None
+    assert image_id in _entries(obs_id), "a receipt without a cloud row"
+
+    cs.set_image_cloud_selected(image_id, True)
+    cloud.timeout_on_media_put = "before"
+    try:
+        _push(cloud.client())
+    except cs.CloudSyncError:
+        pass
+    assert _row("images", image_id)["cloud_id"] is not None
+
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert [k for m, k in cloud.media_requests if m == "PUT"], "its bytes are still owed"

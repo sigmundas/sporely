@@ -543,6 +543,8 @@ def _commit_photo_link(observation_id: int, image_id: int, cloud_id: str) -> Non
             # Unlinked, reset or edited since this push read the observation.
             conn.rollback()
             raise CloudSyncError(f'obs {observation_id}: changed during the image upload; left pending')
+        previously_linked = bool(str((conn.execute('SELECT cloud_id FROM images WHERE id = ?', (image_id,))
+                                      .fetchone() or [''])[0] or '').strip())
         linked = conn.execute(
             "UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ? AND observation_id = ? "
             "AND (TRIM(COALESCE(cloud_id, '')) = '' OR cloud_id = ?)",
@@ -551,6 +553,12 @@ def _commit_photo_link(observation_id: int, image_id: int, cloud_id: str) -> Non
             # Moved to another observation, or linked elsewhere, meanwhile.
             conn.rollback()
             raise CloudSyncError(f'image {image_id}: moved or relinked during its upload; not linked')
+        from database import observation_sync_state as state
+
+        if not previously_linked:
+            # A receipt from before the photo had a cloud row (a photo with no
+            # bytes to send) never vouches for that row's object.
+            state.forget_photo_media_signatures(conn.cursor(), image_ids=[image_id])
         clear_legacy_marker(conn, 'images', image_id)
         clear_child_create_pending(conn, observation_id)
         conn.commit()
