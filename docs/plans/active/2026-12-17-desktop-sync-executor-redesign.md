@@ -2107,6 +2107,21 @@ S4c, S5 and S6 are replaced and will not be implemented.
     3, 4, 5 and 8 are fixed now, without a SQLite schema change (§11.8, R2b
     part 3).
 
+13. (2026-12-22, before R3; the questions of §11.4 "R3".) (a) **Mosaic
+    retirement option (i)**: the desktop deletes outdated mosaic objects,
+    then their rows; no server change. (b) Spore data narrowed to friends or
+    private: the mosaic is deleted. (c) A stale mosaic that cannot be rebuilt
+    because a source file is missing here stays only while every measurement
+    it shows is still a public input; otherwise it is deleted. (d) The first
+    run after the upgrade accepts a served mosaic that already matches, by
+    reads only, and rebuilds only the rest. (e) SQLite:
+    `observation_sync_pending_jobs` is replaced by
+    `observation_sync_job_outputs` as written in §11.4; any other schema
+    change needs its own approval. (f) **Unticking an uploaded, measured
+    microscope photo leaves its bytes in the cloud: not a blocker for this
+    release**, but a follow-up straight after it (sporely-web's
+    media-key-retirement plan, Stages 0b and 1).
+
 ### 11.8 Stage records
 
 **R1 (2026-12-20, done; commits `d5b8b0c`, `8c1d43a`, `10cf11c`, `727c1c8`,
@@ -3078,11 +3093,11 @@ review fixes and the docs commit after them).** Owner decisions §11.7 item 12.
 
 | Item (stage, round, number) | Verdict | Reason |
 |---|---|---|
-| R4 1.1, S4b 1.5 / 2.13: the privacy hold reads the local baseline, so a web re-widening after a landed narrowing is not seen before a child write | **blocker, R3** | one desktop and web; a photo or measurement can be written to an observation that is public again |
-| S4b 1.19, 2.14, 2.17, 1.17: a stale mosaic is served; a widening is released, or held for ever, on it | **blocker, R3** | one desktop; shows removed spores publicly, or leaves the widening stuck (decision 5 above) |
-| R2a part 1, 13: structured summaries aggregate measurements kept only on this device | **blocker, R3** | one desktop; publishes what the user kept local |
-| S4a round 3: cover keys after a lost reorder | limit until R3 | a wrong cover thumbnail of the user's own photos; R3 makes it a job |
-| Unchecking a measured microscope photo whose upload **finished** keeps its bytes (second half of round 2 item 4; `push_observation_photo_removals` cancels the removal) | **blocker, larger; owner** | one desktop; the unchecked photo stays readable in the cloud. Pre-existing in the released desktop and recorded in sporely-web's media-key-retirement plan (Stage 1, option b: `release_observation_image_bytes`). Needs that stage, whose plan wants the Worker's Stage 0b first |
+| R4 1.1, S4b 1.5 / 2.13: the privacy hold reads the local baseline, so a web re-widening after a landed narrowing is not seen before a child write | fixed in R3 | the hold compares with the cloud row this sync read, and holds without one |
+| S4b 1.19, 2.14, 2.17, 1.17: a stale mosaic is served; a widening is released, or held for ever, on it | fixed in R3 | outdated mosaics are deleted before a rebuild; a job is done only when what is served was read back; a job that cannot be rendered here is done, and one that fails is named in the held widening's message |
+| R2a part 1, 13: structured summaries aggregate measurements kept only on this device | fixed in R3 | both jobs read linked measurements on live linked photos only |
+| S4a round 3: cover keys after a lost reorder | fixed in R3 | compared with the first photo at every media push of the observation |
+| Unchecking a measured microscope photo whose upload **finished** keeps its bytes (second half of round 2 item 4; `push_observation_photo_removals` cancels the removal) | **follow-up straight after the release** (owner, §11.7 item 13 (f)) | one desktop; the unchecked photo stays readable in the cloud. Pre-existing in the released desktop; sporely-web's media-key-retirement plan, Stage 0b, then Stage 1 (`release_observation_image_bytes`) |
 | §11.7 item 11, R2b part 1 item 11: a photo moved in the cloud while a kept copy holds its key | **blocker, R5** | one desktop and web; the moved photo never appears in its new observation here, with only a skip note |
 | R2a part 2 1.12: create recovery after a restart and a later edit | **blocker, R5; unsure** | one desktop; the landed row no longer matches the edited photo and becomes an adoption conflict. Reported; whether the dialog always ends it is not proven |
 | R0 challenge: logical restore resets every `row_version` | limit for release; a condition of any restore | needs an operator restore of production; do not restore without a desktop rebaseline (R5) |

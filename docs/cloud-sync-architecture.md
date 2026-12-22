@@ -56,8 +56,8 @@ Sibling modules that share sync responsibility (do **not** assume
 | `utils/cloud_sync_impl/sync_writer.py` | The one write boundary: write tickets, `send_once`, the inventory of write paths |
 | `utils/cloud_sync_impl/reconciliation/compare.py` | The one comparator: field equality and the drift rule for observations, photos and measurements |
 | `utils/cloud_media_audit.py` | Read-only audit of cloud media rows vs storage objects |
-| `utils/cloud_spore_mosaic.py`, `utils/cloud_spore_mosaic_backfill.py` | Spore-mosaic derivative sync and backfill |
-| `utils/spore_summary_sync.py` | Spore-summary derivative push/pull |
+| `utils/cloud_spore_mosaic.py` | Renders the spore-mosaic atlas (the job that serves and retires it: `cloud_sync_impl/spore_mosaic.py`) |
+| `utils/spore_summary_sync.py` | Writes the spore-summary rows of one observation (run by `cloud_sync_impl/jobs.py`) |
 | `utils/reference_cloud_sync.py` | Normalized-reference sibling executor and typed result. It stages all four owner feeds, reconciles library dependencies before observation uses, then delegates immutable curated-fork provenance reconciliation; normal sync executes deterministic CAS pushes and pull-only stops after reads/reconciliation. |
 | `utils/curated_reference_sync.py` | Stage 6k owner-private curated-fork provenance sync. It runs after personal graph reconciliation, validates exact public bundle identity/fingerprint, and never mutates fork content or observation attachments. |
 | `database/curated_reference_forks.py` | Shared-reference contribution read/copy boundary. The historical module name remains for compatibility; public results are owner-attributed immutable contribution revisions, and copying creates fresh owner-private identities rather than a shared mutable record. |
@@ -267,8 +267,6 @@ Inside `push_all` / `pull_all`:
   recovery (uses `recovery_authorized=True` upload opt-in where applicable).
 - `utils/cloud_media_audit.py` + `scripts/audit_cloud_media.py` — read-only
   audit (see `docs/cloud-media-incident-audit.md`).
-- `backfill_public_spore_mosaics`,
-  `diagnose_public_spore_mosaic_gates` (`utils/cloud_sync_impl/spore_mosaic.py`).
 
 ### Conflict resolution surface
 
@@ -327,7 +325,7 @@ ordinary sync after the dialog. The narrowing under review is
 | Observation create identity (state L0) | `SporelyCloudClient._create_observation`, `_recover_create`; `adopt_observation_by_sync_key`, `recover_legacy_observation`, `is_sync_key_unique_violation` (`utils/cloud_sync_impl/observation_identity.py`); the frozen create marker and the single-send INSERT, `freeze_create_marker`, `classify_found_row`, `phase_two_attempt`, `post_observation_once`, `recreate_uncertain_creates` (`utils/cloud_sync_impl/observation_create.py`, D0 §10); `ObservationAdoptionConflictError`, `CreateUncertainError` | POST only with the committed local `sync_key`, once, after the marker is persisted; an ambiguous answer is resolved by a lookup judged against the marker (never re-INSERTed; nothing found is "create uncertain" until the user chooses Upload again); `23505` on `observations_user_sync_key_uidx` adopts this database's own row (equal content → link; different → conflict, never PATCH); one-time read-only legacy recovery for `legacy_recovery_pending` rows | POSTs without a key; matching on SQLSTATE alone; resending an INSERT | Every other refusal is a plain error. A conflict resolution's Apply links the keyed row shown (`commit_resolution`, `sync_key` checked) and ends the marker; an automatic link ends the marker and stores its phase 2 as the row's attempt (`install_link`) |
 | Upload gate | `SporelyCloudClient.sync_identity_ready` ("cloud not ready" probe), `_raise_write_rejection` / `_check_upload_refusal` (refusal latch), `sync_all` upload phase, `utils/sync_client_identity.py` (headers, hints, banner reason) | Probe `select=sync_key&limit=0` before uploading; stop the run's upload phase on `P0001` `sporely_upgrade_required` / `sporely_sync_identity_refused` or a media `426`; keep pull | Treating a refusal as an auth or transient error | Reason persisted in `cloud_upload_blocked_reason`; the observations tab shows it until uploads run again |
 | Image push identity resolution | `SporelyCloudClient._resolve_existing_image_for_push` (`CloudSyncPushIdentityMixin`, `utils/cloud_sync_impl/image_identity.py`), `ImageIdentityConflictError` (`utils/cloud_sync_impl/errors.py`) | Decide which existing cloud image a push targets: the verified local `images.cloud_id` only, under the same cloud observation; a linked row that is gone, soft-deleted or under another observation raises (no PATCH/POST, stays dirty) | Callers doing their own `cloud_id`/`desktop_id` fallback logic | `desktop_id` is retired as an image identity: never looked up, released or written by push. An unlinked image takes the child create path below |
-| Child create identity (state L0) | `create_child_row`, `adopt_child_by_sync_key`, `recover_legacy_child`, `require_committed_parent`, `redirty_interrupted_child_creates` (`utils/cloud_sync_impl/child_identity.py`); `ChildAdoptionConflictError`, `ChildParentNotLinkedError` | Images (upload and metadata-only anchors) and measurements: created only under a parent whose `cloud_id` is committed locally; POST with the committed `sync_key`; `23505` on the table's `*_user_sync_key_uidx` adopts this database's own row after the parent check (never re-parented), the tombstone check (never resurrected) and a content check (different → error, never PATCH); one-time read-only legacy recovery restricted to the linked parent | POSTs without a key or before the parent link; matching on SQLSTATE alone | An adopted image reuses the row's reserved `storage_path`: its bytes go to that key and the row is not written; when the parent observation has no cover keys at all (a crash before its media-key PATCH), they are set with a PATCH that matches only while both are still NULL (`_restore_missing_observation_media_keys`). A one-time legacy recovery link (`is_legacy_link`) receives no write of any kind: no confirming byte upload, no cover repair. A new reservation or an anchor promotion's reserved key is kept, not rolled back, when the upload outcome is uncertain (timeout, lost connection, worker 5xx), and the observation stays dirty. An adopted child's fetched row is its baseline (`remember_judged_child_row`, used once by `_store_remote_snapshot`, kept even when a later read no longer lists the row); `push_all` drops unused judged rows on every exit and `pull_all` at its start. A linked anchor whose cloud row is deleted is refused, never un-deleted. The local link commits only after the row's work, with the cleared legacy marker. An interrupted image create or anchor promotion re-dirties its observation on the next push (`sporely_cloud_child_create_pending_obs_<id>`, set before every image create, promotion reservation and byte upload, including a resumed promotion, and cleared with the image's link commit) |
+| Child create identity (state L0) | `create_child_row`, `adopt_child_by_sync_key`, `recover_legacy_child`, `require_committed_parent`, `redirty_interrupted_child_creates` (`utils/cloud_sync_impl/child_identity.py`); `ChildAdoptionConflictError`, `ChildParentNotLinkedError` | Images (upload and metadata-only anchors) and measurements: created only under a parent whose `cloud_id` is committed locally; POST with the committed `sync_key`; `23505` on the table's `*_user_sync_key_uidx` adopts this database's own row after the parent check (never re-parented), the tombstone check (never resurrected) and a content check (different → error, never PATCH); one-time read-only legacy recovery restricted to the linked parent | POSTs without a key or before the parent link; matching on SQLSTATE alone | An adopted image reuses the row's reserved `storage_path`: its bytes go to that key and the row is not written; when the parent observation has no cover keys at all (a crash before its media-key PATCH), the cover job sets them (`jobs.refresh_cover_keys`, R3). A one-time legacy recovery link (`is_legacy_link`) receives no write of the linked row or its bytes. A new reservation or an anchor promotion's reserved key is kept, not rolled back, when the upload outcome is uncertain (timeout, lost connection, worker 5xx), and the observation stays dirty. An adopted child's fetched row is its baseline (`remember_judged_child_row`, used once by `_store_remote_snapshot`, kept even when a later read no longer lists the row); `push_all` drops unused judged rows on every exit and `pull_all` at its start. A linked anchor whose cloud row is deleted is refused, never un-deleted. The local link commits only after the row's work, with the cleared legacy marker. An interrupted image create or anchor promotion re-dirties its observation on the next push (`sporely_cloud_child_create_pending_obs_<id>`, set before every image create, promotion reservation and byte upload, including a resumed promotion, and cleared with the image's link commit) |
 | Observation push | `SporelyCloudClient.push_observation` (L15120) | PATCH existing / create new observation row | Raw transport | Identity via `_resolve_existing_observation_for_push`; a row without `cloud_id` goes to `_create_observation`. Payloads never carry `desktop_id`; only the create carries `sync_key` |
 | Pull identity | `_find_local_observation_for_remote_cached` (`utils/cloud_sync.py`), `classify_remote_sync_key` / `remote_sync_key` (`utils/cloud_sync_impl/pull_identity.py`) | Pair a cloud row with a local row by cloud id, else by `sync_key`; never by an integer. A key held by an unlinked local row is left to the upload state machine (no second local row); a key held by a row linked elsewhere is skipped as an identity conflict. Pulled rows store the cloud key (NULL stays NULL) | Matching on `desktop_id`; writing an identity onto a cloud row | Read columns carry `sync_key` as an optional group, dropped on a server without the key schema so pull keeps working |
 | Observation pull | `pull_all` per-candidate loop (L22251+) | Apply remote updates to clean local rows; import new | — | Conflicted rows are skipped, not overwritten |
@@ -667,10 +665,9 @@ work failed.**
 - **Child-operation failure**: per-observation push catches child errors,
   records them in the result's `errors`, and compensates with
   `mark_observation_dirty` after the stamp. Other observations continue. The
-  snapshot is still stored afterwards. Mosaic failures are only logged. The
-  summary-failure and measurement-reconciliation compensation calls
-  `mark_observation_sync_dirty` with one argument. The resulting `TypeError`
-  is swallowed, so those observations stay `synced`. The target model, in
+  snapshot is still stored afterwards. A derived job (the spore mosaic, the
+  spore summaries) that fails stays owed: its verified output is not
+  recorded, so the next media sync visits the observation again (R3). The target model, in
   which required work, then the snapshot, then `synced` are written by one
   owner, is in the design document.
 - **Partial uploads**: the retry-safe upload sequence (contract) is
@@ -838,6 +835,7 @@ High-value safety tests by invariant (not an exhaustive listing):
 | Cloud deletion safety | `test_image_tombstones.py` (soft-delete ordering, hard-delete + tombstone ordering); `test_cloud_conflict_plan_execution.py::test_no_media_deletion_api_reachable_from_plan` |
 | Fast path / no-op contract | `tests/test_cloud_sync_fast_path.py` |
 | Upload completeness vs render signature | `tests/test_cloud_sync_upload_completeness.py` (pending photos prepared and uploaded, intent-init ordering, non-pushable rows, cache rows never prepared, `sync_images=False` isolation); `tests/test_sync_r2b_part2.py` (staged installs, installed generation, replaced-file revisit); `tests/test_cloud_media_measurement_mosaic_chain.py` (image → measurement → mosaic convergence, and byte selection independent of measurement/mosaic participation) |
+| Derived jobs, mosaic retirement, widening and privacy holds, cover keys (R3) | `tests/test_sync_r3_jobs.py`; the digest: `tests/test_cloud_spore_mosaic_signature.py`; the summary rows: `tests/test_spore_summary_sync.py` |
 | Measurements | `tests/test_cloud_measurement_sync_v1.py` |
 | Calibrations | `tests/test_cloud_calibration_sync.py` |
 | Media recovery / audit | `tests/test_cloud_media_audit.py`, `tests/test_cloud_original_sync_recovery.py`, `tests/test_cloud_media_pull_retry.py` |
@@ -941,7 +939,9 @@ promotion call sites with image push (`push_photo_bytes`, R2b).
 |---|---|---|
 | `common.py` [0] (extended) | Pure helpers | `_normalize_slug`, `_join_select_columns`, `_CLOUD_SYNC_IN_BATCH_SIZE`, `_format_size` |
 | `exif.py` [0] | Observation EXIF injection into a downloaded field image, per row before install | `_inject_obs_exif_into_field_image`, `_load_obs_exif_fallback` |
-| `mosaic_signature.py` [0] | Local spore-mosaic signature (local inputs only; never upload completeness) | `_local_spore_mosaic_signature`, `_current_local_mosaic_signature`, `_local_mosaic_signature_is_current`, `_load_`/`_store_`/`_clear_local_mosaic_signature` |
+| `mosaic_signature.py` [0] | The digest of the public spore mosaic's local inputs | `_local_spore_mosaic_signature` |
+| `job_inputs.py` [1] (R3) | What the derived jobs read, their digests, and whether they are owed (read by the widening check, the push's selection and the job runner) | `load_job_inputs`, `public_measurement_rows`, `owed_jobs`, `owed_observation_ids`, `JobRun` |
+| `disclosure.py` [3] (S4b, R3) | Narrowing and widening of an observation's disclosure, the privacy hold (against the cloud row read) and the widening hold | `privacy_hold`, `narrowing_fields`, `widening_fields`, `widening_hold` |
 | `image_files.py` [1] | Local image file helpers and new Worker keys | `_detected_image_extension`, `_rename_to_detected_image_extension`, `_build_worker_storage_path`, `_new_image_storage_suffix` |
 | `status_messages.py` [1] | Per-observation status text | `_format_cloud_sync_observation_status`, `_observation_sync_species_label` |
 | `pending_images.py` [3] | Pending-image decisions and the pending-image repair scan | `explain_pending_cloud_image_decision`, `PENDING_REASON_*`, `_pending_cloud_pushable_image_ids`, `_mark_cloud_observations_dirty_for_pending_local_images`, `mark_observations_with_replaced_photo_files` (R2b), `_CLOUD_PENDING_IMAGE_REPAIR_VERSION`, `_cloud_pending_image_repair_scan_due` |
@@ -952,18 +952,15 @@ promotion call sites with image push (`push_photo_bytes`, R2b).
 | `child_writer.py` [7] (redesign S4) | The writer's authorization of one child write: binding, review lock, privacy hold, the persisted operation record | `authorize_child` |
 | `reconcile_child.py` [8] (redesign S4) | Per-row child reconciliation: the version-conditional PATCH, its acknowledgement, the lost-answer settle, the cloud-only apply before the post-push baseline | `push_linked_photo`, `send_child_patch`, `settle_child_ops`, `settle_outstanding`, `reconcile_cloud_photos` |
 | `measurements.py` [8] | Remote measurement identity cache, measurement push, verification schedule | `fetch_remote_measurement_identity_cache`, `_push_measurements_for_observation`, `_cloud_measurement_remote_verification_due`, `_SPORE_MEASUREMENT_SELECT_COLUMNS` |
-| `spore_mosaic.py` [9] | Glue around `utils.cloud_spore_mosaic` | `_push_spore_mosaic_for_observation`, `MOSAIC_STATUS_*`, `diagnose_public_spore_mosaic_gates`, `backfill_public_spore_mosaics` |
-| `measurement_reconcile.py` [10] | Missing spore-measurement reconciliation (calls measurement and mosaic push) | `_reconcile_missing_spore_measurements` |
+| `spore_mosaic.py` [10] | The public spore mosaic job: what is served, its retirement (object, then row) and rebuild (R3) | `_push_spore_mosaic_for_observation`, `_served_mosaics`, `_shows_only`, `_retire`, `_store`, `MOSAIC_STATUS_*` |
+| `jobs.py` [11] (S4b, R3) | Runs the derived jobs after the child writes, verifies what is served and records the output; the cover keys | `run_jobs`, `jobs_held`, `refresh_cover_keys` |
+| `measurement_reconcile.py` [12] | Missing spore-measurement reconciliation (the measurement push, then the owed jobs) | `_reconcile_missing_spore_measurements` |
 
 Kept in the facade under the dependency-closure rule:
 `_import_remote_measurements_for_observation` and
 `materialize_cloud_media_for_observation` construct
-`SporelyCloudClient.from_stored_credentials()` when no client is passed. The
-summary glue (`_push_summary_for_current_observation`,
-`_reconcile_missing_spore_summaries`) calls `_current_source_app_version`, which
-reads `_CLOUD_SYNC_SOURCE_APP_VERSION`; `set_cloud_sync_source_app_version`
-rebinds that facade global with `global`, so moving the reader would split the
-binding.
+`SporelyCloudClient.from_stored_credentials()` when no client is passed. `set_cloud_sync_source_app_version`
+rebinds the facade global that `_current_source_app_version` reads.
 
 ### Stage S7 owners: conflict detail and the conflict-plan model
 
