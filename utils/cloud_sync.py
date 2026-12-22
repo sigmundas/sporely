@@ -1105,7 +1105,6 @@ from utils.cloud_sync_impl.image_pull import (  # noqa: F401  (facade re-export)
     _ensure_local_metadata_only_microscope_anchor,
     _is_missing_cloud_image_error,
     _load_local_image_lookup,
-    _free_sort_order,
     _profile_generate_all_sizes,
     _promote_temp_imported_image_if_needed,
     _remote_ai_crop_box,
@@ -1253,6 +1252,7 @@ from utils.cloud_sync_impl.measurement_decision import (  # noqa: F401  (facade 
 )
 from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-export)
     MEASUREMENT_JOBS,
+    complete_unsent_removal,
     _baseline_children,
     _measurement_observation,
     baseline_measurements,

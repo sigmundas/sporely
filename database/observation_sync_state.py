@@ -994,14 +994,24 @@ def _ensure_removal_intents(cursor, counts: dict) -> None:
         "WHEN TRIM(COALESCE(deleted_storage_path, '')) = '' THEN 'unknown' "
         f"WHEN {_LOCAL_PATH_SQL} THEN 'local' "
         "ELSE 'observed' END")
+    retained = 0
+    if _table_exists(cursor, "images") and "cloud_id" in _columns(cursor, "images"):
+        # A record of unknown origin whose cloud row a local photo still
+        # holds (a "delete cloud copy" an older build queued): never sent, so
+        # the photo stays in the cloud and must read as uploaded, not deleted.
+        cursor.execute("DELETE FROM image_tombstones WHERE intent = 'unknown' AND deleted_cloud_id IN "
+                       "(SELECT cloud_id FROM images WHERE TRIM(COALESCE(cloud_id, '')) <> '')")
+        retained = max(0, cursor.rowcount or 0)
     cursor.execute("UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) "
                    "WHERE intent <> 'local' AND delete_synced_at IS NULL", (_now(),))
     completed = max(0, cursor.rowcount or 0)
+    counts["removals_retained_dropped"] = retained
     tally = {intent: int(cursor.execute("SELECT COUNT(*) FROM image_tombstones WHERE intent = ?",
                                         (intent,)).fetchone()[0]) for intent in REMOVAL_INTENTS}
     counts["removals_completed"] = completed
     cursor.execute("INSERT OR REPLACE INTO observation_sync_meta (key, value) VALUES (?, ?)",
-                   (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed})))
+                   (R2C_REMOVAL_INTENT_MARKER, _value_text({"at": _now(), **tally, "completed": completed,
+                                                            "retained_dropped": retained})))
 
 
 # ── R2c: the local media signature per photo (§10.5 (c)) ───────────────────

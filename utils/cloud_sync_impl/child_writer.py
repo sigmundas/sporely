@@ -120,7 +120,8 @@ def authorize_child(*, observation_id: int, cloud_observation_id: str, link_gene
             raise ChildOpHeld(f'{unit_key}: kept only on this device; not created in the cloud',
                               reason='kept_local', units=[unit_key])
         if op == 'tombstone' and not cursor.execute(
-                'SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL',
+                "SELECT 1 FROM image_tombstones WHERE deleted_cloud_id = ? AND delete_synced_at IS NULL "
+                "AND intent = 'local'",
                 (unit_key.split(':', 1)[1],)).fetchone():
             # The user cancelled the removal (rechecked the photo): no
             # delivery of it, first or again, is authorized any more.

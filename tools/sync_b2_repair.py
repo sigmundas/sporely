@@ -145,8 +145,14 @@ def main(argv: list[str] | None = None) -> int:
         source.backup(conn)
         source.close()
     try:
-        state.ensure_observation_sync_state_schema(conn.cursor())
-        conn.commit()
+        if args.apply and not state.sync_state_migrated(conn.cursor()):
+            # One migration entry point (owner decision 2026-12-22): the
+            # app's startup migration, with its repairs before it.
+            print("refused: this profile has not been migrated; start Sporely once, then run this again")
+            return 2
+        if not args.apply:
+            state.ensure_observation_sync_state_schema(conn.cursor())
+            conn.commit()
         report = survey(conn)
         print(json.dumps(report, indent=2, sort_keys=True))
         if args.apply:

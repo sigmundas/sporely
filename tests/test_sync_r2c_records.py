@@ -158,8 +158,59 @@ def test_a_removal_of_unknown_origin_is_never_sent_and_is_completed(two_desktops
 
     assert not cloud.writes("observation_images"), "never sent"
     assert not _cloud_photo(cloud, cloud_image_id)["deleted_at"]
-    assert _tombstone(cloud_image_id)["delete_synced_at"], "completed"
+    # The photo is still here and in the cloud: its record goes, so it reads
+    # as uploaded, never as deleted (R2b challenge round 1 item 2).
+    assert _tombstone(cloud_image_id) is None
+    assert ImageDB.get_image_cloud_states([_photo])[_photo]["cloud_state"] == "uploaded"
     assert not _reviews(obs_id)
+
+
+def test_a_removal_of_unknown_origin_without_a_local_photo_is_completed(two_desktops, tmp_path):
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _sql("DELETE FROM images WHERE id = ?", photo)
+    _sql("DELETE FROM image_tombstones WHERE deleted_cloud_id = ?", cloud_image_id)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    cloud.requests.clear()
+
+    _push(cloud.client())
+
+    assert not cloud.writes("observation_images")
+    assert _tombstone(cloud_image_id)["delete_synced_at"], "completed, never sent"
+
+
+def test_a_user_removal_made_meanwhile_is_not_completed_with_the_unknown_record(two_desktops, tmp_path):
+    """R2b challenge round 1 item 3: the completion is conditional on the
+    record still not being the user's."""
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    ImageDB.delete_image(photo)             # the user's own removal: the record is 'local' now
+    assert _tombstone(cloud_image_id)["intent"] == "local"
+
+    cloud_sync.complete_unsent_removal(cloud_image_id)
+
+    assert _tombstone(cloud_image_id)["delete_synced_at"] is None, "the user's removal stays queued"
+
+
+def test_a_removal_delivery_needs_the_users_intent(two_desktops, tmp_path):
+    """R2b challenge round 1 item 1: every delivery, an outstanding one's
+    resend included, needs a pending 'local' record."""
+    import pytest
+
+    from utils.cloud_sync_impl import child_writer
+    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
+
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    _photo, cloud_image_id = _second_photo(cloud, obs_id, tmp_path)
+    _insert_tombstone(cloud_image_id, local_observation_id=obs_id, deleted_observation_cloud_id=obs_cloud_id)
+    with pytest.raises(ChildOpHeld):
+        child_writer.authorize_child(
+            observation_id=obs_id, cloud_observation_id=obs_cloud_id, link_generation=0, kind="photo",
+            unit_key=f"photo:{cloud_image_id}", op="tombstone", authority="automatic",
+            account=cloud.client().user_id, expected_row_version=1, sent={"deleted_at": "x"}, before={},
+            precondition="row_version=eq.1",
+        )
 
 
 def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_write(two_desktops, tmp_path):
@@ -172,7 +223,8 @@ def test_an_older_builds_record_of_a_row_already_removed_is_completed_without_a_
     _push(cloud.client())
 
     assert not cloud.writes("observation_images"), "nothing to remove: never a no-op write"
-    assert _tombstone(cloud_image_id)["delete_synced_at"]
+    record = _tombstone(cloud_image_id)
+    assert record is None or record["delete_synced_at"], "never pending"
 
 
 # ── (c) the local media signature per photo ─────────────────────────────────

@@ -85,18 +85,31 @@ def test_a_pull_leaves_a_photo_with_an_unsent_measurement_unacknowledged(two_des
     assert _entries(obs_id)[image_id] == previous
 
 
-def test_an_inserted_cloud_photo_takes_a_free_gallery_position(two_desktops, tmp_path):
-    """The pull's order normalization is gone: a pulled photo keeps the
-    cloud's position when it is free, else goes after the local photos;
-    nothing already here is reordered."""
-    from utils.cloud_sync_impl.image_pull import _free_sort_order
+def test_nothing_is_acknowledged_for_another_link(two_desktops, tmp_path):
+    """R2b challenge round 1 item 10: an unlink or account reset during the
+    sync leaves no acknowledgement of the old link's work."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    before = media_signature._local_cloud_media_signature(obs_id)
+    _sql("DELETE FROM sync_photo_media_signatures WHERE observation_id = ?", obs_id)
+    _sql("UPDATE observations SET sync_link_generation = sync_link_generation + 1 WHERE id = ?", obs_id)
 
-    cloud, obs_id, image_id, _m, _obs_cloud_id = _linked_full(tmp_path)
-    second = _image(obs_id, tmp_path, image_type="field", name="second.jpg")
-    _sql("UPDATE images SET sort_order = 0 WHERE id = ?", image_id)
-    _sql("UPDATE images SET sort_order = 1 WHERE id = ?", second)
+    stored = media_signature.acknowledge_photo_media(
+        obs_id, {image_id: media_signature.PHOTO_SENT}, before=before, link=(obs_cloud_id, 0))
 
-    assert _free_sort_order(obs_id, 0) == 2
-    assert _free_sort_order(obs_id, None) == 2
-    assert _free_sort_order(obs_id, 5) == 5
-    assert _row("images", image_id)["sort_order"] == 0 and _row("images", second)["sort_order"] == 1
+    assert stored == 0 and image_id not in _entries(obs_id)
+
+
+def test_a_selected_linked_microscope_photo_has_bytes_to_send(two_desktops, tmp_path):
+    """R2b challenge round 1 item 6: a linked microscope photo is not a
+    file-less anchor by its type alone."""
+    from utils.cloud_sync_impl import child_reconcile
+
+    cloud, obs_id, _image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    micro = _image(obs_id, tmp_path, image_type="microscope", name="micro.jpg")
+    _sql("UPDATE images SET cloud_id = 'c-micro' WHERE id = ?", micro)
+    ctx = child_reconcile.ChildPass(observation_id=obs_id, obs_cloud_id=obs_cloud_id, photos={}, measurements={})
+    row = ImageDB.get_image(micro)
+
+    from utils.cloud_sync_impl.image_policy import cloud_image_bytes_desired
+
+    assert child_reconcile._no_bytes_to_send(ctx, row) == (not cloud_image_bytes_desired(obs_id, micro, row))

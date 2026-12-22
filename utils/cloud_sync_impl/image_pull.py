@@ -130,24 +130,6 @@ def _adopt_remote_ingest_method(
     )
 
 
-def _free_sort_order(local_observation_id: int, wanted) -> int:
-    """The gallery position an inserted cloud photo takes: the cloud's when
-    no local photo holds it, else the first one after every local photo (a
-    pull never reorders the photos already here)."""
-    conn = get_connection()
-    try:
-        taken = {int(row[0]) for row in conn.execute(
-            'SELECT sort_order FROM images WHERE observation_id = ? AND sort_order IS NOT NULL',
-            (int(local_observation_id),)).fetchall()}
-        conn.commit()
-    finally:
-        conn.close()
-    position = _safe_int(wanted) if wanted is not None else None
-    if position is not None and position >= 0 and position not in taken:
-        return position
-    return max(taken, default=-1) + 1
-
-
 def _remote_ai_crop_box(image_row: dict | None) -> tuple[float, float, float, float] | None:
     row = dict(image_row or {})
     values = []
@@ -316,7 +298,7 @@ def _ensure_local_metadata_only_microscope_anchor(
         sample_type=remote_row.get('sample_type'),
         sample_source=_cloud_to_desktop_sample_source(remote_row.get('sample_source')),
         contrast=remote_row.get('contrast'),
-        sort_order=_free_sort_order(int(local_observation_id), remote_row.get('sort_order')),
+        sort_order=remote_row.get('sort_order'),
         crop_mode=remote_row.get('crop_mode'),
         gps_source=remote_row.get('gps_source'),
         resample_scale_factor=remote_row.get('resample_scale_factor'),
@@ -413,7 +395,7 @@ def insert_cloud_photo(client, local_observation_id: int, remote_image: dict) ->
             sample_source=_cloud_to_desktop_sample_source(remote_image.get('sample_source')),
             contrast=remote_image.get('contrast'),
             crop_mode=remote_image.get('crop_mode'),
-            sort_order=_free_sort_order(int(local_observation_id), remote_image.get('sort_order')),
+            sort_order=remote_image.get('sort_order'),
             gps_source=remote_image.get('gps_source'),
             resample_scale_factor=remote_image.get('resample_scale_factor'),
             calibration_id=_local_calibration_id_for_image(remote_image),

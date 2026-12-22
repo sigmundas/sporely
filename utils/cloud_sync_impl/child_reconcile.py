@@ -99,6 +99,7 @@ class ChildPass:
     #: The observation's local revision read before any of the work, and (a
     #: media push) its local media signature read before its bytes are sent.
     edit_seq_before: int | None = None
+    link_generation_before: int = 0
     media_before: str = ''
     #: Keyed cloud copies that differ from the local row (an anchor or a
     #: measurement create): owner decisions, raised typed by the caller.
@@ -144,6 +145,7 @@ def begin_child_pass(client, observation_id: int, obs_cloud_id: str, inventory: 
     return ChildPass(
         observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id or '').strip(),
         edit_seq_before=binding[1] if binding else None,
+        link_generation_before=binding[0] if binding else 0,
         photos={str(row.get('id') or '').strip(): dict(row) for row in inventory.get('images') or []
                 if str((row or {}).get('id') or '').strip()},
         measurements={str(row.get('id') or '').strip(): dict(row) for row in inventory.get('measurements') or []
@@ -458,8 +460,9 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
 
 
 def _no_bytes_to_send(ctx: ChildPass, img: dict) -> bool:
-    """A photo with no bytes to send, ever: kept only on this device, or its
-    cloud bytes are not wanted (an excluded photo, a file-less anchor)."""
+    """A photo with no bytes to send: kept only on this device, or its
+    cloud bytes are not wanted (an excluded photo; a file-less anchor is
+    one)."""
     from utils.cloud_sync_impl.image_policy import cloud_image_bytes_desired
 
     local_id = _safe_int(img.get('id'))
@@ -469,8 +472,7 @@ def _no_bytes_to_send(ctx: ChildPass, img: dict) -> bool:
         conn.commit()
     finally:
         conn.close()
-    return kept or _is_local_metadata_only_microscope_anchor(img) \
-        or not cloud_image_bytes_desired(ctx.observation_id, local_id, img)
+    return kept or not cloud_image_bytes_desired(ctx.observation_id, local_id, img)
 
 
 def _insert_cloud_photo_row(client, ctx: ChildPass, remote: dict, *, materialize: bool) -> None:
@@ -845,7 +847,8 @@ def acknowledge_child_media(ctx: ChildPass) -> int:
 
     try:
         return acknowledge_photo_media(ctx.observation_id, ctx.media_outcomes, before=ctx.media_before,
-                                       edit_seq=ctx.edit_seq_before)
+                                       edit_seq=ctx.edit_seq_before,
+                                       link=(ctx.obs_cloud_id, ctx.link_generation_before))
     except Exception as exc:
         _raise_if_fatal_child_error(exc)
         print(f'[cloud_sync] Observation {ctx.observation_id}: local media not acknowledged: {exc}', flush=True)

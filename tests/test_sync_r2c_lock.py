@@ -163,3 +163,23 @@ def test_a_database_the_startup_migration_never_saw_is_refused(tmp_path, monkeyp
         conn.close()
     with exclusive_sync():
         assert sync_lock.sync_lock_held()
+
+
+def test_the_repair_tool_never_migrates_a_profile(tmp_path, monkeypatch, capsys):
+    """R2b challenge round 1 item 4: one migration entry point; --apply on
+    an unmigrated profile is refused."""
+    import sqlite3
+
+    from tools import sync_b2_repair
+
+    path = tmp_path / "unmigrated.db"
+    sqlite3.connect(path).execute("CREATE TABLE observations (id INTEGER PRIMARY KEY)").connection.close()
+    monkeypatch.setattr(schema, "get_database_path", lambda: str(path))
+    monkeypatch.setattr("sys.argv", ["sync_b2_repair", "--apply"])
+
+    assert sync_b2_repair.main() == 2
+    conn = sqlite3.connect(path)
+    try:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'observation_sync_meta'").fetchone()
+    finally:
+        conn.close()

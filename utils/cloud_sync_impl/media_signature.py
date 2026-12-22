@@ -180,7 +180,7 @@ _FILE_KEYS = ('filepath', 'original_filepath')
 
 
 def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before: str | None,
-                            edit_seq: int | None = None) -> int:
+                            edit_seq: int | None = None, link: tuple | None = None) -> int:
     """Acknowledge each photo's media entry from its own outcome this sync
     (redesign §11.4 R2b), never from the observation's state at the end of a
     pass. ``outcomes``: local photo id -> ``PHOTO_*``. ``before``: the
@@ -192,7 +192,8 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
     before the work (``sent``), the one acknowledged earlier (``metadata``)
     or the one installed (``installed``). Returns the entries stored. A
     ``sent`` photo whose file changed meanwhile owes the next media sync (R2c
-    round 1 item 7)."""
+    round 1 item 7). ``link``: ``(cloud id, link generation)`` the work was
+    done under; an unlink, relink or account reset since stores nothing."""
     from database import observation_sync_state as state
     from utils.cloud_sync_impl.sync_state import _with_state_cursor
 
@@ -206,6 +207,14 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
         row = cursor.execute('SELECT sync_edit_seq FROM observations WHERE id = ?', (obs_id,)).fetchone()
         return int(row[0] or 0) if row else None
 
+    def _linked(cursor):
+        if link is None:
+            return True
+        row = cursor.execute('SELECT cloud_id, sync_link_generation FROM observations WHERE id = ?',
+                             (obs_id,)).fetchone()
+        return bool(row) and (str(row[0] or '').strip(), int(row[1] or 0)) == (str(link[0] or '').strip(),
+                                                                               int(link[1] or 0))
+
     revision = _with_state_cursor(False, _revision)
     earlier = state._signature_entries(before) if str(before or '').strip() else {}
     current = state._signature_entries(_local_cloud_media_signature(obs_id))
@@ -214,6 +223,8 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
     def write(cursor):
         nonlocal replaced
         cursor.execute('BEGIN IMMEDIATE')
+        if not _linked(cursor):
+            return 0                # the work was another link's
         fresh = edit_seq is not None and revision == int(edit_seq) and _revision(cursor) == revision
         stored = 0
         for image_id, outcome in sorted(wanted.items()):

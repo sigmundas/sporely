@@ -879,8 +879,9 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
         if str(tombstone.get('intent') or '') != 'local':
             # Not the user's removal here (observed, or of unknown origin: an
             # older build's record): never sent, completed (owner decision
-            # 2026-12-22).
-            mark_image_tombstone_synced(cloud_image_id)
+            # 2026-12-22); only while it is still that record (a removal the
+            # user makes meanwhile is the user's).
+            complete_unsent_removal(cloud_image_id)
             continue
         local_image_id = _safe_int(tombstone.get('local_image_id')) or _retained_image_id(cloud_image_id)
         if local_image_id > 0 and (
@@ -927,6 +928,24 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
         print(f'[cloud_sync] Image tombstone push complete: soft_deleted={sent}, failed={len(warnings)}',
               flush=True)
     return warnings
+
+
+def complete_unsent_removal(cloud_id: str) -> None:
+    """End a pending removal that is not the user's own (never sent): its
+    record goes when a local photo still holds the cloud row (the photo
+    stays in the cloud and reads as uploaded), else it is completed. A
+    record the user's own removal made ``local`` meanwhile is left alone."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        pending = "deleted_cloud_id = ? AND delete_synced_at IS NULL AND intent <> 'local'"
+        conn.execute(f'DELETE FROM image_tombstones WHERE {pending} AND deleted_cloud_id IN '
+                     f'(SELECT cloud_id FROM images WHERE cloud_id IS NOT NULL)', (str(cloud_id),))
+        conn.execute(f'UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) WHERE {pending}',
+                     (datetime.now(timezone.utc).isoformat(), str(cloud_id)))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _retained_image_id(cloud_id: str) -> int:
