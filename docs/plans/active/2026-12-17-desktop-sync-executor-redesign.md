@@ -1557,6 +1557,55 @@ the conversion run twice (idempotent); an exception injected inside it
 round-2 item 2 cases (a moved file-less photo's removal, an observed
 removal whose local image survived).
 
+### 10.6 R5: the measurement deletion queue (owner decision 2026-12-23, §11.7 item 14 C)
+
+Approved by the owner on 2026-12-23. One new table, created by
+`ensure_observation_sync_state_schema` in its own savepoint
+(`r5_measurement_tombstones`). It starts empty: nothing is converted and no
+marker is needed (a deletion made before the table existed is never sent).
+
+```sql
+CREATE TABLE IF NOT EXISTS measurement_tombstones (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id         INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    deleted_cloud_id       TEXT    UNIQUE,      -- spore_measurements.id in the cloud; NULL when the
+                                                -- row had no link yet (its create may be unanswered)
+    sync_key               TEXT    UNIQUE,      -- the deleted row's key: names the cloud row of an
+                                                -- unanswered create
+    deleted_image_cloud_id TEXT    NOT NULL,    -- the cloud photo it sat on: the send is pinned to it
+    intent                 TEXT    NOT NULL CHECK (intent IN ('local')),
+                                                -- whose deletion it is, stated by every writer; only
+                                                -- the user's own is ever recorded
+    deleted_at             TEXT    NOT NULL,
+    CHECK (deleted_cloud_id IS NOT NULL OR sync_key IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_measurement_tombstones_observation
+    ON measurement_tombstones(observation_id);
+```
+
+*Written* only by the two model functions that carry out a user's own
+deletion, in the transaction that deletes the local row:
+`MeasurementDB.delete_measurement` and
+`MeasurementDB.replace_calibration_measurement` (the old scale bar). Only for
+a measurement of a linked observation on a photo with a cloud row that is not
+kept only on this device.
+
+| Local event | Cloud deletion queued? |
+|---|---|
+| the user deletes a measurement | yes |
+| the scale bar is set again (the old bar is replaced) | yes, for the old bar |
+| rescale, recalibration, crop, a changed category | no: the row is edited in place (a PATCH) |
+| the user deletes a photo | no: the photo's own removal hides its measurements, and a restore on the web brings both back; an entry queued earlier stays |
+| the user deletes an observation | no: its own delete intent takes the children (`ON DELETE CASCADE` on the server); queued entries go with the local row |
+| a photo is moved to another observation, or republished | no: its measurements become new rows with new keys |
+| a pull, an observed cloud removal, an unlink, an account reset, an import, a restore | no; an unlink or reset drops the queued entries, a restored backup starts with an empty queue |
+
+*Ends* in the commit that acknowledges the deletion, when the cloud
+observation no longer holds the row (gone, or moved away with its photo), or
+when the user chooses in the dialog to keep or download the cloud copy.
+Policy: full backup keeps the table, a restore empties it; portable export
+strips it; no import writes it.
+
 ## 11. Re-scope after S4b (proposal)
 
 Proposal of 2026-12-20, revised after a Codex plan challenge (§11.5).
@@ -2125,6 +2174,22 @@ S4c, S5 and S6 are replaced and will not be implemented.
     microscope photo leaves its bytes in the cloud: not a blocker for this
     release**, but a follow-up straight after it (sporely-web's
     media-key-retirement plan, Stages 0b and 1).
+
+14. (2026-12-23, the questions of the R3 record, before R5.) (A) **The free
+    statistics text** (`observations.spore_statistics`) leaves out
+    measurements kept only on this device, including the measurements of
+    kept photos. (B) **While another photo or measurement of the observation
+    is under review**, the mosaic job may delete an outdated mosaic (the
+    exact-deletion rules of R3), but renders and uploads nothing. (C) **A
+    measurement deleted on the desktop is deleted in the cloud.** One new
+    local table queues it (schema §10.6). Only an explicit user deletion on
+    this device queues one: never a missing local row, a pull, an observed
+    remote deletion, an unlink, an account reset, an import or restore, or a
+    measurement kept only here; deletions made before the table existed are
+    not sent. The send is pinned to `row_version` and parent, under the
+    review lock and the privacy hold, and goes to review when the cloud row
+    changed since the baseline; a pull does not bring the measurement back
+    before it is sent; statistics, summaries and the mosaic follow it.
 
 ### 11.8 Stage records
 
