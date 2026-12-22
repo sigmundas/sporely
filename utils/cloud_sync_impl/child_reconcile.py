@@ -103,6 +103,10 @@ class ChildPass:
     #: its media acknowledgement (R2b).
     media_outcomes: dict[int, str] = field(default_factory=dict)
     media_files: dict[int, dict] = field(default_factory=dict)
+    #: Photos whose bytes went this pass, with the generation sent: kept as
+    #: their file receipt even when the photo itself waits (a held
+    #: measurement), so the same bytes are never owed again.
+    bytes_sent: dict[int, dict] = field(default_factory=dict)
     #: A media push's byte options: the UI's per-photo preparation
     #: (``prepare_photo_cb(observation, image_row, progress_cb)``), its
     #: progress callback and the original-upload summary.
@@ -380,6 +384,8 @@ def _send_photo_bytes(client, ctx: ChildPass, img: dict, remote: dict | None, ow
     push_photo_bytes(client, _observation_row(ctx), ctx.obs_cloud_id, dict(ImageDB.get_image(local_id) or img),
                      remote, owed, prepare_photo_cb=ctx.prepare_photo_cb, progress=ctx.progress,
                      original_summary=ctx.original_summary)
+    if generation is not None:
+        ctx.bytes_sent[local_id] = dict(generation)
     ctx.photo_outcome(local_id, PHOTO_SENT, file=generation)
 
 
@@ -813,13 +819,17 @@ def _write_anchor_purpose(client, ctx: ChildPass, local_id: int, remote_row: dic
     )
 
     cloud_id = str(remote_row.get('id') or '').strip()
-    send_child_patch(
+    acknowledged = send_child_patch(
         client, observation_id=ctx.observation_id, obs_cloud_id=ctx.obs_cloud_id,
         link_generation=_link_generation(ctx.observation_id), kind='photo', cloud_id=cloud_id,
         local_id=int(local_id), body={'metadata_purpose': purpose}, remote_row=remote_row,
         authority=AUTOMATIC, baseline_of=photo_baseline_of,
         previous_baseline=baseline_photos(ctx.obs_cloud_id).get(cloud_id),
     )
+    if isinstance(acknowledged, dict) and acknowledged:
+        # The row as it is now: the pass's later write of this photo is
+        # pinned to the version this one produced, never the one before.
+        ctx.photos[cloud_id] = {**dict(remote_row), **acknowledged}
 
 
 def _kept_measurement_ids(ctx: ChildPass) -> set[int]:
@@ -1002,7 +1012,8 @@ def acknowledge_child_media(ctx: ChildPass) -> int:
 
     try:
         return acknowledge_photo_media(ctx.observation_id, ctx.media_outcomes, before=ctx.media_before,
-                                       files=ctx.media_files, edit_seq=ctx.edit_seq_before,
+                                       files=ctx.media_files, byte_receipts=ctx.bytes_sent,
+                                       edit_seq=ctx.edit_seq_before,
                                        link=(ctx.obs_cloud_id, ctx.link_generation_before))
     except Exception as exc:
         _raise_if_fatal_child_error(exc)

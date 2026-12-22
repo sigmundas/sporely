@@ -341,7 +341,8 @@ def bytes_owed(client, observation_id: int, img: dict, remote: dict | None, *,
     purpose = str(img.get('file_purpose') or '').strip().lower()
     if role == 'cloud_recovery_cache' or purpose == 'cache':
         return None, None
-    filepath = str(img.get('filepath') or '').strip()
+    # (The file the preparation reads: the working file, else its original.)
+    filepath = str(img.get('filepath') or img.get('original_filepath') or '').strip()
     if not str(img.get('cloud_id') or '').strip():
         if local_id not in pending_unlinked:
             return None, None
@@ -420,6 +421,7 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             progress(f'Uploading cloud image {local_image_id}…')
         print(f'[cloud_sync] Observation {obs_id}: uploading cloud image bytes image_id={local_image_id} '
               f'cloud_image_id={img_cloud_id or "new"} owed={owed} storage_path={storage_path}')
+        _require_byte_operation_allowed(obs_id, local_image_id, img_cloud_id)
         if owed == OWED_CREATE:
             img_cloud_id = client.push_image_metadata(img, obs_cloud_id, storage_path)
             adopted = take_adopted_child(client, 'observation_images', img_cloud_id)
@@ -428,6 +430,10 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 # go to the row's reserved key (one object, never a new key).
                 remote = adopted
                 storage_path = _normalize_cloud_media_key(adopted.get('storage_path'))
+            # Linked as soon as the row exists: a failed upload leaves a
+            # linked photo whose unacknowledged file is owed again (to the
+            # same key), and whose removal is an ordinary linked-row removal.
+            _commit_photo_link(obs_id, local_image_id, img_cloud_id)
         elif owed == OWED_ATTACH:
             pending = _load_pending_image_promotion_key(obs_id, local_image_id)
             if pending and pending == _normalize_cloud_media_key((remote or {}).get('storage_path')):
@@ -441,6 +447,7 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             # (A legacy recovery link, or a row adopted without a key, is
             # another database's row: its media are never written.)
             mark_child_create_pending(obs_id)
+            _require_byte_operation_allowed(obs_id, local_image_id, img_cloud_id)
             try:
                 key = client.upload_image_file(
                     upload_path, obs_cloud_id, img_cloud_id, storage_path=storage_path, upload_meta=upload_meta,
@@ -476,7 +483,8 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 mark_observation_child_pending(obs_id)
                 raise CloudSyncError(f'image {local_image_id}: linked to its cloud row without bytes; '
                                      f'its upload is owed')
-            return                  # the adoption writes nothing: no original either
+            if is_legacy_link(adopted):
+                return              # another database's row: no original either
         original_key = (remote or {}).get('original_storage_path')
         if _original_owed(client, img, {'original_storage_path': original_key}):
             _push_original(client, obs, obs_cloud_id, img, img_cloud_id, upload_meta, warnings, original_summary)
@@ -492,6 +500,38 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 pass
 
 
+def _require_byte_operation_allowed(observation_id: int, image_id: int, cloud_id: str) -> None:
+    """Read again right before a row is created or reserved and before the
+    object is sent (preparation can take long): the observation's binding
+    and the photo's row are unchanged, no review locks the photo and no
+    privacy narrowing waits. Raises ``ChildOpHeld``."""
+    from database import observation_sync_state as state
+    from utils.cloud_sync_impl.disclosure import privacy_hold
+    from utils.cloud_sync_impl.sync_commit import AUTOMATIC, review_lock
+    from utils.cloud_sync_impl.sync_writer import ChildOpHeld
+
+    unit = state.photo_unit(cloud_id) if cloud_id else state.photo_unit(local_id=int(image_id))
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        row = cursor.execute('SELECT observation_id, cloud_id FROM images WHERE id = ?', (int(image_id),)).fetchone()
+        reason = None
+        if row is None or int(row[0] or 0) != int(observation_id) or not child_write_allowed(cursor, observation_id):
+            reason = 'binding'
+        elif str(row[1] or '').strip() not in ('', str(cloud_id or '').strip()):
+            reason = 'binding'
+        elif review_lock(cursor, int(observation_id), [unit], AUTOMATIC):
+            reason = 'review'
+        elif privacy_hold(cursor, int(observation_id)):
+            reason = 'privacy'
+        conn.commit()
+    finally:
+        conn.close()
+    if reason:
+        raise ChildOpHeld(f'photo {image_id}: its bytes wait ({reason} changed since the decision)', reason=reason,
+                          units=[unit])
+
+
 def _commit_photo_link(observation_id: int, image_id: int, cloud_id: str) -> None:
     """The link and the cleared create markers commit together, only after
     the row's bytes (if any) were sent: a crash before this repeats the same
@@ -503,8 +543,14 @@ def _commit_photo_link(observation_id: int, image_id: int, cloud_id: str) -> Non
             # Unlinked, reset or edited since this push read the observation.
             conn.rollback()
             raise CloudSyncError(f'obs {observation_id}: changed during the image upload; left pending')
-        conn.execute('UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
-                     (cloud_id, datetime.now(timezone.utc).isoformat(), image_id))
+        linked = conn.execute(
+            "UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ? AND observation_id = ? "
+            "AND (TRIM(COALESCE(cloud_id, '')) = '' OR cloud_id = ?)",
+            (cloud_id, datetime.now(timezone.utc).isoformat(), image_id, observation_id, cloud_id)).rowcount
+        if not linked:
+            # Moved to another observation, or linked elsewhere, meanwhile.
+            conn.rollback()
+            raise CloudSyncError(f'image {image_id}: moved or relinked during its upload; not linked')
         clear_legacy_marker(conn, 'images', image_id)
         clear_child_create_pending(conn, observation_id)
         conn.commit()
@@ -572,6 +618,8 @@ def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, img_cloud_id
             source_path, obs_cloud_id, img_cloud_id, storage_path=key, upload_meta=original_meta,
             observation_id=obs_id, image_id=local_image_id,
         )
+        if not _normalize_cloud_media_key(uploaded):
+            raise CloudSyncError(f'image {local_image_id}: its original source is missing; nothing uploaded')
     except CloudSyncError as exc:
         if not isinstance(exc, WriteNoAnswerError):
             # Refused: no object stays behind the key (sent and unanswered,
@@ -590,7 +638,7 @@ def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, img_cloud_id
         message = f'original upload failed for image {local_image_id} from {source_kind}: {exc}'
         warnings.append(message)
         raise CloudSyncError(message) from exc
-    if _normalize_cloud_media_key(uploaded or key):
+    if _normalize_cloud_media_key(uploaded):
         if profiler is not None:
             try:
                 profiler.record_original_upload_success(source_size)

@@ -30,7 +30,6 @@ from utils.cloud_sync_impl.progress import (
     _increment_sync_summary,
 )
 from utils.cloud_sync_impl.reconciliation.values import _parse_sync_timestamp
-from utils.cloud_sync_impl.sync_state import _clear_local_cloud_media_signature
 
 
 _CLOUD_PENDING_IMAGE_REPAIR_VERSION_SETTING = 'cloud_pending_image_repair_version'
@@ -465,13 +464,8 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
         len(dirty_ids),
     )
 
-    for obs_id in dirty_ids:
-        try:
-            _clear_local_cloud_media_signature(obs_id)
-        except Exception as exc:
-            print(
-                f"[cloud_sync] Could not clear local media signature for observation {obs_id}: {exc}"
-            )
+    # (Each photo's acknowledged file generation stays: it is that photo's
+    # byte evidence, and a pending sibling never makes it owed again; R2b.)
 
     conn = get_connection()
     try:

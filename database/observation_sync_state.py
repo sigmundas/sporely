@@ -1098,6 +1098,7 @@ def store_photo_media_signatures(cursor, observation_id: int, signature: str, *,
                 if _table_exists(cursor, "images") else None
             if holder is not None and not (owner and _int_or_zero(owner[0]) == int(observation_id)):
                 continue
+        entry = _keep_acknowledged_digest(cursor, image_id, entry)
         cursor.execute("INSERT OR REPLACE INTO sync_photo_media_signatures (image_id, observation_id, entry, "
                        "stored_at) VALUES (?, ?, ?, ?)", (image_id, int(observation_id), _value_text(entry), _now()))
         stored += 1
@@ -1106,6 +1107,28 @@ def store_photo_media_signatures(cursor, observation_id: int, signature: str, *,
                    + (f" AND image_id NOT IN ({','.join('?' for _ in kept)})" if kept else ""),
                    (int(observation_id), *kept))
     return stored
+
+
+def _keep_acknowledged_digest(cursor, image_id: int, entry: dict) -> dict:
+    """A re-stored entry keeps the file digest acknowledged with the same
+    file (path, size and time unchanged): the digest is byte evidence that a
+    stat-only signature does not carry (R2b)."""
+    previous = cursor.execute("SELECT entry FROM sync_photo_media_signatures WHERE image_id = ?",
+                              (int(image_id),)).fetchone()
+    if previous is None:
+        return entry
+    try:
+        old_file = ((json.loads(str(previous[0])) or {}).get("image") or {}).get("filepath") or {}
+    except ValueError:
+        return entry
+    new_file = (entry.get("image") or {}).get("filepath")
+    if not isinstance(new_file, dict) or not old_file.get("sha256") or new_file.get("sha256"):
+        return entry
+    if any(old_file.get(key) != new_file.get(key) for key in ("path", "size", "mtime_ns")):
+        return entry
+    image = dict(entry.get("image") or {})
+    image["filepath"] = {**new_file, "sha256": old_file["sha256"]}
+    return {**entry, "image": image}
 
 
 def store_photo_media_entry(cursor, observation_id: int, image_id: int, entry: dict) -> None:
@@ -2581,8 +2604,7 @@ def child_write_allowed_for_image(cursor, image_id) -> bool:
 # generation (``stage_file_install``), and a second commit points the row at
 # the new path only while the old file still has that generation and the row
 # still names it (``finish_file_install``). Neither file is ever deleted.
-# An install a crash interrupted is finished at startup under the same
-# check, or dropped with both files kept.
+# An install a crash interrupted is dropped at startup with both files kept.
 
 
 def file_generation_now(path) -> dict | None:
@@ -2652,14 +2674,11 @@ def finish_file_install(cursor, install_id: int, *, allowed=None) -> dict | None
     return installed
 
 
-def finish_pending_file_installs(cursor) -> int:
-    """Startup: finish every install a crash interrupted, under the same
-    check (or drop it, both files kept). Returns the installs finished."""
+def drop_interrupted_file_installs(cursor) -> int:
+    """Startup: an install a crash interrupted is dropped, both files kept
+    (its record holds no binding or review to check the switch against;
+    the next pull downloads the photo again). Returns the installs dropped."""
     if not _table_exists(cursor, "sync_pending_file_installs"):
         return 0
-    finished = 0
-    for (install_id,) in cursor.execute(
-            "SELECT install_id FROM sync_pending_file_installs ORDER BY install_id").fetchall():
-        if finish_file_install(cursor, int(install_id)) is not None:
-            finished += 1
-    return finished
+    cursor.execute("DELETE FROM sync_pending_file_installs")
+    return max(0, cursor.rowcount or 0)

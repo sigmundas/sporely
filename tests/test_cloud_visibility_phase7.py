@@ -1382,12 +1382,12 @@ def test_push_images_for_observation_leaves_image_pending_when_worker_upload_fai
 
     assert result is False
     # The row is created via push_metadata BEFORE the bytes upload. R2b: a
-    # failed upload keeps the row it created (no DELETE rollback; the next
-    # sync adopts it by sync_key and uploads to its key), and the local
-    # photo stays unlinked and pending.
+    # failed upload keeps the row it created (no DELETE rollback) and the
+    # photo is linked to it as soon as it exists; its file is not
+    # acknowledged, so the next media sync uploads it to that row's key.
     assert order.index("push_metadata") < order.index("upload_file")
     assert delete_calls == []
-    assert row == (None, None)
+    assert row[0] is not None
 
 
 def test_push_images_for_observation_skips_already_synced_image_without_uploading(

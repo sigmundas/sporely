@@ -184,8 +184,8 @@ _FILE_KEYS = ('filepath', 'original_filepath')
 
 
 def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before: str | None,
-                            files: dict | None = None, edit_seq: int | None = None,
-                            link: tuple | None = None) -> int:
+                            files: dict | None = None, byte_receipts: dict | None = None,
+                            edit_seq: int | None = None, link: tuple | None = None) -> int:
     """Acknowledge each photo's media entry from its own outcome this sync
     (redesign §11.4 R2b), never from the observation's state at the end of a
     pass. ``outcomes``: local photo id -> ``PHOTO_*``. ``files``: local photo
@@ -200,14 +200,17 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
     keeps the file acknowledged earlier. Returns the entries stored. A
     ``sent`` photo whose file changed meanwhile owes the next media sync.
     ``link``: ``(cloud id, link generation)`` the work was done under; an
-    unlink, relink or account reset since stores nothing."""
+    unlink, relink or account reset since stores nothing. ``byte_receipts``:
+    photos whose bytes went this sync, with the generation sent; a photo
+    that waits for something else (a held measurement) keeps its other
+    entry as acknowledged before and takes only that file receipt."""
     from database import observation_sync_state as state
     from utils.cloud_sync_impl.sync_state import _with_state_cursor
 
     obs_id = _safe_int(observation_id)
     wanted = {int(k): v for k, v in (outcomes or {}).items()
               if v in (PHOTO_SENT, PHOTO_INSTALLED, PHOTO_METADATA) and _safe_int(k) > 0}
-    if obs_id <= 0 or not wanted:
+    if obs_id <= 0 or not (wanted or byte_receipts):
         return 0
     generations = {int(k): dict(v) for k, v in (files or {}).items() if isinstance(v, dict)}
 
@@ -256,6 +259,14 @@ def acknowledge_photo_media(observation_id: int | str, outcomes: dict, *, before
             state.store_photo_media_entry(cursor, obs_id, image_id,
                                           {**entry, 'image': {**dict(entry.get('image') or {}), **acknowledged}})
             stored += 1
+        for image_id, generation in sorted((byte_receipts or {}).items()):
+            if int(image_id) in wanted or not isinstance(generation, dict):
+                continue
+            previous = state.photo_media_entry(cursor, int(image_id)) or earlier.get(int(image_id))
+            if previous is None:
+                continue
+            state.store_photo_media_entry(cursor, obs_id, int(image_id), {
+                **previous, 'image': {**dict(previous.get('image') or {}), 'filepath': dict(generation)}})
         return stored
 
     stored = _with_state_cursor(True, write)

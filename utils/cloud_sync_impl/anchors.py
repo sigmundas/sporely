@@ -534,12 +534,25 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
 
 def _commit_anchor_link(obs_local_id: int, local_image_id: int, cloud_image_id: str) -> None:
     """Commit a new anchor link with its cleared create markers, together."""
+    from database.observation_sync_state import child_write_allowed
+
     conn = get_connection()
     try:
-        conn.execute(
-            'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
-            (str(cloud_image_id), datetime.now(timezone.utc).isoformat(), int(local_image_id)),
-        )
+        conn.execute('BEGIN IMMEDIATE')
+        linked = 0
+        if child_write_allowed(conn.cursor(), int(obs_local_id)):
+            # Only the unlinked photo of this observation the create was
+            # made for (a photo moved meanwhile keeps its id, not its parent).
+            linked = conn.execute(
+                "UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ? AND observation_id = ? "
+                "AND TRIM(COALESCE(cloud_id, '')) = ''",
+                (str(cloud_image_id), datetime.now(timezone.utc).isoformat(), int(local_image_id),
+                 int(obs_local_id)),
+            ).rowcount
+        if not linked:
+            conn.rollback()
+            raise CloudSyncError(f'image {local_image_id}: moved, relinked or edited while its anchor was '
+                                 f'created; not linked')
         clear_legacy_marker(conn, 'images', int(local_image_id))
         clear_child_create_pending(conn, int(obs_local_id))
         conn.commit()

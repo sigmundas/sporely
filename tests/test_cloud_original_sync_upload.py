@@ -5,7 +5,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
-from tests.sync_state_helpers import inventory_from_reads, push_photos  # noqa: E402
+from tests.sync_state_helpers import inventory_from_reads, migrate_sync_state, push_photos  # noqa: E402
 from utils import original_sync_policy as policy
 
 
@@ -40,6 +40,8 @@ def _create_sync_db(tmp_path: Path) -> Path:
             );
             """
         )
+        conn.commit()
+        migrate_sync_state(conn)    # (a sync refuses an unmigrated database)
         conn.commit()
     finally:
         conn.close()

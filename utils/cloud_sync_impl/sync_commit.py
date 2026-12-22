@@ -1295,6 +1295,10 @@ def install_downloaded_photo(*, observation_id: int, cloud_observation_id: str, 
     the same cloud observation and link generation, the photo is still that
     cloud photo's, and no review locks it. Returns the installed file's
     generation; ``None`` when the install was dropped (both files kept)."""
+    from pathlib import Path
+
+    if str(old_path or '').strip() and Path(str(old_path)).exists():
+        return None                 # the missing file came back while it was downloaded: kept, not replaced
     conn = get_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')

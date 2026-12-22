@@ -103,7 +103,9 @@ def test_an_install_is_dropped_when_a_file_appeared_at_the_old_path(two_desktops
     assert new_path.exists() and Path(old_path).exists(), "both files kept"
 
 
-def test_startup_finishes_an_interrupted_install(two_desktops, tmp_path, monkeypatch):
+def test_startup_drops_an_interrupted_install_and_keeps_both_files(two_desktops, tmp_path, monkeypatch):
+    """An interrupted install's record holds no binding or review to check
+    the switch against: startup drops it (the next pull downloads again)."""
     cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
     new_path = tmp_path / "staged.jpg"
     new_path.write_bytes(b"downloaded")
@@ -112,11 +114,30 @@ def test_startup_finishes_an_interrupted_install(two_desktops, tmp_path, monkeyp
         state.stage_file_install(conn.cursor(), image_id=image_id, reason="materialize", old_path=old_path,
                                  new_path=str(new_path))
         conn.commit()               # (the crash: the second commit never ran)
-        assert state.finish_pending_file_installs(conn.cursor()) == 1
+        assert state.drop_interrupted_file_installs(conn.cursor()) == 1
         conn.commit()
     finally:
         conn.close()
-    assert _row("images", image_id)["filepath"] == str(new_path)
+    assert _row("images", image_id)["filepath"] == old_path
+    assert new_path.exists()
+    assert _installs() == []
+
+
+def test_a_file_restored_by_the_user_during_the_download_is_kept(two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id, obs_cloud_id, old_path = _missing_photo(tmp_path, monkeypatch)
+    real_download = image_pull._download_cloud_photo
+
+    def _download_while_restored(*args, **kwargs):
+        path = real_download(*args, **kwargs)
+        Path(old_path).write_bytes(b"restored by the user")
+        return path
+
+    monkeypatch.setattr(image_pull, "_download_cloud_photo", _download_while_restored)
+
+    reconcile_children(cloud.client(), obs_id, obs_cloud_id)
+
+    assert _row("images", image_id)["filepath"] == old_path
+    assert Path(old_path).read_bytes() == b"restored by the user"
     assert _installs() == []
 
 
@@ -172,3 +193,81 @@ def test_a_file_replaced_outside_the_app_on_a_clean_observation_is_uploaded_by_t
     cloud.media_requests.clear()
     assert _push(cloud.client())["errors"] == []
     assert not [r for r in cloud.media_requests if r[0] == "PUT"], "acknowledged: no upload loop"
+
+
+# ── Codex challenge round 1 (R2b part 2) ─────────────────────────────────────
+
+
+def test_a_pending_sibling_never_makes_acknowledged_photos_owed_again(two_desktops, tmp_path):
+    """Round 1 item 11: the pending-image scan marks the observation but
+    keeps every acknowledged photo's file receipt."""
+    from tests.test_cloud_sync_baseline_loop import _linked_field_image
+    from tests.test_sync_key_child_identity import _image
+    from utils.cloud_sync_impl.pending_images import _mark_cloud_observations_dirty_for_pending_local_images
+
+    cloud, obs_id, image_id, _obs_cloud_id, _image_cloud_id = _linked_field_image(tmp_path)
+    before = _entries(obs_id)[image_id]
+    _image(obs_id, tmp_path, name="second.jpg")
+
+    assert _mark_cloud_observations_dirty_for_pending_local_images(include_pending_local_media_uploads=True)
+
+    assert _entries(obs_id)[image_id] == before
+
+
+def test_a_photo_waiting_for_a_held_measurement_does_not_upload_its_bytes_again(two_desktops, tmp_path):
+    """Round 1 item 12: the bytes that went are the photo's file receipt even
+    while a held measurement keeps the photo waiting."""
+    from tests.test_sync_key_child_identity import _push
+
+    cloud, obs_id, image_id, measurement_id, _obs_cloud_id = _linked_full(tmp_path)
+    measurement_cloud = str(_row("spore_measurements", measurement_id)["cloud_id"])
+    record_child_review(obs_id, [state.measurement_unit(measurement_cloud)], reasons=["test"])
+    with open(_row("images", image_id)["filepath"], "ab") as handle:
+        handle.write(b"edited here")
+
+    cloud.media_requests.clear()
+    _push(cloud.client())
+    assert [k for m, k in cloud.media_requests if m == "PUT"], "the changed bytes went"
+
+    cloud.media_requests.clear()
+    _push(cloud.client())
+    assert not [k for m, k in cloud.media_requests if m == "PUT"], "never the same bytes again"
+
+
+def test_an_original_upload_that_sends_nothing_is_a_failure(tmp_path, monkeypatch):
+    """Round 1 item 5: an uploader that returns no key (its source vanished)
+    is no original; its reserved key is released."""
+    import pytest
+
+    from utils.cloud_sync_impl.errors import CloudSyncError
+
+    source = tmp_path / "original.jpg"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
+                        lambda _img: {"source_path": str(source), "source_kind": "filepath"})
+    monkeypatch.setattr(image_push, "cloud_image_bytes_desired", lambda *_a, **_k: True)
+    patches, removed = [], []
+
+    class _Client:
+        user_id = "u1"
+
+        def _build_original_storage_path(self, obs, img, path):
+            return "u1/obs/originals/img/original.jpg"
+
+        def set_image_original_storage_path(self, img, key):
+            patches.append(("set", key))
+
+        def upload_original_image_file(self, *_a, **_k):
+            return None
+
+        def _storage_remove(self, keys):
+            removed.extend(keys)
+
+        def _patch(self, path, body, **_k):
+            patches.append(("clear", body))
+
+    summary: dict = {}
+    with pytest.raises(CloudSyncError):
+        image_push._push_original(_Client(), {"id": 1}, "obs", {"id": 7}, "img", {}, [], summary)
+    assert ("clear", {"original_storage_path": None}) in patches
+    assert summary.get("uploaded") is None and summary.get("failed_uploads") == 1

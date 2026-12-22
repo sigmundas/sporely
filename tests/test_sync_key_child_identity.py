@@ -671,15 +671,16 @@ def test_kill_after_upload_before_confirmation_reuses_the_key(two_desktops, monk
         _push(cloud.client())
     [reserved] = cloud.rows("observation_images")
     assert set(cloud.objects) == {reserved["storage_path"]}, "bytes landed, thumbnail and confirmation did not"
-    assert _row("images", image_id)["cloud_id"] is None
+    # R2b: linked as soon as its row exists; its unacknowledged file stays owed.
+    assert str(_row("images", image_id)["cloud_id"]) == str(reserved["id"])
 
     _fault(monkeypatch, None)
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
     assert row["id"] == reserved["id"]
     assert set(cloud.objects) == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
-    # First run: the create. Retry: the same create, adopted; no PATCH of it.
-    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST", "POST"]
+    # First run: the create. Retry: the linked row's bytes, to its key; never a second row.
+    assert [w["method"] for w in cloud.writes("observation_images")].count("POST") == 1
     assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
@@ -1147,7 +1148,7 @@ def test_an_upload_timeout_keeps_the_reserved_row_and_key_for_the_retry(two_desk
     assert reserved["storage_path"]
     assert cloud.writes("observation_images", "DELETE") == [], "the reservation is never rolled back"
     assert set(cloud.objects) == ({reserved["storage_path"]} if when == "after" else set())
-    assert _row("images", image_id)["cloud_id"] is None
+    assert str(_row("images", image_id)["cloud_id"]) == str(reserved["id"]), "linked as soon as its row exists"
 
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
@@ -1157,8 +1158,8 @@ def test_an_upload_timeout_keeps_the_reserved_row_and_key_for_the_retry(two_desk
 
 
 def test_a_definite_upload_refusal_keeps_the_new_row_for_the_next_sync(two_desktops, tmp_path):
-    """R2b: a failed upload keeps the row it created (no DELETE rollback);
-    the next sync adopts the row by its sync_key and uploads to its key."""
+    """R2b: a failed upload keeps the row it created (no DELETE rollback)
+    and the photo linked to it; the next sync uploads to its key."""
     cloud = ChildCloud()
     obs_id = _observation()
     image_id = _image(obs_id, tmp_path, image_type="field")
@@ -1181,7 +1182,7 @@ def test_a_definite_upload_refusal_keeps_the_new_row_for_the_next_sync(two_deskt
     assert kept["storage_path"]
     assert [w["method"] for w in cloud.writes("observation_images")] == ["POST"], "never rolled back"
     assert cloud.objects == {}
-    assert _row("images", image_id)["cloud_id"] is None
+    assert str(_row("images", image_id)["cloud_id"]) == str(kept["id"]), "linked as soon as its row exists"
 
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")

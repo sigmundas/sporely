@@ -2146,11 +2146,10 @@ def init_database(
     from .observation_sync_state import ensure_observation_sync_state_schema
 
     sync_state_counts = ensure_observation_sync_state_schema(cursor)
-    # A staged file install a crash interrupted is finished under its check,
-    # or dropped with both files kept (V2).
-    from .observation_sync_state import finish_pending_file_installs
+    # A staged file install a crash interrupted is dropped, both files kept (V2).
+    from .observation_sync_state import drop_interrupted_file_installs
 
-    sync_state_counts["file_installs_finished"] = finish_pending_file_installs(cursor)
+    sync_state_counts["file_installs_dropped"] = drop_interrupted_file_installs(cursor)
 
     conn.commit()
     # The migrations' report (desktop sync redesign §10.4): once, after commit.

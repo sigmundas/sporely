@@ -1167,6 +1167,7 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _prepare_photo,
     _push_original,
     _record_original_skip,
+    _require_byte_operation_allowed,
     acknowledged_file,
     bytes_owed,
     file_generation,
