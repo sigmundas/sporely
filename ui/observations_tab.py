@@ -9789,10 +9789,8 @@ class ObservationsTab(QWidget):
             self._publish_measurement_has_gallery_data(measurement)
             for measurement in category_measurements
         )
-        spore_stats = MeasurementDB.get_statistics_for_observation(
-            observation_id,
-            measurement_category="spores",
-        )
+        # (Published as text: nothing kept only on this device.)
+        spore_stats = MeasurementDB.shared_spore_statistics(observation_id)
         return {
             "has_any_measurements": bool(all_measurements),
             "has_overlay_measurements": has_overlay_measurements,
@@ -9805,10 +9803,7 @@ class ObservationsTab(QWidget):
         stats_text = self._localize_spore_stats_for_publish(obs.get("spore_statistics"))
         if stats_text:
             return stats_text
-        stats = spore_stats if isinstance(spore_stats, dict) else MeasurementDB.get_statistics_for_observation(
-            observation_id,
-            measurement_category="spores",
-        )
+        stats = spore_stats if isinstance(spore_stats, dict) else MeasurementDB.shared_spore_statistics(observation_id)
         if not stats:
             return ""
         parent = self.window()

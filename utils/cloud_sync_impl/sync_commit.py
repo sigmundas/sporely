@@ -1023,20 +1023,6 @@ def _insert_downloaded_child(cursor, observation_id: int, child, inserted: dict)
     return local_id
 
 
-def _local_statistics(cursor, observation_id: int) -> str | None:
-    """The spore statistics of the observation's measurements as this
-    transaction sees them (the format of the desktop's statistics text)."""
-    from database.models import MeasurementDB
-
-    columns = [row[1] for row in cursor.execute('PRAGMA table_info(spore_measurements)').fetchall()]
-    rows = cursor.execute(
-        'SELECT m.* FROM spore_measurements m JOIN images i ON i.id = m.image_id WHERE i.observation_id = ?',
-        (int(observation_id),),
-    ).fetchall()
-    measurements = [dict(zip(columns, row)) for row in rows]
-    return MeasurementDB.format_spore_statistics(measurements)
-
-
 def _marker_state(cursor, observation_id: int):
     """What a resolution compares of the row's create marker: its state and
     when it was frozen (``None`` without one)."""
@@ -1199,11 +1185,21 @@ def commit_resolution(rebase) -> CommitResult:
                     f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
                     [*(child.local_columns[c] for c in columns), int(child.local_id)],
                 )
+        for kind, row_id in rebase.withdraw_kept:
+            state.withdraw_kept_local(cursor, kind, row_id)
+        for kind, row_id, entry in rebase.kept_local:
+            state.record_kept_local(cursor, kind, row_id, entry)
         edit_seq = int(rebase.edit_seq)
         local_units = set(rebase.local_units)
-        if rebase.statistics:
-            text = _local_statistics(cursor, obs_id)
-            if text is None and not any(child.deletion for child in rebase.children):
+        # The statistics text follows what the user keeps only here or
+        # uploads after all (owner decision 2026-12-23 A).
+        from database.models import MeasurementDB
+
+        stored = cursor.execute('SELECT spore_statistics FROM observations WHERE id = ?', (obs_id,)).fetchone()[0]
+        text = MeasurementDB.shared_spore_statistics_text(cursor, obs_id)
+        if rebase.statistics or (
+                (stored or None) != text and (rebase.withdraw_kept or (stored and rebase.kept_local))):
+            if text is None and not rebase.kept_local and not any(child.deletion for child in rebase.children):
                 # Nothing to recompute from: existing statistics are never
                 # cleared by a recompute.
                 conn.rollback()
@@ -1266,10 +1262,6 @@ def commit_resolution(rebase) -> CommitResult:
                            (obs_id,))
         if rebase.forget_photo_signatures:
             state.forget_photo_media_signatures(cursor, image_ids=rebase.forget_photo_signatures)
-        for kind, row_id in rebase.withdraw_kept:
-            state.withdraw_kept_local(cursor, kind, row_id)
-        for kind, row_id, entry in rebase.kept_local:
-            state.record_kept_local(cursor, kind, row_id, entry)
         if rebase.cancel_removals and state._table_exists(cursor, 'image_tombstones'):
             cursor.execute('DELETE FROM image_tombstones WHERE delete_synced_at IS NULL '
                            'AND (deleted_observation_cloud_id = ? OR deleted_observation_cloud_id IS NULL) '

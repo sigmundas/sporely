@@ -27,6 +27,7 @@ from .observation_sync_state import (
     CHILD_REVIEW_SQL,
     child_write_allowed,
     forget_cloud_binding,
+    kept_local_ids,
     mark_child_pending,
     queue_measurement_deletions,
     record_child_edits_for_images,
@@ -5035,14 +5036,75 @@ class MeasurementDB:
             MeasurementDB.get_measurements_for_observation(observation_id), measurement_category)
 
     @staticmethod
-    def format_spore_statistics(measurements) -> str | None:
+    def shared_spore_measurements(cursor, observation_id: int) -> List[dict]:
+        """The observation's measurements the statistics text may count:
+        none kept only on this device, nor any of a photo kept here (owner
+        decision 2026-12-23 A)."""
+        result = cursor.execute(
+            "SELECT m.* FROM spore_measurements m JOIN images i ON i.id = m.image_id WHERE i.observation_id = ?",
+            (int(observation_id),))
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, row)) for row in result.fetchall()]
+        measurements, photos = kept_local_ids(cursor, "measurement"), kept_local_ids(cursor, "photo")
+        return [row for row in rows if row["id"] not in measurements and row["image_id"] not in photos]
+
+    @staticmethod
+    def shared_spore_statistics(observation_id: int) -> dict:
+        """The statistics published as text (:meth:`shared_spore_measurements`)."""
+        conn = get_connection()
+        try:
+            rows = MeasurementDB.shared_spore_measurements(conn.cursor(), observation_id)
+        finally:
+            conn.close()
+        return MeasurementDB.statistics_from_measurements(rows, 'spores')
+
+    @staticmethod
+    def shared_spore_statistics_text(cursor, observation_id: int) -> str | None:
+        """The observation's statistics text as it should be now, under the
+        label (a language) the stored one has."""
+        stored = cursor.execute("SELECT spore_statistics FROM observations WHERE id = ?",
+                                (int(observation_id),)).fetchone()
+        label = re.match(r"[^\W\d_]+:", str((stored or [""])[0] or ""))
+        return MeasurementDB.format_spore_statistics(
+            MeasurementDB.shared_spore_measurements(cursor, observation_id),
+            label=label.group() if label else "Spores:")
+
+    @staticmethod
+    def refresh_kept_spore_statistics() -> list[int]:
+        """Rewrite the statistics text of every observation holding a
+        measurement kept only on this device whose text still counts it (a
+        choice made before the text left them out, or a kept photo moved
+        here). Recorded as this device's edit of that unit. Returns the
+        observations changed."""
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            measurements, photos = kept_local_ids(cursor, "measurement"), kept_local_ids(cursor, "photo")
+            if not measurements and not photos:
+                return []
+            stored = {row[2]: row[3] for row in cursor.execute(
+                "SELECT m.id, m.image_id, o.id, o.spore_statistics FROM spore_measurements m "
+                "JOIN images i ON i.id = m.image_id JOIN observations o ON o.id = i.observation_id "
+                "WHERE COALESCE(o.spore_statistics, '') <> ''").fetchall()
+                if row[0] in measurements or row[1] in photos}
+            wanted = {observation_id: MeasurementDB.shared_spore_statistics_text(cursor, observation_id)
+                      for observation_id in stored}
+        finally:
+            conn.close()
+        changed = sorted(key for key in stored if stored[key] != wanted[key])
+        for observation_id in changed:
+            ObservationDB.update_spore_statistics(observation_id, wanted[observation_id])
+        return changed
+
+    @staticmethod
+    def format_spore_statistics(measurements, *, label: str = "Spores:") -> str | None:
         """The observation's spore statistics text from these measurement
         rows (``None`` without spore measurements)."""
         stats = MeasurementDB.statistics_from_measurements(list(measurements or []), 'spores')
         if not stats:
             return None
         text = (
-            f"Spores: ({stats['length_min']:.1f}-){stats['length_p5']:.1f}-"
+            f"{label} ({stats['length_min']:.1f}-){stats['length_p5']:.1f}-"
             f"{stats['length_p95']:.1f}(-{stats['length_max']:.1f}) um"
         )
         if stats.get('width_mean', 0) > 0:

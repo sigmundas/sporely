@@ -20085,10 +20085,8 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.stats_table.update_stats(stats)
 
         if self.active_observation_id:
-            obs_stats = MeasurementDB.get_statistics_for_observation(
-                self.active_observation_id,
-                measurement_category='spores'
-            )
+            # (The stored text goes to the cloud: nothing kept only here.)
+            obs_stats = MeasurementDB.shared_spore_statistics(self.active_observation_id)
             self._update_observation_spore_statistics(self.active_observation_id, obs_stats)
 
     def _update_observation_spore_statistics(self, observation_id: int, stats: dict) -> None:
