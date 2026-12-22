@@ -1165,6 +1165,8 @@ from utils.cloud_sync_impl.image_push import (  # noqa: F401  (facade re-export)
     _remote_image_compare_payload,
     _prepared_item_remote_payload,
     _commit_photo_link,
+    _confirm_original,
+    _original_is_stored,
     _original_owed,
     _prepare_photo,
     _push_original,

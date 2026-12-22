@@ -15,12 +15,13 @@ import pytest
 import requests
 
 from database import observation_sync_state as state
-from database.models import ImageDB
+from database.models import ImageDB, ObservationDB
 from database.schema import get_connection
 from tests.test_sync_key_child_identity import (
     USER_ID,
     ChildCloud,
     _create_full,
+    _FakeResponse,
     _image,
     _Killed,
     _observation,
@@ -351,3 +352,60 @@ def test_a_photo_pulled_before_its_object_is_stored_is_downloaded_by_a_later_pul
     stored.append(True)
     cloud_sync.pull_all(cloud.client(), materialize_remote_images=True, full_pull=False)
     assert _value("SELECT observation_id FROM images WHERE cloud_id = ?", (str(row["id"]),)) == obs_id
+
+
+# ── The Codex review of this stage ───────────────────────────────────────────
+
+
+def _original_interrupted(tmp_path, monkeypatch, *, stored: bool):
+    """An already synced photo whose original's PUT is interrupted, before or
+    after the object was stored."""
+    cloud = ChildCloud()
+    obs_id = _observation()
+    image_id = _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
+    monkeypatch.setattr(image_push, "resolve_full_original_upload_source",
+                        lambda img: {"source_path": img["filepath"], "source_kind": "filepath"})
+    for row in cloud.tables["observation_images"]:
+        row.setdefault("original_storage_path", None)       # (the server returns every column)
+    ObservationDB.update_observation(obs_id, notes="edited")
+    real_media = cloud.media
+
+    def media(method, url, **kwargs):
+        if method.upper() == "PUT" and "/originals/" in url:
+            if stored:
+                real_media(method, url, **kwargs)
+            raise _Killed()
+        return real_media(method, url, **kwargs)
+
+    monkeypatch.setattr(cloud, "media", media)
+    with pytest.raises(_Killed):
+        _push(cloud.client())
+
+    def probing(method, url, **kwargs):
+        if method.upper() == "GET" and any(url.endswith(key) for key in cloud.objects):
+            return _FakeResponse(206, {})
+        return real_media(method, url, **kwargs)
+
+    monkeypatch.setattr(cloud, "media", probing)
+    return cloud, obs_id, image_id, cloud.rows("observation_images")[0]["original_storage_path"]
+
+
+def test_an_interrupted_original_of_a_settled_observation_is_visited_again(two_desktops, tmp_path, monkeypatch):
+    """Finding 4: no edit follows; the observation is selected by itself."""
+    cloud, _obs_id, _image_id, key = _original_interrupted(tmp_path, monkeypatch, stored=False)
+    assert key and key not in cloud.objects
+    assert _push(cloud.client())["errors"] == []
+    assert key in cloud.objects
+
+
+def test_a_stored_original_is_never_sent_over(two_desktops, tmp_path, monkeypatch):
+    """Finding 1: the original landed, only its confirmation was lost; the
+    file here may be a lesser copy by now."""
+    cloud, obs_id, image_id, key = _original_interrupted(tmp_path, monkeypatch, stored=True)
+    assert key in cloud.objects
+    cloud.media_requests.clear()
+    assert _push(cloud.client())["errors"] == []
+    assert key not in _puts(cloud), "the stored original is kept"
+    assert not cloud_sync._pending_original_key(obs_id, image_id), "and confirmed"

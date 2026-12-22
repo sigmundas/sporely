@@ -607,6 +607,29 @@ def _record_original_skip(img: dict, warnings: list[str], original_summary: dict
         original_summary[metric] = _safe_int(original_summary.get(metric)) + 1
 
 
+def _original_is_stored(client, key: str) -> bool:
+    """Whether storage holds the object of a bound, unconfirmed original key
+    (raises when it does not say): the source here may be a lesser copy by
+    now, so a stored original is never written again."""
+    try:
+        status = client._get_media_worker().probe_object_status(key)
+    except requests.RequestException as exc:
+        raise CloudSyncError(f'original {key}: could not be checked in storage: {exc}') from exc
+    if status not in (200, 206, 404):
+        raise CloudSyncError(f'original {key}: could not be checked in storage (HTTP {status})')
+    return status != 404
+
+
+def _confirm_original(observation_id: int, image_id: int) -> None:
+    _set_pending_original_key(observation_id, image_id, '')
+    conn = get_connection()
+    try:
+        clear_child_create_pending(conn, observation_id)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, remote: dict, upload_meta: dict,
                    warnings: list[str], original_summary: dict | None) -> None:
     """The photo's full-resolution original, its own outcome: a failure
@@ -632,8 +655,13 @@ def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, remote: dict
     original_meta = {**dict(upload_meta or {}), 'source_role': source.get('source_role'),
                      'source_kind': source_kind, 'upload_mode': 'full', 'upload_variant': 'original'}
     require_photo_bytes_allowed(obs_id, local_image_id, img_cloud_id)
-    # (A key the row already names is this device's own unconfirmed one: resumed.)
+    # (A key the row already names is this device's own unconfirmed one.)
     key = _normalize_cloud_media_key(remote.get('original_storage_path'))
+    if key and _original_is_stored(client, key):
+        _confirm_original(obs_id, local_image_id)       # it landed, only its answer was lost: never sent over
+        return
+    # A crash from here on re-dirties the observation (it may be settled).
+    mark_child_create_pending(obs_id)
     try:
         if not key:
             # Bound before the private upload so the Worker can verify the
@@ -648,7 +676,7 @@ def _push_original(client, obs: dict, obs_cloud_id: str, img: dict, remote: dict
         )
         if not _normalize_cloud_media_key(uploaded):
             raise CloudSyncError(f'image {local_image_id}: its original source is missing; nothing uploaded')
-        _set_pending_original_key(obs_id, local_image_id, '')
+        _confirm_original(obs_id, local_image_id)
     except ChildOpHeld:
         raise                       # not sent: its key waits, still owed
     except CloudSyncError as exc:
