@@ -378,6 +378,8 @@ def insert_cloud_photo(client, local_observation_id: int, remote_image: dict, *,
     try:
         download_path = _download_cloud_photo(client, int(local_observation_id), remote_image, temp_dir)
         if download_path is None:
+            if isinstance(installed, dict):
+                installed['object_missing'] = True
             return None
         local_image_id = _safe_int(ImageDB.add_image(
             observation_id=int(local_observation_id),

@@ -328,3 +328,26 @@ def test_a_downloaded_file_of_a_waiting_photo_is_never_uploaded_as_a_replacement
     owed, _generation = image_push.bytes_owed(cloud.client(), obs_id, _row("images", image_id),
                                               cloud.rows("observation_images")[0], pending_unlinked=set())
     assert owed is None
+
+
+def test_a_photo_pulled_before_its_object_is_stored_is_downloaded_by_a_later_pull(two_desktops, tmp_path, monkeypatch):
+    """Item 13: the phone created the row and is still uploading its object;
+    storing it changes no row, so only the desktop's own retry finds it."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    served = Path(_row("images", image_id)["filepath"])
+    row = cloud.insert_legacy_row("observation_images", observation_id=int(obs_cloud_id), image_type="field",
+                                  storage_path=f"{USER_ID}/{obs_cloud_id}/phone.webp", sort_order=5, deleted_at=None)
+    stored = []
+
+    def download(self, key, target):
+        if not stored:
+            raise cloud_sync.CloudSyncError("Cloud image file is missing from storage")
+        return shutil.copyfile(served, target)
+
+    monkeypatch.setattr(cloud_sync.SporelyCloudClient, "download_image_file", download)
+    cloud_sync.pull_all(cloud.client(), materialize_remote_images=True)
+    assert _value("SELECT 1 FROM images WHERE cloud_id = ?", (str(row["id"]),)) is None
+
+    stored.append(True)
+    cloud_sync.pull_all(cloud.client(), materialize_remote_images=True, full_pull=False)
+    assert _value("SELECT observation_id FROM images WHERE cloud_id = ?", (str(row["id"]),)) == obs_id

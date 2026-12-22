@@ -617,6 +617,10 @@ def _insert_cloud_photo_row(client, ctx: ChildPass, remote: dict, *, materialize
     installed: dict = {}
     local_id = insert_cloud_photo(client, ctx.observation_id, remote, installed=installed)
     if not local_id:
+        # A row whose object is not stored (yet: the phone creates the row
+        # before it uploads) is looked for again by the next pull; its
+        # upload may change nothing a fast pull would see.
+        ctx.media_missing = ctx.media_missing or bool(installed.get('object_missing'))
         return
     from utils.cloud_sync_impl.media_signature import _path_stat_signature
 
