@@ -1322,7 +1322,16 @@ def install_downloaded_photo(*, observation_id: int, cloud_observation_id: str, 
     conn = get_connection()
     try:
         conn.execute('BEGIN IMMEDIATE')
-        installed = state.finish_file_install(conn.cursor(), install_id, allowed=allowed)
+        cursor = conn.cursor()
+        installed = state.finish_file_install(cursor, install_id, allowed=allowed)
+        if installed is not None:
+            # Its file receipt goes with the switch: a crash, or a held
+            # measurement that keeps the photo waiting, never makes the
+            # downloaded copy look like a local replacement to upload.
+            previous = state.photo_media_entry(cursor, int(image_id)) or {'image': {'id': int(image_id)},
+                                                                          'measurements': []}
+            state.store_photo_media_entry(cursor, int(observation_id), int(image_id), {
+                **previous, 'image': {**dict(previous.get('image') or {}), 'filepath': dict(installed)}})
         conn.commit()
     finally:
         conn.close()

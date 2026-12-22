@@ -8,6 +8,9 @@ the client flow, not live server behaviour.
 from __future__ import annotations
 
 
+import shutil
+from pathlib import Path
+
 import pytest
 import requests
 
@@ -15,6 +18,7 @@ from database import observation_sync_state as state
 from database.models import ImageDB
 from database.schema import get_connection
 from tests.test_sync_key_child_identity import (
+    USER_ID,
     ChildCloud,
     _create_full,
     _image,
@@ -24,9 +28,15 @@ from tests.test_sync_key_child_identity import (
     _row,
     two_desktops,  # noqa: F401  (fixture)
 )
+from tests.test_sync_r2a_part2 import _linked_full
 from utils import cloud_sync
 from utils.cloud_sync_impl import anchors, image_push
-from utils.cloud_sync_impl.child_reconcile import CHILD_SEND_ALL, begin_child_pass, reconcile_child_photos
+from utils.cloud_sync_impl.child_reconcile import (
+    CHILD_SEND_ALL,
+    begin_child_pass,
+    reconcile_child_photos,
+    reconcile_children,
+)
 from utils.cloud_sync_impl.sync_commit import record_child_review
 
 
@@ -291,3 +301,30 @@ def test_an_original_interrupted_after_its_key_was_bound_is_sent_by_the_next_syn
     cloud.media_requests.clear()
     assert _push(cloud.client())["errors"] == []
     assert cloud.media_requests == [], "confirmed: never sent again"
+
+
+# ── Items 9 and 13: blockers the triage found ────────────────────────────────
+
+
+def test_a_downloaded_file_of_a_waiting_photo_is_never_uploaded_as_a_replacement(two_desktops, tmp_path, monkeypatch):
+    """Item 9: the photo waits for a held measurement, so its outcome is not
+    acknowledged; the installed file's receipt was committed with the switch."""
+    cloud, obs_id, image_id, measurement_id, obs_cloud_id = _linked_full(tmp_path)
+    old_path = Path(_row("images", image_id)["filepath"])
+    served = tmp_path / "served_object"
+    shutil.copyfile(old_path, served)
+    with open(served, "ab") as handle:
+        handle.write(b"the cloud's own encoding")
+    old_path.unlink()
+    monkeypatch.setattr(cloud_sync.SporelyCloudClient, "download_image_file",
+                        lambda self, key, target: shutil.copyfile(served, target))
+    record_child_review(obs_id, [state.measurement_unit(_row("spore_measurements", measurement_id)["cloud_id"])],
+                        reasons=["test"])
+
+    ctx = reconcile_children(cloud.client(), obs_id, obs_cloud_id)
+
+    assert ctx.media_outcomes[image_id] == "wait"
+    assert Path(_row("images", image_id)["filepath"]).exists()
+    owed, _generation = image_push.bytes_owed(cloud.client(), obs_id, _row("images", image_id),
+                                              cloud.rows("observation_images")[0], pending_unlinked=set())
+    assert owed is None
