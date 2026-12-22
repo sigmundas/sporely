@@ -186,6 +186,3 @@ def _record_remote_image_tombstones(
 
     return deleted_cloud_ids
 
-
-def _tombstoned_cloud_image_warning(local_id: int | None, cloud_image_id: str) -> str:
-    return f"obs {int(local_id or 0)}: skipped cloud image {cloud_image_id} because it has a local tombstone"

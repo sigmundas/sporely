@@ -23,7 +23,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
-from utils.cloud_sync_impl import conflict_detail, identity_state, preflight, push_payloads
+from utils.cloud_sync_impl import conflict_detail, identity_state, push_payloads
 from utils.taxon_identity import TaxonIdentity
 from tests.test_sync_key_child_identity import ChildCloud, _observation, _row, _set
 from tests.test_sync_key_observation_identity import (
@@ -121,7 +121,7 @@ def installed_release_maps_the_tuple(monkeypatch):
             _DESKTOP_ONLY_ID, _IN_CLOUD_RELEASE_ID,
         }
 
-    for module in (cloud_sync, push_payloads, identity_state, conflict_detail, preflight):
+    for module in (cloud_sync, push_payloads, identity_state, conflict_detail):
         monkeypatch.setattr(module, "_installed_release_resolves_tuple", resolves)
     monkeypatch.setattr(cloud_sync, "_installed_taxon_concept", lambda sid: None)
 
@@ -272,25 +272,6 @@ def test_a_new_resolution_is_not_hidden_by_an_old_refusal_on_a_synced_row(
     assert _refusal_record(cloud_id) == ""
     assert _download_from_cloud(cloud.client()) == []
     assert _status(obs_id) != "dirty"
-
-
-def test_the_push_side_dirty_check_honours_a_refusal_only_while_the_cloud_holds_the_baseline(
-    two_desktops, installed_release_maps_the_tuple,
-):
-    """Codex 2026-12-13: the push-side stale-change check and the pull must
-    agree. Without the live cloud row, or once the cloud moved off the
-    recorded identity, the refused identity is still a local change."""
-    cloud = ScopedReleaseCloud(release={_IN_CLOUD_RELEASE_ID})
-    obs_id = _resolved_observation(_DESKTOP_ONLY_ID)
-    assert _push(cloud.client())["errors"] == []
-    cloud_row = copy.deepcopy(cloud.rows("observations")[0])
-    cloud_id = str(cloud_row["id"])
-    local = _row("observations", obs_id)
-
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, cloud_id, remote_obs=cloud_row) is False
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, cloud_id) is True
-    moved = dict(cloud_row, selected_sporely_taxon_id=_IN_CLOUD_RELEASE_ID, taxon_identity_state="sporely_v2")
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, cloud_id, remote_obs=moved) is True
 
 
 def test_reset_cloud_link_forgets_refusal_records():

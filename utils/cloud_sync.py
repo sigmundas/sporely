@@ -190,7 +190,6 @@ import utils.cloud_sync_impl.reconciliation.compare as _compare
 from utils.cloud_sync_impl.reconciliation.compare import (  # noqa: F401  (facade re-export)
     COORDINATE_ABS_TOL,
     FieldDiff,
-    KINDS,
     MEASUREMENT,
     MEASUREMENT_FIELDS,
     MEASUREMENT_FLOAT_ABS_TOL,
@@ -290,6 +289,8 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 )
 from utils.cloud_sync_impl.sync_commit import (
     _move_photo_here,
+    complete_unsent_removal,
+    end_absent_deletion,
     _photo_ops_outstanding,
     _install_created_link,
     commit_child_link,
@@ -327,7 +328,6 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _SETTING_CLOUD_IMAGE_PROMOTION_PENDING_PREFIX,
     _clear_local_cloud_media_signature,
     _CLOUD_LOCAL_MEDIA_RENDER_VERSION,
-    _acknowledged_photo_file_signatures,
     _with_state_cursor,
     _clear_pending_image_promotion_key,
     _cloud_image_promotion_pending_key,
@@ -430,7 +430,6 @@ from utils.cloud_sync_impl.tombstones import (  # noqa: F401  (facade re-export)
     _local_tombstoned_local_image_ids,
     _queued_deletions,
     _record_remote_image_tombstones,
-    _tombstoned_cloud_image_warning,
 )
 from utils.cloud_sync_impl.logs import (  # noqa: F401  (facade re-export)
     logger,
@@ -575,11 +574,9 @@ from utils.cloud_sync_impl.reconciliation.images import (  # noqa: F401  (facade
     _image_metadata_payload,
 )
 from utils.cloud_sync_impl.reconciliation.measurements import (  # noqa: F401  (facade re-export)
-    _analyze_measurement_changes,
     _baseline_measurement_compare_payload,
     _local_measurement_snapshot_payload,
     _measurement_compare_fields,
-    _measurement_compare_key,
     _measurement_compare_payload,
     _measurement_payloads_match,
     _measurement_push_diff_fields,
@@ -638,17 +635,12 @@ from utils.cloud_sync_impl.reconciliation.report import (  # noqa: F401  (facade
 from utils.cloud_sync_impl.reconciliation.asymmetry import (  # noqa: F401  (facade re-export)
     _ASYMMETRY_MATERIAL_IMAGE_FIELDS,
     _ASYMMETRY_MATERIAL_MEASUREMENT_FIELDS,
-    _accepted_asymmetry_key,
     _asymmetry_fingerprint_local_image,
-    _counterpart_ids,
     _asymmetry_fingerprint_local_measurement,
     _asymmetry_fingerprint_remote_image,
     _asymmetry_fingerprint_remote_measurement,
     _filter_accepted_one_sided_images,
     _filter_accepted_one_sided_measurements,
-    _identities_referenced_by_plan,
-    _merge_accepted_asymmetry,
-    _reconcile_accepted_asymmetry,
 )
 from utils.cloud_sync_impl.push_payloads import (  # noqa: F401  (facade re-export)
     EXPLICIT_GUESS_SNAPSHOT_KEY,
@@ -670,12 +662,10 @@ from utils.cloud_sync_impl.baseline import (  # noqa: F401  (facade re-export)
     image_snapshot_element,
     measurement_snapshot_element,
     kept_only_on_this_device,
-    _linked_observation_id_strict,
     _CLOUD_OBSERVATION_SNAPSHOT_SCHEMA_VERSION,
     _clear_cloud_observation_snapshot,
     _cloud_observation_snapshot,
     _load_cloud_observation_snapshot,
-    _local_observation_id_by_cloud_id,
     _normalized_snapshot_text,
     _normalize_accepted_asymmetry_entry,
     _normalize_accepted_asymmetry_for_snapshot,
@@ -746,11 +736,9 @@ from utils.cloud_sync_impl.preflight import (  # noqa: F401  (facade re-export)
     _image_calibration_uuid,
     _is_spore_measurement_source_image,
     _load_local_measurement_lookup,
-    _local_has_real_changes_since_snapshot,
     _local_image_snapshot_payload,
     _locally_tombstoned_snapshot_image_identity_keys,
     _no_baseline_image_differences,
-    _observation_push_diff_fields,
 )
 from utils.cloud_sync_impl.calibrations import (  # noqa: F401  (facade re-export)
     _load_local_calibration_by_uuid,
@@ -1199,7 +1187,6 @@ from utils.cloud_sync_impl.sync_lock import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export)
     install_downloaded_photo,
     AUTOMATIC,
-    CONVERGE,
     DELETE_INTENT,
     _COLLECTIVE_LOCKS,
     _unit_kind,
@@ -1211,8 +1198,6 @@ from utils.cloud_sync_impl.sync_commit import (  # noqa: F401  (facade re-export
     _create_row_still_live,
     record_child_review,
     review_lock,
-    children_review_lock,
-    child_unit_locked,
 )
 from utils.cloud_sync_impl.job_inputs import (  # noqa: F401  (facade re-export)
     JobInputs,
@@ -1272,7 +1257,6 @@ from utils.cloud_sync_impl.measurement_decision import (  # noqa: F401  (facade 
     measurement_projection,
 )
 from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-export)
-    complete_unsent_removal,
     _baseline_children,
     _measurement_observation,
     baseline_measurements,
@@ -1573,31 +1557,6 @@ assert not (set(PUSH_PAYLOAD_COLUMNS) & _STAGE_3B_LOCAL_ONLY_OBS_FIELDS), (
 def _cloud_visibility_to_sharing_scope(value: str | None, fallback: str = 'private') -> str:
     """Map Phase 7 cloud visibility back to the local desktop sharing scope."""
     return _normalize_sharing_scope(value, fallback=fallback)
-
-
-#: Restrictiveness order for the visibility enum, least to most exposed.
-#: A "narrower" change moves to a strictly LOWER rank (more restrictive,
-#: e.g. public -> private); a "wider" change moves to a strictly HIGHER
-#: rank. Used only by the blocked-observation privacy exception below —
-#: never a general merge/precedence rule for the field.
-_VISIBILITY_RESTRICTIVENESS_RANK = {'private': 0, 'friends': 1, 'public': 2}
-
-
-def _is_strictly_narrower_visibility(new_value: str, current_value: str) -> bool:
-    new_rank = _VISIBILITY_RESTRICTIVENESS_RANK.get(new_value)
-    current_rank = _VISIBILITY_RESTRICTIVENESS_RANK.get(current_value)
-    if new_rank is None or current_rank is None:
-        return False
-    return new_rank < current_rank
-
-
-_OBSERVATION_BOOL_FIELDS = {
-    'location_public',
-    'uncertain',
-    'unspontaneous',
-    'interesting_comment',
-    'is_draft',
-}
 
 
 def _encode_postgrest_filter_value(value: str | None) -> str:
@@ -2086,18 +2045,9 @@ _IMG_UPLOAD_META_COLS = [
     'stored_bytes',
 ]
 
-_MEAS_PUSH_COLS = [
-    'length_um', 'width_um', 'measurement_type',
-    'gallery_rotation',
-    'p1_x', 'p1_y', 'p2_x', 'p2_y',
-    'p3_x', 'p3_y', 'p4_x', 'p4_y',
-    'measured_at',
-]
-
 _SETTING_CLOUD_MEDIA_SIGNATURE = "sporely_cloud_media_signature_v1"
 _SETTING_LINKED_CLOUD_USER_ID = "linked_cloud_user_id"
 _CLEAN_CLOUD_IMAGE_CONVERTER_VERSION = "1"
-_REMOTE_SYNC_TIMESTAMP_GRACE_SECONDS = 5.0
 _CLOUD_THUMB_MAX_EDGE = 400
 _CALIBRATION_REFERENCE_MAX_EDGE = 2048
 
@@ -2115,11 +2065,6 @@ ACCOUNT_MISMATCH_MESSAGE = (
     "to the signed-in account as new observations."
 )
 FREE_TIER_PRIVACY_SLOT_LIMIT = 20
-_IMAGE_TOO_LARGE_FOR_PLAN_FIRST_LINE_RE = re.compile(
-    r"(?i)^\s*(?:Image(?:\s+is)?\s+too\s+large(?:\s+for\s+your\s+plan)?(?:\.\s*Make it smaller or upgrade to Pro\.)?|Image\s+too\s+large\s+for\s+plan)\s*$"
-)
-
-
 def cloud_observation_uses_privacy_slot(observation: dict | None) -> bool:
     """Mirror of the server privacy-slot trigger (sporely-web
     20260626110000): a non-draft observation that is not public, or whose
@@ -2134,10 +2079,6 @@ def cloud_observation_uses_privacy_slot(observation: dict | None) -> bool:
     )
     location_precision = ObservationDB._normalize_location_precision(record.get('location_precision'))
     return sharing_scope != 'public' or location_precision in {'fuzzed', 'region', 'hidden'}
-
-
-def count_cloud_privacy_slots(remote_observations: list[dict] | None) -> int:
-    return sum(1 for row in list(remote_observations or []) if cloud_observation_uses_privacy_slot(row))
 
 
 def _parse_postgrest_content_range_total(content_range: str | None) -> int | None:
@@ -3046,15 +2987,6 @@ def _cloud_media_signature() -> str:
         'upload_mode': 'full',
     }
     return json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
-
-
-# RETIRED (2026-08-19 mass microscope upload): the observation-level
-# initialization sentinel. Once set, images imported later never received a
-# default and — being absent from the excluded set — looked explicitly
-# checked. No code reads or writes this key anymore; existing rows in user
-# databases are inert. Storage intent initialization is now recorded per
-# image in the ledger key below.
-_CLOUD_IMAGE_STORAGE_LEGACY_SENTINEL_PREFIX = "sporely_cloud_image_storage_initialized_"
 
 
 def _cloud_child_safety_pull_due(now: datetime | None = None) -> tuple[bool, str | None]:
@@ -7186,36 +7118,6 @@ class SporelyCloudClient(
         self._patch(
             f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
             {'original_storage_path': normalized_key}, write='photo.storage_keys',
-        )
-
-    def set_image_storage_path(
-        self,
-        cloud_image_id: str,
-        storage_path: str,
-        *,
-        upload_meta: dict | None = None,
-    ) -> None:
-        """Attach a confirmed derivative object key to one owned image row.
-
-        This is the post-upload confirmation write: the bytes behind
-        ``storage_path`` must already exist. For binding a key BEFORE bytes
-        are sent (the metadata-anchor → byte-backed promotion), use
-        :meth:`reserve_image_storage_path_for_promotion` /
-        :meth:`release_image_storage_path_reservation` instead — those are
-        conditional and rollback-safe; this method is not.
-        """
-        normalized_id = str(cloud_image_id or '').strip()
-        normalized_key = _normalize_cloud_media_key(storage_path)
-        if not normalized_id or not normalized_key:
-            raise CloudSyncError('Missing cloud image id or storage path')
-        payload = {'storage_path': normalized_key}
-        if self._observation_images_support_upload_metadata():
-            for key in _IMG_UPLOAD_META_COLS:
-                if key in (upload_meta or {}):
-                    payload[key] = (upload_meta or {}).get(key)
-        self._patch(
-            f'observation_images?id=eq.{normalized_id}&user_id=eq.{self.user_id}',
-            payload, write='photo.storage_keys',
         )
 
     def reserve_image_storage_path_for_promotion(

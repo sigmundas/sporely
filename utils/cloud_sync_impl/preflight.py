@@ -11,12 +11,7 @@ from __future__ import annotations
 import sqlite3
 
 from database.schema import get_connection
-from utils.taxon_identity import TaxonIdentity
 
-from utils.cloud_sync_impl.baseline import (
-    _load_cloud_observation_snapshot,
-    _parse_cloud_observation_snapshot,
-)
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
@@ -30,8 +25,6 @@ from utils.cloud_sync_impl.image_payloads import (
     _preserve_unedited_remote_image_values,
     _remote_image_payload,
 )
-from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
-from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.image_policy import (
     _local_image_is_metadata_only_anchor_source,
     should_pull_cloud_image_to_desktop,
@@ -43,52 +36,21 @@ from utils.cloud_sync_impl.photo_decision import (  # noqa: F401  (owner re-expo
     _local_image_snapshot_payload,
     classify_photo,
 )
-from utils.cloud_sync_impl.location_precision import _guard_local_location_precision
 from utils.cloud_sync_impl.measurement_decision import MEASUREMENT_REVIEW, classify_measurement
-from utils.cloud_sync_impl.media_signature import (
-    _local_cloud_media_signature,
-    _local_media_signatures_match,
-    _store_local_media_signature_if_equivalent,
-)
 from utils.cloud_sync_impl.push_payloads import (
     _analyze_observation_field_changes,
     _baseline_observation_compare_payload,
-    _observation_compare_payload,
-)
-from utils.cloud_sync_impl.reconciliation.identity import (
-    _baseline_identity_key,
-    _IDENTITY_BASELINE_UNKNOWN,
-    _refused_identity_settled,
-    TAXON_IDENTITY_SYNC_FIELD,
 )
 from utils.cloud_sync_impl.reconciliation.images import (
     _analyze_image_changes,
     _image_identity_keys,
     _image_metadata_payload,
 )
-from utils.cloud_sync_impl.reconciliation.measurements import (
-    _analyze_measurement_changes,
-    _local_measurement_snapshot_payload,
-    _measurement_payloads_match,
-)
 from utils.cloud_sync_impl.reconciliation.report import (
     _format_observation_metadata_field_label,
     ObservationPushConflictReport,
 )
-from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
-from utils.cloud_sync_impl.sync_state import _load_local_cloud_media_signature
 from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids
-
-
-def _observation_push_diff_fields(local_obs: dict | None, remote_obs: dict | None) -> list[str]:
-    local_obs = _guard_local_location_precision(local_obs, remote_obs)
-    local_payload = _observation_compare_payload(local_obs, local=True)
-    remote_payload = _observation_compare_payload(remote_obs, local=False)
-    diff_fields: list[str] = []
-    for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field)):
-            diff_fields.append(field)
-    return diff_fields
 
 
 def _locally_tombstoned_snapshot_image_identity_keys(
@@ -289,66 +251,6 @@ def _analyze_observation_push_conflicts(
         remote_removed_image_keys=remote_removed_image_keys,
         conflict_fields=tuple(sorted(set(conflict_fields))),
     )
-
-
-def _local_has_real_changes_since_snapshot(
-    local_obs: dict, cloud_id: str | None = None, *, remote_obs: dict | None = None,
-) -> bool:
-    cloud_value = str(cloud_id or local_obs.get('cloud_id') or '').strip()
-    if not cloud_value:
-        return True
-    snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(cloud_value))
-    baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
-    if not baseline_obs:
-        return True
-    local_obs = _guard_local_location_precision(local_obs, baseline_obs)
-    local_payload = _observation_compare_payload(local_obs, local=True)
-    for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if not compare.same_observation(field, local_payload.get(field), baseline_obs.get(field)):
-            return True
-    # A proven identity is the one local identity push can assert (through
-    # the RPC); if the baseline does not record it, it still has to go out,
-    # unless the last push recorded that the cloud's release refused exactly
-    # this identity and the live cloud row (``remote_obs``) still holds the
-    # baseline's identity, by the same rule as change detection. Without the
-    # live row nothing proves the cloud has not moved.
-    if TaxonIdentity.from_row(local_obs).is_proven_sporely:
-        baseline_identity = _baseline_identity_key(baseline_obs)
-        if baseline_identity is _IDENTITY_BASELINE_UNKNOWN or (
-            baseline_identity != local_payload.get(TAXON_IDENTITY_SYNC_FIELD)
-            and not _refused_identity_settled(
-                local_obs, remote_obs, baseline_obs,
-                release_resolves_tuple=_installed_release_resolves_tuple,
-                refused_by_cloud_release=identity_refused_by_cloud_release,
-            )
-        ):
-            return True
-
-    local_id = _safe_int(local_obs.get('id'))
-    if local_id <= 0:
-        return False
-    stored_media_sig = _load_local_cloud_media_signature(local_id)
-    if not stored_media_sig:
-        return True
-    current_media_sig = _local_cloud_media_signature(local_id)
-    if not current_media_sig:
-        return False
-    if not _local_media_signatures_match(stored_media_sig, current_media_sig):
-        return True
-    _store_local_media_signature_if_equivalent(local_id, stored_media_sig, current_media_sig)
-
-    try:
-        _, local_measurements_by_id = _load_local_measurement_lookup(local_id)
-    except Exception:
-        return True
-    local_measurement_payloads = [
-        _local_measurement_snapshot_payload(row)
-        for row in (local_measurements_by_id.values() if local_measurements_by_id else [])
-    ]
-    baseline_measurements = [dict(row or {}) for row in (snapshot.get('measurements') or [])]
-    if _analyze_measurement_changes(local_measurement_payloads, baseline_measurements).get('changed'):
-        return True
-    return False
 
 
 def _is_spore_measurement_source_image(image_row: dict | None) -> bool:

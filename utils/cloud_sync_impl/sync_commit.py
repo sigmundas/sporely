@@ -582,7 +582,6 @@ def discard_save_attempt(observation_id: int, mutation_id: str, *, hold: bool = 
 # ── The review lock (redesign §2 V3, stage S4) ───────────────────────────────
 
 AUTOMATIC = 'automatic'
-CONVERGE = 'converge'
 DELETE_INTENT = 'delete_intent'
 
 #: Child unit prefix -> the collective review unit that locks it. A
@@ -595,35 +594,6 @@ _COLLECTIVE_LOCKS = {
 
 def _unit_kind(unit_key: str) -> str:
     return str(unit_key).split(':', 1)[0]
-
-
-def children_review_lock(cursor, observation_id: int, authority: str) -> set[str]:
-    """The open reviews that lock any child row of the observation against
-    ``authority``: every photo and measurement row it has, linked or not,
-    and the collective child units (``review_lock`` over all of them). For
-    a step that writes children it has not singled out yet (a resolution's
-    plan, the mosaic backfill)."""
-    observation_id = int(observation_id)
-    units = ['photo:*', 'measurement:*']        # (matches the collective and whole-row reviews)
-    for image_id, cloud_id in cursor.execute(
-            'SELECT id, cloud_id FROM images WHERE observation_id = ?', (observation_id,)).fetchall():
-        units.append(state.photo_unit(cloud_id) if str(cloud_id or '').strip() else f'photo:local:{image_id}')
-    for measurement_id, cloud_id in cursor.execute(
-            'SELECT m.id, m.cloud_id FROM spore_measurements m JOIN images i ON i.id = m.image_id '
-            'WHERE i.observation_id = ?', (observation_id,)).fetchall():
-        units.append(state.measurement_unit(cloud_id) if str(cloud_id or '').strip()
-                     else f'measurement:local:{measurement_id}')
-    return review_lock(cursor, observation_id, units, authority)
-
-
-def child_unit_locked(observation_id: int, unit_key: str, authority: str) -> set[str]:
-    """``review_lock`` of one child row, on its own connection (a read before
-    a local apply that does not go through the committer yet, S6)."""
-    conn = get_connection()
-    try:
-        return review_lock(conn.cursor(), int(observation_id), [unit_key], authority)
-    finally:
-        conn.close()
 
 
 def review_lock(cursor, observation_id: int, unit_keys, authority: str) -> set[str]:
@@ -800,6 +770,54 @@ def drop_moved_removal(observation_id: int, cloud_id: str) -> None:
                            "AND observation_id = ?", (str(cloud_id), int(observation_id)))
             state.refresh_sync_status(cursor, int(observation_id))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def complete_unsent_removal(cloud_id: str) -> None:
+    """End a pending removal that is not the user's own (never sent): its
+    record goes when a local photo still holds the cloud row (the photo
+    stays in the cloud and reads as uploaded), else it is completed. A
+    record the user's own removal made ``local`` meanwhile is left alone."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        pending = "deleted_cloud_id = ? AND delete_synced_at IS NULL AND intent <> 'local'"
+        conn.execute(f'DELETE FROM image_tombstones WHERE {pending} AND deleted_cloud_id IN '
+                     f'(SELECT cloud_id FROM images WHERE cloud_id IS NOT NULL)', (str(cloud_id),))
+        conn.execute(f'UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) WHERE {pending}',
+                     (datetime.now(timezone.utc).isoformat(), str(cloud_id)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def end_absent_deletion(observation_id: int, deletion: dict, photo_ids: set[str]) -> bool:
+    """End a queued measurement deletion whose row the cloud observation no
+    longer holds (``photo_ids``: its photos), with the row's baseline and
+    review: it is gone on both sides. ``False``, nothing changed, while the
+    row's create is unanswered, or its photo was moved in the cloud and the
+    copy here is undecided (the deletion goes where the photo goes)."""
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        waiting = any(op and op['op'] == 'create' and op['sync_key'] == deletion['sync_key']
+                      for op in state.observation_child_ops(cursor, int(observation_id)))
+        if waiting or (deletion['image_cloud_id'] not in photo_ids and cursor.execute(
+                'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?',
+                (int(observation_id), deletion['image_cloud_id'])).fetchone()):
+            conn.rollback()
+            return False
+        state.end_measurement_deletion(cursor, deletion['id'])
+        if deletion['cloud_id']:
+            cursor.execute("DELETE FROM child_sync_baselines WHERE kind = 'measurement' AND cloud_id = ?",
+                           (deletion['cloud_id'],))
+            cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                           (int(observation_id), state.measurement_unit(deletion['cloud_id'])))
+        state.refresh_sync_status(cursor, int(observation_id))
+        conn.commit()
+        return True
     finally:
         conn.close()
 

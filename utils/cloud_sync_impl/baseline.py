@@ -8,7 +8,6 @@ in Stage S4 of the cloud-sync extraction.
 from __future__ import annotations
 
 import json
-import sqlite3
 
 from database import observation_sync_state
 from database.schema import get_connection
@@ -197,22 +196,6 @@ def measurement_snapshot_element(measurement: dict) -> dict:
     return measurement_payload
 
 
-def _linked_observation_id_strict(cloud_value: str) -> int:
-    """The local observation linked to ``cloud_value`` (0 for none); a
-    failed read raises (a baseline is never stored unprotected)."""
-    conn = get_connection()
-    try:
-        row = conn.execute('SELECT id FROM observations WHERE cloud_id = ? LIMIT 1', (cloud_value,)).fetchone()
-        conn.commit()
-    except sqlite3.OperationalError as exc:
-        if 'no such table' not in str(exc):
-            raise
-        row = None              # a database without observations links none
-    finally:
-        conn.close()
-    return int(row[0]) if row else 0
-
-
 def _record_sync_key(part: dict, row: dict | None) -> None:
     """Record a cloud row's ``sync_key`` in its baseline entry, when it has one.
 
@@ -374,26 +357,6 @@ def _clear_cloud_observation_snapshot(cloud_id: str) -> None:
         conn.commit()
     finally:
         conn.close()
-
-
-def _local_observation_id_by_cloud_id(cloud_id: str) -> int:
-    """Resolve local observation id from cloud id via SQL, best-effort."""
-    text = str(cloud_id or '').strip()
-    if not text:
-        return 0
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id FROM observations WHERE cloud_id = ? LIMIT 1",
-            (text,),
-        )
-        row = cursor.fetchone()
-        if row:
-            return int(row[0])
-    except Exception:
-        return 0
-    return 0
 
 
 def _store_remote_snapshot(

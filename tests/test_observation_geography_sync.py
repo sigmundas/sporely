@@ -13,7 +13,7 @@ Covers the required behavior in the desktop observation geography sync fix:
 """
 from __future__ import annotations
 
-from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
+from tests.sync_state_helpers import migrate_sync_state, push_diff_fields  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -606,7 +606,7 @@ def test_conflict_detects_real_country_change():
         "region_id": None,
         "date": "2026-05-01",
     }
-    diff = cloud_sync._observation_push_diff_fields(local, remote)
+    diff = push_diff_fields(local, remote)
     assert "country_code" in diff
 
 
@@ -626,7 +626,7 @@ def test_conflict_ignores_casing_difference():
         "region_id": "same-region",
         "date": "2026-05-01",
     }
-    diff = cloud_sync._observation_push_diff_fields(local, remote)
+    diff = push_diff_fields(local, remote)
     assert "country_code" not in diff
     assert "region_id" not in diff
 

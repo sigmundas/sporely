@@ -418,3 +418,14 @@ def acknowledge_current_media(observation_id: int) -> str:
     signature = _local_cloud_media_signature(int(observation_id))
     _store_local_cloud_media_signature(int(observation_id), signature)
     return signature
+
+
+def push_diff_fields(local, remote) -> list[str]:
+    """The fields a push would send for ``local`` beside the acknowledged
+    cloud row ``remote`` (the push's own change analysis)."""
+    from utils import cloud_sync
+
+    baseline = cloud_sync._baseline_observation_compare_payload(
+        cloud_sync._observation_compare_payload(remote, local=False))
+    local = cloud_sync._guard_local_location_precision(local, remote)
+    return cloud_sync._analyze_observation_field_changes(local, remote, baseline)["local_only_fields"]

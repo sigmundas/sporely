@@ -320,20 +320,6 @@ def test_accepted_cloud_only_measurement_is_hidden_until_edited():
 
 # ── Accepted-asymmetry lifecycle (Turn-B Fix 2) ──────────────────────────────
 
-def _reconcile(previous, new, items, *, li=None, ri=None, lm=None, rm=None,
-               ml_img=None, mc_img=None, ml_meas=None, mc_meas=None):
-    return cloud_sync._reconcile_accepted_asymmetry(
-        previous, new,
-        plan_items=items or [],
-        current_local_images=li or [], current_remote_images=ri or [],
-        current_local_measurements=lm or [], current_remote_measurements=rm or [],
-        matched_local_image_ids=set(ml_img or []),
-        matched_cloud_image_ids=set(mc_img or []),
-        matched_local_measurement_ids=set(ml_meas or []),
-        matched_cloud_measurement_ids=set(mc_meas or []),
-    )
-
-
 def _make_local_image_acceptance(local_id, notes='n'):
     return {
         'side': 'local_only', 'kind': 'image',
@@ -344,90 +330,6 @@ def _make_local_image_acceptance(local_id, notes='n'):
         ),
         'accepted_at': '2026-08-05T00:00:00Z', 'choice': 'keep_local',
     }
-
-
-def test_lifecycle_user_upload_removes_prior_keep_local_acceptance():
-    """User later selects upload → keep_local acceptance is removed."""
-    previous = {'local_only_images': [_make_local_image_acceptance(9)],
-                'cloud_only_images': [], 'local_only_measurements': [],
-                'cloud_only_measurements': []}
-    # Plan explicitly overrides with upload for the same identity.
-    items = [{'kind': 'image', 'side': 'local_only', 'local_id': 9, 'choice': 'upload'}]
-    result = _reconcile(previous, {'local_only_images': []},
-                        items,
-                        li=[{"id": 9, "image_type": "microscope"}])
-    assert result['local_only_images'] == []
-
-
-def test_lifecycle_counterpart_appearance_removes_acceptance():
-    """A local-only acceptance disappears once a matching cloud row exists."""
-    previous = {'local_only_images': [_make_local_image_acceptance(9)],
-                'cloud_only_images': [], 'local_only_measurements': [],
-                'cloud_only_measurements': []}
-    # Local row now has cloud_id — the pair is no longer one-sided.
-    result = _reconcile(previous, {'local_only_images': []}, [],
-                        li=[{"id": 9, "cloud_id": "c9", "image_type": "microscope"}],
-                        ml_img=[9])
-    assert result['local_only_images'] == []
-
-
-def test_lifecycle_deleted_row_prunes_orphan_acceptance():
-    """Accepted row no longer exists → orphan entry is pruned."""
-    previous = {'local_only_images': [_make_local_image_acceptance(9)],
-                'cloud_only_images': [], 'local_only_measurements': [],
-                'cloud_only_measurements': []}
-    # Local image 9 has been deleted.
-    result = _reconcile(previous, {'local_only_images': []}, [], li=[])
-    assert result['local_only_images'] == []
-
-
-def test_lifecycle_measurement_owner_change_prunes_acceptance():
-    accepted_meas = {
-        'side': 'local_only', 'kind': 'measurement',
-        'local_id': 31, 'cloud_id': None,
-        'owning_local_image_id': 5, 'owning_cloud_image_id': None,
-        'fingerprint': cloud_sync._asymmetry_fingerprint_local_measurement(
-            {'length_um': 5.0, 'image_id': 5}
-        ),
-        'accepted_at': '', 'choice': 'keep_local',
-    }
-    previous = {'local_only_images': [], 'cloud_only_images': [],
-                'local_only_measurements': [accepted_meas],
-                'cloud_only_measurements': []}
-    # Measurement moved to a different owning image locally.
-    live_meas = [{"id": 31, "image_id": 7, "length_um": 5.0}]
-    result = _reconcile(previous, {'local_only_measurements': []}, [],
-                        lm=live_meas)
-    assert result['local_only_measurements'] == []
-
-
-def test_lifecycle_counterpart_disappears_produces_new_conflict_not_stale_acceptance():
-    """After a counterpart disappears again, no old acceptance rehides the item."""
-    previous = {'local_only_images': [_make_local_image_acceptance(9, notes="v1")],
-                'cloud_only_images': [], 'local_only_measurements': [],
-                'cloud_only_measurements': []}
-    # Round 1: cloud counterpart appeared, so the acceptance was pruned.
-    round1 = _reconcile(previous, {'local_only_images': []}, [],
-                        li=[{"id": 9, "cloud_id": "c9",
-                             "image_type": "microscope", "notes": "v2"}],
-                        ml_img=[9])
-    assert round1['local_only_images'] == []
-    # Round 2: cloud row deleted, local becomes one-sided again — but there is
-    # no prior acceptance to inherit.  The item WILL show as a fresh conflict.
-    round2 = _reconcile(round1, {'local_only_images': []}, [],
-                        li=[{"id": 9, "image_type": "microscope", "notes": "v2"}])
-    assert round2['local_only_images'] == []
-
-
-def test_lifecycle_relink_prunes_acceptance():
-    """Local row gained a cloud_id (relinked) → prune."""
-    previous = {'local_only_images': [_make_local_image_acceptance(9)],
-                'cloud_only_images': [], 'local_only_measurements': [],
-                'cloud_only_measurements': []}
-    result = _reconcile(previous, {'local_only_images': []}, [],
-                        li=[{"id": 9, "cloud_id": "linked",
-                             "image_type": "microscope"}])
-    assert result['local_only_images'] == []
 
 
 # ── Retry rebasing (Turn-B Fix 1) ─────────────────────────────────────────────
@@ -883,8 +785,6 @@ class _GateEnv:
         _patch_commit(monkeypatch, lambda *a: env.calls['stamp'].append(tuple(a)))
         monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
                             _committing(lambda *a, **k: env._store_snapshot(a, k)))
-        monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id",
-                            lambda _cid: int(env.local_obs.get('id') or 0))
         monkeypatch.setattr(cloud_sync, "get_conflict_detail",
                             cloud_sync.get_conflict_detail)  # ensure identity
         self.calls['saves'] = []

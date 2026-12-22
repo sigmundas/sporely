@@ -313,36 +313,6 @@ def test_baseline_payload_keeps_unknown_distinct_from_empty():
     assert cloud_sync._baseline_observation_compare_payload(once)[F] == "sporely:1"
 
 
-@pytest.mark.parametrize("identity, baseline_key, expected", [
-    (_proven(83668), "", True),          # picked on desktop, not yet asserted
-    (_proven(83668), UNKNOWN, True),     # pre-identity snapshot: still has to go out
-    (_proven(83668), "sporely:83668", False),
-    (_cloud_selected(83668), "", False), # cloud-derived: nothing to push
-    (_NBIC, "", False),                  # unpushable: never keeps a row dirty
-])
-def test_local_real_changes_count_only_a_pushable_identity(monkeypatch, identity, baseline_key, expected):
-    snapshot_obs = {**_snapshot_of(_remote(None))["observation"]}
-    if baseline_key is UNKNOWN:
-        snapshot_obs.pop(F)
-    else:
-        snapshot_obs[F] = baseline_key
-    stored = json.dumps({"schema_version": 2, "observation": snapshot_obs})
-    monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _cid: stored)
-    # Media and measurements report "no change", so the identity is the only
-    # thing that can make the answer True.
-    monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda _id: "sig")
-    monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda _id: "")
-    local = _local(identity)
-    local.update({k: v for k, v in snapshot_obs.items() if k not in {"id", "desktop_id", F}})
-    local["id"], local["cloud_id"] = 917, "14"
-
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, "14") is expected
-
-    # Control: the same row with no identity has no real change.
-    bare = {k: v for k, v in local.items() if not k.startswith("taxon_identity") and k != "sporely_taxon_id"}
-    assert cloud_sync._local_has_real_changes_since_snapshot(bare, "14") is False
-
-
 # ── Applying a remote-only identity change ───────────────────────────────────
 
 

@@ -48,8 +48,6 @@ from utils.cloud_sync_impl.reconciliation.values import (
 OBSERVATION = 'observation'
 PHOTO = 'photo'
 MEASUREMENT = 'measurement'
-KINDS = (OBSERVATION, PHOTO, MEASUREMENT)
-
 # ---------------------------------------------------------------------------
 # Field sets: the synced content fields of a child row, one list per kind.
 # ---------------------------------------------------------------------------

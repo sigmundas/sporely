@@ -53,6 +53,7 @@ from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     abandon_child_op,
+    complete_unsent_removal,
     drop_moved_removal,
     acknowledge_child_op,
     hold_child_op_uncertain,
@@ -973,24 +974,6 @@ def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: s
         print(f'[cloud_sync] Image tombstone push complete: soft_deleted={sent}, failed={len(warnings)}',
               flush=True)
     return warnings
-
-
-def complete_unsent_removal(cloud_id: str) -> None:
-    """End a pending removal that is not the user's own (never sent): its
-    record goes when a local photo still holds the cloud row (the photo
-    stays in the cloud and reads as uploaded), else it is completed. A
-    record the user's own removal made ``local`` meanwhile is left alone."""
-    conn = get_connection()
-    try:
-        conn.execute('BEGIN IMMEDIATE')
-        pending = "deleted_cloud_id = ? AND delete_synced_at IS NULL AND intent <> 'local'"
-        conn.execute(f'DELETE FROM image_tombstones WHERE {pending} AND deleted_cloud_id IN '
-                     f'(SELECT cloud_id FROM images WHERE cloud_id IS NOT NULL)', (str(cloud_id),))
-        conn.execute(f'UPDATE image_tombstones SET delete_synced_at = COALESCE(deleted_at, ?) WHERE {pending}',
-                     (datetime.now(timezone.utc).isoformat(), str(cloud_id)))
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _retained_image_id(cloud_id: str) -> int:

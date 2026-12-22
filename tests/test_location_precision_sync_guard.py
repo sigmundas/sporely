@@ -23,7 +23,7 @@ from utils import cloud_sync
 CLOUD_ID = "obs-cloud-precision"
 
 
-from tests.sync_state_helpers import inventory_from_reads
+from tests.sync_state_helpers import inventory_from_reads, push_diff_fields
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
@@ -67,15 +67,7 @@ def _seed(db, *, local_precision="exact", baseline_precision="hidden", notes="n"
 
 def test_push_diff_treats_legacy_exact_as_no_change(db):
     local = _seed(db)
-    assert "location_precision" not in cloud_sync._observation_push_diff_fields(local, _remote())
-
-
-def test_dirty_clear_still_clears_legacy_exact(db, monkeypatch):
-    local = _seed(db)
-    # Media is out of scope here: no stored and no current media signature.
-    monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda _id: "sig")
-    monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda _id: "")
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, CLOUD_ID) is False
+    assert "location_precision" not in push_diff_fields(local, _remote())
 
 
 def test_conflict_detail_does_not_auto_push_legacy_exact(db):

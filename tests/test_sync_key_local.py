@@ -19,12 +19,11 @@ import pytest
 from database import models, schema
 from database.models import ImageDB, MeasurementDB, ObservationDB
 from utils import cloud_sync, db_share
-from tests.sync_state_helpers import empty_child_pass  # noqa: E402
+from tests.sync_state_helpers import empty_child_pass, push_diff_fields  # noqa: E402
 from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync_impl.image_push import _prepared_item_remote_payload
 from utils.cloud_sync_impl.preflight import (
     _local_image_snapshot_payload,
-    _observation_push_diff_fields,
 )
 from utils.cloud_sync_impl.push_payloads import (
     _analyze_observation_field_changes,
@@ -559,8 +558,8 @@ def test_observation_payloads_and_compare_ignore_sync_key():
         assert compare == _observation_compare_payload(_OBS, local=local)
     remote = {**_observation_compare_payload(_OBS, local=True), "id": "cloud-obs", "desktop_id": 7}
     remote_keyed = _keyed(remote)
-    assert _observation_push_diff_fields(keyed, remote) == _observation_push_diff_fields(_OBS, remote)
-    assert _observation_push_diff_fields(keyed, remote_keyed) == _observation_push_diff_fields(_OBS, remote)
+    assert push_diff_fields(keyed, remote) == push_diff_fields(_OBS, remote)
+    assert push_diff_fields(keyed, remote_keyed) == push_diff_fields(_OBS, remote)
     changes = _analyze_observation_field_changes(keyed, remote_keyed, remote)
     assert changes == _analyze_observation_field_changes(_OBS, remote, remote)
     assert "sync_key" not in changes["local_only_fields"] + changes["remote_only_fields"]
@@ -598,42 +597,3 @@ def test_measurement_payloads_and_compare_ignore_sync_key():
     assert _measurement_payloads_match(keyed, _keyed(remote), cloud_image_id="cloud-img")
     assert _measurement_push_diff_fields(keyed, _keyed(remote), cloud_image_id="cloud-img") == []
 
-
-def test_dirty_detection_ignores_sync_key_changes_on_a_real_library(installation):
-    """Real DB rows, real snapshot store, real media signature and measurements."""
-    obs_id = ObservationDB.create_observation(date="2026-10-13", genus="Amanita", species="muscaria")
-    image_id = ImageDB.add_image(
-        obs_id, str(_image_file(installation, "micro.jpg")), "microscope", copy_to_folder=False
-    )
-    meas_id = MeasurementDB.add_measurement(image_id, 10.0, 5.0)
-    with sqlite3.connect(schema.get_database_path()) as connection:
-        connection.execute("UPDATE observations SET cloud_id='cloud-obs' WHERE id=?", (obs_id,))
-        connection.execute("UPDATE images SET cloud_id='cloud-img' WHERE id=?", (image_id,))
-        connection.execute("UPDATE spore_measurements SET cloud_id='cloud-meas' WHERE id=?", (meas_id,))
-        connection.commit()
-
-    local = ObservationDB.get_observation(obs_id)
-    _, measurements = cloud_sync._load_local_measurement_lookup(obs_id)
-    snapshot = {
-        "schema_version": 2,
-        "observation": _observation_compare_payload(local, local=True),
-        "measurements": [
-            cloud_sync._local_measurement_snapshot_payload(row) for row in measurements.values()
-        ],
-    }
-    cloud_sync._store_cloud_observation_snapshot("cloud-obs", json.dumps(snapshot))
-    cloud_sync._store_local_cloud_media_signature(obs_id, cloud_sync._local_cloud_media_signature(obs_id))
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, "cloud-obs") is False
-
-    with sqlite3.connect(schema.get_database_path()) as connection:
-        for table, row_id in (("observations", obs_id), ("images", image_id), ("spore_measurements", meas_id)):
-            connection.execute(f"UPDATE {table} SET sync_key=? WHERE id=?", (str(uuid.uuid4()), row_id))
-        connection.commit()
-    local = ObservationDB.get_observation(obs_id)
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, "cloud-obs") is False
-
-    # Control: a real measurement edit is still detected by the same baseline.
-    with sqlite3.connect(schema.get_database_path()) as connection:
-        connection.execute("UPDATE spore_measurements SET length_um=11.0 WHERE id=?", (meas_id,))
-        connection.commit()
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, "cloud-obs") is True

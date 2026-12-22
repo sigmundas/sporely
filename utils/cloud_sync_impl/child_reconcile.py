@@ -77,7 +77,13 @@ from utils.cloud_sync_impl.measurement_decision import (
 from utils.cloud_sync_impl.photo_decision import _ORDER, APPLY, REVIEW, SEND, classify_photo
 from utils.cloud_sync_impl.preflight import _is_spore_measurement_source_image
 from utils.cloud_sync_impl.reconciliation.values import _normalize_measurement_type_value
-from utils.cloud_sync_impl.sync_commit import AUTOMATIC, commit_child_apply, record_child_review, review_lock
+from utils.cloud_sync_impl.sync_commit import (
+    AUTOMATIC,
+    commit_child_apply,
+    end_absent_deletion,
+    record_child_review,
+    review_lock,
+)
 from utils.cloud_sync_impl.sync_writer import ChildOpHeld
 
 #: What a push may send for photos: nothing (a pull), the metadata-only
@@ -778,30 +784,7 @@ def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
         remote = next((row for row in ctx.measurements.values() if state.queued_deletion_of([deletion], row)), None)
         name = f'deleted measurement (cloud {(remote or {}).get("id") or deletion["cloud_id"] or "row unknown"})'
         if remote is None:
-            conn = get_connection()
-            try:
-                conn.execute('BEGIN IMMEDIATE')
-                cursor = conn.cursor()
-                waiting = [op for op in state.observation_child_ops(cursor, ctx.observation_id)
-                           if op and op['op'] == 'create' and op['sync_key'] == deletion['sync_key']]
-                # (Moved away in the cloud with its photo, whose copy here is
-                # still undecided: the deletion goes where the photo goes.)
-                waiting = waiting or (deletion['image_cloud_id'] not in ctx.photos and cursor.execute(
-                    'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?',
-                    (ctx.observation_id, deletion['image_cloud_id'])).fetchone())
-                if not waiting:
-                    # Gone on both sides: its baseline and review go too.
-                    state.end_measurement_deletion(cursor, deletion['id'])
-                    cursor.execute("DELETE FROM child_sync_baselines WHERE kind = 'measurement' AND cloud_id = ?",
-                                   (deletion['cloud_id'],))
-                    cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
-                                   (ctx.observation_id, state.measurement_unit(deletion['cloud_id'])
-                                    if deletion['cloud_id'] else ''))
-                    state.refresh_sync_status(cursor, ctx.observation_id)
-                conn.commit()
-            finally:
-                conn.close()
-            if waiting:
+            if not end_absent_deletion(ctx.observation_id, deletion, set(ctx.photos)):
                 ctx.hold(f'{name}: its upload got no answer yet, or its photo was moved in the cloud; '
                          f'deleted when that is settled')
             continue

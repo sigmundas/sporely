@@ -445,9 +445,7 @@ def test_r8_7_the_materializer_leaves_reviewed_children(two_desktops):
     cloud, obs_id, _cid = _linked(notes="first")
     _record(obs_id, ["images"])
     summary = cloud_sync.materialize_cloud_media_for_observation(cloud.client(), obs_id)
-    # S4b: per photo; a collective review locks every photo of the row.
     assert summary.get("downloaded", 0) == 0
-    assert cloud_sync.child_unit_locked(obs_id, "photo:any", cloud_sync.AUTOMATIC) == {"images"}
 
 
 def test_r8_9_a_cloud_photo_deletion_waits_for_the_review(two_desktops):

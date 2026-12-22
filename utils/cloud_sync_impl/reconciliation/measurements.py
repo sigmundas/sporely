@@ -29,20 +29,6 @@ from utils.cloud_sync_impl.reconciliation.values import (  # noqa: F401  (re-exp
 )
 
 
-def _measurement_compare_key(measurement_row: dict | None) -> str:
-    row = dict(measurement_row or {})
-    cloud_id = str(row.get('id') or '').strip()
-    sync_key = _normalize_sync_key_value(row.get('sync_key'))
-    image_id = str(row.get('image_id') or '').strip()
-    if cloud_id:
-        return f'cloud:{cloud_id}'
-    if sync_key:
-        return f'key:{sync_key}'
-    if image_id:
-        return f'image:{image_id}'
-    return json.dumps(row, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
-
-
 def _measurement_compare_payload(
     measurement_row: dict | None,
     *,
@@ -166,30 +152,3 @@ def _measurement_push_diff_fields(
         MEASUREMENT, _measurement_compare_fields(include_media_keys), local_payload, remote_payload,
     )
 
-
-def _analyze_measurement_changes(current_measurements: list[dict], baseline_measurements: list[dict]) -> dict:
-    current = [dict(row or {}) for row in (current_measurements or [])]
-    baseline = [dict(row or {}) for row in (baseline_measurements or [])]
-    current_keys = [_measurement_compare_key(row) for row in current]
-    baseline_keys = [_measurement_compare_key(row) for row in baseline]
-    current_map = {_measurement_compare_key(row): row for row in current}
-    baseline_map = {_measurement_compare_key(row): row for row in baseline}
-
-    added_keys = [key for key in current_keys if key not in baseline_map]
-    removed_keys = [key for key in baseline_keys if key not in current_map]
-    shared_keys = [key for key in current_keys if key in baseline_map]
-    changed_keys: list[str] = []
-    for key in shared_keys:
-        current_payload = _measurement_compare_payload(current_map[key], local=False)
-        baseline_payload = _measurement_compare_payload(baseline_map[key], local=False)
-        if differing(MEASUREMENT, MEASUREMENT_FIELDS, current_payload, baseline_payload):
-            changed_keys.append(key)
-
-    return {
-        'added_keys': added_keys,
-        'removed_keys': removed_keys,
-        'changed_keys': changed_keys,
-        'added': [current_map[key] for key in added_keys],
-        'removed': [baseline_map[key] for key in removed_keys],
-        'changed': bool(added_keys or removed_keys or changed_keys),
-    }

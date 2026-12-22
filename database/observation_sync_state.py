@@ -755,9 +755,6 @@ def child_baselines(cursor, observation_id: int, kind: str) -> dict[str, dict]:
 #   It replaced the unreleased ``observation_sync_pending_jobs``.
 # - ``sync_pending_file_installs``: a staged local file replacement (V2).
 
-CHILD_OP_KINDS = ("photo", "measurement")
-CHILD_OPS = ("create", "patch", "tombstone", "delete", "attach_bytes")
-CHILD_OP_AUTHORITIES = ("automatic", "converge", "delete_intent")
 CHILD_OP_STATES = ("authorized", "sending", "uncertain")
 
 _S4_TABLES_SQL = (
@@ -1319,6 +1316,12 @@ def set_child_op_state(cursor, op_id: int, state: str, *, delivery_increment: bo
         (str(state), 1 if delivery_increment else 0, str(state), _now(), int(op_id)),
     )
     return (cursor.rowcount or 0) > 0
+
+
+def stamp_child_op_sent(cursor, op_id: int, delivery: int) -> None:
+    """The request of this delivery is handed to the transport now."""
+    cursor.execute("UPDATE observation_sync_child_ops SET sent_at = ? WHERE op_id = ? AND delivery = ?",
+                   (_now(), int(op_id), int(delivery)))
 
 
 def write_child_baseline(cursor, *, kind: str, cloud_id: str, observation_id: int, link_generation: int,
@@ -2207,26 +2210,6 @@ def delete_stale_create_marker(cursor, observation_id: int) -> bool:
         return False
     cursor.execute("DELETE FROM observation_sync_create_markers WHERE observation_id = ?", (int(observation_id),))
     return True
-
-
-def restore_create_marker(cursor, observation_id: int, record: dict) -> None:
-    """Put back a marker (``load_create_marker``'s record) that a link ended,
-    when that link is undone: bound to the row's current link generation,
-    so the next push judges it again instead of sending a new INSERT."""
-    cursor.execute("SELECT sync_link_generation FROM observations WHERE id = ?", (int(observation_id),))
-    row = cursor.fetchone()
-    if row is None:
-        return
-    generation = int(row[0] or 0)
-    marker = dict(record.get("marker") or {})
-    if marker:
-        marker["link_generation"] = generation
-    cursor.execute(
-        "INSERT OR REPLACE INTO observation_sync_create_markers "
-        "(observation_id, sync_key, link_generation, state, marker, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (int(observation_id), str(record.get("sync_key") or ""), generation,
-         str(record.get("state") or CREATE_SENDING), _value_text(marker) if marker else "", _now()),
-    )
 
 
 def set_create_marker_state(cursor, observation_id: int, state: str) -> bool:

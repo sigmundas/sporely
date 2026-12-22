@@ -1,5 +1,5 @@
 import json
-from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
+from tests.sync_state_helpers import migrate_sync_state, push_diff_fields  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -853,7 +853,7 @@ def test_push_observation_preserves_public_visibility(env):
     assert row["location_precision"] == "exact"
 
 
-def test_observation_push_diff_fields_normalize_bool_float_json_and_visibility():
+def testpush_diff_fields_normalize_bool_float_json_and_visibility():
     local_obs = {
         "id": 7,
         "date": "2026-05-01T12:34:56Z",
@@ -896,7 +896,7 @@ def test_observation_push_diff_fields_normalize_bool_float_json_and_visibility()
         "auto_threshold": 0.25,
     }
 
-    assert cloud_sync._observation_push_diff_fields(local_obs, remote_obs) == []
+    assert push_diff_fields(local_obs, remote_obs) == []
     local_payload = cloud_sync._observation_compare_payload(local_obs, local=True)
     remote_payload = cloud_sync._observation_compare_payload(remote_obs, local=False)
     for field in (

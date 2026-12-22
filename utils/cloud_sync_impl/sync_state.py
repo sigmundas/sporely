@@ -196,12 +196,6 @@ def _clear_local_cloud_media_signature(observation_id: int | str) -> None:
         _with_state_cursor(True, lambda cursor: observation_sync_state.forget_photo_media_signatures(cursor, obs_id))
 
 
-def _acknowledged_photo_file_signatures(image_ids) -> dict[int, dict]:
-    """Each photo's acknowledged file signature, wherever it was acknowledged."""
-    return _with_state_cursor(False, lambda cursor: observation_sync_state.photo_media_signature_files(
-        cursor, image_ids))
-
-
 def _with_observation_cursor(local_id, write) -> None:
     try:
         obs_id = int(local_id or 0)
