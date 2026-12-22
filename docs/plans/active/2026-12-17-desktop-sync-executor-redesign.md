@@ -1,7 +1,8 @@
 # Desktop sync executor redesign (2026-12-17)
 
-S0–S3 and S4a are implemented, S4b partly (stage record, §7); S4b's
-remainder (S4c), S5 and S6 are not. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
+**R1–R5 are implemented (§11.8); R0 (the production migration) and the
+release conditions (§11.4) are open.** S0–S3 and S4a were implemented, S4b
+partly (stage record, §7); S4b's remainder (S4c), S5 and S6 are replaced. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
 S4c–S6); see §11.7.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
 release candidate). That branch and its regression tests are preserved
@@ -3245,12 +3246,12 @@ decisions §11.7 item 13.
 | R2a part 1, 13: structured summaries aggregate measurements kept only on this device | fixed in R3 | both jobs read linked measurements on live linked photos only |
 | S4a round 3: cover keys after a lost reorder | fixed in R3 | compared with the first photo at every media push of the observation |
 | Unchecking a measured microscope photo whose upload **finished** keeps its bytes (second half of round 2 item 4; `push_observation_photo_removals` cancels the removal) | **follow-up straight after the release** (owner, §11.7 item 13 (f)) | one desktop; the unchecked photo stays readable in the cloud. Pre-existing in the released desktop; sporely-web's media-key-retirement plan, Stage 0b, then Stage 1 (`release_observation_image_bytes`) |
-| §11.7 item 11, R2b part 1 item 11: a photo moved in the cloud while a kept copy holds its key | **blocker, R5** | one desktop and web; the moved photo never appears in its new observation here, with only a skip note |
-| R2a part 2 1.12: create recovery after a restart and a later edit | **blocker, R5; unsure** | one desktop; the landed row no longer matches the edited photo and becomes an adoption conflict. Reported; whether the dialog always ends it is not proven |
-| R0 challenge: logical restore resets every `row_version` | limit for release; a condition of any restore | needs an operator restore of production; do not restore without a desktop rebaseline (R5) |
-| R2c 1.5: "Import to this computer" runs outside the sync lock | limit; unsure | one desktop, but the worst case found is an import refused or repeated, both sides kept; R5 |
-| R2c 1.4, R2b part 1 item 12: the database folder changed during a sync | limit | needs the user to switch folders mid-sync; R5 |
-| R2c 2.11: a symlinked database path gets a second lock file | limit | needs two app instances through two paths |
+| §11.7 item 11, R2b part 1 item 11: a photo moved in the cloud while a kept copy holds its key | fixed in R5 | reviewed under the new observation, with "Move this device's copy here" |
+| R2a part 2 1.12: create recovery after a restart and a later edit | fixed in R5 | reproduced; the dialog always resolved it (tests); a row that still holds what was sent is now linked from the operation record without a review |
+| R0 challenge: logical restore resets every `row_version` | limit for release; a documented operational step (contract, "Restoring the cloud database"; not rehearsed) | needs an operator restore of production |
+| R2c 1.5: "Import to this computer" runs outside the sync lock | fixed in R5 | it takes the lock and looks for the row again inside it |
+| R2c 1.4, R2b part 1 item 12: the database folder changed during a sync | fixed in R5 | the folder switch takes the lock; the migration check runs after it is held |
+| R2c 2.11: a symlinked database path gets a second lock file | fixed in R5 | the lock file is named by the database's real path (hard links aside) |
 | R2c 2.3: an object replaced without a version change | limit | web and phone write a new key for a new file; needs a second desktop |
 | R2c 2.4: an old build's cloud-copy removal classified observed | limit | nothing is deleted; the user can uncheck again |
 | R2c 2.6: an ordinary outstanding save resent while a narrowing waits | limit; unsure | the resent save carries the audience it was authorized with, no wider than the cloud's |
@@ -3270,10 +3271,79 @@ decisions §11.7 item 13.
 | 2.14: receipts persisted at the end of the observation | limit | repeats uploads after a failure; nothing is lost |
 | 2.16: a photo with only `original_filepath` | limit; unsure | may upload again on each media sync; no profile with such a row is known |
 | 2.17: the reappearing-file check runs before the write lock | limit | milliseconds, and both files are kept |
-| R3 1.12: the free statistics text (`observations.spore_statistics`, written by the app and by a resolution's recompute) counts measurements kept only on this device | **owner question** | one desktop; the kept spores' extremes and count reach a public observation. Decision 8 (a) names only the summaries and the mosaic; pre-existing |
-| R3: a removed spore stays in the served mosaic while another photo or measurement of the observation is under review | **owner question** | one desktop and web; V3 says no job runs over a reviewed input. Allowing only the deletion half to run would close it. The review is shown at every sync |
-| R3 1.5 (second half): a measurement deleted on the desktop is not deleted in the cloud | limit; pre-existing, documented in the contract | it leaves the mosaic and the summaries, not the public measurement rows; needs a deletion record (follow-up) |
+| R3 1.12: the free statistics text (`observations.spore_statistics`, written by the app and by a resolution's recompute) counts measurements kept only on this device | fixed in R5 | owner decision A |
+| R3: a removed spore stays in the served mosaic while another photo or measurement of the observation is under review | fixed in R5 | owner decision B |
+| R3 1.5 (second half): a measurement deleted on the desktop is not deleted in the cloud | fixed in R5 | owner decision C |
 | R3 2.8: a synced observation without a measurement, signature or output record is not visited for a summary an older build failed to delete | limit | the released desktop deletes it in the sync that settles the deletion; any later edit of the observation cleans it up |
 | R3 2.10: an atlas uploaded just before a crash and never named by a row, whose inputs then change | limit | it was never published; its key is not known to anyone |
 | R3 1.13: summaries are read without paging | limit | more than 1 000 preparation contexts in one observation |
 | R3: a mosaic copy cached by a browser or CDN outlives its deletion | limit | keys are served `immutable`; whether the custom domain caches them is not verified |
+| R5 1.1: the cloud moves a photo between the read and the `DELETE` of one of its measurements: it is deleted under the new observation | limit | the user deleted that measurement here; milliseconds; the current web app and phone cannot move a photo. Closing it needs a server function |
+| R5: a queued deletion whose photo moved ends when the user keeps the photo only in the cloud, or the photo is removed there | limit | the measurement stays with its photo in the cloud |
+| R5: a photo moved in the cloud before this build pulled it is reviewed at the next cloud change of that observation, or at Download from Cloud | limit | the pull visits changed observations only |
+| R5: a crash between the acknowledgement of a photo's create and its link, then an edit | limit | an adoption conflict the dialog resolves (tests) |
+
+**R5 (2026-12-22, implemented; commits `9e61d60`, `e1008b7`, `7a9f59c`,
+`9e7cc2a`, `fc8c49a`, `34d522b`, `d500fd9`, `7c95f9f`, `98505f4`, the merge of
+`origin/main`, the Codex fixes and the docs commit after them).** Owner
+decisions §11.7 item 14; schema §10.6.
+- *Measurement deletions* (`measurement_tombstones`,
+  `state.queue_measurement_deletions`, `child_reconcile.send_queued_measurement_deletions`,
+  `reconcile_child.send_measurement_deletion`, child operation
+  `measurement.delete`). Server facts (sporely-web `origin/main`, migrations):
+  `spore_measurements` has no tombstone; owner `DELETE` policy and grant;
+  mosaic tiles cascade, `spore_annotations.measurement_id` becomes NULL, the
+  parent observation is touched; the write-block, brake and banned-writer
+  triggers cover `DELETE`. Never run against the real server.
+- *Moved photo* (`pull_identity.photo_held_in_another_observation`,
+  `resolution._moved_photo`, `sync_commit._move_photo_here`). The current web
+  app and phone have no way to move a photo between observations; the review
+  guards rows another client or an operator moves.
+- *Create recovery* (`reconcile_child.settle_create`): a row that still holds
+  what the create sent is linked in the commit that ends the record; one with
+  other values takes the reviewed adoption path, as before.
+- *Closeout.* V2 has an AST test (`tests/test_sync_r5_committer.py`); the
+  content writes outside the committer are a reviewed list. Remaining
+  `LEGACY_PATHS` are the paths in use (observation wire, storage keys, media,
+  derived rows, account tables, two tools): they keep their entries.
+- *Deleted* (`git grep -w` over `utils database tools ui tests`: zero):
+  `ADOPTION_LINK_REASON`, `adoption_review_open`, `_adoption_review_open`,
+  `_adoption_link_under_review`, `child_writes_reviewed`,
+  `delete_cloud_measurements_for_image` (two test doubles aside),
+  `measurement.delete_for_photo`, `set_image_storage_path` (two test doubles
+  aside), `children_review_lock`, `child_unit_locked`,
+  `_reconcile_accepted_asymmetry`, `_merge_accepted_asymmetry`,
+  `_counterpart_ids`, `_local_has_real_changes_since_snapshot`,
+  `_observation_push_diff_fields`, `_analyze_measurement_changes`,
+  `_local_statistics`, `restore_create_marker` and a dozen unused constants and
+  helpers.
+- *Codex challenge* (gpt-6.2-astra, high), round 1 on `98505f4`: 15 findings,
+  12 called blockers; verified. Fixed with tests
+  (`tests/test_sync_r5_challenge.py`): all but 1.1 (limit above). Three of
+  the blockers need a photo moved in the cloud, which no current client does.
+  Round 2, limited to those fixes: 11 findings, 7 called blockers; verified,
+  all 7 fixed with tests (publishing reads its statistics text when it builds
+  it, for that observation only; the replaced file's receipt is committed with
+  the link; any keyed row with other values is reviewed; a deletion under a
+  removed photo waits instead of ending; a calibration-only choice never
+  touches the text; another database keeps its own tags). Its 4 limits: two
+  files changed on both sides after a lost create keep both and upload neither;
+  a missing photo owes the jobs again until its review ends (reads only); a
+  refused move leaves an unused storage choice; a legacy
+  `reference_database_path` is not moved beside an existing database. No third
+  round (the agreed limit): the round-2 fixes are covered by tests only.
+- *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
+  scale bar when it is set again. A mosaic that shows a removed spore goes even
+  while another child is under review. The folder switch and "Import to this
+  computer" are refused during a sync; choosing a folder that already holds a
+  database opens it, never overwrites it, and never copies the tags into it.
+  The status labels of the review cards are translated.
+- *Verification.* Full suite (`pytest -n auto tests database`, screenshot tests
+  excluded): 11 115 passed, 63 skipped, 6 xfailed. `tests/test_sync_r5_*.py`; the review renderer's
+  `conflict.moved-photo*` scenarios, opened and inspected. In-memory doubles
+  only: no live Supabase or Worker; the measurement `DELETE` under RLS was not
+  run on the isolated stack.
+- *Remaining release conditions* (§11.4): R0 in production; the owner's profile
+  migrated on a copy first; the manual check with a real account, now with a
+  deleted measurement; the isolated-stack checks of condition 5, now with a
+  `DELETE` of `spore_measurements` as its owner.
