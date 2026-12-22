@@ -669,8 +669,12 @@ def acknowledge_child_op(op, *, baseline: dict | None, row_version: int | None, 
         bound = row is not None and int(row[1] or 0) == int(op.link_generation)
         unit_keys = [op.unit_key]
         if link and bound and str(cloud_id or '').strip():
-            if not _install_created_link(cursor, op, str(cloud_id).strip()):
-                baseline = None         # deleted, moved or linked meanwhile: no baseline of it
+            if not _install_created_link(cursor, op, str(cloud_id).strip()) and state.queued_deletion_of(
+                    state.queued_measurement_deletions(cursor, op.observation_id), {'sync_key': op.sync_key}) is None:
+                # Deleted, moved or linked meanwhile: no baseline of it (a
+                # measurement deleted here keeps what was sent: what its
+                # queued deletion is checked against).
+                baseline = None
             unit_keys.append(f'{op.kind}:{str(cloud_id).strip()}')
         locked = review_lock(cursor, op.observation_id, unit_keys, op.authority)
         applied = None
@@ -792,6 +796,47 @@ def complete_unsent_removal(cloud_id: str) -> None:
         conn.close()
 
 
+def forget_served_outputs(observation_id: int) -> None:
+    conn = get_connection()
+    try:
+        state.forget_job_outputs(conn.cursor(), int(observation_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def end_absent_child_reviews(observation_id: int, photo_ids: set[str], measurement_ids: set[str]) -> None:
+    """End the per-row reviews of cloud photos and measurements that neither
+    the cloud observation (its complete read) nor this device's observation
+    holds any more: nothing is left to decide, and no dialog shows them. A
+    measurement with a queued deletion is ``end_absent_deletion``'s."""
+    observation_id = int(observation_id)
+    conn = get_connection()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.cursor()
+        queued = {entry['cloud_id'] for entry in state.queued_measurement_deletions(cursor, observation_id)}
+        for unit in state.review_ids(cursor, observation_id):
+            kind, _, cloud_id = unit.partition(':')
+            if kind == 'photo':
+                present, sql = photo_ids, 'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?'
+            elif kind == 'measurement':
+                present, sql = measurement_ids | queued, (
+                    'SELECT 1 FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+                    'WHERE i.observation_id = ? AND m.cloud_id = ?')
+            else:
+                continue
+            if not cloud_id or cloud_id.startswith('local:') or cloud_id in present \
+                    or cursor.execute(sql, (observation_id, cloud_id)).fetchone():
+                continue
+            cursor.execute('DELETE FROM observation_sync_reviews WHERE observation_id = ? AND unit = ?',
+                           (observation_id, unit))
+        state.refresh_sync_status(cursor, observation_id)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def end_absent_deletion(observation_id: int, deletion: dict, photo_ids: set[str]) -> bool:
     """End a queued measurement deletion whose row the cloud observation no
     longer holds (``photo_ids``: its photos), with the row's baseline and
@@ -804,9 +849,11 @@ def end_absent_deletion(observation_id: int, deletion: dict, photo_ids: set[str]
         cursor = conn.cursor()
         waiting = any(op and op['op'] == 'create' and op['sync_key'] == deletion['sync_key']
                       for op in state.observation_child_ops(cursor, int(observation_id)))
-        if waiting or (deletion['image_cloud_id'] not in photo_ids and cursor.execute(
-                'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ?',
-                (int(observation_id), deletion['image_cloud_id'])).fetchone()):
+        photo = deletion['image_cloud_id']
+        if waiting or (photo not in photo_ids and cursor.execute(
+                'SELECT 1 FROM images WHERE observation_id = ? AND cloud_id = ? '
+                'UNION SELECT 1 FROM observation_sync_reviews WHERE unit = ?',
+                (int(observation_id), photo, state.photo_unit(photo))).fetchone()):
             conn.rollback()
             return False
         state.end_measurement_deletion(cursor, deletion['id'])
@@ -1236,7 +1283,10 @@ def commit_resolution(rebase) -> CommitResult:
                 if child.deletion and queued is None:
                     conn.rollback()
                     return CommitResult(False, 'deletion_cancelled')
-                if queued is not None and not child.deletion:
+                if child.deletion:      # (of the row and on the photo the comparison showed)
+                    cursor.execute('UPDATE measurement_tombstones SET deleted_cloud_id = ?, deleted_image_cloud_id = ? '
+                                   'WHERE id = ?', (child.cloud_id, child.parent_cloud_id, queued['id']))
+                elif queued is not None:
                     state.end_measurement_deletion(cursor, queued['id'])
             if child.move_from and not _move_photo_here(cursor, obs_id, child, generation):
                 conn.rollback()
@@ -1286,7 +1336,10 @@ def commit_resolution(rebase) -> CommitResult:
         gained = rebase.withdraw_kept or any(child.move_from for child in rebase.children)
         if rebase.statistics or ((stored or None) != text and (
                 (text and gained) or (stored and rebase.kept_local))):
-            if text is None and not rebase.kept_local and not any(child.deletion for child in rebase.children):
+            if text is None and not any(child.deletion for child in rebase.children) and not cursor.execute(
+                    'SELECT 1 FROM spore_measurements m JOIN images i ON i.id = m.image_id '
+                    'WHERE i.observation_id = ? AND m.id NOT IN (SELECT id FROM spore_measurements '
+                    "WHERE COALESCE(LOWER(measurement_type), '') = 'calibration') LIMIT 1", (obs_id,)).fetchone():
                 # Nothing to recompute from: existing statistics are never
                 # cleared by a recompute.
                 conn.rollback()

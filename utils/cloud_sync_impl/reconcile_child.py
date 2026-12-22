@@ -536,17 +536,43 @@ def settle_create(client, record: dict) -> str | None:
     if rows:
         row = rows[0]
         version = row.get('row_version')
+        as_sent = _content_unchanged(op.kind, op.sent, row)
+        if version == 1 and not as_sent:
+            # Never changed since its INSERT, and not what this one sends: an
+            # earlier upload of the row (a restored backup). The next create
+            # is judged against it.
+            abandon_child_op(op)
+            return None
         acknowledge_child_op(
             op, baseline=baseline_of_kind(op.kind)({**row, **op.sent, 'id': row.get('id')}),
-            row_version=version if isinstance(version, int) and _content_unchanged(op.kind, op.sent, row) else None,
+            row_version=version if isinstance(version, int) and as_sent else None,
             cloud_id=str(row.get('id')), local_id=op.local_id, link=True)
         _increment_sync_summary(_cloud_sync_current_summary(),
                                 'images_adopted' if op.kind == 'photo' else 'measurements_adopted')
+        if op.kind == 'photo' and not _same_text(row.get('storage_path'), op.sent.get('storage_path')):
+            _keep_replaced_object(op)
         return None
     if record.get('state') != 'uncertain':
         hold_child_op_uncertain(op)
     return (f'{op.unit_key}: its create got no answer and no cloud row carries its sync key; '
             f'uncertain, held (Upload again sends it once more)')
+
+
+def _keep_replaced_object(op: ChildOp) -> None:
+    """The cloud gave the photo another file since its create: this device's
+    file is recorded as seen, so it is never uploaded over that one."""
+    from utils.cloud_sync_impl.image_push import file_generation
+
+    conn = get_connection()
+    try:
+        row = conn.execute('SELECT filepath, original_filepath FROM images WHERE id = ?', (op.local_id,)).fetchone()
+        generation = file_generation(row[0] or row[1]) if row is not None else None
+        if generation is not None:
+            state.store_photo_media_entry(conn.cursor(), op.observation_id, op.local_id, {
+                'image': {'id': op.local_id, 'filepath': generation}, 'measurements': []})
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _obs_cloud_id(observation_id: int) -> str:
@@ -865,17 +891,13 @@ def send_measurement_deletion(client, observation_id: int, obs_cloud_id: str, de
     child operation of the observation (its reviews and the privacy hold
     apply); the queue entry ends in the acknowledging commit. A row that
     changed in the cloud since this desktop acknowledged it, or sits on
-    another photo than when it was deleted, is reviewed, never deleted
-    unseen. Without a baseline (a create that was never answered here) only
-    a row still at its first version is known to be unchanged. Raises
+    another photo than when it was deleted, or was never acknowledged here,
+    is reviewed, never deleted unseen. Raises
     :class:`ChildOpHeld` when it waits."""
     cloud_id = str(remote.get('id') or '').strip()
     unit = state.measurement_unit(cloud_id)
     precondition, expected = _precondition(remote, unit)
-    changed = _changed_since_acknowledged(observation_id, 'measurement', cloud_id, remote)
-    if changed is None:
-        changed = expected != 1
-    if changed or str(remote.get('image_id') or '').strip() != deletion['image_cloud_id']:
+    if _changed_since_acknowledged(observation_id, 'measurement', cloud_id, remote) is not False or str(remote.get('image_id') or '').strip() != deletion['image_cloud_id']:
         record_child_review(observation_id, [unit], reasons=['measurement_deleted_here_changed_in_cloud'])
         raise ChildOpHeld(f'{unit}: deleted here and changed in the cloud since the last sync; review',
                           reason='review', units=[unit])

@@ -1,0 +1,210 @@
+"""R5: regression tests of the Codex challenge's confirmed findings
+(plan §11.8, R5 record). In-memory cloud double."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from database import observation_sync_state as state
+from database import schema
+from database.models import MeasurementDB, ObservationDB
+from tests.test_cloud_sync_interleavings import _pull
+from tests.test_sync_key_child_identity import (
+    _measurement,
+    _push,
+    _row,
+    two_desktops,  # noqa: F401  (fixture)
+)
+from tests.test_sync_r3_jobs import _execute, _measured, _mosaics
+from tests.test_sync_r5_create_recovery import _edit, _lost_create
+from tests.test_sync_r5_decisions import _committed, _keep, _review
+from tests.test_sync_r5_measurement_deletions import (
+    DeletingCloud,
+    _changed_after_deletion,
+    _cloud_measurements,
+    _deletes,
+    _queue,
+)
+from tests.test_sync_r5_moved_photo import _decide, _moved, _settle, _web_move
+from tests.test_sync_s4_child_ops import _reviews
+from utils import cloud_sync
+from utils.cloud_sync_impl import resolution
+from utils.cloud_sync_impl.resolution import apply_resolution, preset_plan
+
+
+@pytest.fixture(autouse=True)
+def _no_backoff(monkeypatch):
+    monkeypatch.setattr(cloud_sync, "_sleep_supabase_backoff", lambda *_a, **_k: None)
+
+
+def test_a_stop_after_the_move_keeps_an_unchecked_photo_unchecked(two_desktops, tmp_path, monkeypatch):
+    cloud, source, target, image_id, _spores = _moved(tmp_path)
+    cloud_sync._set_cloud_image_storage_excluded_image_ids(source, {image_id})
+    _web_move(cloud, image_id, target)
+    _pull(cloud.client())
+    detail = cloud_sync.get_conflict_detail(cloud.client(), target)
+    real = resolution.carry_cloud_image_storage_intent
+
+    def stop_after_the_commit(*args, keep_source=False):
+        if not keep_source:
+            raise KeyboardInterrupt
+        real(*args, keep_source=True)
+    monkeypatch.setattr(resolution, "carry_cloud_image_storage_intent", stop_after_the_commit)
+    with pytest.raises(KeyboardInterrupt):
+        apply_resolution(target, preset_plan(detail, "merge"))
+    assert _row("images", image_id)["observation_id"] == target
+    assert not cloud_sync.cloud_image_bytes_desired(target, image_id)
+
+
+def test_a_photo_moved_away_in_the_cloud_leaves_the_old_public_mosaic_at_once(two_desktops, tmp_path):
+    cloud, source, target, image_id, _spores = _moved(tmp_path)
+    [old] = [dict(m) for m in _mosaics(cloud, source)]
+    _web_move(cloud, image_id, target)
+    _pull(cloud.client())
+    _push(cloud.client())
+    assert _mosaics(cloud, source) == [] and old["storage_key"] not in cloud.objects
+    assert _reviews(source), "the choice about the copy here is still open"
+
+
+def test_a_photo_moved_back_leaves_no_review_behind(two_desktops, tmp_path):
+    cloud, source, target, image_id, _spores = _moved(tmp_path, image_type="field")
+    _web_move(cloud, image_id, target)
+    _pull(cloud.client())
+    assert _reviews(target)
+    _web_move(cloud, image_id, source)
+    _pull(cloud.client())
+    assert _reviews(target) == {}
+
+
+def test_a_queued_deletion_survives_keeping_the_source_copy_first(two_desktops, tmp_path):
+    cloud, source, target, image_id, [first, _second] = _moved(tmp_path)
+    gone = str(_row("spore_measurements", first)["cloud_id"])
+    MeasurementDB.delete_measurement(first)
+    _web_move(cloud, image_id, target)
+    _pull(cloud.client())
+    _decide(cloud, source, "keep_local")
+    _push(cloud.client())
+    assert len(_queue()) == 1
+    _decide(cloud, target, "move_here")
+    _settle(cloud)
+    assert gone not in _cloud_measurements(cloud) and _queue() == []
+
+
+@pytest.mark.parametrize("table", ["observation_images", "spore_measurements"])
+def test_a_keyed_row_this_create_never_wrote_is_no_baseline(two_desktops, tmp_path, table):
+    """A restored backup: the row carrying the key is an earlier upload."""
+    cloud, obs_id, local_id, row = _lost_create(tmp_path, table)
+    stored = next(r for r in cloud.tables[table] if r["id"] == row["id"])
+    stored.update({"notes": "earlier"} if table == "observation_images" else {"length_um": 5.0})
+    assert stored["row_version"] == 1
+    _edit(table, local_id)
+    _push(cloud.client())
+    assert _reviews(obs_id), "both values are shown"
+    values = _row("images" if table == "observation_images" else table, local_id)
+    assert (values["notes"] if table == "observation_images" else values["length_um"]) in (
+        "edited after the restart", 21.0)
+
+
+def test_a_file_the_web_replaced_before_the_recovery_is_never_overwritten(two_desktops, tmp_path):
+    cloud, _obs_id, _local_id, row = _lost_create(tmp_path, "observation_images")
+    stored = next(r for r in cloud.tables["observation_images"] if r["id"] == row["id"])
+    stored["storage_path"] = f"{row['storage_path'].rpartition('/')[0]}/replaced.webp"
+    cloud.media_requests.clear()
+    _push(cloud.client())
+    _push(cloud.client())
+    assert not [m for m in cloud.media_requests if m[0] == "PUT" and "replaced" in m[1]]
+
+
+def test_a_keyed_row_never_acknowledged_here_is_not_deleted_unseen(two_desktops, tmp_path):
+    cloud = DeletingCloud()
+    obs_id, _image_id, [first, _second] = _measured(tmp_path, cloud)
+    gone = str(_row("spore_measurements", first)["cloud_id"])
+    _execute("UPDATE spore_measurements SET cloud_id = NULL, length_um = 3.0 WHERE id = ?", (first,))
+    _execute("DELETE FROM child_sync_baselines WHERE cloud_id = ?", (gone,))
+    MeasurementDB.delete_measurement(first)
+    _push(cloud.client())
+    assert _deletes(cloud) == [] and f"measurement:{gone}" in _reviews(obs_id)
+    # Its choice carries the row shown, for a deletion queued by key only.
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id)
+    apply_resolution(obs_id, preset_plan(detail, "keep_local"))
+    assert _push(cloud.client())["errors"] == []
+    assert gone not in _cloud_measurements(cloud) and _reviews(obs_id) == {}
+
+
+def test_a_reviewed_deletion_under_a_removed_photo_ends(two_desktops, tmp_path):
+    cloud = DeletingCloud()
+    obs_id, _second, gone = _changed_after_deletion(tmp_path, cloud)
+    [photo] = cloud.tables["observation_images"]
+    photo.update(deleted_at="2026-12-22T00:00:00+00:00", row_version=photo["row_version"] + 1)
+    _push(cloud.client())
+    assert f"measurement:{gone}" not in _reviews(obs_id) and _queue() == []
+
+
+def test_a_statistics_review_ends_when_every_spore_is_kept_here(two_desktops, tmp_path):
+    cloud = DeletingCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud)
+    for row_id in measurements:
+        MeasurementDB.delete_measurement(row_id)
+    assert _push(cloud.client())["errors"] == []
+    _keep("measurement", _measurement(image_id, length=99.0))
+    ObservationDB.update_spore_statistics(obs_id, "Spores: (99.0-)99.0 um, n = 1")
+    [stored] = cloud.tables["observations"]
+    stored.update(spore_statistics="Spores: web", row_version=stored["row_version"] + 1)
+    _review(obs_id, "spore_statistics")
+    detail = cloud_sync.get_conflict_detail(cloud.client(), obs_id)
+    assert detail["derived_statistics"]["status"] == "recompute_from_measurements"
+    detail["plan_baseline"]["shown"]["child_keys"] = []     # (the test's keep record is not offered in the app)
+    apply_resolution(obs_id, {"items": [], "derived_statistics": "recompute_from_measurements",
+                              "baseline": detail["plan_baseline"]})
+    assert "spore_statistics" not in _reviews(obs_id) and _row("observations", obs_id)["spore_statistics"] is None
+
+
+def test_publishing_never_uses_a_text_that_counts_a_kept_spore(two_desktops, tmp_path):
+    from types import SimpleNamespace
+
+    from ui.observations_tab import ObservationsTab
+
+    cloud = DeletingCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud)
+    _keep("measurement", _measurement(image_id, length=99.0))
+    ObservationDB.update_spore_statistics(obs_id, MeasurementDB.format_spore_statistics(
+        MeasurementDB.get_measurements_for_observation(obs_id)))
+    obs = ObservationDB.get_observation(obs_id)
+    assert "99.0" in obs["spore_statistics"]
+    tab = SimpleNamespace(_localize_spore_stats_for_publish=lambda text: text or "", window=lambda: None)
+    assert "99.0" not in ObservationsTab._publish_spore_stats_text(tab, obs_id, obs)
+
+
+def test_a_folder_with_another_database_is_opened_never_overwritten(qtbot, tmp_path):
+    from ui.database_settings_dialog import DatabaseSettingsDialog
+
+    old, other = tmp_path / "old", tmp_path / "other"
+    for folder in (old, other):
+        folder.mkdir()
+        schema.init_database(folder / "mushrooms.db", folder / "reference_values.db")
+    import sqlite3
+    with sqlite3.connect(other / "mushrooms.db") as conn:
+        conn.execute("INSERT INTO observations (date, genus) VALUES ('2026-01-01', 'Mycena')")
+    conn.close()
+    settings = schema.SETTINGS_PATH
+    before = settings.read_bytes() if settings.exists() else None
+    try:
+        settings.write_text(json.dumps({"database_path": str(old / "mushrooms.db")}))
+        dialog = DatabaseSettingsDialog()
+        qtbot.addWidget(dialog)
+        dialog.db_path_input.setText(str(other))
+        dialog._save_settings()
+        assert (old / "mushrooms.db").exists()
+        conn = sqlite3.connect(other / "mushrooms.db")
+        assert conn.execute("SELECT genus FROM observations").fetchall() == [("Mycena",)]
+        conn.close()
+    finally:
+        settings.write_bytes(before) if before is not None else settings.unlink(missing_ok=True)
+
+
+def test_a_database_without_the_deletion_queue_is_not_migrated(two_desktops):
+    assert _committed(state.sync_state_migrated)
+    _execute("DROP TABLE measurement_tombstones")
+    assert not _committed(state.sync_state_migrated)

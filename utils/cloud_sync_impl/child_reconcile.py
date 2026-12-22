@@ -80,7 +80,9 @@ from utils.cloud_sync_impl.reconciliation.values import _normalize_measurement_t
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     commit_child_apply,
+    end_absent_child_reviews,
     end_absent_deletion,
+    forget_served_outputs,
     record_child_review,
     review_lock,
 )
@@ -312,6 +314,7 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
         if 'no such table' not in str(exc):
             raise
         return                      # a database without photos has none to decide
+    end_absent_child_reviews(ctx.observation_id, set(ctx.photos), set(ctx.measurements))
     linked = {str(img.get('cloud_id') or '').strip(): img for img in local_rows
               if str(img.get('cloud_id') or '').strip()}
     tombstoned = _local_tombstoned_cloud_image_ids(sorted(set(ctx.photos) | set(linked)))
@@ -326,7 +329,9 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
                 continue            # never acknowledged in this observation: nothing proves a removal
             # The cloud observation no longer holds a photo this desktop
             # acknowledged in it (moved or purged in the cloud): the user
-            # decides, never a silent unlink.
+            # decides, never a silent unlink. Its spores leave the public
+            # mosaic meanwhile.
+            forget_served_outputs(ctx.observation_id)
             if not locked:
                 _review_child_row(ctx, unit, ['photo_not_in_cloud_observation'],
                         f'photo {img.get("id")} (cloud {cloud_id}) is no longer in the cloud observation; review')
@@ -792,6 +797,11 @@ def send_queued_measurement_deletions(client, ctx: ChildPass) -> None:
         _outstanding, locked, _baseline = _child_row_state(
             'measurement', ctx.observation_id, state.measurement_unit(cloud_id), cloud_id)
         if locked:
+            if str(remote.get('image_id') or '').strip() not in ctx.live_photo_ids:
+                # Its photo was removed in the cloud and hides it there; the
+                # dialog shows neither: nothing is left to decide.
+                end_absent_deletion(ctx.observation_id, {**deletion, 'cloud_id': cloud_id}, set(ctx.photos))
+                continue
             ctx.hold(f'{name} is under review')
             continue
         try:

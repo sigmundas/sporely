@@ -290,7 +290,9 @@ from utils.cloud_sync_impl.transport import (  # noqa: F401  (facade re-export)
 from utils.cloud_sync_impl.sync_commit import (
     _move_photo_here,
     complete_unsent_removal,
+    end_absent_child_reviews,
     end_absent_deletion,
+    forget_served_outputs,
     _photo_ops_outstanding,
     _install_created_link,
     commit_child_link,
@@ -1267,6 +1269,7 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     restore_photo_row,
     settle_create,
     _acknowledge_deletion,
+    _keep_replaced_object,
     _send,
     PHOTO_CONTENT_FIELDS,
     PHOTO_FILL_ONLY_FIELDS,

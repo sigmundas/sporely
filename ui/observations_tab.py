@@ -9809,6 +9809,9 @@ class ObservationsTab(QWidget):
         }
 
     def _publish_spore_stats_text(self, observation_id: int, obs: dict, spore_stats: dict | None = None) -> str:
+        if int(observation_id) in MeasurementDB.refresh_kept_spore_statistics():
+            # (The stored text still counted what is kept only on this device.)
+            obs = {**obs, **(ObservationDB.get_observation(int(observation_id)) or {})}
         stats_text = self._localize_spore_stats_for_publish(obs.get("spore_statistics"))
         if stats_text:
             return stats_text

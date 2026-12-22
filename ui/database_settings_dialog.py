@@ -398,6 +398,7 @@ class DatabaseSettingsDialog(QDialog):
                 new_db_path = DATABASE_PATH
             will_move_db = bool(
                 db_folder and old_db_path and Path(old_db_path).exists() and Path(old_db_path) != new_db_path
+                and not new_db_path.exists()    # (another database is opened, never overwritten)
             )
             if not will_move_db and not _same_file_path(previous_db, new_db_path):
                 # Another database: its owner must be checked again before sync.
@@ -413,9 +414,9 @@ class DatabaseSettingsDialog(QDialog):
                 target_dir.mkdir(parents=True, exist_ok=True)
                 new_db = target_dir / "mushrooms.db"
                 new_ref = target_dir / "reference_values.db"
-                if old_db_path and Path(old_db_path).exists() and Path(old_db_path) != new_db:
+                if will_move_db:
                     Path(old_db_path).replace(new_db)
-                if old_ref_path and Path(old_ref_path).exists() and Path(old_ref_path) != new_ref:
+                if will_move_db and old_ref_path and Path(old_ref_path).exists() and not new_ref.exists():
                     Path(old_ref_path).replace(new_ref)
             except Exception as exc:
                 if will_move_db:

@@ -270,7 +270,7 @@ R2C_MARKERS = ("r2c_kept_local_rows", "r2c_removal_intents", "r2c_photo_media_si
 
 def sync_state_migrated(cursor) -> bool:
     """Whether the startup migration ran to its R2c markers on this database."""
-    if not _table_exists(cursor, "observation_sync_meta"):
+    if not _table_exists(cursor, "observation_sync_meta") or not _table_exists(cursor, "measurement_tombstones"):
         return False
     found = cursor.execute(
         f"SELECT COUNT(*) FROM observation_sync_meta WHERE key IN ({', '.join('?' for _ in R2C_MARKERS)})",
@@ -1377,6 +1377,12 @@ def record_job_output(cursor, observation_id: int, job: str, *, account: str, cl
         "INSERT OR REPLACE INTO observation_sync_job_outputs (observation_id, job, account, cloud_id, "
         "link_generation, input_digest, acknowledged_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (int(observation_id), str(job), str(account), str(cloud_id), int(link_generation), str(input_digest), _now()))
+
+
+def forget_job_outputs(cursor, observation_id: int) -> None:
+    """What the observation serves is no longer known to be right (the cloud
+    lost one of its photos): its jobs are owed."""
+    cursor.execute("DELETE FROM observation_sync_job_outputs WHERE observation_id = ?", (int(observation_id),))
 
 
 def store_mosaic_evidence(cursor, observation_id: int, evidence: str) -> None:

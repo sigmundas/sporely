@@ -463,6 +463,7 @@ def build_rebase(local_id: int, plan: dict, *, converge: bool = False) -> Rebase
                 row = measurements[item_cloud]
                 children.append(ChildRebase('measurement', (state.measurement_unit(item_cloud),), item_cloud, None,
                                             measurement_snapshot_element(row), _version(row), pending=True,
+                                            sync_key=row.get('sync_key'), parent_cloud_id=str(row.get('image_id')),
                                             deletion=True))
             elif choice == 'keep_cloud' and item_cloud:
                 children.append(ChildRebase(child_kind, (f'{child_kind}:{item_cloud}',), cloud_id=None,
@@ -765,11 +766,16 @@ def apply_resolution(local_id: int, plan: dict, *, converge: bool = False) -> di
     from utils.cloud_sync_impl.sync_commit import commit_resolution
 
     rebase = build_rebase(int(local_id), plan, converge=converge)
+    # A moved photo's cloud-storage choice is kept per observation: copied
+    # before the commit (a stop in between never makes an unchecked photo look
+    # undecided there), cleared at the source after it.
+    moved = [child for child in rebase.children if child.move_from]
+    for child in moved:
+        carry_cloud_image_storage_intent(child.move_from, rebase.observation_id, [child.local_id], keep_source=True)
     result = commit_resolution(rebase)
     if result.committed:
-        for child in rebase.children:
-            if child.move_from:         # (its cloud-storage choice is kept per observation)
-                carry_cloud_image_storage_intent(child.move_from, rebase.observation_id, [child.local_id])
+        for child in moved:
+            carry_cloud_image_storage_intent(child.move_from, rebase.observation_id, [child.local_id])
     if not result.committed:
         raise CloudSyncError(
             f'Observation {int(local_id)} changed since the comparison was read ({result.reason}); '
