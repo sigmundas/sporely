@@ -887,6 +887,8 @@ class CloudflareMediaWorkerClient:
         destination = Path(dest_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         response = self._request("GET", key=normalized, timeout=timeout, stream=True)
+        if response.status_code == 404:
+            raise CloudflareWorkerError("Worker download failed: the object is not stored", status_code=404)
         self._raise_for_status(response, "Worker download failed")
         content_type = str(response.headers.get("content-type") or "").strip().lower()
         if content_type and not content_type.startswith("image/") and content_type != "application/octet-stream":

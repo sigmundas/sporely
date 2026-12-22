@@ -354,6 +354,26 @@ def test_a_photo_pulled_before_its_object_is_stored_is_downloaded_by_a_later_pul
     assert _value("SELECT observation_id FROM images WHERE cloud_id = ?", (str(row["id"]),)) == obs_id
 
 
+def test_a_note_edit_does_not_end_the_retry_of_a_missing_object(two_desktops, tmp_path, monkeypatch):
+    """Review of this stage, 9: the push settled the edited row and stamped
+    the synced time the pull had cleared for its retry."""
+    cloud, obs_id, image_id, _m, obs_cloud_id = _linked_full(tmp_path)
+    served = Path(_row("images", image_id)["filepath"])
+    row = cloud.insert_legacy_row("observation_images", observation_id=int(obs_cloud_id), image_type="field",
+                                  storage_path=f"{USER_ID}/{obs_cloud_id}/phone.webp", sort_order=5, deleted_at=None)
+    # The Worker's own 404 (7): recognized by its status, whatever its text.
+    cloud_sync.pull_all(cloud.client(), materialize_remote_images=True)
+    assert not _row("observations", obs_id)["synced_at"]
+
+    ObservationDB.update_observation(obs_id, notes="edited meanwhile")
+    assert _push(cloud.client())["errors"] == []
+
+    monkeypatch.setattr(cloud_sync.SporelyCloudClient, "download_image_file",
+                        lambda self, key, target: shutil.copyfile(served, target))
+    cloud_sync.pull_all(cloud.client(), materialize_remote_images=True, full_pull=False)
+    assert _value("SELECT observation_id FROM images WHERE cloud_id = ?", (str(row["id"]),)) == obs_id
+
+
 # ── The Codex review of this stage ───────────────────────────────────────────
 
 

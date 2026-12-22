@@ -8186,7 +8186,7 @@ class SporelyCloudClient(
                 return downloaded_path
             except Exception as worker_exc:
                 detail = str(worker_exc or '').strip() or worker_exc.__class__.__name__
-                if 'nosuchkey' in detail.lower():
+                if getattr(worker_exc, 'status_code', None) == 404 or 'nosuchkey' in detail.lower():
                     raise CloudSyncError(
                         f'Cloud image file is missing from storage ({storage_key})'
                     ) from worker_exc
@@ -9815,6 +9815,10 @@ def _push_all_once(
                     settle_children=bool(sync_images and not work_failed),
                     hold=bool(work_failed),
                     review=review,
+                    # A linked row without a synced time has a download the
+                    # last pull asked to retry: only a pull ends that.
+                    retry_remote_media=bool(str(obs.get('cloud_id') or '').strip()
+                                            and not str(obs.get('synced_at') or '').strip()),
                 )
                 if previous_status == 'dirty' and result.committed and result.status == 'synced':
                     print(
