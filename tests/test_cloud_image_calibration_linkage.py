@@ -130,7 +130,6 @@ def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration
     monkeypatch.setattr(client, "_resolve_existing_image_for_push", lambda img, obs_cloud_id, **kw: None)
     monkeypatch.setattr(client, "_post", lambda path, payload, **_write_kw: posts.append((path, dict(payload))) or [{"id": "cloud-img-1"}])
     monkeypatch.setattr(client, "_patch", lambda *args, **kwargs: None)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)

@@ -20,10 +20,14 @@ job then
    exactly the output for the inputs, which are still current.
 
 A held or failed job stays owed; ``reasons`` says why, and so does the message
-of a widening it holds.
+of a widening it holds. The observation's cover keys are the third derived
+output (:func:`refresh_cover_keys`); they need no record, because the
+inventory holds both the keys and the photos.
 """
 
 from __future__ import annotations
+
+from urllib.parse import quote
 
 from database import observation_sync_state as state
 from database.schema import get_connection
@@ -217,3 +221,40 @@ def run_jobs(client, observation_id: int, *, errors: list, source_app_version=No
         else:
             outcome['acknowledged'].append(job)
     return outcome
+
+
+def refresh_cover_keys(client, ctx) -> None:
+    """Point the observation's cover keys at its first photo with a file:
+    when it has none, or they name another of its photos (a reorder, a
+    removal or a crash before the last cover write). A cover that names no
+    photo of the observation, or only half a pair, is another client's and
+    stays. One PATCH, conditional on the keys read. ``ctx``: the media push's
+    child pass; its read is taken again when the pass sent a photo or an
+    order."""
+    from utils.r2_storage import media_variant_key
+
+    observation, photos = ctx.observation, list(ctx.photos.values())
+    if ctx.cover_inputs_sent:
+        inventory = read_child_inventory(client, ctx.obs_cloud_id)
+        observation, photos = inventory.get('observation') or {}, inventory.get('images') or []
+    keys = {str(row.get('id')): _normalize_cloud_media_key(row.get('storage_path')) for row in photos}
+    with_file = [row for row in photos if keys[str(row.get('id'))] and not str(row.get('deleted_at') or '').strip()]
+    if not with_file or not {'image_key', 'thumb_key'} <= set(observation):
+        return
+    first = keys[str(min(with_file, key=lambda row: (int(row.get('sort_order') or 0), int(row.get('id') or 0)))['id'])]
+    wanted = {'image_key': first, 'thumb_key': media_variant_key(first, 'thumb')}
+    current = {column: observation.get(column) for column in wanted}
+    if current == wanted or not (current['image_key'] in keys.values() or not any(current.values())):
+        return
+    conn = get_connection()
+    try:
+        held = jobs_held(conn.cursor(), ctx.observation_id)
+        conn.commit()
+    finally:
+        conn.close()
+    if held:
+        return                          # compared again by the next media push of the row
+    as_read = ''.join(f'&{column}=is.null' if value is None else f'&{column}=eq.{quote(str(value), safe="")}'
+                      for column, value in current.items())
+    client._patch(f'observations?id=eq.{ctx.obs_cloud_id}&user_id=eq.{client.user_id}{as_read}', wanted,
+                  write='observation.cover_keys', returning=True)

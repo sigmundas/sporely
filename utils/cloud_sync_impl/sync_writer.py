@@ -49,8 +49,7 @@ LEGACY_PATHS: dict[str, str] = {
     'observation.create': 'W4: the frozen observation INSERT (D0 §10)',
     'observation.save': 'W2/W3/W8/W19: save_observation (D3 wire)',
     'observation.settle': 'W5: settle_save_attempt (D3 wire)',
-    'observation.cover_keys': 'W20: observations.image_key/thumb_key from a photo upload',
-    'observation.cover_keys_restore': 'W20: restore missing cover keys (precondition PATCH)',
+    'observation.cover_keys': 'W20: observations.image_key/thumb_key of its first photo (conditional on the keys read)',
     'observation.delete': 'W21: account-bound delete of a cloud observation and its photos',
     'observation.reference_use': 'W21: sync_observation_reference_use RPC',
     # Photo rows.
@@ -87,7 +86,6 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.save': (frozenset({'POST'}), r'rest/v1/rpc/save_observation'),
     'observation.settle': (frozenset({'POST'}), r'rest/v1/rpc/settle_save_attempt'),
     'observation.cover_keys': (frozenset({'PATCH'}), r'rest/v1/observations'),
-    'observation.cover_keys_restore': (frozenset({'PATCH'}), r'rest/v1/observations'),
     'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),

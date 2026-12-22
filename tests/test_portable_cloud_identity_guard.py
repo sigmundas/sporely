@@ -59,7 +59,6 @@ def test_portable_image_guard_applies_to_child_identity(monkeypatch):
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args: None)
     monkeypatch.setattr(cloud_sync, "_apply_image_sample_fields_to_push_payload", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_explicit_image_restore_source", lambda _image_id: "")
     monkeypatch.setattr(cloud_sync, "committed_parent_cloud_id", lambda table, row: "new-observation")

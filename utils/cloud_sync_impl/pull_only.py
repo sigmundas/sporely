@@ -19,7 +19,6 @@ _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     'upload_image_file', 'upload_original_image_file', '_photo_upload_worker',
     'set_image_storage_path',
     'set_image_original_storage_path',
-    '_restore_missing_observation_media_keys',
     'reserve_image_storage_path_for_promotion',
     'release_image_storage_path_reservation',
     'delete_cloud_observation',

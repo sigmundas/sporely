@@ -246,7 +246,6 @@ def test_explicit_tombstone_restore_inserts_new_cloud_identity(monkeypatch):
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_apply_image_sample_fields_to_push_payload", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cloud_sync,

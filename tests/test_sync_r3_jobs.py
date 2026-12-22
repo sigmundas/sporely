@@ -1,5 +1,5 @@
-"""R3: the derived jobs (the public spore mosaic and the spore summaries),
-the retirement of outdated mosaics, the widening hold and the
+"""R3: the derived jobs (the public spore mosaic, the spore summaries, the
+cover keys), the retirement of outdated mosaics, the widening hold and the
 privacy hold (redesign §11.4, owner decisions 2026-12-22).
 
 The cloud is the in-memory PostgREST and Worker double of
@@ -824,6 +824,29 @@ def test_the_hold_reads_the_cloud_row_not_the_baseline(two_desktops, tmp_path):
     finally:
         state.reset_child_write_guard(token)
         conn.close()
+
+
+# ── Cover keys ───────────────────────────────────────────────────────────────
+
+
+def test_the_cover_follows_the_first_photo(two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id = _observation()
+    first = _image(obs_id, tmp_path, name="a.jpg")
+    second = _image(obs_id, tmp_path, name="b.jpg")
+    _push(cloud.client())
+    keys = {str(r["id"]): r["storage_path"] for r in cloud.rows("observation_images")}
+    assert _cloud_obs(cloud, obs_id)["image_key"] == keys[str(_row("images", first)["cloud_id"])]
+
+    ImageDB.delete_image(first)
+    _push(cloud.client())
+    row = _cloud_obs(cloud, obs_id)
+    assert row["image_key"] == keys[str(_row("images", second)["cloud_id"])]
+    assert row["thumb_key"] == cloud_sync.media_variant_key(row["image_key"], "thumb")
+
+    _clear(cloud)
+    _push(cloud.client())
+    assert cloud.writes("observations", "PATCH") == []
 
 
 def test_the_recorded_output_names_its_binding(two_desktops, tmp_path):

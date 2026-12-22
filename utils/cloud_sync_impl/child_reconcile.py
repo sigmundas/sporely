@@ -120,6 +120,10 @@ class ChildPass:
     edit_seq_before: int | None = None
     link_generation_before: int = 0
     media_before: str = ''
+    #: The cloud observation row of the read, and whether this pass sent what
+    #: its cover keys follow (a photo's bytes or its order).
+    observation: dict = field(default_factory=dict)
+    cover_inputs_sent: bool = False
     #: Keyed cloud copies that differ from the local row (an anchor or a
     #: measurement create): owner decisions, raised typed by the caller.
     adoption_conflicts: list = field(default_factory=list)
@@ -168,6 +172,7 @@ def begin_child_pass(client, observation_id: int, obs_cloud_id: str, inventory: 
         observation_id=int(observation_id), obs_cloud_id=str(obs_cloud_id or '').strip(),
         edit_seq_before=binding[1] if binding else None,
         link_generation_before=binding[0] if binding else 0,
+        observation=dict(inventory.get('observation') or {}),
         photos={str(row.get('id') or '').strip(): dict(row) for row in inventory.get('images') or []
                 if str((row or {}).get('id') or '').strip()},
         measurements={str(row.get('id') or '').strip(): dict(row) for row in inventory.get('measurements') or []
@@ -385,6 +390,7 @@ def _send_photo_bytes(client, ctx: ChildPass, img: dict, remote: dict | None, ow
     push_photo_bytes(client, _observation_row(ctx), ctx.obs_cloud_id, dict(ImageDB.get_image(local_id) or img),
                      remote, owed, prepare_photo_cb=ctx.prepare_photo_cb, progress=ctx.progress,
                      original_summary=ctx.original_summary)
+    ctx.cover_inputs_sent = True
     if generation is not None:
         ctx.bytes_sent[local_id] = dict(generation)
     ctx.photo_outcome(local_id, PHOTO_SENT, file=generation)
@@ -533,6 +539,7 @@ def _reconcile_linked_photo(client, ctx: ChildPass, img: dict, remote: dict, bin
         # One version-pinned PATCH of what this desktop changed (and the
         # fill-only file name), decided again on the same read.
         client.push_image_metadata(img, ctx.obs_cloud_id, str(remote.get('storage_path') or ''), remote_row=remote)
+        ctx.cover_inputs_sent = ctx.cover_inputs_sent or decision.order == SEND
     if owed:
         # Its bytes, as its own operation (its metadata goes with them).
         _send_photo_bytes(client, ctx, img, remote, owed, generation)

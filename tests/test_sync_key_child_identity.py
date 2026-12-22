@@ -623,19 +623,20 @@ def test_image_adoption_leaves_a_partial_cover_alone(two_desktops, monkeypatch, 
     assert (parent["image_key"], parent["thumb_key"]) == ("existing.webp", None)
 
 
-def test_cover_restore_never_overwrites_a_cover_set_after_its_read(two_desktops):
+def test_a_cover_write_never_overwrites_a_cover_set_after_its_read(two_desktops, tmp_path):
+    from utils.cloud_sync_impl.child_reconcile import begin_child_pass
+    from utils.cloud_sync_impl.jobs import refresh_cover_keys
+
     cloud = ChildCloud()
-    parent = cloud.insert_legacy_row("observations", genus="Parent")
-    client = cloud.client()
+    obs_id = _observation()
+    _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    [parent] = cloud.rows("observations")
+    cloud.edit_elsewhere("observations", parent["id"], image_key=None, thumb_key=None)
+    ctx = begin_child_pass(cloud.client(), obs_id, str(parent["id"]))
+    cloud.edit_elsewhere("observations", parent["id"], image_key="concurrent.webp")
 
-    def concurrent_cover(table, filters):
-        # Another client sets a cover between the restore's read and its PATCH.
-        if table == "observations" and ("id", f"eq.{parent['id']}") in filters:
-            cloud.edit_elsewhere("observations", parent["id"], image_key="concurrent.webp")
-            cloud.after_get = None
-    cloud.after_get = concurrent_cover
-
-    client._restore_missing_observation_media_keys(str(parent["id"]), f"{USER_ID}/1/0_new.webp", 0)
+    refresh_cover_keys(cloud.client(), ctx)
 
     [row] = cloud.rows("observations")
     assert row["image_key"] == "concurrent.webp"

@@ -109,7 +109,6 @@ UNCLASSIFIED_AT_EXTRACTION_BASE = frozenset({
     "_resolve_existing_observation_for_push",
     "_response_indicates_auth_error",
     "_rpc",
-    "_set_observation_media_keys",
     "clear_credentials",
     "clear_session",
     "community_spore_taxon_summary",

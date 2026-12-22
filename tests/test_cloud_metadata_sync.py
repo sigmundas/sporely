@@ -863,7 +863,6 @@ def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: True)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: True)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         client,
         "_post",

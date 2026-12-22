@@ -1227,6 +1227,7 @@ from utils.cloud_sync_impl.jobs import (  # noqa: F401  (facade re-export)
     _run_summary,
     _same_inputs,
     jobs_held,
+    refresh_cover_keys,
     run_jobs,
 )
 from utils.cloud_sync_impl.disclosure import (  # noqa: F401  (facade re-export)
@@ -5780,52 +5781,6 @@ class SporelyCloudClient(
     def _measurement_supports_media_keys(self) -> bool:
         return self._has_column('spore_measurements', 'image_key') or self._has_column('spore_measurements', 'thumb_key')
 
-    def _set_observation_media_keys(self, obs_cloud_id: str, storage_key: str, sort_order) -> None:
-        if not obs_cloud_id:
-            return
-        if sort_order not in (None, 0, '0'):
-            return
-        if not self._observation_supports_media_keys():
-            return
-        normalized_key = _normalize_cloud_media_key(storage_key)
-        if not normalized_key:
-            return
-        payload: dict[str, str] = {}
-        if self._has_column('observations', 'image_key'):
-            payload['image_key'] = normalized_key
-        if self._has_column('observations', 'thumb_key'):
-            payload['thumb_key'] = media_variant_key(normalized_key, 'thumb')
-        if payload:
-            self._patch(f'observations?id=eq.{obs_cloud_id}', payload, write='observation.cover_keys')
-
-    def _restore_missing_observation_media_keys(self, obs_cloud_id: str, storage_key: str, sort_order) -> None:
-        """Set the parent's cover keys only when it has none at all (the
-        footprint of a crash before its media-key PATCH). A cover the
-        observation has, even a partial one, is never touched, and the PATCH
-        matches only while every cover column is still NULL, so a cover set
-        concurrently is not overwritten."""
-        if not obs_cloud_id or sort_order not in (None, 0, '0'):
-            return
-        if not self._observation_supports_media_keys():
-            return
-        normalized_key = _normalize_cloud_media_key(storage_key)
-        if not normalized_key:
-            return
-        wanted = {'image_key': normalized_key, 'thumb_key': media_variant_key(normalized_key, 'thumb')}
-        columns = [c for c in wanted if self._has_column('observations', c)]
-        rows = self._get(
-            f'observations?id=eq.{obs_cloud_id}&user_id=eq.{self.user_id}'
-            f'&select={",".join(columns)}&limit=1'
-        ) or []
-        if not rows or any((rows[0] or {}).get(c) for c in columns):
-            return
-        still_null = ''.join(f'&{c}=is.null' for c in columns)
-        self._patch(
-            f'observations?id=eq.{obs_cloud_id}&user_id=eq.{self.user_id}{still_null}',
-            {c: wanted[c] for c in columns},
-            write='observation.cover_keys_restore', returning=True,
-        )
-
     def _cloud_image_storage_key(self, cloud_image_id: str) -> str:
         normalized_id = str(cloud_image_id or '').strip()
         if not normalized_id:
@@ -7207,13 +7162,6 @@ class SporelyCloudClient(
                 normalized_key = _normalize_cloud_media_key(adopted.get('storage_path'))
                 if normalized_key:
                     self._cloud_image_storage_key_cache[str(cloud_id)] = normalized_key
-                if normalized_key and not is_legacy_link(adopted):
-                    # A crash between this create and the parent's media-key
-                    # PATCH leaves the parent without a cover. A legacy link
-                    # receives no write at all.
-                    self._restore_missing_observation_media_keys(
-                        obs_cloud_id, normalized_key, img.get('sort_order'),
-                    )
                 if restore_source_id:
                     _clear_explicit_image_restore_source(img['id'])
                 return cloud_id
@@ -7222,11 +7170,6 @@ class SporelyCloudClient(
         normalized_key = _normalize_cloud_media_key(payload.get('storage_path'))
         if cloud_id and normalized_key:
             self._cloud_image_storage_key_cache[str(cloud_id)] = normalized_key
-            if not existing_id or {'storage_path', 'sort_order'} & set(sent_body):
-                # A key this push created or attached, or a photo it moved
-                # to the front: the parent's cover follows it. A linked row
-                # this push did not write gets no cover write.
-                self._set_observation_media_keys(obs_cloud_id, normalized_key, img.get('sort_order'))
         return cloud_id
 
     def set_image_original_storage_path(self, cloud_image_id: str, original_storage_path: str) -> None:
@@ -9765,8 +9708,9 @@ def _push_all_once(
                 acknowledge_child_media(child_pass)
 
             # The derived jobs (R3): the public spore mosaic and the spore
-            # summaries, each when its verified output is for other inputs. A
-            # held job stays owed; in every sync mode (no change, no work).
+            # summaries, each when its verified output is for other inputs,
+            # then the cover keys. A held job stays owed; in every sync mode
+            # (no change, no work).
             job_outcome: dict = {}
             if local_obs_id > 0 and cloud_id:
                 errors_before_jobs = len(errors)
@@ -9776,6 +9720,8 @@ def _push_all_once(
                 )
                 if len(errors) > errors_before_jobs:
                     work_failed.append('jobs')
+                if sync_images and child_pass.settled:
+                    refresh_cover_keys(client, child_pass)
             if save_last:
                 save_outcome, paused = _save()
                 save_paused = save_paused or paused
