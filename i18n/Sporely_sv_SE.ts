@@ -7313,6 +7313,16 @@ loggsession</translation>
         <translation>Det gick inte att öppna {name}.</translation>
     </message>
     <message>
+        <location filename="../ui/main_window.py" line="12124"/>
+        <source>This photo is not saved. Save it to the observation to measure it.</source>
+        <translation>Den här bilden är inte sparad. Spara den till observationen för att mäta på den.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="12129"/>
+        <source>Show in Images</source>
+        <translation>Visa i Bilder</translation>
+    </message>
+    <message>
         <location filename="../ui/main_window.py" line="12127"/>
         <source>Selected images will be edited</source>
         <translation>Valda bilder kommer att redigeras</translation>

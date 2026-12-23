@@ -166,6 +166,24 @@ def test_measure_shows_them_too_and_a_new_capture_leaves_its_selection_alone(qtb
     assert window.live_lab_tab._session_gallery_selected_keys() != [chosen]  # Live keeps its own
 
 
+def test_an_unsaved_capture_clicked_in_measure_opens_in_live(qtbot, window, profile):
+    live = _start_live(qtbot, window, profile)
+    _capture_raw(qtbot, window, profile, "a.ORF")
+    _capture_raw(qtbot, window, profile, "b.ORF")
+    older = live._pending_raw_gallery_key(live._pending_raw_captures[0])
+    strip = _strip(window)
+    _to(qtbot, window, "measure_tab")
+    qtbot.waitUntil(lambda: older in [frame.image_key for frame in strip._frames], timeout=5000)
+    qtbot.mouseClick(next(frame for frame in strip._frames if frame.image_key == older), Qt.LeftButton)
+    assert window.current_image_id is None
+    assert window.measure_unsaved_message.isVisible() and strip.selected_keys() == {older}
+    qtbot.mouseClick(window.measure_unsaved_btn, Qt.LeftButton)
+    assert window.tab_widget.currentWidget() is live and live.current_source() == live.SOURCE_LIVE
+    assert strip.selected_keys() == {older}
+    assert live._selected_pending_raw_index == 0
+    _save_all(qtbot, window)
+
+
 def test_live_lab_keeps_its_own_selection_across_pages(qtbot, window, profile):
     live = _start_live(qtbot, window, profile)
     _capture_raw(qtbot, window, profile, "P1010001.ORF")

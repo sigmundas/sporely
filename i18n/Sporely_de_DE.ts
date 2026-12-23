@@ -7501,6 +7501,16 @@ sitzung starten</translation>
         <translation>{name} konnte nicht geöffnet werden.</translation>
     </message>
     <message>
+        <location filename="../ui/main_window.py" line="12124"/>
+        <source>This photo is not saved. Save it to the observation to measure it.</source>
+        <translation>Dieses Bild ist nicht gespeichert. Speichere es in der Beobachtung, um darauf zu messen.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="12129"/>
+        <source>Show in Images</source>
+        <translation>In Bilder anzeigen</translation>
+    </message>
+    <message>
         <location filename="../ui/main_window.py" line="12127"/>
         <source>Selected images will be edited</source>
         <translation>Ausgewählte Bilder werden bearbeitet</translation>
