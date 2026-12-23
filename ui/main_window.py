@@ -12176,6 +12176,10 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.update_statistics()
             if self.measure_drawer.is_open():
                 self.measure_drawer.close_drawer()
+        view_image_id = (
+            self._unsaved_photo["view_image_id"] if self._unsaved_photo is not None
+            else self._selected_observation_tab_image_id()
+        )
         self.current_image_index = -1
         self._left_unsaved_photo = None
         self._unsaved_photo = {
@@ -12186,7 +12190,7 @@ class MainWindow(GeometryMixin, QMainWindow):
             ),
             "observation_id": observation_id,
             "known": {image.get("id") for image in self.observation_images},
-            "view_image_id": self._selected_observation_tab_image_id(),
+            "view_image_id": view_image_id,
         }
         if hasattr(self, "image_info_label"):
             self.image_info_label.setText(f"{self.active_observation_name or ''}\n{Path(filepath or '').name}")
@@ -12453,6 +12457,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             image_id = int(browser.current_image_id() or 0)
         except Exception:
             return None
+        pending = self._unsaved_photo or self._left_unsaved_photo
+        if pending is not None and image_id == pending["view_image_id"]:
+            return None  # what View had open before the unsaved photo, not a new choice
         return image_id or None
 
     def _show_measure_image_for_selected_observation(self, target_image_id: int | None) -> None:
@@ -12461,9 +12468,6 @@ class MainWindow(GeometryMixin, QMainWindow):
                 target_image_id = int(target_image_id)
             except (TypeError, ValueError):
                 target_image_id = None
-        pending = self._unsaved_photo or self._left_unsaved_photo
-        if pending is not None and target_image_id == pending["view_image_id"]:
-            target_image_id = None  # what View had open before, not a new choice
         if target_image_id:
             for idx, image in enumerate(self.observation_images):
                 try:
@@ -14900,6 +14904,9 @@ class MainWindow(GeometryMixin, QMainWindow):
     def on_tab_changed(self, index):
         """Handle tab changes for analysis/measure."""
         _t0 = time.perf_counter()
+        if index != 1 and self._unsaved_photo is not None and self._strip_on_measure():
+            # A right-click may have marked another photo; it was not opened.
+            self._mark_unsaved_photo_in_strip()
         self._place_shared_strip(index)
         self._place_sync_progress(index)
         self._refresh_new_observation_header()

@@ -271,12 +271,42 @@ def test_view_s_older_photo_does_not_replace_the_message(qtbot, measure, monkeyp
     monkeypatch.setattr(tab, "_image_browser_observation_id", first, raising=False)
     monkeypatch.setattr(tab.image_browser, "current_image_id", lambda: one)
     _click(qtbot, measure, None)
-    assert measure._selected_observation_tab_image_id() == one
+    assert measure._unsaved_photo["view_image_id"] == one
     measure.tab_widget.setCurrentWidget(measure.analysis_tab)
     measure.tab_widget.setCurrentWidget(measure.measure_tab)
     assert _message_shown(measure)
     _save_all(qtbot, measure, 4)
     assert measure.current_image_id == max(row["id"] for row in ImageDB.get_images_for_observation(first))
+
+
+def test_choosing_the_same_photo_again_in_view_opens_it(qtbot, measure, monkeypatch):
+    first, one = measure.ids_for_test["first"], measure.ids_for_test["saved"][0]
+    tab = measure.observations_tab
+    monkeypatch.setattr(tab, "get_selected_observation", lambda: (first, "First"))
+    monkeypatch.setattr(tab, "selected_observation_id", first, raising=False)
+    monkeypatch.setattr(tab, "_image_browser_observation_id", first, raising=False)
+    monkeypatch.setattr(tab.image_browser, "current_image_id", lambda: one)
+    _click(qtbot, measure, None)
+    measure.tab_widget.setCurrentIndex(0)
+    qtbot.waitUntil(lambda: measure.measure_gallery._frame_for_key(one) is not None, timeout=5000)
+    _click(qtbot, measure, one)
+    measure.tab_widget.setCurrentWidget(measure.measure_tab)
+    assert measure.current_image_id == one and not measure.measure_unsaved_message.isVisible()
+
+
+def test_a_right_click_on_a_saved_photo_chooses_nothing(qtbot, measure, monkeypatch):
+    first, strip = measure.ids_for_test["first"], measure.measure_gallery
+    tab = measure.observations_tab
+    monkeypatch.setattr(tab, "get_selected_observation", lambda: (first, "First"))
+    monkeypatch.setattr(tab, "selected_observation_id", first, raising=False)
+    _click(qtbot, measure, None)
+    saved = next(f for f in strip._frames if f.image_key == measure.ids_for_test["saved"][1])
+    strip._set_context_menu_selection(saved)  # the menu opens on it and is dismissed
+    assert strip.selected_keys() == {saved.image_key}
+    measure.tab_widget.setCurrentWidget(measure.analysis_tab)
+    measure.tab_widget.setCurrentWidget(measure.measure_tab)
+    qtbot.wait(100)
+    assert _message_shown(measure)
 
 
 def test_the_saved_photo_opens_without_a_row_selected_in_the_list(qtbot, measure, monkeypatch):

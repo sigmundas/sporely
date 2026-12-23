@@ -281,6 +281,78 @@ def test_a_photo_taken_out_of_the_selection_is_not_the_one_edited(qtbot, window,
     assert editor.import_results[field].ai_crop_box == pytest.approx(STORED)
 
 
+def test_a_photo_opened_from_another_page_is_the_one_edited(qtbot, window, profile):  # noqa: F811
+    other, _image_id = _stored_microscope_photo(window, profile)
+    ImageDB.add_image(other, str(profile.jpeg("field.JPG", seed=9)), "field")
+    editor = _open(qtbot, window, other)
+    qtbot.waitUntil(lambda: len(editor.gallery._frames) == 2, timeout=5000)
+    first, second = editor.import_results
+    frame = next(f for f in editor.gallery._frames if f.image_path == first.filepath)
+    qtbot.mouseClick(frame, Qt.LeftButton)
+    window.open_files_for_image(other, second.filepath)
+    assert editor.selected_index == 1
+    editor.image_note_input.setPlainText("Second")
+    assert second.notes == "Second" and first.notes != "Second"
+    sizes = [editor._get_image_size(item.filepath) for item in (first, second)]
+    editor._on_rotate_current_image_clicked()
+    assert editor._get_image_size(first.filepath) == sizes[0]
+    assert editor._get_image_size(second.filepath) == sizes[1][::-1]
+
+
+@pytest.mark.parametrize("stored", [None, STORED])
+def test_rotating_after_a_type_change_stores_no_crop_of_the_new_type(qtbot, window, profile, stored):  # noqa: F811
+    other = window.ids_for_test["other"]
+    crop = {"ai_crop_box": stored, "ai_crop_source_size": (480, 320), "crop_mode": "ai"} if stored else {}
+    image_id = ImageDB.add_image(other, str(profile.jpeg("m.JPG", seed=9)), "microscope", **crop)
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    _choose(qtbot, editor, editor.field_radio)
+    assert editor.import_results[0].ai_crop_box
+    editor._on_rotate_current_image_clicked()
+    row = ImageDB.get_image(image_id)
+    assert row["image_type"] == "microscope"
+    # Its own stored crop, if any, turns with the file; the field one is not stored.
+    expected = pytest.approx((0.2, 0.4, 0.7, 0.9)) if stored else (None,) * 4
+    assert tuple(row[name] for name in CROP_COLUMNS[:4]) == expected
+
+
+@pytest.mark.parametrize("working_copy", [False, True])
+def test_a_crop_drawn_on_unsaved_changes_is_stored_only_on_save(qtbot, window, profile, working_copy):  # noqa: F811
+    other = window.ids_for_test["other"]
+    image_id = ImageDB.add_image(
+        other, str(profile.jpeg("m.JPG", seed=9)), "field" if working_copy else "microscope",
+        ai_crop_box=(0.2, 0.2, 0.9, 0.9), ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    before = _crop_columns(ImageDB.get_image(image_id))
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    if working_copy:
+        pixmap = editor.preview.original_pixmap
+        qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
+        editor.preview.cropChanged.emit((0.0, 0.0, 0.8 * pixmap.width(), 0.8 * pixmap.height()))
+    else:
+        _choose(qtbot, editor, editor.field_radio)
+    _draw_own_crop(editor)
+    assert editor.import_results[0].ai_crop_box == pytest.approx(STORED, abs=0.01)
+    assert _crop_columns(ImageDB.get_image(image_id)) == before
+    editor.preview.cropChanged.emit(None)  # and taken away again
+    assert _crop_columns(ImageDB.get_image(image_id)) == before
+    _draw_own_crop(editor)
+    qtbot.waitUntil(window.files_source_page.save_row.isVisible, timeout=3000)
+    row = _save(qtbot, window, other, 1)[0]
+    assert row["image_type"] == "field"
+    assert tuple(row[name] for name in CROP_COLUMNS[:4]) == pytest.approx(STORED, abs=0.01)
+
+
+def test_a_crop_drawn_on_a_saved_photo_is_stored_at_once(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    image_id = ImageDB.add_image(other, str(profile.jpeg("f.JPG", seed=9)), "field")
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    _draw_own_crop(editor)
+    assert tuple(ImageDB.get_image(image_id)[name] for name in CROP_COLUMNS[:4]) == pytest.approx(STORED)
+
+
 def test_an_image_crop_leaves_no_rectangle_on_a_microscope_photo(qtbot, window, profile):  # noqa: F811
     editor = _open(qtbot, window, window.ids_for_test["other"])
     result = _add_photo(qtbot, editor, profile, microscope=True)

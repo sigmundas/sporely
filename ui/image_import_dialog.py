@@ -3515,13 +3515,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
                 self.import_results[index].ai_crop_box = None
                 self.import_results[index].ai_crop_source_size = None
                 self.import_results[index].crop_mode = None
-                if self.import_results[index].image_id:
-                    ImageDB.update_image(
-                        self.import_results[index].image_id,
-                        ai_crop_box=None,
-                        ai_crop_source_size=None,
-                        crop_mode=None,
-                    )
+                self._store_crop_of_saved_photo(self.import_results[index])
             self._set_crop_active_mode(normalized)
             self._update_ai_controls_state()
             return
@@ -3705,13 +3699,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
                     self.import_results[index].ai_crop_box = norm_box
                     self.import_results[index].ai_crop_source_size = (width, height)
                     self.import_results[index].crop_mode = mode
-                    if self.import_results[index].image_id:
-                        ImageDB.update_image(
-                            self.import_results[index].image_id,
-                            ai_crop_box=norm_box,
-                            ai_crop_source_size=(width, height),
-                            crop_mode=mode,
-                        )
+                    self._store_crop_of_saved_photo(self.import_results[index])
             else:
                 self._ai_crop_boxes.pop(index, None)
                 self._crop_mode_by_index.pop(index, None)
@@ -3719,13 +3707,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
                     self.import_results[index].ai_crop_box = None
                     self.import_results[index].ai_crop_source_size = None
                     self.import_results[index].crop_mode = None
-                    if self.import_results[index].image_id:
-                        ImageDB.update_image(
-                            self.import_results[index].image_id,
-                            ai_crop_box=None,
-                            ai_crop_source_size=None,
-                            crop_mode=None,
-                        )
+                    self._store_crop_of_saved_photo(self.import_results[index])
         else:
             self._ai_crop_boxes.pop(index, None)
             self._crop_mode_by_index.pop(index, None)
@@ -3733,13 +3715,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
                 self.import_results[index].ai_crop_box = None
                 self.import_results[index].ai_crop_source_size = None
                 self.import_results[index].crop_mode = None
-                if self.import_results[index].image_id:
-                    ImageDB.update_image(
-                        self.import_results[index].image_id,
-                        ai_crop_box=None,
-                        ai_crop_source_size=None,
-                        crop_mode=None,
-                    )
+                self._store_crop_of_saved_photo(self.import_results[index])
         if self._crop_active_mode:
             self._set_crop_active_mode(None)
         self._update_ai_controls_state()
@@ -4418,7 +4394,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if not kept:
             return
         result.crop_by_image_type = kept
-        if result.ai_crop_box or not self._is_saved_photos_file(result, rotated_path):
+        if not self._is_saved_photos_file(result, rotated_path):
             return
         row = ImageDB.get_image(result.image_id) or {}
         box, source_size, mode = kept.get(row.get("image_type"), (None, None, None))
@@ -4432,6 +4408,22 @@ class ImageImportDialog(GeometryMixin, QDialog):
             return False
         stored = str((ImageDB.get_image(result.image_id) or {}).get("filepath") or "")
         return bool(stored) and Path(path) == Path(stored)
+
+    def _store_crop_of_saved_photo(self, result: ImageImportResult) -> None:
+        """A saved photo's crop is stored at once, unless it belongs to unsaved work.
+
+        The crop of a working copy or of a changed type waits for Save.
+        """
+        if not self._is_saved_photos_file(result, result.filepath):
+            return
+        if (ImageDB.get_image(result.image_id) or {}).get("image_type") != result.image_type:
+            return
+        ImageDB.update_image(
+            result.image_id,
+            ai_crop_box=result.ai_crop_box,
+            ai_crop_source_size=result.ai_crop_source_size,
+            crop_mode=result.crop_mode,
+        )
 
     def _on_rotate_current_image_clicked(self) -> None:
         index = self._current_single_index()
@@ -4464,16 +4456,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
             new_size = self._get_image_size(rotate_path)
             if new_size:
                 result.ai_crop_source_size = (int(new_size[0]), int(new_size[1]))
-            if self._is_saved_photos_file(result, rotate_path):
-                try:
-                    ImageDB.update_image(
-                        result.image_id,
-                        ai_crop_box=result.ai_crop_box,
-                        ai_crop_source_size=result.ai_crop_source_size,
-                        crop_mode=getattr(result, "crop_mode", None),
-                    )
-                except Exception:
-                    pass
+            self._store_crop_of_saved_photo(result)
         self._refresh_gallery()
         self._select_image(index)
         self._set_settings_hint(self.tr("Image rotated 90 deg counter-clockwise"), "#27ae60")
@@ -5165,6 +5148,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         self._set_ai_status(None)
         self.selected_index = index
         self.primary_index = index
+        self.selected_indices = [index]  # edits act on these: the photo shown
         result = self.import_results[index]
         if sync_gallery:
             self.gallery.select_paths([result.filepath])
