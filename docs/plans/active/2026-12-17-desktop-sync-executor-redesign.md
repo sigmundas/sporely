@@ -3360,6 +3360,12 @@ decisions §11.7 item 14; schema §10.6.
   until the choice or that observation's next edit. Release condition 5 is met
   by it (owner `DELETE` of a measurement and of a mosaic, tiles cascade, Worker
   read and delete by the owner only).
+- *Manual check, step 2 (2026-12-23, owner's test account).* A new photo with
+  an AI crop and a capture time opened a review nobody caused: the create's
+  answer gave `ai_crop_y1` as 0.12, the inventory as 0.11999999999999998, and
+  crops were compared exactly. Crop edges now follow the rule the scale already
+  had. Reproduced on the isolated stack without the fix (scenario 10), passes
+  with it; the first harness had no photo with a crop.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this

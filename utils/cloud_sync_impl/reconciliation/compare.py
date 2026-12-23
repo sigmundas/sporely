@@ -151,9 +151,13 @@ def same_observation(field: str, left, right) -> bool:
 # Photo rule.
 # ---------------------------------------------------------------------------
 
-#: float8 columns the cloud answers at 15 significant digits (DBL_DIG), as
-#: the sync contract records for the calibration scale and resample factor.
-_PHOTO_FLOAT_FIELDS = frozenset({'scale_microns_per_pixel', 'resample_scale_factor'})
+#: Every float8 column of a photo. A table read or a write's answer gives it
+#: at 15 significant digits (DBL_DIG), the child inventory in full, so one
+#: unchanged value arrives in two forms (0.12 and 0.11999999999999998).
+_PHOTO_FLOAT_FIELDS = frozenset({
+    'scale_microns_per_pixel', 'resample_scale_factor',
+    'ai_crop_x1', 'ai_crop_y1', 'ai_crop_x2', 'ai_crop_y2',
+})
 #: Boolean columns the desktop stores as 0/1 and the cloud may hold as NULL.
 _PHOTO_FLAG_FIELDS = frozenset({'gps_source', 'ai_crop_is_custom'})
 

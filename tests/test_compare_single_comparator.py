@@ -169,7 +169,8 @@ def test_every_classified_observation_field_compares_through_compare(field):
     (compare.PHOTO, "measure_color", "#aaaaaa", "#eeeeee", False),           # round 12 item 15
     (compare.PHOTO, "scale_microns_per_pixel", 7 / 200 + 1.2e-10, 7 / 200 + 4.2e-10, False),  # round 12 item 7
     (compare.PHOTO, "scale_microns_per_pixel", 7 / 200 + 3e-18, 7 / 200, True),    # float8 text form
-    (compare.PHOTO, "ai_crop_x1", 1 / 3, float(f"{1 / 3:.15g}"), False),       # float8 form: scale only
+    (compare.PHOTO, "ai_crop_x1", 1 / 3, float(f"{1 / 3:.15g}"), True),        # float8 text form
+    (compare.PHOTO, "ai_crop_y1", 0.12, 0.1200001, False),                     # no tolerance
     (compare.PHOTO, "sort_order", 2 ** 53, 2 ** 53 + 1, False),                # integers never via float
     (compare.OBSERVATION, "ai_selected_at", "2026-12-18T11:00:00+01:00", "2026-12-18T10:00:00Z", True),
     (compare.OBSERVATION, "gps_altitude", 1.0, 1.0 + 4e-7, True),              # the registry's gps rule
