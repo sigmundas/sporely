@@ -1,0 +1,191 @@
+"""The AI crop is only for field photos.
+
+Real ``MainWindow`` in an isolated profile under ``tmp_path``; no network.
+A microscope photo added in Bilder › Files and SD card gets no crop, a crop
+already stored on one is neither shown nor changed, and changing a photo's type
+in the editor moves between "no crop" and the field photo's crop.
+"""
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import Qt
+
+import utils.ai_image_prep as ai_image_prep
+from database.models import ImageDB
+from tests.test_files_source import profile, window  # noqa: F401 (fixtures)
+
+CROP_COLUMNS = (
+    "ai_crop_x1", "ai_crop_y1", "ai_crop_x2", "ai_crop_y2", "ai_crop_source_w", "ai_crop_source_h", "crop_mode",
+)
+STORED = (0.1, 0.2, 0.6, 0.7)
+
+
+def _open(qtbot, window, observation_id):  # noqa: F811
+    window.on_observation_selected(observation_id, "Shown", switch_tab=False)
+    page = window.files_source_page
+    qtbot.waitUntil(lambda: page.observation_id() == observation_id and page.editor() is not None, timeout=5000)
+    return page.editor()
+
+
+def _choose(qtbot, editor, radio):
+    qtbot.mouseClick(radio, Qt.LeftButton)
+    assert radio.isChecked()
+
+
+def _add_photo(qtbot, editor, profile, *, microscope):  # noqa: F811
+    _choose(qtbot, editor, editor.micro_radio if microscope else editor.field_radio)
+    editor.add_images([str(profile.jpeg("new.JPG", seed=5))])
+    qtbot.waitUntil(lambda: bool(editor.unsaved_new_results()), timeout=5000)
+    editor._select_image(len(editor.import_results) - 1)
+    qtbot.waitUntil(lambda: editor.preview.original_pixmap is not None, timeout=5000)
+    return editor.import_results[-1]
+
+
+def _shown_crop(editor):
+    """The photo's crop as given to its thumbnail, and the rectangle on the photo."""
+    return editor._ai_crop_preview_data_for_index(editor._current_single_index())[0], editor.preview.crop_box
+
+
+def _save(qtbot, window, observation_id, count):  # noqa: F811
+    page = window.files_source_page
+    editor = page.editor()
+    qtbot.mouseClick(page.save_btn, Qt.LeftButton)
+    qtbot.waitUntil(lambda: page.editor() is not editor, timeout=5000)
+    rows = ImageDB.get_images_for_observation(observation_id)
+    assert len(rows) == count
+    return rows
+
+
+def _crop_columns(row):
+    return {name: row[name] for name in CROP_COLUMNS}
+
+
+def _default(result):
+    return pytest.approx(ai_image_prep.get_default_ai_crop_rect(*result.ai_crop_source_size))
+
+
+def test_a_new_microscope_photo_has_no_ai_crop(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    editor = _open(qtbot, window, other)
+    result = _add_photo(qtbot, editor, profile, microscope=True)
+    assert (result.ai_crop_box, result.ai_crop_source_size, result.crop_mode) == (None, None, None)
+    assert _shown_crop(editor) == (None, None)
+    (row,) = _save(qtbot, window, other, 1)
+    assert row["image_type"] == "microscope"
+    assert set(_crop_columns(row).values()) == {None}
+
+
+def test_a_new_field_photo_still_gets_the_default_ai_crop(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    editor = _open(qtbot, window, other)
+    result = _add_photo(qtbot, editor, profile, microscope=False)
+    assert result.ai_crop_box == _default(result)
+    assert None not in _shown_crop(editor)
+    (row,) = _save(qtbot, window, other, 1)
+    assert row["crop_mode"] == "ai" and row["ai_crop_x1"] is not None
+
+
+def test_changing_the_type_drops_the_crop_and_brings_it_back(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    editor = _open(qtbot, window, other)
+    result = _add_photo(qtbot, editor, profile, microscope=False)
+    pixmap = editor.preview.original_pixmap
+    editor.preview.set_crop_box((0.1 * pixmap.width(), 0.2 * pixmap.height(),
+                                 0.6 * pixmap.width(), 0.7 * pixmap.height()))
+    editor.preview.cropChanged.emit(editor.preview.crop_box)  # the user's own rectangle
+    assert result.ai_crop_box == pytest.approx(STORED)
+
+    _choose(qtbot, editor, editor.micro_radio)
+    assert (result.ai_crop_box, result.crop_mode) == (None, None)
+    assert _shown_crop(editor) == (None, None)
+    _choose(qtbot, editor, editor.field_radio)
+    assert result.ai_crop_box == pytest.approx(STORED) and result.crop_mode == "ai"
+    assert None not in _shown_crop(editor)
+
+    _choose(qtbot, editor, editor.micro_radio)
+    (row,) = _save(qtbot, window, other, 1)
+    assert row["image_type"] == "microscope"
+    assert set(_crop_columns(row).values()) == {None}
+
+
+def test_a_microscope_photo_made_a_field_photo_gets_the_default_crop(qtbot, window, profile):  # noqa: F811
+    editor = _open(qtbot, window, window.ids_for_test["other"])
+    result = _add_photo(qtbot, editor, profile, microscope=True)
+    _choose(qtbot, editor, editor.field_radio)
+    assert result.ai_crop_box == _default(result) and result.crop_mode == "ai"
+    assert None not in _shown_crop(editor)
+
+
+def _stored_microscope_photo(window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    path = profile.jpeg("stored.JPG", seed=7)
+    image_id = ImageDB.add_image(
+        other, str(path), "microscope", ai_crop_box=STORED, ai_crop_source_size=(400, 300), crop_mode="ai",
+    )
+    return other, image_id
+
+
+def test_a_stored_microscope_crop_is_not_shown_and_not_changed(qtbot, window, profile):  # noqa: F811
+    other, image_id = _stored_microscope_photo(window, profile)
+    before = _crop_columns(ImageDB.get_image(image_id))
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    qtbot.waitUntil(lambda: editor.preview.original_pixmap is not None, timeout=5000)
+    assert _shown_crop(editor) == (None, None)
+    editor.image_note_input.setPlainText("An unrelated edit")
+    qtbot.waitUntil(window.files_source_page.save_row.isVisible, timeout=3000)
+    (row,) = _save(qtbot, window, other, 1)
+    assert row["notes"] == "An unrelated edit"
+    assert _crop_columns(row) == before
+
+
+def test_trying_another_type_and_going_back_is_not_a_change(qtbot, window, profile):  # noqa: F811
+    other, _image_id = _stored_microscope_photo(window, profile)
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    result = editor.import_results[0]
+    before = (result.ai_crop_box, result.ai_crop_source_size, result.crop_mode)
+    _choose(qtbot, editor, editor.field_radio)
+    assert None not in _shown_crop(editor)
+    _choose(qtbot, editor, editor.micro_radio)
+    assert (result.ai_crop_box, result.ai_crop_source_size, result.crop_mode) == before
+    assert _shown_crop(editor) == (None, None)
+
+
+def test_undoing_an_image_crop_after_a_type_change_keeps_the_type_rule(qtbot, window, profile):  # noqa: F811
+    editor = _open(qtbot, window, window.ids_for_test["other"])
+    result = _add_photo(qtbot, editor, profile, microscope=False)
+    index = len(editor.import_results) - 1
+    pixmap = editor.preview.original_pixmap
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
+    editor.preview.cropChanged.emit((0.0, 0.0, pixmap.width() / 2, pixmap.height() / 2))
+    assert index in editor._image_crop_undo_by_index
+    _choose(qtbot, editor, editor.micro_radio)
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)  # Undo crop
+    assert index not in editor._image_crop_undo_by_index
+    assert result.image_type == "microscope" and result.ai_crop_box is None
+    assert _shown_crop(editor) == (None, None)
+
+
+def test_an_image_crop_leaves_no_rectangle_on_a_microscope_photo(qtbot, window, profile):  # noqa: F811
+    editor = _open(qtbot, window, window.ids_for_test["other"])
+    result = _add_photo(qtbot, editor, profile, microscope=True)
+    pixmap = editor.preview.original_pixmap
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
+    editor.preview.cropChanged.emit((0.0, 0.0, pixmap.width() / 2, pixmap.height() / 2))
+    assert result.crop_mode == "image" and result.ai_crop_box is None
+    assert _shown_crop(editor) == (None, None)
+
+
+def test_the_observation_dialogs_strip_shows_no_stored_microscope_crop(profile):  # noqa: F811
+    from ui.image_import_dialog import ImageImportResult
+    from ui.observation_details_dialog import ObservationDetailsDialog
+
+    photo = ImageImportResult(
+        filepath=str(profile.jpeg("strip.JPG", seed=8)), image_type="microscope",
+        ai_crop_box=STORED, ai_crop_source_size=(400, 300), crop_mode="ai",
+    )
+    dialog = ObservationDetailsDialog.__new__(ObservationDetailsDialog)
+    assert ObservationDetailsDialog._image_gallery_ai_crop_preview(dialog, photo) == (None, None)
+    photo.image_type = "field"
+    assert ObservationDetailsDialog._image_gallery_ai_crop_preview(dialog, photo) == (STORED, (400, 300))

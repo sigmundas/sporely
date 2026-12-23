@@ -342,6 +342,9 @@ class ImageImportResult:
     ai_crop_box: Optional[tuple[float, float, float, float]] = None
     ai_crop_source_size: Optional[tuple[int, int]] = None
     crop_mode: Optional[str] = None
+    # What the photo's crop was as another image type, while the editor is open
+    # (image type -> box, source size, mode); see _switch_crop_for_image_type.
+    crop_by_image_type: Optional[dict] = None
     pending_image_crop_offset: Optional[tuple[int, int]] = None
     gps_source: bool = False
     resample_scale_factor: Optional[float] = None
@@ -371,6 +374,7 @@ class ImageImportResult:
 
 @dataclass
 class ImageCropUndoState:
+    image_type: str
     backup_path: str
     filepath: str
     preview_path: Optional[str]
@@ -416,7 +420,9 @@ def image_import_result_from_candidate(
             raw_settings = RawRenderSettings.from_dict(raw_processing.get("settings")).to_dict()
     ai_crop_box = None
     ai_crop_source_size = None
-    if candidate.working_width is not None and candidate.working_height is not None:
+    # The AI crop is only for field photos.
+    is_field = (image_type or "field").strip().lower() == "field"
+    if is_field and candidate.working_width is not None and candidate.working_height is not None:
         ai_crop_box = ai_image_prep.get_default_ai_crop_rect(candidate.working_width, candidate.working_height)
         if ai_crop_box is not None:
             ai_crop_source_size = (int(candidate.working_width), int(candidate.working_height))
@@ -3050,7 +3056,12 @@ class ImageImportDialog(GeometryMixin, QDialog):
                 self.preview.set_crop_box(
                     (crop_box[0] * width, crop_box[1] * height, crop_box[2] * width, crop_box[3] * height)
                 )
-            elif crop_mode == "image" and width > 0 and height > 0:
+            elif (
+                crop_mode == "image"
+                and self.import_results[index].image_type != "microscope"
+                and width > 0
+                and height > 0
+            ):
                 self.preview.set_crop_box((0.0, 0.0, float(width), float(height)))
             else:
                 self.preview.set_crop_box(None)
@@ -3237,6 +3248,10 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if index is None or index < 0 or index >= len(self.import_results):
             return None, None
         result = self.import_results[index]
+        # Only field photos have an AI crop; one stored on a microscope photo
+        # (older imports) is left in the database but never shown.
+        if str(getattr(result, "image_type", "") or "field").strip().lower() != "field":
+            return None, None
         crop_box = ImageImportDialog._normalize_crop_box(getattr(result, "ai_crop_box", None))
         crop_source_size = getattr(result, "ai_crop_source_size", None)
         if crop_box:
@@ -3251,8 +3266,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
                 except (TypeError, ValueError):
                     crop_source_size = None
             return crop_box, crop_source_size
-        image_type = str(getattr(result, "image_type", "") or "").strip().lower()
-        if image_type != "field" or self._stored_crop_mode_for_index(index) == "image":
+        if self._stored_crop_mode_for_index(index) == "image":
             return None, None
         crop_source_size = self._source_image_size_for_index(index, prefer_ai_size=True)
         if not (crop_source_size and len(crop_source_size) == 2):
@@ -3268,6 +3282,35 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if not crop_box:
             return None, None
         return crop_box, crop_source_size
+
+    def _switch_crop_for_image_type(self, index: int, old_type: str | None) -> None:
+        """The photo's type changed from ``old_type``: only a field photo has an AI crop.
+
+        The crop it had is kept while the editor is open, so changing the type
+        back restores it. A photo first made a field photo here gets the
+        default crop, as an imported one does.
+        """
+        result = self.import_results[index]
+        kept = dict(result.crop_by_image_type or {})
+        kept[old_type] = (result.ai_crop_box, result.ai_crop_source_size, result.crop_mode)
+        result.crop_by_image_type = kept
+        if result.image_type in kept:
+            box, size, mode = kept[result.image_type]
+        elif result.image_type != "field":
+            box, size = None, None
+            mode = "image" if result.crop_mode == "image" else None
+        else:
+            box, size = self._ai_crop_preview_data_for_index(index)
+            mode = result.crop_mode or ("ai" if box else None)
+        result.ai_crop_box, result.ai_crop_source_size, result.crop_mode = box, size, mode
+        if box and mode != "image":
+            self._ai_crop_boxes[index] = box
+        else:
+            self._ai_crop_boxes.pop(index, None)
+        if mode in {"ai", "image"}:
+            self._crop_mode_by_index[index] = mode
+        else:
+            self._crop_mode_by_index.pop(index, None)
 
     @staticmethod
     def _normalize_crop_box(
@@ -3531,6 +3574,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
             return False
         result = self.import_results[index]
         self._image_crop_undo_by_index[index] = ImageCropUndoState(
+            image_type=result.image_type,
             backup_path=str(backup),
             filepath=str(result.filepath or source_path),
             preview_path=result.preview_path,
@@ -3584,6 +3628,9 @@ class ImageImportDialog(GeometryMixin, QDialog):
             self._crop_mode_by_index[index] = state.crop_mode_entry
         else:
             self._crop_mode_by_index.pop(index, None)
+        result.crop_by_image_type = None  # kept for the cropped photo, not this one
+        if result.image_type != state.image_type:
+            self._switch_crop_for_image_type(index, state.image_type)
         for path in {old_filepath, old_preview, state.filepath, state.preview_path, state.backup_path}:
             self._invalidate_cached_pixmap(path)
         self._discard_image_crop_undo_state(index)
@@ -4284,6 +4331,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if old_preview and old_preview != old_filepath:
             self._invalidate_cached_pixmap(old_preview)
         self._invalidate_cached_pixmap(path)
+        result.crop_by_image_type = None  # it no longer fits the cropped photo
         if new_size:
             translated_ai_box = self._translate_normalized_crop_box_for_crop(
                 result.ai_crop_box,
@@ -4373,6 +4421,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if old_preview and old_preview != old_filepath:
             self._invalidate_cached_pixmap(old_preview)
         self._invalidate_cached_pixmap(rotate_path)
+        result.crop_by_image_type = None  # it no longer fits the rotated photo
         if result.ai_crop_box:
             rotated_box = self._rotate_normalized_crop_box_counterclockwise(result.ai_crop_box)
             result.ai_crop_box = rotated_box
@@ -5275,7 +5324,12 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if index < 0 or index >= len(self.import_results):
             return True
         result = self.import_results[index]
+        old_type = result.image_type
         result.image_type = "microscope" if self.micro_radio.isChecked() else "field"
+        if result.image_type != old_type:
+            self._switch_crop_for_image_type(index, old_type)
+            if index == self._current_single_index():
+                self._update_ai_overlay()  # the rectangle on the photo follows
         selected_objective = self.objective_combo.currentData()
         if action == "scale" and result.image_id and result.image_type == "microscope":
             old_scale = None
