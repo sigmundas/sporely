@@ -1597,7 +1597,9 @@ class ImageImportDialog(GeometryMixin, QDialog):
         self.image_type_group = self.image_type_selector.button_group
         self.field_radio = self.image_type_selector.add_option(self.tr("Field Image (F)"), "field", checked=True)
         self.micro_radio = self.image_type_selector.add_option(self.tr("Microscope Image (M)"), "microscope")
-        self.image_type_selector.selectionChanged.connect(lambda _value: self._on_settings_changed())
+        self.image_type_selector.selectionChanged.connect(
+            lambda _value: self._on_settings_changed(action="image_type")
+        )
         layout.addWidget(self.image_type_selector)
 
         add_btn = QPushButton(self.tr("Add Images..."))
@@ -4419,6 +4421,8 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if not result.image_id or result.ai_crop_box:
             return
         row = ImageDB.get_image(result.image_id) or {}
+        if Path(rotated_path) != Path(row.get("filepath") or ""):
+            return  # a working copy: the saved photo is as it was
         box, source_size, mode = kept.get(row.get("image_type"), (None, None, None))
         if box and row.get("image_type") != result.image_type:
             ImageDB.update_image(result.image_id, ai_crop_box=box, ai_crop_source_size=source_size, crop_mode=mode)
@@ -5285,7 +5289,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         self._sync_observation_metadata_inputs()
         self._update_lab_state_combo_alerts()
 
-    def _on_settings_changed(self) -> None:
+    def _on_settings_changed(self, *, action: str | None = None) -> None:
         if self.selected_index is None and not self.selected_indices:
             return
         if getattr(self, "_loading_form", False):
@@ -5294,8 +5298,9 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if callable(mark_dirty):
             mark_dirty()
         sender = self.sender()
-        action = None
-        if sender is self.objective_combo:
+        if action is not None:
+            pass  # the caller says what changed
+        elif sender is self.objective_combo:
             action = "scale"
             previous_key = self._last_objective_key
             self._update_scalebar_controls_visibility()
@@ -5355,7 +5360,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         old_type = result.image_type
         # A selection with both types leaves the type buttons on the last one
         # shown: another edit of it must not change any photo's type (and crop).
-        if action in (None, "image_type") or len(self.selected_indices or []) <= 1:
+        if action == "image_type" or len(self.selected_indices or []) <= 1:
             result.image_type = "microscope" if self.micro_radio.isChecked() else "field"
         if result.image_type != old_type:
             self._switch_crop_for_image_type(index, old_type)

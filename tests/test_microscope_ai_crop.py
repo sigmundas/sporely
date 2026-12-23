@@ -208,6 +208,24 @@ def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile):  # no
     assert result.ai_crop_box == turned and result.ai_crop_source_size == (320, 480)
 
 
+def test_rotating_a_working_copy_leaves_the_saved_photos_crop(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    image_id = ImageDB.add_image(
+        other, str(profile.jpeg("field.JPG", seed=9)), "field",
+        ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    before = ImageDB.get_image(image_id)
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    pixmap = editor.preview.original_pixmap
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
+    editor.preview.cropChanged.emit((0.0, 0.0, 0.8 * pixmap.width(), 0.8 * pixmap.height()))
+    assert editor.import_results[0].filepath != before["filepath"]  # a working copy
+    _choose(qtbot, editor, editor.micro_radio)
+    editor._on_rotate_current_image_clicked()
+    assert _crop_columns(ImageDB.get_image(image_id)) == _crop_columns(before)
+
+
 def test_a_note_on_a_mixed_selection_changes_no_type_or_crop(qtbot, window, profile):  # noqa: F811
     other, _image_id = _stored_microscope_photo(window, profile)
     ImageDB.add_image(
@@ -224,6 +242,11 @@ def test_a_note_on_a_mixed_selection_changes_no_type_or_crop(qtbot, window, prof
     assert {item.notes for item in editor.import_results} == {"Both"}
     assert sorted(item.image_type for item in editor.import_results) == ["field", "microscope"]
     assert [item.ai_crop_box for item in editor.import_results] == [pytest.approx(STORED)] * 2
+    before = {row["id"]: _crop_columns(row) for row in ImageDB.get_images_for_observation(other)}
+    qtbot.waitUntil(window.files_source_page.save_row.isVisible, timeout=3000)
+    rows = _save(qtbot, window, other, 2)  # with both still selected
+    assert sorted(row["image_type"] for row in rows) == ["field", "microscope"]
+    assert {row["id"]: _crop_columns(row) for row in rows} == before
 
 
 def test_an_image_crop_leaves_no_rectangle_on_a_microscope_photo(qtbot, window, profile):  # noqa: F811
