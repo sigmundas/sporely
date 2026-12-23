@@ -1711,11 +1711,12 @@ class ImageGalleryWidget(QGroupBox):
         previous_id = self._selected_id
         previous_frame = self._frame_for_key(previous_id) if previous_id is not None else None
         new_frame = self._frame_for_key(image_id) if image_id is not None else None
-        was_multi = len(self._selected_keys) > 1
+        # Several photos, or an unsaved one (its key is its path, not an id).
+        others_marked = bool(self._selected_keys - {previous_id})
         self._selected_id = image_id
         self._selected_keys = set(current_keys)
         self._last_clicked_index = self._index_for_key(image_id)
-        if was_multi:
+        if others_marked:
             self._apply_selection_styles()  # unmark every frame of the old selection
         elif previous_frame is not None and previous_id != image_id:
             self._set_frame_selected_state(previous_frame, False)

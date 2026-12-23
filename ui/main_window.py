@@ -12098,17 +12098,54 @@ class MainWindow(GeometryMixin, QMainWindow):
             return
         self.goto_image_index(self.current_image_index + 1)
 
-    def _on_measure_gallery_clicked(self, image_id, _filepath):
-        if not image_id:
+    def _on_measure_gallery_clicked(self, image_id, filepath):
+        if not isinstance(image_id, int) or image_id <= 0:
+            self._explain_unsaved_measure_photo(image_id, filepath)
             return
         for idx, image in enumerate(self.observation_images):
             if image.get("id") == image_id:
+                self._dismiss_unsaved_photo_notice()
                 self.current_image_index = idx
                 self.goto_image_index(idx)
                 self.update_image_navigation_ui()
                 if hasattr(self, "measure_gallery"):
                     self.measure_gallery.select_image(image_id)
                 return
+
+    _unsaved_photo_notice = ""
+
+    def _explain_unsaved_measure_photo(self, image_id, filepath: str) -> None:
+        """An unsaved photo in the strip was clicked: it has no row to measure on yet.
+
+        Unsaved photos come from Files and SD card (no id, only a path) or are
+        Live's captures (a key of their own); the notice opens that page.
+        """
+        observation_id = self.active_observation_id
+        self._unsaved_photo_notice = self.tr("This photo is not saved. Save it to the observation to measure it.")
+        self.show_screen_notice(
+            self._unsaved_photo_notice,
+            "info",
+            undo=lambda: self._show_unsaved_photo(observation_id, image_id, filepath),
+            undo_text=self.tr("Show in Images"),
+        )
+        strip = self.measure_gallery
+        if len(strip.selected_keys()) <= 1:
+            # The strip marks the photo shown, which is still the saved one.
+            strip.select_image(self.current_image_id, center=False)
+
+    def _dismiss_unsaved_photo_notice(self) -> None:
+        text, self._unsaved_photo_notice = self._unsaved_photo_notice, ""
+        controller = getattr(self, "_measure_hint_controller", None)
+        if text and controller is not None and controller.notice_text() == text:
+            controller.dismiss_notice()
+
+    def _show_unsaved_photo(self, observation_id, image_id, filepath: str) -> None:
+        if image_id is None:
+            self.open_files_for_image(observation_id, filepath)
+            return
+        live = self.live_lab_tab
+        self.tab_widget.setCurrentWidget(live)
+        live.show_source(live.SOURCE_LIVE)
 
     def _on_measure_gallery_items_reordered(self, ordered_keys) -> None:
         obs_id = int(getattr(self, "active_observation_id", 0) or 0)

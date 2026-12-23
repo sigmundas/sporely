@@ -7501,6 +7501,16 @@ loggøkt</translation>
         <translation>Kunne ikke åpne {name}.</translation>
     </message>
     <message>
+        <location filename="../ui/main_window.py" line="12124"/>
+        <source>This photo is not saved. Save it to the observation to measure it.</source>
+        <translation>Dette bildet er ikke lagret. Lagre det til observasjonen for å måle på det.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="12129"/>
+        <source>Show in Images</source>
+        <translation>Vis i Bilder</translation>
+    </message>
+    <message>
         <location filename="../ui/main_window.py" line="12127"/>
         <source>Selected images will be edited</source>
         <translation>Valgte bilder vil bli redigert</translation>

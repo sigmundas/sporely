@@ -4620,7 +4620,10 @@ class ImageImportDialog(GeometryMixin, QDialog):
         try:
             index = self.image_paths.index(path)
         except ValueError:
-            return
+            # The strip shows a new photo by its preview, which can be another file.
+            index = next((i for i, item in enumerate(self.import_results) if item.preview_path == path), None)
+            if index is None:
+                return
         self._select_image(index)
 
     def set_import_results(self, results: list[ImageImportResult]) -> None:
