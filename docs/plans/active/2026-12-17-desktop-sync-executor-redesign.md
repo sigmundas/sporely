@@ -3378,9 +3378,9 @@ decisions §11.7 item 14; schema §10.6.
   with one spore synced without a review; the cloud holds both photos, all
   three measurements under the right photo, and the mosaic was rebuilt with
   three tiles. A Location edited on the web and on the desktop opened one
-  review with exactly that field; it ended as the web's value on both sides,
-  and which side was chosen is not confirmed yet. Not done yet: a photo removed
-  on the web followed by a desktop edit and two syncs.
+  review with exactly that field; the owner chose the cloud's value, and both
+  sides ended with it. Not done yet: the same clash with this device's value
+  chosen; a photo removed on the web followed by a desktop edit and two syncs.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
