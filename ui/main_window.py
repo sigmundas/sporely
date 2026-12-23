@@ -11731,6 +11731,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         (e.g. saving new RAW settings from Prepare Images) still cause the
         Measure gallery to rebuild.
         """
+        self._drop_stale_unsaved_photo_notice()
         if not self.active_observation_id:
             self.observation_images = []
             self.current_image_index = -1
@@ -12112,7 +12113,8 @@ class MainWindow(GeometryMixin, QMainWindow):
                     self.measure_gallery.select_image(image_id)
                 return
 
-    _unsaved_photo_notice = ""
+    # The unsaved photo Measure's bar tells about: its text, observation and strip key.
+    _unsaved_photo_notice: tuple | None = None
 
     def _explain_unsaved_measure_photo(self, image_id, filepath: str) -> None:
         """An unsaved photo in the strip was clicked: it has no row to measure on yet.
@@ -12121,9 +12123,10 @@ class MainWindow(GeometryMixin, QMainWindow):
         Live's captures (a key of their own); the notice opens that page.
         """
         observation_id = self.active_observation_id
-        self._unsaved_photo_notice = self.tr("This photo is not saved. Save it to the observation to measure it.")
+        text = self.tr("This photo is not saved. Save it to the observation to measure it.")
+        self._unsaved_photo_notice = (text, observation_id, image_id if image_id is not None else filepath)
         self.show_screen_notice(
-            self._unsaved_photo_notice,
+            text,
             "info",
             undo=lambda: self._show_unsaved_photo(observation_id, image_id, filepath),
             undo_text=self.tr("Show in Images"),
@@ -12134,10 +12137,22 @@ class MainWindow(GeometryMixin, QMainWindow):
             strip.select_image(self.current_image_id, center=False)
 
     def _dismiss_unsaved_photo_notice(self) -> None:
-        text, self._unsaved_photo_notice = self._unsaved_photo_notice, ""
+        notice, self._unsaved_photo_notice = self._unsaved_photo_notice, None
         controller = getattr(self, "_measure_hint_controller", None)
-        if text and controller is not None and controller.notice_text() == text:
+        if notice and controller is not None and controller.notice_text() == notice[0]:
             controller.dismiss_notice()
+
+    def _drop_stale_unsaved_photo_notice(self) -> None:
+        """The notice goes when its photo is saved or discarded, or another observation shows."""
+        if self._unsaved_photo_notice is None:
+            return
+        _text, observation_id, key = self._unsaved_photo_notice
+        waiting = {
+            item.get("id") if item.get("id") is not None else item.get("filepath")
+            for item in self.measure_gallery.staged_items(observation_id)
+        }
+        if observation_id != self.active_observation_id or key not in waiting:
+            self._dismiss_unsaved_photo_notice()
 
     def _show_unsaved_photo(self, observation_id, image_id, filepath: str) -> None:
         if image_id is None:
@@ -12146,6 +12161,10 @@ class MainWindow(GeometryMixin, QMainWindow):
         live = self.live_lab_tab
         self.tab_widget.setCurrentWidget(live)
         live.show_source(live.SOURCE_LIVE)
+        if live.holds_shared_strip():
+            # As a click on the capture there: Live shows it and saves it.
+            self.measure_gallery.select_image(image_id)
+            live._on_session_gallery_clicked(image_id, filepath)
 
     def _on_measure_gallery_items_reordered(self, ordered_keys) -> None:
         obs_id = int(getattr(self, "active_observation_id", 0) or 0)

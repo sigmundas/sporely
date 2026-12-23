@@ -86,17 +86,23 @@ def test_the_notice_opens_the_photo_where_it_is_saved(qtbot, measure):
     assert measure.current_image_id == new_id
 
 
-def test_an_unsaved_live_capture_opens_live(qtbot, measure):
-    first = measure.ids_for_test["first"]
-    strip = measure.measure_gallery
-    path = strip.staged_items(first, "files")[0]["filepath"]
-    strip.set_staged_items(first, [{"id": "pending:a", "filepath": path}], source="live")
-    qtbot.waitUntil(lambda: len(strip._frames) == 5, timeout=5000)
-    _click(qtbot, measure, "pending:a")
-    assert measure._measure_hint_controller.notice_text() == UNSAVED
-    qtbot.mouseClick(measure.measure_hint_bar._undo_btn, Qt.LeftButton)
-    live = measure.live_lab_tab
-    assert measure.tab_widget.currentWidget() is live and live.current_source() == live.SOURCE_LIVE
+def test_the_notice_goes_with_its_observation_or_its_photo(qtbot, measure):
+    first, other = measure.ids_for_test["first"], measure.ids_for_test["other"]
+    controller = measure._measure_hint_controller
+    _click(qtbot, measure, None)
+    measure.on_observation_selected(other, "Other", switch_tab=False)
+    assert not controller.has_notice()
+    measure.on_observation_selected(first, "First", switch_tab=False)
+    qtbot.waitUntil(lambda: len(measure.measure_gallery._frames) == 4, timeout=5000)
+    _click(qtbot, measure, None)
+    assert controller.has_notice()
+    # The photo is discarded in Images without using the notice.
+    measure.tab_widget.setCurrentWidget(measure.live_lab_tab)
+    qtbot.mouseClick(measure.files_source_page.discard_btn, Qt.LeftButton)
+    qtbot.waitUntil(lambda: not measure.measure_gallery.staged_items(first), timeout=5000)
+    measure.tab_widget.setCurrentWidget(measure.measure_tab)
+    qtbot.wait(100)
+    assert not controller.has_notice() and not measure.measure_hint_bar.isVisible()
 
 
 def test_saved_photos_switch_by_click_and_by_previous_and_next(qtbot, measure):
