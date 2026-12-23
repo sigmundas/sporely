@@ -2192,6 +2192,14 @@ S4c, S5 and S6 are replaced and will not be implemented.
     changed since the baseline; a pull does not bring the measurement back
     before it is sent; statistics, summaries and the mosaic follow it.
 
+15. (2026-12-23, from the manual check.) **The conflict review window needs a
+    friendlier design: a follow-up after the release**, not a blocker. The
+    owner asks for less text, more images (the observation's field photos),
+    an easier way to see which side is the desktop and which is the cloud,
+    and the differences highlighted. Presentation only
+    (`ui/cloud_conflict_dialog.py`): what a choice does stays as it is.
+    Layout proposals go to the owner before the implementation.
+
 ### 11.8 Stage records
 
 **R1 (2026-12-20, done; commits `d5b8b0c`, `8c1d43a`, `10cf11c`, `727c1c8`,
@@ -3366,6 +3374,13 @@ decisions §11.7 item 14; schema §10.6.
   crops were compared exactly. Crop edges now follow the rule the scale already
   had. Reproduced on the isolated stack without the fix (scenario 10), passes
   with it; the first harness had no photo with a crop.
+- *Manual check, continued (2026-12-23, `e2d82a9`).* A second microscope photo
+  with one spore synced without a review; the cloud holds both photos, all
+  three measurements under the right photo, and the mosaic was rebuilt with
+  three tiles. A Location edited on the web and on the desktop opened one
+  review with exactly that field; it ended as the web's value on both sides,
+  and which side was chosen is not confirmed yet. Not done yet: a photo removed
+  on the web followed by a desktop edit and two syncs.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
