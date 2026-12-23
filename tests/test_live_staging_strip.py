@@ -174,11 +174,10 @@ def test_an_unsaved_capture_clicked_in_measure_opens_in_live(qtbot, window, prof
     strip = _strip(window)
     _to(qtbot, window, "measure_tab")
     qtbot.waitUntil(lambda: older in [frame.image_key for frame in strip._frames], timeout=5000)
-    shown = window.current_image_id
     qtbot.mouseClick(next(frame for frame in strip._frames if frame.image_key == older), Qt.LeftButton)
-    assert window.current_image_id == shown
-    assert "not saved" in window._measure_hint_controller.notice_text()
-    qtbot.mouseClick(window.measure_hint_bar._undo_btn, Qt.LeftButton)
+    assert window.current_image_id is None
+    assert window.measure_unsaved_message.isVisible() and strip.selected_keys() == {older}
+    qtbot.mouseClick(window.measure_unsaved_btn, Qt.LeftButton)
     assert window.tab_widget.currentWidget() is live and live.current_source() == live.SOURCE_LIVE
     assert strip.selected_keys() == {older}
     assert live._selected_pending_raw_index == 0

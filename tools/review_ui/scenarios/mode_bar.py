@@ -484,7 +484,7 @@ def register_mode_bar_scenarios(registry: ScenarioRegistry) -> None:
                 id=f"image-strip.unsaved-clicked{suffix}",
                 group="mode-bar",
                 title=f"Mål: an unsaved photo in the strip was clicked ({locale[:2]}, {theme})",
-                description="The bottom bar says it must be saved first and offers the page where that is done.",
+                description="The image area says it must be saved first and offers the page where that is done.",
                 build=lambda context, size=size: _staged(context, size=size, click_unsaved=True),
                 viewport=size,
                 locale=locale,

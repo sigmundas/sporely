@@ -780,6 +780,10 @@ class ImageGalleryWidget(QGroupBox):
         """The observation whose images the strip shows, if it shows one."""
         return self._shown_observation_id
 
+    def shown_items(self) -> list[dict]:
+        """The photos in the strip's order, unsaved ones first."""
+        return list(self._items)
+
     def set_staged_items(
         self, observation_id: int, items: Iterable[dict], *, render: bool = True, source: str = "live",
     ) -> None:

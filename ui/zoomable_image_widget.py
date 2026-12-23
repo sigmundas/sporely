@@ -586,6 +586,13 @@ class ZoomableImageLabel(QLabel):
         font.setStyleHint(QFont.SansSerif)
         painter.setFont(font)
 
+    # What stands where the image would be; None is "Load an image to begin".
+    _empty_text: str | None = None
+
+    def set_empty_text(self, text: str | None) -> None:
+        self._empty_text = text
+        self.update()
+
     def set_image(self, pixmap, preserve_view: bool = False):
         """Set the image to display, optionally preserving zoom/pan."""
         self.original_pixmap = pixmap
@@ -2279,7 +2286,8 @@ class ZoomableImageLabel(QLabel):
         if not self.original_pixmap:
             # Draw placeholder text
             painter.setPen(QColor(180, 180, 182) if _dark else QColor(127, 140, 141))
-            painter.drawText(self.rect(), Qt.AlignCenter, self.tr("Load an image to begin"))
+            text = self.tr("Load an image to begin") if self._empty_text is None else self._empty_text
+            painter.drawText(self.rect(), Qt.AlignCenter, text)
             painter.end()
             return
 
