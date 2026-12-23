@@ -87,7 +87,6 @@ from database.models import (
     CLOUD_IMAGE_STATE_DELETED,
     CLOUD_IMAGE_STATE_NONE,
     CLOUD_IMAGE_STATE_UPLOADED,
-    update_observation_sync_state,
 )
 from database.vernacular_db import VernacularDB
 from database.taxon_lookup import (
@@ -126,6 +125,7 @@ from utils.mo_keys import credentials as mo_credentials
 from utils.thumbnail_generator import get_thumbnail_path, generate_all_sizes
 from utils.image_utils import cleanup_import_temp_file, load_oriented_pixmap
 from utils.exif_reader import get_image_metadata
+from utils.cloud_sync_impl.sync_commit import commit_sync_result, read_guard
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
     IMAGE_EXIF_LOCATION_PAIR,
     LOCATION_PROVENANCE_FIELDS,
@@ -203,6 +203,7 @@ from utils.sync_client_identity import (
     UPLOAD_BLOCK_SETTING,
     UPLOAD_BLOCK_UPGRADE_REQUIRED,
 )
+from utils.client_activity import report_client_activity_in_background
 from utils.cloud_sync import (
     ACCOUNT_MISMATCH_MESSAGE,
     AccountMismatchError,
@@ -600,6 +601,13 @@ class _CloudAutoSyncWorker(QThread):
             )
             if self.isInterruptionRequested():
                 raise KeyboardInterrupt
+            if not self._pull_only:
+                # Daily activity, best effort on a daemon thread; Download
+                # from Cloud stays a zero-write mode.
+                try:
+                    report_client_activity_in_background(client, "sync")
+                except Exception:
+                    pass
             if "skipped" not in result:
                 result["skipped"] = False
             emit_start = time.perf_counter()
@@ -12509,36 +12517,37 @@ class ObservationsTab(QWidget):
         if not cloud_id:
             return
         synced_at = datetime.now().isoformat()
-        conn = get_connection()
-        try:
-            cursor = conn.cursor()
-            update_observation_sync_state(
-                cursor,
-                int(local_observation_id),
-                cloud_id=cloud_id,
-                sync_status='synced',
-                synced_at=synced_at,
-                clear_sync_error_state=True,
-            )
-            conn.commit()
-        finally:
-            conn.close()
 
-        conn = get_connection()
-        try:
+        def _link_images(cursor) -> None:
             for result in image_results or []:
                 cloud_image_id = str(getattr(result, "cloud_image_id", None) or "").strip()
                 local_image_id = getattr(result, "image_id", None)
                 if not cloud_image_id or not local_image_id:
                     continue
-                conn.execute(
+                cursor.execute(
                     "UPDATE images SET cloud_id = ?, synced_at = ? "
                     "WHERE id = ? AND observation_id = ?",
                     (cloud_image_id, synced_at, int(local_image_id), int(local_observation_id)),
                 )
-            conn.commit()
-        finally:
-            conn.close()
+
+        # One guarded commit (sync-integrity B2): the observation link, its
+        # image links and the settled state together.
+        guard = read_guard(int(local_observation_id))
+        if guard is None:
+            return
+        # Child work is settled only when every imported image has its cloud
+        # row; an unmatched image stays pending for the next media sync.
+        all_images_linked = all(
+            str(getattr(result, "cloud_image_id", None) or "").strip()
+            for result in (image_results or [])
+        )
+        commit_sync_result(
+            guard,
+            install_cloud_id=cloud_id,
+            apply=_link_images,
+            settle=True,
+            settle_children=all_images_linked,
+        )
 
     def cloud_row_on_this_desktop(self, row_data: dict) -> bool:
         """A stale inbox row: this desktop holds the cloud row already (by cloud id or sync key)."""

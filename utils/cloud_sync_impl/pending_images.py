@@ -13,7 +13,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from database.models import SettingsDB, mark_observation_sync_dirty
+from database.models import SettingsDB
+from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.common import _safe_int
@@ -460,7 +461,7 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
     try:
         cursor = conn.cursor()
         for obs_id in dirty_ids:
-            mark_observation_sync_dirty(cursor, obs_id)
+            mark_child_pending(cursor, obs_id)  # re-flags work; never a user edit
         conn.commit()
     except Exception as exc:
         conn.rollback()

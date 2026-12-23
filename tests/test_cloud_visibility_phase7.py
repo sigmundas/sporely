@@ -1808,11 +1808,14 @@ def test_upload_image_file_records_summary_and_quota_rpc_calls(monkeypatch, tmp_
 def test_apply_remote_observation_fields_pulls_interesting_comment(monkeypatch):
     captured = {}
 
-    def fake_update_observation(observation_id, **kwargs):
+    def fake_update_observation(cursor, observation_id, **kwargs):
         captured["observation_id"] = observation_id
         captured["kwargs"] = dict(kwargs)
 
-    monkeypatch.setattr(cloud_sync.ObservationDB, "update_observation", fake_update_observation)
+    # B2: the pull's field apply is a sync-owned write in the guarded commit.
+    monkeypatch.setattr(
+        cloud_sync.ObservationDB, "apply_sync_owned_observation_values", fake_update_observation,
+    )
 
     cloud_sync._apply_remote_observation_fields(
         42,
@@ -1861,6 +1864,9 @@ def test_create_local_from_remote_preserves_interesting_comment(
 
     def fake_create_observation(**kwargs):
         captured.update(kwargs)
+        # B2: the link is installed on the created row, guarded.
+        with sqlite3.connect(db_path) as created:
+            created.execute("INSERT INTO observations (id) VALUES (1)")
         return 1
 
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
@@ -1886,7 +1892,7 @@ def test_create_local_from_remote_preserves_interesting_comment(
     assert captured["interesting_comment"] is expected
 
 
-def test_mark_observation_dirty_clears_blocked_sync_state(tmp_path, monkeypatch):
+def test_a_user_edit_clears_blocked_sync_state(tmp_path, monkeypatch):
     db_path = tmp_path / "cloud_dirty.sqlite"
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -1926,7 +1932,9 @@ def test_mark_observation_dirty_clears_blocked_sync_state(tmp_path, monkeypatch)
 
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
 
-    cloud_sync.mark_observation_dirty(1)
+    # B2: the user's edit retries a blocked row; a sync-owned hold never
+    # clears the quota block, which stays separately selectable.
+    cloud_sync.mark_observation_media_dirty(1)
 
     conn = sqlite3.connect(db_path)
     try:
@@ -3996,14 +4004,16 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
             "SELECT sync_status, synced_at FROM observations WHERE id = ?", (local_id,)
         ).fetchone()
         snapshot_raw = conn.execute(
-            "SELECT value FROM settings WHERE key = ?",
-            (cloud_sync._cloud_observation_snapshot_key("cloud-obs-pending"),),
+            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?",
+            ("cloud-obs-pending",),
         ).fetchone()[0]
     finally:
         conn.close()
 
     snapshot = json.loads(snapshot_raw)
-    assert sync_row == ("dirty", None)
+    # B2: missing cloud media is pull work. The row needs no push (synced),
+    # and its cleared synced time keeps it a fast-pull candidate.
+    assert sync_row == ("synced", None)
     assert "images" not in snapshot
     assert "measurements" not in snapshot
 
@@ -4011,9 +4021,6 @@ def test_new_remote_observation_with_deferred_image_remains_pending_for_fast_pul
         cloud_sync,
         "_backfill_missing_exif_on_cloud_images",
         lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
-    )
-    monkeypatch.setattr(
-        cloud_sync, "_clear_observation_dirty_if_no_real_changes", lambda *args, **kwargs: False,
     )
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *args: [])
 

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from database.models import mark_observation_sync_dirty
+from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.baseline import remember_judged_child_row
@@ -200,7 +200,7 @@ def redirty_interrupted_child_creates() -> list[int]:
             except ValueError:
                 observation_id = 0
             if observation_id > 0:
-                mark_observation_sync_dirty(cursor, observation_id)
+                mark_child_pending(cursor, observation_id)  # a retry, not a user edit
                 observation_ids.append(observation_id)
             cursor.execute('DELETE FROM settings WHERE key = ?', (key,))
         connection.commit()

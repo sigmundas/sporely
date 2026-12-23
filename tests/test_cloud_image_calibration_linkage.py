@@ -5,6 +5,7 @@ import uuid
 from database import models
 from utils import cloud_sync
 from utils.cloud_sync_impl import child_identity
+from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
 def _create_calibrations_table(conn: sqlite3.Connection) -> None:
@@ -258,10 +259,7 @@ def test_pull_calibrations_reconciles_images_from_stored_snapshots(monkeypatch, 
             "INSERT INTO images (id, observation_id, cloud_id, filepath, image_type, calibration_id) VALUES (?, ?, ?, ?, ?, ?)",
             (11, 1, "cloud-img-1", "/tmp/image.jpg", "field", None),
         )
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?, ?)",
-            ("sporely_cloud_snapshot_obs_cloud-obs-1", snapshot),
-        )
+        seed_baseline(conn, "cloud-obs-1", snapshot)
         conn.commit()
     finally:
         conn.close()

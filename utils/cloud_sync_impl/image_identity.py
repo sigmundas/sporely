@@ -17,6 +17,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 
+from database.observation_sync_state import child_write_allowed_for_image
 from database.schema import get_connection
 
 from utils.cloud_sync_impl.errors import (
@@ -48,6 +49,10 @@ def _reconcile_local_image_cloud_id(
         return False
     conn = get_connection()
     try:
+        conn.execute('BEGIN IMMEDIATE')
+        if not child_write_allowed_for_image(conn.cursor(), image_id):
+            conn.rollback()
+            return False      # the observation moved since the sync read it (B2)
         row = conn.execute('SELECT cloud_id FROM images WHERE id = ?', (image_id,)).fetchone()
         if row is None:
             return False

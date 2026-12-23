@@ -229,8 +229,8 @@ def test_identity_provenance_columns_are_never_pushed_as_observation_fields():
     ungated identity channel alongside
     ``set_observation_selected_taxon_v2``.
     """
-    from utils.cloud_sync import _OBS_PUSH_COLS
+    from utils.cloud_sync import PUSH_PAYLOAD_COLUMNS
     from utils.taxon_identity import IDENTITY_COLUMNS
 
-    assert not (set(_OBS_PUSH_COLS) & set(IDENTITY_COLUMNS))
-    assert not (set(_OBS_PUSH_COLS) & {"sporely_taxon_id"})
+    assert not (set(PUSH_PAYLOAD_COLUMNS) & set(IDENTITY_COLUMNS))
+    assert not (set(PUSH_PAYLOAD_COLUMNS) & {"sporely_taxon_id"})

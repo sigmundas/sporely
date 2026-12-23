@@ -36,6 +36,32 @@ from database import schema as db_schema
 from database.models import SettingsDB, ImageDB, MeasurementDB, ObservationDB
 
 
+# ── B2: the resolution's settled state goes through ``commit_sync_result`` ──
+# These tests mock the snapshot store; the wrappers run the commit the
+# production code hands to it, and record a settle as the old "stamp".
+
+def _committing(store):
+    def wrapped(*args, **kwargs):
+        result = store(*args, **kwargs)
+        commit = kwargs.get('commit')
+        if commit is not None:
+            return commit('{}')
+        return result
+    return wrapped
+
+
+def _patch_commit(monkeypatch, on_settle):
+    from utils.cloud_sync_impl.sync_commit import CommitResult
+
+    def fake_commit(guard, **kwargs):
+        apply = kwargs.get('apply')
+        applied = apply(None) if apply is not None else None
+        if kwargs.get('settle'):
+            on_settle(guard.observation_id, guard.cloud_id)
+        return CommitResult(True, '', applied)
+    monkeypatch.setattr(cloud_sync, "commit_sync_result", fake_commit)
+
+
 def _key(number: int) -> str:
     return str(uuid.UUID(int=number))
 
@@ -119,17 +145,16 @@ def _patch_common(monkeypatch, *, local_obs, remote_obs,
                                          or True))
     monkeypatch.setattr(cloud_sync, "_format_recomputed_spore_statistics", format_recomputed)
     monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
-                        lambda _id, value: None)
+                        lambda _id, value, **_k: None)
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature",
                         lambda *a: refresh_calls.append('refreshed'))
-    monkeypatch.setattr(cloud_sync, "_stamp_observation_synced",
-                        lambda *a: stamp_calls.append(tuple(a)))
+    _patch_commit(monkeypatch, lambda *a: stamp_calls.append(tuple(a)))
 
     def _snapshot(*a, **k):
         if fail_snapshot:
             raise RuntimeError('boom')
         store_remote_snapshot_calls.append((a, k))
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _snapshot)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _committing(_snapshot))
     monkeypatch.setattr(cloud_sync.ImageDB, "update_image",
                         lambda _id, **k: image_update_calls.append((_id, k)))
     return {
@@ -417,9 +442,8 @@ def test_reviewed_measurement_upload_generates_mosaic_before_finalization(monkey
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation",
                         lambda *a, **k: order.append('mosaic') or cloud_sync.MOSAIC_STATUS_GENERATED)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
-                        lambda *a, **k: order.append('snapshot'))
-    monkeypatch.setattr(cloud_sync, "_stamp_observation_synced",
-                        lambda *a: order.append('stamp'))
+                        _committing(lambda *a, **k: order.append('snapshot')))
+    _patch_commit(monkeypatch, lambda *a: order.append('stamp'))
     client = _RecordingClient(remote_obs=remote_obs)
 
     result = resolve_conflict_plan(client, 1, plan={
@@ -612,7 +636,7 @@ def test_asymmetry_from_previous_snapshot_skips_mosaic_on_later_push(monkeypatch
 
     _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs,
                   local_measurements=local_meas)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _fake_store)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _committing(_fake_store))
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot",
                         lambda _cid: stored_snapshot['value'])
     client = _RecordingClient(remote_obs=remote_obs)
@@ -632,7 +656,7 @@ def test_asymmetry_from_previous_snapshot_skips_mosaic_on_later_push(monkeypatch
     baseline2 = _baseline_from_state(local_obs, remote_obs, [], [], local_meas2, [])
     tracker2 = _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs,
                              local_measurements=local_meas2)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _fake_store)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _committing(_fake_store))
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot",
                         lambda _cid: stored_snapshot['value'])
 
@@ -695,7 +719,7 @@ def test_mixed_plan_retry_still_skips_mosaic(monkeypatch):
 
     # Retry: let the previously-failing snapshot store succeed this time.
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
-                        lambda *a, **k: tracker['store_remote_snapshot'].append((a, k)))
+                        _committing(lambda *a, **k: tracker['store_remote_snapshot'].append((a, k))))
     result = resolve_conflict_plan(client, 1, plan=plan, prior_result=partial)
     assert result['plan_applied']
     assert tracker['push_spore_mosaic'] == []
@@ -1114,7 +1138,9 @@ def test_finalization_order_snapshot_before_stamp(monkeypatch):
         'baseline': _baseline_from_state(local_obs, remote_obs, [], [], [], []),
         'items': [{'kind': 'field', 'field': 'notes', 'choice': 'cloud'}],
     })
-    assert events == ['snapshot', 'signature', 'stamp']
+    # B2: the baseline and the settled state are one guarded commit, after
+    # the snapshot is built; the media signature is refreshed afterwards.
+    assert events == ['snapshot', 'stamp', 'signature']
 
 
 def test_snapshot_failure_leaves_conflict_unsealed(monkeypatch):
@@ -1415,7 +1441,7 @@ def test_accepted_local_only_image_is_hidden_until_material_edit(monkeypatch):
         )
     _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs,
                   local_images=local_images, remote_images=remote_images)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _fake_store)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _committing(_fake_store))
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot",
                         lambda _cid: stored_snapshot['value'])
     client = _RecordingClient(remote_obs=remote_obs)
@@ -2965,7 +2991,7 @@ class _GateEnv:
         monkeypatch.setattr(cloud_sync.MeasurementDB, "get_measurements_for_observation",
                             lambda _id: [dict(r) for r in env.local_measurements])
         monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
-                            lambda _id, value: env.local_obs.__setitem__('spore_statistics', value))
+                            lambda _id, value, **_k: env.local_obs.__setitem__('spore_statistics', value))
         monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync",
                             lambda *a: [dict(r) for r in env.remote_images])
         monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images",
@@ -2986,12 +3012,11 @@ class _GateEnv:
                             lambda *a, **k: env._push_images(a, k))
         monkeypatch.setattr(cloud_sync, "_format_recomputed_spore_statistics",
                             lambda _id: env._recompute_stats())
-        monkeypatch.setattr(cloud_sync, "_stamp_observation_synced",
-                            lambda *a: env.calls['stamp'].append(tuple(a)))
+        _patch_commit(monkeypatch, lambda *a: env.calls['stamp'].append(tuple(a)))
         monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature",
                             lambda *a: None)
         monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
-                            lambda *a, **k: env._store_snapshot(a, k))
+                            _committing(lambda *a, **k: env._store_snapshot(a, k)))
         monkeypatch.setattr(cloud_sync, "_local_observation_id_by_cloud_id",
                             lambda _cid: int(env.local_obs.get('id') or 0))
         monkeypatch.setattr(cloud_sync, "get_conflict_detail",

@@ -1,0 +1,89 @@
+"""Shared test helpers for the B2 local sync state (review is its own state)."""
+from __future__ import annotations
+
+import sqlite3
+
+
+def under_review(row: dict, db_path=None) -> bool:
+    """Whether the observation in ``row`` (a local row with ``id``) is under
+    review. Replaces the retired ``conflict_review_pending`` marker column."""
+    if "under_review" in row:
+        return bool(row["under_review"])
+    if db_path is not None:
+        conn = sqlite3.connect(db_path)
+        try:
+            return bool(conn.execute(
+                "SELECT 1 FROM observation_sync_reviews WHERE observation_id = ? LIMIT 1",
+                (int(row["id"]),),
+            ).fetchone())
+        finally:
+            conn.close()
+    from utils import cloud_sync
+
+    return cloud_sync._observation_under_review(int(row["id"]))
+
+
+def seed_baseline(connection_or_path, cloud_id: str, snapshot: str) -> None:
+    """Store a baseline for ``cloud_id`` directly (B2: the
+    ``observation_sync_baselines`` table, which replaced the settings keys),
+    bound to the observation linked to it when there is one."""
+    from database import observation_sync_state as state
+
+    owns = not isinstance(connection_or_path, sqlite3.Connection)
+    conn = sqlite3.connect(connection_or_path) if owns else connection_or_path
+    try:
+        cursor = conn.cursor()
+        state.ensure_observation_sync_state_schema(cursor)
+        linked = state.linked_observation(cursor, cloud_id)
+        state.write_baseline(
+            cursor, linked[0] if linked else None, cloud_id, snapshot, linked[1] if linked else 0,
+        )
+        if owns:
+            conn.commit()
+    finally:
+        if owns:
+            conn.close()
+
+
+def baseline_text(connection_or_path, cloud_id: str):
+    """The stored baseline text for ``cloud_id`` (or None)."""
+    owns = not isinstance(connection_or_path, sqlite3.Connection)
+    conn = sqlite3.connect(connection_or_path) if owns else connection_or_path
+    try:
+        row = conn.execute(
+            "SELECT snapshot FROM observation_sync_baselines WHERE cloud_id = ?", (cloud_id,),
+        ).fetchone()
+        return row
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        if owns:
+            conn.close()
+
+
+def committing(store):
+    """Wrap a mocked snapshot store so it runs the ``commit=`` the sync
+    hands it (B2: the baseline and the settled state are one commit)."""
+    def wrapped(*args, **kwargs):
+        result = store(*args, **kwargs)
+        commit = kwargs.get("commit")
+        if commit is not None:
+            return commit("{}")
+        return result
+    return wrapped
+
+
+def patch_commit(monkeypatch, on_settle):
+    """Replace ``commit_sync_result`` in the facade by a recorder for mocked
+    harnesses: it runs ``apply`` with no cursor and reports each settle as
+    ``on_settle(observation_id, cloud_id)``."""
+    from utils import cloud_sync
+    from utils.cloud_sync_impl.sync_commit import CommitResult
+
+    def fake_commit(guard, **kwargs):
+        apply = kwargs.get("apply")
+        applied = apply(None) if apply is not None else None
+        if kwargs.get("settle"):
+            on_settle(guard.observation_id, guard.cloud_id)
+        return CommitResult(True, "", applied)
+    monkeypatch.setattr(cloud_sync, "commit_sync_result", fake_commit)

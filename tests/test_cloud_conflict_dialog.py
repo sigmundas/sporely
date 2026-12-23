@@ -11,6 +11,7 @@ from unittest.mock import Mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from tests.sync_state_helpers import committing, patch_commit
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -794,9 +795,10 @@ def test_keep_cloud_disables_deletion_preserves_local_file_and_overwrites_remote
         calls["overwrite_conflicts"] = kwargs.get("overwrite_conflicts")
         return {"warnings": [], "failed": 0}
     monkeypatch.setattr(cloud_sync, "_import_remote_measurements_for_observation", import_measurements)
-    monkeypatch.setattr(cloud_sync, "_stamp_observation_synced", lambda *args: calls.setdefault("stamped", True))
+    patch_commit(monkeypatch, lambda *args: calls.setdefault("stamped", True))
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args: calls.setdefault("signature", True))
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: calls.setdefault("snapshot", kwargs))
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot",
+                        committing(lambda *args, **kwargs: calls.setdefault("snapshot", kwargs)))
 
     class Client:
         def get_observation(self, _id): return dict(remote_obs)
@@ -822,10 +824,10 @@ def test_resolution_plan_applies_mixed_cloud_field_local_measurement_and_recompu
                         lambda *a, **k: calls.append(("push_measurements", k["measurement_ids"])))
     monkeypatch.setattr(cloud_sync, "_format_recomputed_spore_statistics", lambda _id: "recomputed")
     monkeypatch.setattr(cloud_sync.ObservationDB, "update_spore_statistics",
-                        lambda _id, value: calls.append(("statistics_local", value)))
-    monkeypatch.setattr(cloud_sync, "_stamp_observation_synced", lambda *a: calls.append(("stamp",)))
+                        lambda _id, value, **_k: calls.append(("statistics_local", value)))
+    patch_commit(monkeypatch, lambda *a: calls.append(("stamp",)))
     monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", committing(lambda *a, **k: None))
 
     class Client:
         def get_observation(self, _id): return dict(remote_obs)

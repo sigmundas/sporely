@@ -23,6 +23,9 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.capabilities": 0,
     "utils.cloud_sync_impl.errors": 1,
     "utils.cloud_sync_impl.sync_state": 1,
+    # Sync-integrity B2: the guarded sync commit is a leaf over the database
+    # state store.
+    "utils.cloud_sync_impl.sync_commit": 1,
     "utils.cloud_sync_impl.remote_reads": 1,
     "utils.cloud_sync_impl.progress": 2,
     "utils.cloud_sync_impl.pull_only": 2,
@@ -74,7 +77,11 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.conflict_plan": 7,
     "utils.cloud_sync_impl.conflict_detail": 8,
     # Ingestion/location provenance: pure vocabulary and bundle helpers.
-    "utils.cloud_sync_impl.reconciliation.location_provenance": 0,
+    # Its bundle members derive from the field registry (C1), one layer below.
+    "utils.cloud_sync_impl.reconciliation.location_provenance": 1,
+    # Sync-integrity C1: the observation field registry, a pure leaf every
+    # owner that lists observation fields builds on.
+    "utils.cloud_sync_impl.reconciliation.fields": 0,
     # Per-record sync keys: the env-gated crash hook is a leaf; observation
     # create identity (adoption, legacy recovery) sits above the payloads.
     "utils.cloud_sync_impl.fault_injection": 0,

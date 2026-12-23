@@ -262,9 +262,10 @@ def test_no_baseline_disagreement_stays_under_review_and_blocks_the_next_push(mo
     assert any("taxon identity" in str(e) for e in result.get("errors") or [])
     assert _local_identity(db_path).sporely_taxon_id == 83668, "local claim untouched"
     conn = sqlite3.connect(db_path)
-    status, reason = conn.execute("SELECT sync_status, sync_blocked_reason FROM observations WHERE id = 1").fetchone()
+    status = conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0]
+    reviewed = conn.execute("SELECT 1 FROM observation_sync_reviews WHERE observation_id = 1").fetchone()
     conn.close()
-    assert status == "dirty" and reason == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert status == "dirty" and reviewed, "the row stays under review"
     assert F not in json.loads(store.value)["observation"], "baseline identity stays unknown"
 
     calls_before = len(client.push_observation_calls)

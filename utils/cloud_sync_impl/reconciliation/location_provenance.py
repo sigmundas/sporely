@@ -15,17 +15,37 @@ from __future__ import annotations
 
 import math
 
+from utils.cloud_sync_impl.reconciliation.fields import (
+    BUNDLE_POINT,
+    CLASSIFY_FIELD,
+    CLOUD_ONLY_BUNDLE,
+    OBSERVATION_FIELDS,
+)
+
 LOCATION_SOURCE_FIELD = 'location_source'
 LOCATION_STATUS_FIELD = 'location_status'
-LOCATION_PROVENANCE_FIELDS = (LOCATION_SOURCE_FIELD, LOCATION_STATUS_FIELD)
 
-#: Coordinate fields the desktop syncs.
-LOCATION_COORDINATE_FIELDS = ('gps_latitude', 'gps_longitude')
+# The location bundle's members come from the field registry (its point
+# bundle), in registry order.
+
+#: The provenance pair, (source, status).
+LOCATION_PROVENANCE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.value == 'provenance'
+)
+assert LOCATION_PROVENANCE_FIELDS == (LOCATION_SOURCE_FIELD, LOCATION_STATUS_FIELD)
+
+#: Coordinate fields the desktop syncs, (latitude, longitude).
+LOCATION_COORDINATE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.classify == CLASSIFY_FIELD
+)
+assert LOCATION_COORDINATE_FIELDS == ('gps_latitude', 'gps_longitude')
 
 #: Cloud bundle members the desktop does not store. They are read and kept in
 #: the baseline so a cloud change to them counts as a bundle change, but the
 #: desktop never has a local value (absence is not clearing intent).
-LOCATION_CLOUD_ONLY_BUNDLE_FIELDS = ('gps_altitude', 'gps_accuracy')
+LOCATION_CLOUD_ONLY_BUNDLE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.ownership == CLOUD_ONLY_BUNDLE
+)
 
 #: Optional observation read/snapshot columns of the provenance migration.
 LOCATION_PROVENANCE_READ_FIELDS = LOCATION_PROVENANCE_FIELDS + LOCATION_CLOUD_ONLY_BUNDLE_FIELDS

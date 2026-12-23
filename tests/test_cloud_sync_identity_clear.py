@@ -485,7 +485,7 @@ def test_contradictory_cloud_identity_is_not_silently_adopted(env):
     # already disagree with the cloud's bound concept (as if another client
     # wrote a contradictory name directly, bypassing the atomic RPC).
     from database.models import SettingsDB
-    SettingsDB.set_setting(cloud_sync._cloud_observation_snapshot_key(cloud_id), '')
+    cloud_sync._clear_cloud_observation_snapshot(cloud_id)
 
     _edit_locally(local_id, genus="Contradictory", species="name")
 

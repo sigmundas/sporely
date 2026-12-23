@@ -480,8 +480,8 @@ def test_the_pull_path_cannot_reach_an_identity_column():
     """
     from utils import cloud_sync
 
-    assert not (set(cloud_sync._SNAPSHOT_OBS_FIELDS) & set(IDENTITY_COLUMNS))
-    assert "sporely_taxon_id" not in cloud_sync._SNAPSHOT_OBS_FIELDS
+    assert not (set(cloud_sync.SNAPSHOT_OBSERVATION_FIELDS) & set(IDENTITY_COLUMNS))
+    assert "sporely_taxon_id" not in cloud_sync.SNAPSHOT_OBSERVATION_FIELDS
 
 
 def test_a_later_correct_selection_does_not_rewrite_the_historical_snapshot(

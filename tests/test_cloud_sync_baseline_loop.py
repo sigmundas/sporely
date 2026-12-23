@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from utils import cloud_sync
+from tests.sync_state_helpers import under_review
 from utils.cloud_sync_impl.conflict_plan import _build_plan_from_automatic_decisions
 from tests.test_cloud_conflict_plan_execution import _GateEnv, _StubClient
 from tests.test_sync_key_child_identity import (
@@ -194,7 +195,7 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     cloud.edit_elsewhere("observation_images", image_cloud_id, measure_color="#0000ff")
     # Automatic: a cloud-only observation field change.
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
-    cloud_sync._set_observation_conflict_review_pending(obs_id)
+    cloud_sync._record_observation_review(obs_id)
     client = cloud.client()
 
     manual, errors = cloud_sync.finalize_sync_candidates(
@@ -208,7 +209,7 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     assert [d["field"] for d in pair["metadata_diff_details"]] == ["measure_color"]
     assert image_cloud_id not in _baseline_image_ids(obs_cloud_id)
     assert _row("images", image_id)["measure_color"] == "#ff0000"
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
 
@@ -306,8 +307,9 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
         monkeypatch,
         local_image={"notes": "same"},
         remote_image={"notes": "same"},
-        sync_blocked_reason=cloud_sync.CONFLICT_REVIEW_PENDING_MARKER,
     )
+    # The row is under review (B2: its own state, not a marker column).
+    monkeypatch.setattr(cloud_sync, "_observation_under_review", lambda _local_id: True)
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
@@ -334,7 +336,7 @@ def test_image_adoption_content_conflict_is_routed_to_review(two_desktops, monke
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     [entry] = [e for e in issues["conflicts"] if e["local_id"] == obs_id]
     assert entry["push_skipped"] is True and entry["pull_skipped"] is False
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
     assert _row("observations", obs_id)["sync_status"] == "dirty"
     # Routing changes nothing in the cloud: the copy is still never PATCHed.
     assert {w["method"] for w in cloud.writes(table)} == {"POST"}
@@ -353,7 +355,7 @@ def _assert_routed_to_review(result: dict, obs_id: int) -> dict:
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     [entry] = [e for e in issues["conflicts"] if e["local_id"] == obs_id]
     assert entry["push_skipped"] is True and entry["pull_skipped"] is False
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
     assert _row("observations", obs_id)["sync_status"] == "dirty"
     return entry
 
@@ -390,7 +392,7 @@ def test_measurement_adoption_content_conflict_is_routed_to_review(two_desktops,
     assert cloud.writes(table, "PATCH") == []
     assert cloud.rows(table)[0]["length_um"] == 12.5
     assert _row("spore_measurements", measurement_id)["length_um"] == 10.0
-    assert _row("observations", obs_id)["sync_blocked_reason"] == cloud_sync.CONFLICT_REVIEW_PENDING_MARKER
+    assert under_review(_row("observations", obs_id))
 
 
 def test_anchor_adoption_content_conflict_is_routed_to_review(two_desktops, monkeypatch, tmp_path):

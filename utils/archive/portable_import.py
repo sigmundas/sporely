@@ -2797,6 +2797,10 @@ def import_portable_payload(
                 if field in row:
                     row[field] = None
             row["sync_status"] = "local"
+            # B2 sync state belongs to this library's own binding.
+            for state_column in ("sync_edit_seq", "sync_link_generation", "sync_held", "sync_child_pending"):
+                if state_column in row:
+                    row[state_column] = 0
             row["folder_path"] = None
             row["portable_cloud_identity_pending"] = 1
             row["sync_key"] = new_sync_key()

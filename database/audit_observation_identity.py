@@ -92,7 +92,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from database.models import update_observation_sync_state
+from database.observation_sync_state import record_local_unit_edit
 from database.taxon_lookup import source_identity_matches
 from utils.taxon_identity import (
     SPORELY_NAMESPACE,
@@ -1063,10 +1063,10 @@ def audit(
 
 # ── Review summary ──────────────────────────────────────────────────────────
 
-#: The settings key under which a sync stores the last cloud state it saw
-#: (``utils/cloud_sync_impl/baseline.py``); its ``observation.taxon_identity``
-#: is the identity baseline (``sporely:<id>``, ``external:…``, ``""`` none).
-_CLOUD_SNAPSHOT_PREFIX = "sporely_cloud_snapshot_obs_"
+#: The sync baseline a sync stores for each linked observation
+#: (``observation_sync_baselines``, sync-integrity B2); its
+#: ``observation.taxon_identity`` is the identity baseline
+#: (``sporely:<id>``, ``external:…``, ``""`` none).
 
 
 def _cloud_context(observation_db_path: Path) -> dict[int, dict]:
@@ -1084,8 +1084,7 @@ def _cloud_context(observation_db_path: Path) -> dict[int, dict]:
         rows = conn.execute(f"SELECT id, cloud_id, {status} FROM observations").fetchall()
         try:
             snapshots = dict(conn.execute(
-                "SELECT key, value FROM settings WHERE key LIKE ?",
-                (_CLOUD_SNAPSHOT_PREFIX + "%",),
+                "SELECT cloud_id, snapshot FROM observation_sync_baselines",
             ).fetchall())
         except sqlite3.OperationalError:
             snapshots = {}
@@ -1094,7 +1093,7 @@ def _cloud_context(observation_db_path: Path) -> dict[int, dict]:
     context = {}
     for obs_id, cloud_id, sync_status in rows:
         identity = None
-        raw = snapshots.get(f"{_CLOUD_SNAPSHOT_PREFIX}{_text(cloud_id) or ''}")
+        raw = snapshots.get(_text(cloud_id) or '')
         if cloud_id and raw:
             try:
                 observation = (json.loads(raw) or {}).get("observation") or {}
@@ -1619,9 +1618,11 @@ def apply_repairs(
                         (record.observation_id,),
                     ).fetchone()[0]
                     if cloud_id:
-                        update_observation_sync_state(
-                            conn.cursor(), record.observation_id,
-                            sync_status="dirty", synced_at=None,
+                        # The audit's binding is a local identity edit (B2).
+                        record_local_unit_edit(conn.cursor(), record.observation_id, ["identity"])
+                        conn.execute(
+                            "UPDATE observations SET synced_at = NULL WHERE id = ?",
+                            (record.observation_id,),
                         )
                         stats.marked_dirty += 1
             if record.restored_genus and record.restored_species:

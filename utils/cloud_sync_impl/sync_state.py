@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 
-from database.models import (
-    SettingsDB,
-    mark_observation_sync_dirty,
+from database.models import SettingsDB
+from database.observation_sync_state import (
+    hold_for_sync,
+    mark_child_pending,
+    record_local_child_edit,
 )
 from database.schema import get_connection
 
@@ -168,7 +170,7 @@ def _clear_local_cloud_media_signature(observation_id: int | str) -> None:
     SettingsDB.set_setting(_cloud_local_media_signature_key(observation_id), '')
 
 
-def mark_observation_dirty(local_id: int) -> None:
+def _with_observation_cursor(local_id, write) -> None:
     try:
         obs_id = int(local_id or 0)
     except (TypeError, ValueError):
@@ -177,29 +179,38 @@ def mark_observation_dirty(local_id: int) -> None:
         return
     conn = get_connection()
     try:
-        cursor = conn.cursor()
-        mark_observation_sync_dirty(cursor, obs_id)
+        write(conn.cursor(), obs_id)
         conn.commit()
     finally:
         conn.close()
 
 
+def mark_observation_dirty(local_id: int) -> None:
+    """Sync-owned: hold the row for the next sync (a failed or partial write).
+
+    Not a user edit (B2): no intent and no new revision, so it can never
+    make a concurrent sync's guarded commit look stale, and never clears a
+    review.
+    """
+    _with_observation_cursor(local_id, hold_for_sync)
+
+
+def mark_observation_child_pending(local_id: int) -> None:
+    """Sync-owned: child media work waits for a sync that sends media."""
+    _with_observation_cursor(local_id, mark_child_pending)
+
+
 def mark_observation_media_dirty(local_id: int) -> None:
     """Schedule a user-selected media change for the next cloud sync.
 
-    Checkbox changes are event-driven sync work, so they must not depend on
-    the periodic pending-image repair scan. The image-specific cloud-id detach
+    Checkbox changes are the user's child edit (B2: a new revision and
+    child-pending), event-driven sync work that must not depend on the
+    periodic pending-image repair scan. The image-specific cloud-id detach
     and explicit restore marker identify the pending upload; retaining the
-    observation media signature lets the pre-encode pass prove that unrelated
-    linked images are unchanged.
+    observation media signature lets the pre-encode pass prove that
+    unrelated linked images are unchanged.
     """
-    try:
-        obs_id = int(local_id or 0)
-    except (TypeError, ValueError):
-        return
-    if obs_id <= 0:
-        return
-    mark_observation_dirty(obs_id)
+    _with_observation_cursor(local_id, record_local_child_edit)
 
 
 def _explicit_image_restore_source_key(image_id: int | str) -> str:
