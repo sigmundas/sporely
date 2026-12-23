@@ -4418,14 +4418,20 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if not kept:
             return
         result.crop_by_image_type = kept
-        if not result.image_id or result.ai_crop_box:
+        if result.ai_crop_box or not self._is_saved_photos_file(result, rotated_path):
             return
         row = ImageDB.get_image(result.image_id) or {}
-        if Path(rotated_path) != Path(row.get("filepath") or ""):
-            return  # a working copy: the saved photo is as it was
         box, source_size, mode = kept.get(row.get("image_type"), (None, None, None))
         if box and row.get("image_type") != result.image_type:
             ImageDB.update_image(result.image_id, ai_crop_box=box, ai_crop_source_size=source_size, crop_mode=mode)
+
+    @staticmethod
+    def _is_saved_photos_file(result: ImageImportResult, path: str) -> bool:
+        """Not a working copy, whose crop is stored only when it is saved."""
+        if not result.image_id:
+            return False
+        stored = str((ImageDB.get_image(result.image_id) or {}).get("filepath") or "")
+        return bool(stored) and Path(path) == Path(stored)
 
     def _on_rotate_current_image_clicked(self) -> None:
         index = self._current_single_index()
@@ -4458,7 +4464,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
             new_size = self._get_image_size(rotate_path)
             if new_size:
                 result.ai_crop_source_size = (int(new_size[0]), int(new_size[1]))
-            if result.image_id:
+            if self._is_saved_photos_file(result, rotate_path):
                 try:
                     ImageDB.update_image(
                         result.image_id,
@@ -4735,6 +4741,8 @@ class ImageImportDialog(GeometryMixin, QDialog):
             index = self.image_paths.index(path)
         except ValueError:
             return
+        if self.selected_indices and index not in self.selected_indices:
+            return  # Ctrl/Cmd-click took it out of the selection: the photo left is shown
         self._select_image(index)
 
     def _on_gallery_selection_changed(self, paths: list[str]) -> None:

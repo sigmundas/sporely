@@ -208,7 +208,8 @@ def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile):  # no
     assert result.ai_crop_box == turned and result.ai_crop_source_size == (320, 480)
 
 
-def test_rotating_a_working_copy_leaves_the_saved_photos_crop(qtbot, window, profile):  # noqa: F811
+@pytest.mark.parametrize("microscope", [True, False])
+def test_rotating_a_working_copy_leaves_the_saved_photos_crop(qtbot, window, profile, microscope):  # noqa: F811
     other = window.ids_for_test["other"]
     image_id = ImageDB.add_image(
         other, str(profile.jpeg("field.JPG", seed=9)), "field",
@@ -221,7 +222,10 @@ def test_rotating_a_working_copy_leaves_the_saved_photos_crop(qtbot, window, pro
     qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
     editor.preview.cropChanged.emit((0.0, 0.0, 0.8 * pixmap.width(), 0.8 * pixmap.height()))
     assert editor.import_results[0].filepath != before["filepath"]  # a working copy
-    _choose(qtbot, editor, editor.micro_radio)
+    if microscope:
+        _choose(qtbot, editor, editor.micro_radio)
+    else:
+        assert editor.import_results[0].ai_crop_box  # still has a rectangle, to be stored on Save
     editor._on_rotate_current_image_clicked()
     assert _crop_columns(ImageDB.get_image(image_id)) == _crop_columns(before)
 
@@ -247,6 +251,34 @@ def test_a_note_on_a_mixed_selection_changes_no_type_or_crop(qtbot, window, prof
     rows = _save(qtbot, window, other, 2)  # with both still selected
     assert sorted(row["image_type"] for row in rows) == ["field", "microscope"]
     assert {row["id"]: _crop_columns(row) for row in rows} == before
+
+
+def test_a_photo_taken_out_of_the_selection_is_not_the_one_edited(qtbot, window, profile):  # noqa: F811
+    other, _image_id = _stored_microscope_photo(window, profile)
+    ImageDB.add_image(
+        other, str(profile.jpeg("field.JPG", seed=9)), "field",
+        ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    editor = _open(qtbot, window, other)
+    qtbot.waitUntil(lambda: len(editor.gallery._frames) == 2, timeout=5000)
+    types = [item.image_type for item in editor.import_results]
+    field, micro = types.index("field"), types.index("microscope")
+    paths = [item.filepath for item in editor.import_results]
+
+    def click(index, modifier=Qt.NoModifier):
+        frame = next(f for f in editor.gallery._frames if f.image_path == paths[index])
+        qtbot.mouseClick(frame, Qt.LeftButton, modifier)
+
+    click(field)
+    click(micro, Qt.ControlModifier)
+    assert len(editor.selected_indices) == 2
+    click(micro, Qt.ControlModifier)  # out again: the field photo is left, and shown
+    assert editor.selected_indices == [field] and editor.selected_index == field
+    assert editor.field_radio.isChecked()
+    editor.image_note_input.setPlainText("Field only")
+    assert [item.image_type for item in editor.import_results] == types
+    assert editor.import_results[field].notes == "Field only" and editor.import_results[micro].notes != "Field only"
+    assert editor.import_results[field].ai_crop_box == pytest.approx(STORED)
 
 
 def test_an_image_crop_leaves_no_rectangle_on_a_microscope_photo(qtbot, window, profile):  # noqa: F811
