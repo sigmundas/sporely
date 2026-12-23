@@ -12,7 +12,7 @@ surfaces, so they look the same in both themes (``HUD_COLORS``).
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QWidget
 
 from .styles import HUD_COLORS
 
@@ -158,6 +158,20 @@ class ToolsHud(HudFrame):
         )
 
     def add_tool(self, button: QWidget) -> None:
+        """Move ``button`` here from wherever it sits.
+
+        It leaves its old row through that row's ``removeWidget``. ``setParent``
+        alone makes Qt delete the row's layout item without PySide noticing: the
+        item's Python wrapper then stays registered at the freed address, and
+        whatever Qt puts there next comes back to Python as a ``QWidgetItem``.
+        """
+        old_parent = button.parentWidget()
+        if old_parent is not None:
+            # The layout that holds it itself: an outer layout's removeWidget
+            # finds the button too, but leaves the wrapper behind.
+            for layout in old_parent.findChildren(QLayout):
+                if layout.indexOf(button) >= 0:
+                    layout.removeWidget(button)
         button.setParent(self)
         self.layout_.addWidget(button)
         button.show()
