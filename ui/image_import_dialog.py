@@ -4416,7 +4416,8 @@ class ImageImportDialog(GeometryMixin, QDialog):
         """
         if not self._is_saved_photos_file(result, result.filepath):
             return
-        if (ImageDB.get_image(result.image_id) or {}).get("image_type") != result.image_type:
+        stored_type = (ImageDB.get_image(result.image_id) or {}).get("image_type") or "field"  # as it is opened
+        if stored_type != result.image_type:
             return
         ImageDB.update_image(
             result.image_id,
@@ -4456,7 +4457,10 @@ class ImageImportDialog(GeometryMixin, QDialog):
             new_size = self._get_image_size(rotate_path)
             if new_size:
                 result.ai_crop_source_size = (int(new_size[0]), int(new_size[1]))
-            self._store_crop_of_saved_photo(result)
+            try:
+                self._store_crop_of_saved_photo(result)
+            except Exception:
+                pass  # the file is rotated: show it so; Save stores the crop
         self._refresh_gallery()
         self._select_image(index)
         self._set_settings_hint(self.tr("Image rotated 90 deg counter-clockwise"), "#27ae60")

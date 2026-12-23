@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 
 import utils.ai_image_prep as ai_image_prep
 from database.models import ImageDB
+from database.schema import get_connection
 from tests.test_files_source import profile, window  # noqa: F401 (fixtures)
 
 CROP_COLUMNS = (
@@ -344,9 +345,14 @@ def test_a_crop_drawn_on_unsaved_changes_is_stored_only_on_save(qtbot, window, p
     assert tuple(row[name] for name in CROP_COLUMNS[:4]) == pytest.approx(STORED, abs=0.01)
 
 
-def test_a_crop_drawn_on_a_saved_photo_is_stored_at_once(qtbot, window, profile):  # noqa: F811
+@pytest.mark.parametrize("stored_type", ["field", None])  # None opens as a field photo
+def test_a_crop_drawn_on_a_saved_photo_is_stored_at_once(qtbot, window, profile, stored_type):  # noqa: F811
     other = window.ids_for_test["other"]
     image_id = ImageDB.add_image(other, str(profile.jpeg("f.JPG", seed=9)), "field")
+    conn = get_connection()
+    conn.execute("UPDATE images SET image_type = ? WHERE id = ?", (stored_type, image_id))
+    conn.commit()
+    conn.close()
     editor = _open(qtbot, window, other)
     editor._select_image(0)
     _draw_own_crop(editor)
