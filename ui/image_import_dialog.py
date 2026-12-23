@@ -375,6 +375,7 @@ class ImageImportResult:
 @dataclass
 class ImageCropUndoState:
     image_type: str
+    crop_by_image_type: Optional[dict]
     backup_path: str
     filepath: str
     preview_path: Optional[str]
@@ -3575,6 +3576,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         result = self.import_results[index]
         self._image_crop_undo_by_index[index] = ImageCropUndoState(
             image_type=result.image_type,
+            crop_by_image_type=result.crop_by_image_type,
             backup_path=str(backup),
             filepath=str(result.filepath or source_path),
             preview_path=result.preview_path,
@@ -3628,7 +3630,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
             self._crop_mode_by_index[index] = state.crop_mode_entry
         else:
             self._crop_mode_by_index.pop(index, None)
-        result.crop_by_image_type = None  # kept for the cropped photo, not this one
+        result.crop_by_image_type = state.crop_by_image_type
         if result.image_type != state.image_type:
             self._switch_crop_for_image_type(index, state.image_type)
         for path in {old_filepath, old_preview, state.filepath, state.preview_path, state.backup_path}:
@@ -4398,6 +4400,29 @@ class ImageImportDialog(GeometryMixin, QDialog):
                 pass
             return False
 
+    def _rotate_crops_kept_by_type(self, result: ImageImportResult, rotated_path: str) -> None:
+        """Turn the crops kept for the photo's other types with the photo.
+
+        A saved photo's file is rotated at once, so its stored crop is too,
+        also while an unsaved type change hides that crop.
+        """
+        size = self._get_image_size(rotated_path)
+        kept = {}
+        for image_type, (box, source_size, mode) in (result.crop_by_image_type or {}).items():
+            if box:
+                box = self._rotate_normalized_crop_box_counterclockwise(box)
+                source_size = (int(size[0]), int(size[1])) if size else source_size
+            kept[image_type] = (box, source_size, mode)
+        if not kept:
+            return
+        result.crop_by_image_type = kept
+        if not result.image_id or result.ai_crop_box:
+            return
+        row = ImageDB.get_image(result.image_id) or {}
+        box, source_size, mode = kept.get(row.get("image_type"), (None, None, None))
+        if box and row.get("image_type") != result.image_type:
+            ImageDB.update_image(result.image_id, ai_crop_box=box, ai_crop_source_size=source_size, crop_mode=mode)
+
     def _on_rotate_current_image_clicked(self) -> None:
         index = self._current_single_index()
         if index is None or index < 0 or index >= len(self.import_results):
@@ -4421,7 +4446,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         if old_preview and old_preview != old_filepath:
             self._invalidate_cached_pixmap(old_preview)
         self._invalidate_cached_pixmap(rotate_path)
-        result.crop_by_image_type = None  # it no longer fits the rotated photo
+        self._rotate_crops_kept_by_type(result, rotate_path)
         if result.ai_crop_box:
             rotated_box = self._rotate_normalized_crop_box_counterclockwise(result.ai_crop_box)
             result.ai_crop_box = rotated_box
@@ -5328,7 +5353,10 @@ class ImageImportDialog(GeometryMixin, QDialog):
             return True
         result = self.import_results[index]
         old_type = result.image_type
-        result.image_type = "microscope" if self.micro_radio.isChecked() else "field"
+        # A selection with both types leaves the type buttons on the last one
+        # shown: another edit of it must not change any photo's type (and crop).
+        if action in (None, "image_type") or len(self.selected_indices or []) <= 1:
+            result.image_type = "microscope" if self.micro_radio.isChecked() else "field"
         if result.image_type != old_type:
             self._switch_crop_for_image_type(index, old_type)
             if index == self._current_single_index():

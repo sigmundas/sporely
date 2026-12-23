@@ -167,6 +167,65 @@ def test_undoing_an_image_crop_after_a_type_change_keeps_the_type_rule(qtbot, wi
     assert _shown_crop(editor) == (None, None)
 
 
+def _draw_own_crop(editor):
+    pixmap = editor.preview.original_pixmap
+    editor.preview.cropChanged.emit((0.1 * pixmap.width(), 0.2 * pixmap.height(),
+                                     0.6 * pixmap.width(), 0.7 * pixmap.height()))
+
+
+def test_the_kept_field_crop_survives_an_undone_image_crop(qtbot, window, profile):  # noqa: F811
+    editor = _open(qtbot, window, window.ids_for_test["other"])
+    result = _add_photo(qtbot, editor, profile, microscope=False)
+    _draw_own_crop(editor)
+    _choose(qtbot, editor, editor.micro_radio)
+    pixmap = editor.preview.original_pixmap
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)
+    editor.preview.cropChanged.emit((0.0, 0.0, pixmap.width() / 2, pixmap.height() / 2))
+    qtbot.mouseClick(editor.image_crop_btn, Qt.LeftButton)  # Undo crop
+    _choose(qtbot, editor, editor.field_radio)
+    assert result.ai_crop_box == pytest.approx(STORED) and result.crop_mode == "ai"
+
+
+def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile):  # noqa: F811
+    other = window.ids_for_test["other"]
+    image_id = ImageDB.add_image(
+        other, str(profile.jpeg("field.JPG", seed=9)), "field",
+        ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    result = editor.import_results[0]
+    turned = pytest.approx((0.2, 0.4, 0.7, 0.9))
+    _choose(qtbot, editor, editor.micro_radio)
+    editor._on_rotate_current_image_clicked()
+    assert result.ai_crop_box is None
+    # The file is rotated at once: the stored field photo's crop follows it.
+    row = ImageDB.get_image(image_id)
+    assert row["image_type"] == "field"
+    assert tuple(row[name] for name in CROP_COLUMNS[:4]) == turned
+    assert (row["ai_crop_source_w"], row["ai_crop_source_h"]) == (320, 480)
+    _choose(qtbot, editor, editor.field_radio)
+    assert result.ai_crop_box == turned and result.ai_crop_source_size == (320, 480)
+
+
+def test_a_note_on_a_mixed_selection_changes_no_type_or_crop(qtbot, window, profile):  # noqa: F811
+    other, _image_id = _stored_microscope_photo(window, profile)
+    ImageDB.add_image(
+        other, str(profile.jpeg("field.JPG", seed=9)), "field",
+        ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    editor = _open(qtbot, window, other)
+    micro = next(i for i, item in enumerate(editor.import_results) if item.image_type == "microscope")
+    editor._select_image(micro)
+    editor.gallery.select_paths([item.filepath for item in editor.import_results])
+    editor._on_gallery_selection_changed(editor.gallery.selected_paths())
+    assert len(editor.selected_indices) == 2 and editor.micro_radio.isChecked()
+    editor.image_note_input.setPlainText("Both")
+    assert {item.notes for item in editor.import_results} == {"Both"}
+    assert sorted(item.image_type for item in editor.import_results) == ["field", "microscope"]
+    assert [item.ai_crop_box for item in editor.import_results] == [pytest.approx(STORED)] * 2
+
+
 def test_an_image_crop_leaves_no_rectangle_on_a_microscope_photo(qtbot, window, profile):  # noqa: F811
     editor = _open(qtbot, window, window.ids_for_test["other"])
     result = _add_photo(qtbot, editor, profile, microscope=True)
