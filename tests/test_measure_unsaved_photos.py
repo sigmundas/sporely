@@ -100,6 +100,7 @@ def test_the_notice_goes_with_its_observation_or_its_photo(qtbot, measure):
     measure.tab_widget.setCurrentWidget(measure.live_lab_tab)
     qtbot.mouseClick(measure.files_source_page.discard_btn, Qt.LeftButton)
     qtbot.waitUntil(lambda: not measure.measure_gallery.staged_items(first), timeout=5000)
+    assert not controller.has_notice()  # at once, not only when Measure shows again
     measure.tab_widget.setCurrentWidget(measure.measure_tab)
     qtbot.wait(100)
     assert not controller.has_notice() and not measure.measure_hint_bar.isVisible()

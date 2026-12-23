@@ -12164,6 +12164,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         if live.holds_shared_strip():
             # As a click on the capture there: Live shows it and saves it.
             self.measure_gallery.select_image(image_id)
+            live._on_session_gallery_selection_changed(self.measure_gallery.selected_paths())
             live._on_session_gallery_clicked(image_id, filepath)
 
     def _on_measure_gallery_items_reordered(self, ordered_keys) -> None:
@@ -14434,6 +14435,7 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def _refresh_unsaved_counts(self) -> None:
         """Unsaved images per observation, Live's captures and Files' new files together."""
+        self._drop_stale_unsaved_photo_notice()
         panel = getattr(self, "observation_list_panel", None)
         if panel is None:
             return
