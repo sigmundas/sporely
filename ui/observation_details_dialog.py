@@ -5135,6 +5135,9 @@ class ObservationDetailsDialog(QDialog):
         self,
         item: ImageImportResult,
     ) -> tuple[tuple[float, float, float, float] | None, tuple[int, int] | None]:
+        # Only field photos have an AI crop; one stored on a microscope photo is not shown.
+        if str(getattr(item, "image_type", "") or "field").strip().lower() != "field":
+            return None, None
         crop_box = ImageImportDialog._normalize_crop_box(getattr(item, "ai_crop_box", None))
         crop_source_size = getattr(item, "ai_crop_source_size", None)
         if crop_box:
@@ -5149,9 +5152,8 @@ class ObservationDetailsDialog(QDialog):
                 except (TypeError, ValueError):
                     crop_source_size = None
             return crop_box, crop_source_size
-        image_type = str(getattr(item, "image_type", "") or "").strip().lower()
         crop_mode = str(getattr(item, "crop_mode", "") or "").strip().lower()
-        if image_type != "field" or crop_mode == "image":
+        if crop_mode == "image":
             return None, None
         crop_source_size = self._get_image_size(item.filepath or item.preview_path or item.original_filepath)
         if not (crop_source_size and len(crop_source_size) == 2):
