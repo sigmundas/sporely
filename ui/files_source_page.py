@@ -650,7 +650,10 @@ class FilesSourcePage(QWidget):
             path = str(result.preview_path or result.filepath or "")
             if not path:
                 continue
-            items.append({"id": None, "filepath": path, "image_number": number, "badges": [self.tr("NEW")]})
+            items.append({
+                "id": None, "filepath": path, "image_number": number, "badges": [self.tr("NEW")],
+                "result": result,  # the photo itself: its file changes with a rotation or a new RAW render
+            })
         self.unsavedChanged.emit(int(observation_id), items)
 
     def unsaved_counts(self) -> dict[int, int]:

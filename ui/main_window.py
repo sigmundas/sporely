@@ -12118,16 +12118,18 @@ class MainWindow(GeometryMixin, QMainWindow):
     def goto_previous_image(self):
         """Navigate to the previous image."""
         if self._unsaved_photo is not None:
-            self._step_from_unsaved_photo(-1)
+            self._step_across_unsaved_photos(-1)
             return
         if self.current_image_index <= 0:
+            if self.current_image_id:
+                self._step_across_unsaved_photos(-1)  # unsaved photos come before the saved ones
             return
         self.goto_image_index(self.current_image_index - 1)
 
     def goto_next_image(self):
         """Navigate to the next image."""
         if self._unsaved_photo is not None:
-            self._step_from_unsaved_photo(1)
+            self._step_across_unsaved_photos(1)
             return
         if self.current_image_index < 0 or self.current_image_index >= len(self.observation_images) - 1:
             return
@@ -12146,11 +12148,12 @@ class MainWindow(GeometryMixin, QMainWindow):
                     self.measure_gallery.select_image(image_id)
                 return
 
-    # The unsaved photo Measure tells about instead of showing a photo:
-    # (observation id, strip id, file path, ids of the photos saved then).
-    _unsaved_photo: tuple | None = None
+    # The unsaved photo Measure tells about instead of showing a photo: its
+    # strip ``item``, ``observation_id``, the ``known`` ids of the saved photos
+    # then, and the ``view_image_id`` View had open.
+    _unsaved_photo: dict | None = None
     # The same, once it is saved or discarded: which photo to show next.
-    _left_unsaved_photo: tuple | None = None
+    _left_unsaved_photo: dict | None = None
 
     def _show_unsaved_photo_message(self, image_id, filepath: str) -> None:
         """An unsaved photo in the strip was clicked: it has no row to measure on yet.
@@ -12175,9 +12178,16 @@ class MainWindow(GeometryMixin, QMainWindow):
                 self.measure_drawer.close_drawer()
         self.current_image_index = -1
         self._left_unsaved_photo = None
-        self._unsaved_photo = (
-            observation_id, image_id, filepath, {image.get("id") for image in self.observation_images},
-        )
+        self._unsaved_photo = {
+            "item": next(
+                (item for item in self.measure_gallery.staged_items(observation_id)
+                 if item.get("id") == image_id and item.get("filepath") == filepath),
+                {"id": image_id, "filepath": filepath},
+            ),
+            "observation_id": observation_id,
+            "known": {image.get("id") for image in self.observation_images},
+            "view_image_id": self._selected_observation_tab_image_id(),
+        }
         if hasattr(self, "image_info_label"):
             self.image_info_label.setText(f"{self.active_observation_name or ''}\n{Path(filepath or '').name}")
         self._sync_unsaved_photo_message()
@@ -12201,15 +12211,20 @@ class MainWindow(GeometryMixin, QMainWindow):
     def _mark_unsaved_photo_in_strip(self) -> None:
         strip = self.measure_gallery
         if self._unsaved_photo is not None and len(strip.selected_keys()) <= 1:
-            strip.select_paths([self._unsaved_photo[2]], center=False)
+            strip.select_paths([self._unsaved_photo["item"].get("filepath")], center=False)
 
     def _drop_stale_unsaved_photo_message(self) -> None:
         """The message goes when its photo is saved or discarded."""
         if self._unsaved_photo is None:
             return
-        observation_id, image_id, filepath, _known = self._unsaved_photo
-        for item in self.measure_gallery.staged_items(observation_id):
-            if item.get("id") == image_id and (image_id is not None or item.get("filepath") == filepath):
+        shown = self._unsaved_photo["item"]
+        for item in self.measure_gallery.staged_items(self._unsaved_photo["observation_id"]):
+            same = (
+                item["result"] is shown["result"] if "result" in item and "result" in shown
+                else (item.get("id") or item.get("filepath")) == (shown.get("id") or shown.get("filepath"))
+            )
+            if same:
+                self._unsaved_photo["item"] = item  # its file may be a new one
                 return
         self._left_unsaved_photo = self._unsaved_photo
         self._hide_unsaved_photo_message()
@@ -12219,31 +12234,38 @@ class MainWindow(GeometryMixin, QMainWindow):
     def _index_after_unsaved_photo(self) -> int:
         """The photo to open when none is: the one just saved, else the first."""
         left, self._left_unsaved_photo = self._left_unsaved_photo, None
-        if left is None or left[0] != self.active_observation_id:
+        if left is None or left["observation_id"] != self.active_observation_id:
             return 0
-        _observation_id, _image_id, filepath, known = left
-        new = [idx for idx, image in enumerate(self.observation_images) if image.get("id") not in known]
-        name = Path(filepath or "").stem
+        ids = [image.get("id") for image in self.observation_images]
+        saved_id = getattr(left["item"].get("result"), "image_id", None)
+        if saved_id in ids:
+            return ids.index(saved_id)
+        # A Live capture: its new row, by file name when several were saved.
+        new = [idx for idx, image_id in enumerate(ids) if image_id not in left["known"]]
+        name = Path(left["item"].get("filepath") or "").stem
         for idx in new:
             image = self.observation_images[idx]
             if name in {Path(str(image.get(key) or "")).stem for key in ("original_filepath", "filepath")}:
                 return idx
         return new[0] if len(new) == 1 else 0
 
-    def _step_from_unsaved_photo(self, step: int) -> None:
-        """Previous/next from an unsaved photo follows the strip's order."""
-        _observation_id, image_id, filepath, _known = self._unsaved_photo
+    def _step_across_unsaved_photos(self, step: int) -> None:
+        """Previous/next from an unsaved photo, or into them, in the strip's order."""
         items = self.measure_gallery.shown_items()
-        for idx, item in enumerate(items):
-            if item.get("id") == image_id and item.get("filepath") == filepath:
-                if 0 <= idx + step < len(items):
-                    target = items[idx + step]
-                    self._on_measure_gallery_clicked(target.get("id"), target.get("filepath") or "")
-                return
+        if self._unsaved_photo is not None:
+            shown = self._unsaved_photo["item"]
+            here = (shown.get("id"), shown.get("filepath"))
+            index = next((n for n, item in enumerate(items) if (item.get("id"), item.get("filepath")) == here), None)
+        else:
+            index = next((n for n, item in enumerate(items) if item.get("id") == self.current_image_id), None)
+        if index is not None and 0 <= index + step < len(items):
+            target = items[index + step]
+            self._on_measure_gallery_clicked(target.get("id"), target.get("filepath") or "")
 
     def _open_unsaved_photo_in_images(self) -> None:
         if self._unsaved_photo is not None:
-            self._show_unsaved_photo(*self._unsaved_photo[:3])
+            item = self._unsaved_photo["item"]
+            self._show_unsaved_photo(self._unsaved_photo["observation_id"], item.get("id"), item.get("filepath") or "")
 
     def _show_unsaved_photo(self, observation_id, image_id, filepath: str) -> None:
         if image_id is None:
@@ -12357,6 +12379,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         if not confirmed:
             return
 
+        unsaved_shown = self._unsaved_photo is not None
         current_id = self.current_image_id
         ids = [img.get("id") for img in self.observation_images if img.get("id") is not None]
         next_id = None
@@ -12373,13 +12396,14 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.show_screen_notice(self.tr("Could not delete the image."), details=str(exc))
             return
 
-        if next_id:
+        if next_id and not unsaved_shown:
             next_image = ImageDB.get_image(next_id)
             if next_image:
                 self.load_image_record(next_image, display_name=self.active_observation_name, refresh_table=True)
                 return
 
-        self.clear_current_image_display()
+        if not unsaved_shown:  # an unsaved photo's message stays
+            self.clear_current_image_display()
         self.refresh_observation_images()
         self.update_measurements_table()
         self.update_statistics()
@@ -12437,6 +12461,9 @@ class MainWindow(GeometryMixin, QMainWindow):
                 target_image_id = int(target_image_id)
             except (TypeError, ValueError):
                 target_image_id = None
+        pending = self._unsaved_photo or self._left_unsaved_photo
+        if pending is not None and target_image_id == pending["view_image_id"]:
+            target_image_id = None  # what View had open before, not a new choice
         if target_image_id:
             for idx, image in enumerate(self.observation_images):
                 try:
@@ -14928,6 +14955,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.measure_button.setEnabled(True)
         if index == 1 and hasattr(self, "measure_strip_slot"):
             self._resync_measure_strip()
+            if self._left_unsaved_photo is not None:
+                # No row is selected in the list: nothing above opened a photo.
+                self._show_measure_image_for_selected_observation(None)
         if index == 2:
             self.apply_gallery_settings()
             self.refresh_gallery_filter_options()

@@ -7,6 +7,9 @@ click and by the previous/next keys.
 """
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -183,6 +186,10 @@ def test_previous_and_next_leave_the_message(qtbot, measure):
     _click(qtbot, measure, None)
     QTest.keyClick(QApplication.focusWidget(), Qt.Key_P)  # nothing before it
     assert _message_shown(measure)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_N)
+    assert measure.current_image_id == order[1]
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_P)  # and back
+    assert _message_shown(measure)
 
 
 def test_a_measurement_in_the_table_opens_its_photo(qtbot, measure):
@@ -241,6 +248,86 @@ def test_the_message_goes_with_its_observation_or_its_photo(qtbot, measure):
     qtbot.wait(100)
     assert not measure.measure_unsaved_message.isVisible()
     assert measure.current_image_id is not None and measure.measure_toolbar.isVisible()
+
+
+def _save_all(qtbot, window, count):  # noqa: F811
+    """Show in Images, then Save to observation; back in Measure."""
+    first, page = window.ids_for_test["first"], window.files_source_page
+    qtbot.mouseClick(window.measure_unsaved_btn, Qt.LeftButton)
+    editor = page.editor()
+    qtbot.mouseClick(page.save_btn, Qt.LeftButton)
+    qtbot.waitUntil(lambda: len(ImageDB.get_images_for_observation(first)) == count, timeout=5000)
+    qtbot.waitUntil(lambda: page.editor() is not editor, timeout=5000)
+    window.tab_widget.setCurrentWidget(window.measure_tab)
+    qtbot.waitUntil(lambda: len(window.measure_gallery._frames) == count, timeout=5000)
+
+
+def test_view_s_older_photo_does_not_replace_the_message(qtbot, measure, monkeypatch):
+    one = measure.ids_for_test["saved"][0]
+    first = measure.ids_for_test["first"]
+    tab = measure.observations_tab
+    monkeypatch.setattr(tab, "get_selected_observation", lambda: (first, "First"))
+    monkeypatch.setattr(tab, "selected_observation_id", first, raising=False)
+    monkeypatch.setattr(tab, "_image_browser_observation_id", first, raising=False)
+    monkeypatch.setattr(tab.image_browser, "current_image_id", lambda: one)
+    _click(qtbot, measure, None)
+    assert measure._selected_observation_tab_image_id() == one
+    measure.tab_widget.setCurrentWidget(measure.analysis_tab)
+    measure.tab_widget.setCurrentWidget(measure.measure_tab)
+    assert _message_shown(measure)
+    _save_all(qtbot, measure, 4)
+    assert measure.current_image_id == max(row["id"] for row in ImageDB.get_images_for_observation(first))
+
+
+def test_the_saved_photo_opens_without_a_row_selected_in_the_list(qtbot, measure, monkeypatch):
+    monkeypatch.setattr(measure.observations_tab, "get_selected_observation", lambda: None)
+    _click(qtbot, measure, None)
+    _save_all(qtbot, measure, 4)
+    first = measure.ids_for_test["first"]
+    assert measure.current_image_id == max(row["id"] for row in ImageDB.get_images_for_observation(first))
+
+
+def test_deleting_another_photo_keeps_the_message(qtbot, measure, monkeypatch):
+    monkeypatch.setattr(measure, "_question_yes_no", lambda *args, **kwargs: True)
+    first = measure.ids_for_test["first"]
+    _click(qtbot, measure, None)
+    for row in ImageDB.get_images_for_observation(first):
+        measure._on_measure_gallery_delete_requested(row["id"])
+        assert _message_shown(measure)
+    assert not ImageDB.get_images_for_observation(first)
+    assert _marked(measure) == [measure.measure_gallery._items[0]["filepath"]]
+
+
+def test_a_new_file_for_the_same_unsaved_photo_keeps_the_message(qtbot, measure):
+    _click(qtbot, measure, None)
+    old = measure.measure_gallery._items[0]["filepath"]
+    qtbot.mouseClick(measure.measure_unsaved_btn, Qt.LeftButton)
+    editor = measure.files_source_page.editor()
+    editor._on_rotate_current_image_clicked()  # a new working file, as a new RAW render is
+    qtbot.waitUntil(
+        lambda: measure.measure_gallery.staged_items(measure.ids_for_test["first"])[0]["filepath"] != old, timeout=5000)
+    measure.tab_widget.setCurrentWidget(measure.measure_tab)
+    qtbot.wait(100)
+    assert _message_shown(measure)
+    qtbot.mouseClick(measure.measure_unsaved_btn, Qt.LeftButton)
+    assert editor.import_results[editor.selected_index] in editor.unsaved_new_results()
+
+
+def test_of_two_files_with_one_name_the_clicked_one_opens(qtbot, measure, profile):  # noqa: F811
+    editor = measure.files_source_page.editor()
+    source = Path(editor.unsaved_new_results()[0].original_filepath or editor.unsaved_new_results()[0].filepath)
+    twin = source.parent / "other-card" / source.name
+    twin.parent.mkdir()
+    shutil.copy(profile.jpeg("twin.JPG", seed=77), twin)
+    editor.add_images([str(twin)])
+    qtbot.waitUntil(lambda: len(editor.unsaved_new_results()) == 2, timeout=5000)
+    strip = measure.measure_gallery
+    qtbot.waitUntil(lambda: len(strip._frames) == 5, timeout=5000)
+    clicked = editor.unsaved_new_results()[1]
+    qtbot.mouseClick(strip._frames[1], Qt.LeftButton)
+    assert _message_shown(measure)
+    _save_all(qtbot, measure, 5)
+    assert clicked.image_id and measure.current_image_id == clicked.image_id
 
 
 def test_saved_photos_switch_by_click_and_by_previous_and_next(qtbot, measure):
