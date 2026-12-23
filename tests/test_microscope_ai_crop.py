@@ -57,6 +57,13 @@ def _save(qtbot, window, observation_id, count):  # noqa: F811
     return rows
 
 
+def _store_type(image_id, image_type):
+    conn = get_connection()
+    conn.execute("UPDATE images SET image_type = ? WHERE id = ?", (image_type, image_id))
+    conn.commit()
+    conn.close()
+
+
 def _crop_columns(row):
     return {name: row[name] for name in CROP_COLUMNS}
 
@@ -187,12 +194,14 @@ def test_the_kept_field_crop_survives_an_undone_image_crop(qtbot, window, profil
     assert result.ai_crop_box == pytest.approx(STORED) and result.crop_mode == "ai"
 
 
-def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile):  # noqa: F811
+@pytest.mark.parametrize("stored_type", ["field", None])  # None opens as a field photo
+def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile, stored_type):  # noqa: F811
     other = window.ids_for_test["other"]
     image_id = ImageDB.add_image(
         other, str(profile.jpeg("field.JPG", seed=9)), "field",
         ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
     )
+    _store_type(image_id, stored_type)
     editor = _open(qtbot, window, other)
     editor._select_image(0)
     result = editor.import_results[0]
@@ -202,11 +211,33 @@ def test_the_kept_field_crop_turns_with_the_photo(qtbot, window, profile):  # no
     assert result.ai_crop_box is None
     # The file is rotated at once: the stored field photo's crop follows it.
     row = ImageDB.get_image(image_id)
-    assert row["image_type"] == "field"
+    assert row["image_type"] == stored_type
     assert tuple(row[name] for name in CROP_COLUMNS[:4]) == turned
     assert (row["ai_crop_source_w"], row["ai_crop_source_h"]) == (320, 480)
     _choose(qtbot, editor, editor.field_radio)
     assert result.ai_crop_box == turned and result.ai_crop_source_size == (320, 480)
+
+
+def test_a_turned_crop_that_could_not_be_stored_is_left_to_save(qtbot, window, profile, monkeypatch):  # noqa: F811
+    other = window.ids_for_test["other"]
+    ImageDB.add_image(
+        other, str(profile.jpeg("field.JPG", seed=9)), "field",
+        ai_crop_box=STORED, ai_crop_source_size=(480, 320), crop_mode="ai",
+    )
+    editor = _open(qtbot, window, other)
+    editor._select_image(0)
+    qtbot.wait(900)  # longer than the unsaved-work check
+    assert not window.files_source_page.save_row.isVisible()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ImageDB, "update_image", fail)
+        editor._on_rotate_current_image_clicked()
+    qtbot.waitUntil(window.files_source_page.save_row.isVisible, timeout=3000)
+    row = _save(qtbot, window, other, 1)[0]
+    assert tuple(row[name] for name in CROP_COLUMNS[:4]) == pytest.approx((0.2, 0.4, 0.7, 0.9))
 
 
 @pytest.mark.parametrize("microscope", [True, False])
@@ -349,10 +380,7 @@ def test_a_crop_drawn_on_unsaved_changes_is_stored_only_on_save(qtbot, window, p
 def test_a_crop_drawn_on_a_saved_photo_is_stored_at_once(qtbot, window, profile, stored_type):  # noqa: F811
     other = window.ids_for_test["other"]
     image_id = ImageDB.add_image(other, str(profile.jpeg("f.JPG", seed=9)), "field")
-    conn = get_connection()
-    conn.execute("UPDATE images SET image_type = ? WHERE id = ?", (stored_type, image_id))
-    conn.commit()
-    conn.close()
+    _store_type(image_id, stored_type)
     editor = _open(qtbot, window, other)
     editor._select_image(0)
     _draw_own_crop(editor)

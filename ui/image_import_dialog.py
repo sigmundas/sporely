@@ -4396,10 +4396,15 @@ class ImageImportDialog(GeometryMixin, QDialog):
         result.crop_by_image_type = kept
         if not self._is_saved_photos_file(result, rotated_path):
             return
-        row = ImageDB.get_image(result.image_id) or {}
-        box, source_size, mode = kept.get(row.get("image_type"), (None, None, None))
-        if box and row.get("image_type") != result.image_type:
+        stored_type = self._stored_image_type(result)
+        box, source_size, mode = kept.get(stored_type, (None, None, None))
+        if box and stored_type != result.image_type:
             ImageDB.update_image(result.image_id, ai_crop_box=box, ai_crop_source_size=source_size, crop_mode=mode)
+
+    @staticmethod
+    def _stored_image_type(result: ImageImportResult) -> str:
+        """The saved photo's type; one stored without a type opens as a field photo."""
+        return (ImageDB.get_image(result.image_id) or {}).get("image_type") or "field"
 
     @staticmethod
     def _is_saved_photos_file(result: ImageImportResult, path: str) -> bool:
@@ -4416,8 +4421,7 @@ class ImageImportDialog(GeometryMixin, QDialog):
         """
         if not self._is_saved_photos_file(result, result.filepath):
             return
-        stored_type = (ImageDB.get_image(result.image_id) or {}).get("image_type") or "field"  # as it is opened
-        if stored_type != result.image_type:
+        if self._stored_image_type(result) != result.image_type:
             return
         ImageDB.update_image(
             result.image_id,
