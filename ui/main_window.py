@@ -6900,6 +6900,11 @@ class MainWindow(GeometryMixin, QMainWindow):
         image_layout.setSpacing(8)
         image_layout.insertWidget(0, self.measure_scale_section)
         image_layout.insertWidget(1, self.measure_toolbar)
+        for row in (self.measure_scale_section, self.measure_toolbar):
+            # Hidden while an unsaved photo's message shows; the image area stays put.
+            policy = row.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            row.setSizePolicy(policy)
         # No fixed minimum: the splitter keeps the pane at least as wide as its
         # layout needs, so the toolbar never overlaps itself (it follows the
         # button texts, e.g. Start/Stop measuring, and the language).
@@ -7020,6 +7025,24 @@ class MainWindow(GeometryMixin, QMainWindow):
         image_area_layout = QVBoxLayout(self.measure_image_area)
         image_area_layout.setContentsMargins(0, 0, 0, 0)
         image_area_layout.addWidget(self.image_label)
+        # In the photo's place when an unsaved one is clicked in the strip.
+        self.measure_unsaved_message = QWidget(self.image_label)
+        self.measure_unsaved_text = QLabel(
+            self.tr("This photo is not saved. Save it to the observation to measure it.")
+        )
+        self.measure_unsaved_text.setAlignment(Qt.AlignCenter)
+        self.measure_unsaved_text.setWordWrap(True)
+        self.measure_unsaved_btn = QPushButton(self.tr("Show in Images"))
+        self.measure_unsaved_btn.clicked.connect(self._open_unsaved_photo_in_images)
+        message_layout = QVBoxLayout(self.measure_unsaved_message)
+        message_layout.addStretch(1)
+        message_layout.addWidget(self.measure_unsaved_text)
+        message_layout.addSpacing(8)
+        message_layout.addWidget(self.measure_unsaved_btn, 0, Qt.AlignHCenter)
+        message_layout.addStretch(1)
+        photo_layout = QVBoxLayout(self.image_label)
+        photo_layout.addWidget(self.measure_unsaved_message)
+        self.measure_unsaved_message.hide()
         self.measure_image_splitter.addWidget(self.measure_image_area)
         self.measure_image_splitter.addWidget(self.measure_strip_slot)
         self.measure_image_splitter.setStretchFactor(0, 4)
@@ -11604,6 +11627,8 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def load_image_record(self, image_data, display_name=None, refresh_table=True):
         """Load an image record into the viewer."""
+        self._hide_unsaved_photo_message()
+        self._left_unsaved_photo = None
         self._flush_measure_image_note()
         incoming_image_id = int(image_data.get("id") or 0)
         current_image_id = int(self.current_image_id or 0)
@@ -11760,6 +11785,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         (e.g. saving new RAW settings from Prepare Images) still cause the
         Measure gallery to rebuild.
         """
+        self._drop_stale_unsaved_photo_message()
         if not self.active_observation_id:
             self.observation_images = []
             self.current_image_index = -1
@@ -11825,12 +11851,15 @@ class MainWindow(GeometryMixin, QMainWindow):
             else:
                 self.current_image_index = 0 if self.observation_images else -1
         else:
-            self.current_image_index = 0 if self.observation_images else -1
+            self.current_image_index = 0 if self.observation_images and self._unsaved_photo is None else -1
 
         self.update_image_navigation_ui()
         if hasattr(self, "measure_gallery") and not preserve_selection and self._strip_on_measure():
             # (Selecting also centres the strip on the image.)
-            self.measure_gallery.select_image(self.current_image_id)
+            if self._unsaved_photo is not None:
+                self._mark_unsaved_photo_in_strip()
+            else:
+                self.measure_gallery.select_image(self.current_image_id)
         return gallery_changed
 
     def refresh_after_image_edit(
@@ -12117,18 +12146,27 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def goto_previous_image(self):
         """Navigate to the previous image."""
+        if self._unsaved_photo is not None:
+            self._step_across_unsaved_photos(-1)
+            return
         if self.current_image_index <= 0:
+            if self.current_image_id:
+                self._step_across_unsaved_photos(-1)  # unsaved photos come before the saved ones
             return
         self.goto_image_index(self.current_image_index - 1)
 
     def goto_next_image(self):
         """Navigate to the next image."""
+        if self._unsaved_photo is not None:
+            self._step_across_unsaved_photos(1)
+            return
         if self.current_image_index < 0 or self.current_image_index >= len(self.observation_images) - 1:
             return
         self.goto_image_index(self.current_image_index + 1)
 
-    def _on_measure_gallery_clicked(self, image_id, _filepath):
-        if not image_id:
+    def _on_measure_gallery_clicked(self, image_id, filepath):
+        if not isinstance(image_id, int) or image_id <= 0:
+            self._show_unsaved_photo_message(image_id, filepath)
             return
         for idx, image in enumerate(self.observation_images):
             if image.get("id") == image_id:
@@ -12138,6 +12176,142 @@ class MainWindow(GeometryMixin, QMainWindow):
                 if hasattr(self, "measure_gallery"):
                     self.measure_gallery.select_image(image_id)
                 return
+
+    # The unsaved photo Measure tells about instead of showing a photo: its
+    # strip ``item``, ``observation_id``, the ``known`` ids of the saved photos
+    # then, and the ``view_image_id`` View had open.
+    _unsaved_photo: dict | None = None
+    # The same, once it is saved or discarded: which photo to show next.
+    _left_unsaved_photo: dict | None = None
+
+    def _show_unsaved_photo_message(self, image_id, filepath: str) -> None:
+        """An unsaved photo in the strip was clicked: it has no row to measure on yet.
+
+        The message takes the photo's place, so no photo is open and nothing
+        can be measured on or changed for the one shown before. Unsaved photos
+        come from Files and SD card (no id, only a path) or are Live's captures
+        (a key of their own); the button opens that page.
+        """
+        observation_id = self.active_observation_id
+        if self._unsaved_photo is None:
+            self.abort_measurement(show_status=False)
+            self.clear_current_image_display()
+            self._reset_calibration_interaction_state()
+            self.load_measurement_lines()  # none: no photo is open
+            self.update_display_lines()
+            self.measurements_table.clearSelection()
+            self._clear_measurement_highlight()
+            self._reset_measure_prompt()
+            self.update_statistics()
+            if self.measure_drawer.is_open():
+                self.measure_drawer.close_drawer()
+        view_image_id = (
+            self._unsaved_photo["view_image_id"] if self._unsaved_photo is not None
+            else self._selected_observation_tab_image_id()
+        )
+        self.current_image_index = -1
+        self._left_unsaved_photo = None
+        self._unsaved_photo = {
+            "item": next(
+                (item for item in self.measure_gallery.staged_items(observation_id)
+                 if item.get("id") == image_id and item.get("filepath") == filepath),
+                {"id": image_id, "filepath": filepath},
+            ),
+            "observation_id": observation_id,
+            "known": {image.get("id") for image in self.observation_images},
+            "view_image_id": view_image_id,
+        }
+        if hasattr(self, "image_info_label"):
+            self.image_info_label.setText(f"{self.active_observation_name or ''}\n{Path(filepath or '').name}")
+        self._sync_unsaved_photo_message()
+        self.update_image_navigation_ui()
+        self._mark_unsaved_photo_in_strip()
+
+    def _hide_unsaved_photo_message(self) -> None:
+        if self._unsaved_photo is not None:
+            self._unsaved_photo = None
+            self._sync_unsaved_photo_message()
+
+    def _sync_unsaved_photo_message(self) -> None:
+        shown = self._unsaved_photo is not None
+        self.image_label.set_empty_text("" if shown else None)
+        self.measure_unsaved_message.setVisible(shown)
+        # These act on the photo shown, or tell about it; there is none.
+        self.measure_scale_section.setVisible(not shown)
+        self.measure_toolbar.setVisible(not shown)
+        self.measure_view_page.setEnabled(not shown)
+
+    def _mark_unsaved_photo_in_strip(self) -> None:
+        strip = self.measure_gallery
+        if self._unsaved_photo is not None and len(strip.selected_keys()) <= 1:
+            strip.select_paths([self._unsaved_photo["item"].get("filepath")], center=False)
+
+    def _drop_stale_unsaved_photo_message(self) -> None:
+        """The message goes when its photo is saved or discarded."""
+        if self._unsaved_photo is None:
+            return
+        shown = self._unsaved_photo["item"]
+        for item in self.measure_gallery.staged_items(self._unsaved_photo["observation_id"]):
+            same = (
+                item["result"] is shown["result"] if "result" in item and "result" in shown
+                else (item.get("id") or item.get("filepath")) == (shown.get("id") or shown.get("filepath"))
+            )
+            if same:
+                self._unsaved_photo["item"] = item  # its file may be a new one
+                return
+        self._left_unsaved_photo = self._unsaved_photo
+        self._hide_unsaved_photo_message()
+        if self.tab_widget.currentWidget() is self.measure_tab:
+            QTimer.singleShot(0, self, lambda: self._show_measure_image_for_selected_observation(None))
+
+    def _index_after_unsaved_photo(self) -> int:
+        """The photo to open when none is: the one just saved, else the first."""
+        left, self._left_unsaved_photo = self._left_unsaved_photo, None
+        if left is None or left["observation_id"] != self.active_observation_id:
+            return 0
+        ids = [image.get("id") for image in self.observation_images]
+        saved_id = getattr(left["item"].get("result"), "image_id", None)
+        if saved_id in ids:
+            return ids.index(saved_id)
+        # A Live capture: its new row, by file name when several were saved.
+        new = [idx for idx, image_id in enumerate(ids) if image_id not in left["known"]]
+        name = Path(left["item"].get("filepath") or "").stem
+        for idx in new:
+            image = self.observation_images[idx]
+            if name in {Path(str(image.get(key) or "")).stem for key in ("original_filepath", "filepath")}:
+                return idx
+        return new[0] if len(new) == 1 else 0
+
+    def _step_across_unsaved_photos(self, step: int) -> None:
+        """Previous/next from an unsaved photo, or into them, in the strip's order."""
+        items = self.measure_gallery.shown_items()
+        if self._unsaved_photo is not None:
+            shown = self._unsaved_photo["item"]
+            here = (shown.get("id"), shown.get("filepath"))
+            index = next((n for n, item in enumerate(items) if (item.get("id"), item.get("filepath")) == here), None)
+        else:
+            index = next((n for n, item in enumerate(items) if item.get("id") == self.current_image_id), None)
+        if index is not None and 0 <= index + step < len(items):
+            target = items[index + step]
+            self._on_measure_gallery_clicked(target.get("id"), target.get("filepath") or "")
+
+    def _open_unsaved_photo_in_images(self) -> None:
+        if self._unsaved_photo is not None:
+            item = self._unsaved_photo["item"]
+            self._show_unsaved_photo(self._unsaved_photo["observation_id"], item.get("id"), item.get("filepath") or "")
+
+    def _show_unsaved_photo(self, observation_id, image_id, filepath: str) -> None:
+        if image_id is None:
+            self.open_files_for_image(observation_id, filepath)
+            return
+        live = self.live_lab_tab
+        self.tab_widget.setCurrentWidget(live)
+        live.show_source(live.SOURCE_LIVE)
+        if live.holds_shared_strip():
+            # As a click on the capture there: Live shows it and saves it.
+            self.measure_gallery.select_image(image_id)
+            live._on_session_gallery_selection_changed(self.measure_gallery.selected_paths())
+            live._on_session_gallery_clicked(image_id, filepath)
 
     def _on_measure_gallery_items_reordered(self, ordered_keys) -> None:
         obs_id = int(getattr(self, "active_observation_id", 0) or 0)
@@ -12238,6 +12412,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         if not confirmed:
             return
 
+        unsaved_shown = self._unsaved_photo is not None
         current_id = self.current_image_id
         ids = [img.get("id") for img in self.observation_images if img.get("id") is not None]
         next_id = None
@@ -12254,13 +12429,14 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.show_screen_notice(self.tr("Could not delete the image."), details=str(exc))
             return
 
-        if next_id:
+        if next_id and not unsaved_shown:
             next_image = ImageDB.get_image(next_id)
             if next_image:
                 self.load_image_record(next_image, display_name=self.active_observation_name, refresh_table=True)
                 return
 
-        self.clear_current_image_display()
+        if not unsaved_shown:  # an unsaved photo's message stays
+            self.clear_current_image_display()
         self.refresh_observation_images()
         self.update_measurements_table()
         self.update_statistics()
@@ -12310,6 +12486,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             image_id = int(browser.current_image_id() or 0)
         except Exception:
             return None
+        pending = self._unsaved_photo or self._left_unsaved_photo
+        if pending is not None and image_id == pending["view_image_id"]:
+            return None  # what View had open before the unsaved photo, not a new choice
         return image_id or None
 
     def _show_measure_image_for_selected_observation(self, target_image_id: int | None) -> None:
@@ -12328,8 +12507,10 @@ class MainWindow(GeometryMixin, QMainWindow):
                 if int(self.current_image_id or 0) != target_image_id:
                     self.goto_image_index(idx)
                 return
+        if self._unsaved_photo is not None:
+            return
         if not self.current_image_id and self.observation_images:
-            self.goto_image_index(0)
+            self.goto_image_index(self._index_after_unsaved_photo())
 
     def get_objective_name_for_storage(self):
         """Return the objective name to store with an image."""
@@ -12392,6 +12573,7 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def clear_current_image_display(self):
         """Clear the current image and overlays."""
+        self._hide_unsaved_photo_message()
         self._flush_measure_image_note()
         self._save_current_image_measure_session_view()
         self._save_current_image_measure_view_settings()
@@ -12609,6 +12791,8 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def _on_measure_button_clicked(self):
         """Handle measure mode button click."""
+        if self._unsaved_photo is not None:
+            return
         if self.measurement_active:
             self.stop_measurement()
         else:
@@ -14407,6 +14591,7 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def _refresh_unsaved_counts(self) -> None:
         """Unsaved images per observation, Live's captures and Files' new files together."""
+        self._drop_stale_unsaved_photo_message()
         panel = getattr(self, "observation_list_panel", None)
         if panel is None:
             return
@@ -14748,6 +14933,9 @@ class MainWindow(GeometryMixin, QMainWindow):
     def on_tab_changed(self, index):
         """Handle tab changes for analysis/measure."""
         _t0 = time.perf_counter()
+        if index != 1 and self._unsaved_photo is not None and self._strip_on_measure():
+            # A right-click may have marked another photo; it was not opened.
+            self._mark_unsaved_photo_in_strip()
         self._place_shared_strip(index)
         self._place_sync_progress(index)
         self._refresh_new_observation_header()
@@ -14803,6 +14991,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.measure_button.setEnabled(True)
         if index == 1 and hasattr(self, "measure_strip_slot"):
             self._resync_measure_strip()
+            if self._left_unsaved_photo is not None:
+                # No row is selected in the list: nothing above opened a photo.
+                self._show_measure_image_for_selected_observation(None)
         if index == 2:
             self.apply_gallery_settings()
             self.refresh_gallery_filter_options()
