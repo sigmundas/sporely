@@ -2,11 +2,13 @@
 
 All notable changes to Sporely are documented here.
 
-## 2026-12-12 (desktop 1.1.0)
+## 2026-12-24 (desktop 1.1.0)
 
-No server migration is required. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
+Requires the server's save operation and photo inventory (sporely-web, D4a and D6; both are live). Against a server without them this version syncs nothing and says so. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
 
 ### Changed
+- **Cloud sync is rebuilt so that an edit on one device no longer overwrites one made on another.** Each change is sent with the version it was made from, and the cloud accepts it only if nothing else changed meanwhile. Edits to different fields are combined; when both sides changed the same field, Sporely asks which to keep. An interrupted sync finds out what arrived before it sends anything again.
+- **Measurements kept only on this device stay out of the shared summaries and spore mosaic.** A photo removed on the web leaves the cloud's count and mosaic, while this device keeps its copy and measurements.
 - **A new main window: one mode bar instead of tabs.** The window now has **View**, **Edit**, **Images**, **Measure** and **Analysis** on the left and **Camera import** on the right. In Images, Measure and Analysis the observation list folds into a thin rail; click it to open the list as a drawer and switch observations without leaving the page. View, Edit, Images and Measure share one image strip. In Camera import, "Sync Shot" is now called "Camera time offset" and "Microscope sessions" are "Live lab sessions".
 - **Edit opens the observation in the main window and saves as you go.** There is no Save button: changes are saved about a second after you stop typing, or when you leave the field. Taxonomy and AI suggestions sit side by side at the top, and **Status and publishing** shows Draft → Finished → Published, with **Finished and publish to …** to publish in one step. Cloud-only observations open here too, with **Import to this computer**.
 - **New observations start from their photos.** New opens Images › **Files and SD card** for an observation that is not saved yet; nothing is written until you press **Save new observation**, and Edit then opens. **From SD card (new photos)** adds the photos on a memory card that are not in Sporely yet. The separate Prepare Images and New observation dialogs are gone.
@@ -19,6 +21,7 @@ No server migration is required. The bundled taxonomy is still `tax-2026.10.31-0
 - **Release downloads come with a SHA256SUMS file** to check the installers against, and the installers are built from exactly pinned, checksum-verified components.
 
 ### Fixed
+- **Linking an observation to its Sporely taxon keeps its red list category.** The category and the original species identifier in the cloud are kept when only the link is new.
 - **Changing an image's scale now updates all its measurements.** Multi-line measurements were destroyed or kept their old length when the objective or scale changed; they are now rescaled, and measurement notes are kept. Shrinking or cropping an image moves multi-line paths with it, changing the objective for several selected images rescales all of them instead of only the first, and scale bars on shrunk images give the right scale. Rescaled measurements now always sync, and opening an image in Measure no longer quietly changes its stored scale or calibration.
 - **Standard buttons and menus are translated.** OK, Cancel, Yes, No, Close, Show Details, the right-click menu in text fields and the macOS application menu were English in every language; they now follow the app's Norwegian, Swedish or German.
 - **Live Lab remembers the chosen objective after a restart**, and each capture records the session it was taken in.
