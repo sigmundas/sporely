@@ -1,10 +1,12 @@
 import sqlite3
 from pathlib import Path
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import send_queued_removals  # noqa: E402
 
 
 def _create_image_tombstone_test_db(conn: sqlite3.Connection) -> None:
@@ -53,6 +55,7 @@ def _create_image_tombstone_test_db(conn: sqlite3.Connection) -> None:
         """
     )
     schema._ensure_image_tombstones_table(conn.cursor())
+    migrate_sync_state(conn)
     conn.commit()
 
 
@@ -173,16 +176,16 @@ def test_get_image_tombstones_by_deleted_cloud_id_filters_matching_ids(monkeypat
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", "cloud-obs-1", 1, 11),
         )
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-2", "2026-05-02 10:00:00", "cloud-obs-2", 2, 12),
         )
@@ -209,16 +212,16 @@ def test_get_image_tombstones_by_local_image_id_filters_matching_ids(monkeypatch
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", "cloud-obs-1", 1, 11),
         )
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-2", "2026-05-02 10:00:00", "cloud-obs-2", 2, 12),
         )
@@ -243,8 +246,8 @@ def test_list_pending_image_tombstones_returns_unsynced_rows(monkeypatch, tmp_pa
         conn.executemany(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, delete_synced_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, delete_synced_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             [
                 ("cloud-image-2", "2026-05-02 10:00:00", None, 2, 12),
@@ -272,8 +275,8 @@ def test_mark_image_tombstone_synced_sets_delete_synced_at(monkeypatch, tmp_path
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-01 10:00:00", 1, 11),
         )
@@ -428,8 +431,8 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
     the local image's filepath in ``deleted_storage_path``. That row was
     then indistinguishable from the historical external-publish tombstone
     shape and ``reconcile_legacy_publish_exclusion_tombstones()`` — which
-    runs at the top of ``_push_pending_image_tombstones`` — silently
-    removed it, so no ``soft_delete_image`` call ever reached the server
+    runs at the top of the push — silently
+    removed it, so no removal ever reached the server
     and the image kept showing up in the web/mobile app.
 
     This test wires the whole path together with a fake cloud client and
@@ -500,8 +503,16 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
         def soft_delete_image(self, cloud_image_id, deleted_at):
             self.soft_delete_calls.append((cloud_image_id, deleted_at))
 
+    from tests.sync_state_helpers import route_tombstones_to_fake
+    from utils.cloud_sync_impl import image_policy
+
+    route_tombstones_to_fake(monkeypatch)
+    # (The retained image is a field photo, no anchor; this fixture's schema
+    # predates the columns the anchor check reads.)
+    monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor", lambda _id: False)
+    monkeypatch.setattr(image_policy, "microscope_image_requires_owner_sync_anchor", lambda _id: False)
     client = _FakeCloudClient()
-    warnings = cloud_sync._push_pending_image_tombstones(client)
+    warnings = send_queued_removals(client)
     assert warnings == []
     assert len(client.soft_delete_calls) == 1
     assert client.soft_delete_calls[0][0] == fixture["image_cloud_id"]
@@ -728,8 +739,8 @@ def test_repair_remote_tombstones_restores_active_image_without_touching_local_d
                 deleted_cloud_id, deleted_at, delete_synced_at,
                 deleted_storage_path, deleted_observation_cloud_id,
                 local_observation_id, local_image_id, image_type,
-                filepath, original_filepath
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                filepath, original_filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],
@@ -795,6 +806,7 @@ def test_repair_remote_tombstones_restores_active_image_without_touching_local_d
         "field",
         str(fixture["image_path"]),
         str(fixture["original_path"]),
+        "local",
     )
     assert after_measurements == before_measurements
     assert after_annotations == before_annotations
@@ -839,8 +851,8 @@ def test_legacy_publish_exclusion_tombstone_is_still_repaired(monkeypatch, tmp_p
                 local_observation_id,
                 local_image_id,
                 filepath,
-                original_filepath
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                original_filepath, intent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],
@@ -991,7 +1003,7 @@ def test_record_remote_image_tombstones_ignores_active_rows_and_writes_deleted_r
     deleted_cloud_id, deleted_at, delete_synced_at, deleted_storage_path, deleted_observation_cloud_id, local_observation_id, local_image_id, image_type, filepath, original_filepath = tombstones[0]
     assert deleted_cloud_id == "cloud-image-1"
     assert deleted_at == "2026-05-01 10:00:00"
-    assert delete_synced_at is None
+    assert delete_synced_at == "2026-05-01 10:00:00"  # observed in the cloud: nothing to send (R2a)
     assert deleted_storage_path == "user/cloud-obs-1/cloud-image-1.jpg"
     assert deleted_observation_cloud_id == "cloud-obs-1"
     assert local_observation_id is None
@@ -1089,7 +1101,7 @@ def test_record_remote_image_tombstones_records_local_metadata_and_keeps_files(
     assert tombstone is not None
     assert tombstone[0] == "cloud-image-1"
     assert tombstone[1] == "2026-05-01 10:00:00"
-    assert tombstone[2] is None
+    assert tombstone[2] == "2026-05-01 10:00:00"  # observed in the cloud: nothing to send (R2a)
     assert tombstone[3] == "user/cloud-obs-1/cloud-image-1.jpg"
     assert tombstone[4] == "cloud-obs-1"
     assert tombstone[5] == 1
@@ -1237,8 +1249,8 @@ def test_tombstoned_local_images_are_hidden_from_active_image_reads(monkeypatch,
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-29 11:26:30", "cloud-obs-1", 1, 11),
         )
@@ -1308,8 +1320,8 @@ def test_observation_table_thumbnail_map_skips_tombstoned_first_image(monkeypatc
         conn.execute(
             """
             INSERT INTO image_tombstones (
-                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id
-            ) VALUES (?, ?, ?, ?, ?)
+                deleted_cloud_id, deleted_at, deleted_observation_cloud_id, local_observation_id, local_image_id, intent
+            ) VALUES (?, ?, ?, ?, ?, 'local')
             """,
             ("cloud-image-1", "2026-05-29 11:26:30", "cloud-obs-1", 1, 11),
         )
@@ -1427,7 +1439,7 @@ def test_delete_synced_image_writes_tombstone_before_hard_delete_and_marks_obser
     assert len(tombstone_calls) == 1
     assert tombstone is not None
     assert tombstone[0] == fixture["image_cloud_id"]
-    assert tombstone[2] is None
+    assert tombstone[2] is not None  # the cloud echo shows it removed: nothing left to send (R2a)
     assert tombstone[3] == str(fixture["image_path"])
     assert tombstone[4] == fixture["observation_cloud_id"]
     assert tombstone[5] == fixture["observation_id"]
@@ -1497,8 +1509,8 @@ def test_delete_image_preserves_existing_tombstone_and_keeps_single_row(monkeypa
                 deleted_cloud_id,
                 deleted_at,
                 deleted_storage_path,
-                local_image_id
-            ) VALUES (?, ?, ?, ?)
+                local_image_id, intent
+            ) VALUES (?, ?, ?, ?, 'local')
             """,
             (
                 fixture["image_cloud_id"],

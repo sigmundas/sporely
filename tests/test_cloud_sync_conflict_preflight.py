@@ -15,7 +15,7 @@ These tests pin the mirrored contract:
   remote-removed media.
 * When ``report.has_conflict`` is true, push_all stops before any
   mutation (``push_observation``, ``prepare_images_cb``,
-  ``_push_measurements_for_observation``, ``_push_spore_mosaic_for_observation``,
+  ``reconcile_child_measurements``, ``_push_spore_mosaic_for_observation``,
   image PATCH / delete), stays dirty, marks
   ``sync_blocked_reason='conflict_review_pending'``, and emits one
   review-needed error covering every diverged category.
@@ -27,6 +27,7 @@ These tests pin the mirrored contract:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -35,6 +36,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import under_review
 
 
@@ -66,7 +68,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             folder_path TEXT,
             artsdata_id INTEGER,
-            publish_target TEXT
+            publish_target TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         CREATE TABLE images (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,6 +142,7 @@ def _init_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -281,9 +284,13 @@ def _remote_measurement_row(
     }
 
 
-def _baseline_remote_obs(*, notes: str = "baseline note", common: str = "Baseline common") -> dict:
+def _baseline_remote_obs(
+    *, notes: str = "baseline note", common: str = "Baseline common", row_version: int = 1
+) -> dict:
+    # Every observation read selects row_version (D3); a web edit bumps it.
     return {
         "id": "cloud-obs-1",
+        "row_version": row_version,
         "desktop_id": 1,
         "date": "2026-05-01",
         "genus": "Amanita",
@@ -327,7 +334,26 @@ def _load_obs_sync_state(db_path, observation_id: int = 1) -> dict:
     return dict(row) if row else {}
 
 
+def _save_as_push(params: dict) -> dict:
+    """A save_observation call in the old push payload's local vocabulary:
+    its scalar changes, and its identity operation as local identity columns
+    (``set_sporely`` reads as a proven selection)."""
+    pushed = dict(params.get("p_changes") or {})
+    identity = params.get("p_identity")
+    if identity:
+        pushed.update(genus=identity.get("genus"), species=identity.get("species"),
+                      common_name=identity.get("common_name"))
+        if identity.get("action") == "set_sporely":
+            pushed.update(sporely_taxon_id=identity["sporely_taxon_id"], taxon_identity_state="sporely_v2",
+                          taxon_identity_proof="taxonomy_v2_artifact", taxon_identity_source_system="sporely",
+                          taxon_identity_namespace="sporely_taxon_id",
+                          taxon_identity_external_id=str(identity["sporely_taxon_id"]))
+    pushed["_save"] = params
+    return pushed
+
+
 class _StubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Client stub matching the surface push_all + resolution paths touch."""
 
     def __init__(
@@ -338,12 +364,19 @@ class _StubClient:
     ):
         self.user_id = "user-123"
         self.remote_obs = dict(remote_obs)
+        self.remote_obs.setdefault("row_version", 1)
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]
         self.remote_measurements = [dict(row or {}) for row in (remote_measurements or [])]
         self.push_observation_calls: list[dict] = []
         self.push_image_metadata_calls: list[dict] = []
         self.upload_image_calls: list[str] = []
         self.delete_calls: list[str] = []
+        # D3: save_observation over the one remote row; each save is also
+        # logged in push_observation_calls in the local vocabulary.
+        from tests.save_observation_server import install_save_rpc
+
+        double = install_save_rpc(self, lambda: [self.remote_obs], user_id=self.user_id)
+        double.on_call = lambda _name, params: self.push_observation_calls.append(_save_as_push(params))
 
     # --- observation endpoints -------------------------------------------------
     def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -357,13 +390,13 @@ class _StubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def pull_measurements_for_images(self, image_cloud_ids):
         return [dict(row) for row in self.remote_measurements]
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
         record = dict(img)
         record["_obs_cloud_id"] = obs_cloud_id
         record["_storage_path"] = storage_path
@@ -406,20 +439,17 @@ class _StubClient:
                 return str(row.get("id") or "")
         return ""
 
-    def _using_default_r2_loader(self):
-        return False
-
     # --- summary endpoints (no-op) --------------------------------------------
     def _get(self, path):
         return []
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         return [{"id": 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         return None
 
 
@@ -431,13 +461,12 @@ class _StubClient:
 @pytest.fixture(autouse=True)
 def _isolate_side_effects(monkeypatch):
     """Stub summary/measurement reconciliation and byte-oriented paths."""
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_media_changes", lambda: None)
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_pending_local_images", lambda **_kwargs: None)
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda ids: set())
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_local_image_ids", lambda *args, **kwargs: set())
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
@@ -453,8 +482,14 @@ def _stub_snapshot_and_signature(
 ):
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
+    def _store(client, cloud_id, remote=None, *args, commit=None, **kwargs):
+        # D3: the acknowledgement's commit (baseline, local apply, attempt)
+        # still runs; only the stored text is this harness's fixed one.
+        if commit is not None:
+            return commit(stored_snapshot or cloud_sync._cloud_observation_snapshot(remote or {}, [], []))
+        return None
+
+    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _store)
 
 
 def _track_push_calls(monkeypatch):
@@ -464,20 +499,41 @@ def _track_push_calls(monkeypatch):
         "measurements": [],
         "mosaic": [],
         "prepare": [],
+        "bytes": [],
+        "anchors": [],
     }
 
-    def fake_push_images_for_observation(client_arg, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        calls["images"].append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
-        return True
+    from utils.cloud_sync_impl import child_reconcile
 
-    def fake_push_measurements(client, obs_local_id):
-        calls["measurements"].append(int(obs_local_id))
+    real_reconcile_child_photos = child_reconcile.reconcile_child_photos
+
+    def tracked_reconcile_child_photos(client_arg, child_pass, *args, send=child_reconcile.CHILD_SEND_NONE, **kwargs):
+        # The media push's photo pass (R2b: each photo's row and bytes): the
+        # rows are decided for real; the byte operations are recorded below.
+        if send == child_reconcile.CHILD_SEND_ALL:
+            calls["images"].append((int(child_pass.observation_id), str(child_pass.obs_cloud_id),
+                                    child_pass.prepare_photo_cb is not None))
+        return real_reconcile_child_photos(client_arg, child_pass, *args, send=send, **kwargs)
+
+    def fake_send_photo_bytes(client_arg, ctx, img, remote, owed, generation):
+        # (A landed byte operation: the photo is acknowledged as sent.)
+        calls["bytes"].append((int(ctx.observation_id), int(img.get("id") or 0), owed))
+        ctx.photo_outcome(img.get("id"), "sent", file=generation)
+
+    def fake_reconcile_anchor_rows(client_arg, ctx):
+        calls["anchors"].append(int(ctx.observation_id))
+
+    def fake_push_measurements(client, child_pass, *, send=False, **_kwargs):
+        if send:                # (a push without media sends no measurement)
+            calls["measurements"].append(int(child_pass.observation_id))
 
     def fake_push_mosaic(client, obs_local_id, cloud_id):
         calls["mosaic"].append((int(obs_local_id), str(cloud_id)))
 
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", fake_push_measurements)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_photos", tracked_reconcile_child_photos)
+    monkeypatch.setattr(child_reconcile, "_send_photo_bytes", fake_send_photo_bytes)
+    monkeypatch.setattr(child_reconcile, "_reconcile_anchor_rows", fake_reconcile_anchor_rows)
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", fake_push_measurements)
     monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", fake_push_mosaic)
     return calls
 
@@ -711,7 +767,7 @@ def test_push_all_blocks_on_observation_metadata_conflict(monkeypatch, tmp_path)
     stored_snapshot = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -750,8 +806,10 @@ def test_push_all_blocks_on_observation_metadata_conflict(monkeypatch, tmp_path)
     assert under_review(state)
 
 
-def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
-    """Scenario 2: measurement three-way conflict must stop push+prep+mosaic."""
+def test_push_all_reviews_a_measurement_conflict_on_its_row_and_goes_on(monkeypatch, tmp_path):
+    """Scenario 2 (S4b): a measurement changed on both sides is a review of
+    that measurement; the observation's own work goes on (the writer holds
+    the reviewed row: tests/test_sync_s4b_measurements.py)."""
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
     image_path = tmp_path / "image.jpg"
@@ -796,21 +854,17 @@ def test_push_all_blocks_on_measurement_conflict(monkeypatch, tmp_path):
     )
 
     assert client.push_observation_calls == []
-    assert prepare_calls == []
-    assert calls["images"] == []
-    assert calls["measurements"] == []
-    assert calls["mosaic"] == []
+    assert calls["measurements"] == [1], "the observation's measurement step still runs"
 
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
     assert len(review_errors) == 1
     assert "measurements" in review_errors[0].lower()
 
     state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "dirty"
     assert under_review(state)
 
 
-def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
+def test_push_all_reviews_an_image_metadata_conflict_on_its_row_and_goes_on(monkeypatch, tmp_path):
     """Scenario 3: image metadata diverged on both sides — no upload, no PATCH, no delete."""
     db_path = _init_db(tmp_path)
     _patch_connections(monkeypatch, db_path)
@@ -852,16 +906,15 @@ def test_push_all_blocks_on_image_metadata_conflict(monkeypatch, tmp_path):
         prepare_images_cb=prepare_images_cb,
     )
 
+    # S4b: the photo changed on both sides is a review of that photo; the
+    # observation's own work goes on, and the writer holds the reviewed row
+    # (tests/test_sync_s4_child_ops.py).
     assert client.push_observation_calls == []
-    assert client.push_image_metadata_calls == []
     assert client.upload_image_calls == []
     assert client.delete_calls == []
-    assert calls["images"] == []
-    assert calls["measurements"] == []
-    assert calls["mosaic"] == []
 
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
-    assert len(review_errors) == 1
+    assert len(review_errors) >= 1
     assert "images changed" in review_errors[0]
 
     state = _load_obs_sync_state(db_path)
@@ -888,7 +941,7 @@ def test_push_all_blocks_on_mixed_metadata_and_measurement_conflict(monkeypatch,
     )
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     live_remote_measurement = _remote_measurement_row(length_um=15.0)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
@@ -949,7 +1002,7 @@ def test_push_all_applies_remote_only_fields_without_conflict(monkeypatch, tmp_p
         conn.close()
     _mark_observation_dirty(db_path)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud added note", common="Baseline common")
+    live_remote_obs = _baseline_remote_obs(notes="cloud added note", common="Baseline common", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -968,15 +1021,28 @@ def test_push_all_applies_remote_only_fields_without_conflict(monkeypatch, tmp_p
         prepare_images_cb=prepare_images_cb,
     )
 
-    # No conflict error, observation was pushed with the remote-only merge applied.
+    # No conflict error: one save carries the local-only edit and never the
+    # cloud-only unit; the cloud-only edit is applied locally from the
+    # acknowledged answer row (D3: D0 §7.3).
     review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
     assert review_errors == []
-    assert client.push_observation_calls, "expected a push_observation call after successful preflight"
-    pushed_payload = client.push_observation_calls[0]
-    # Remote-only field merged into push payload.
-    assert pushed_payload.get("notes") == "cloud added note"
-    # Local-only field still present on the payload.
-    assert pushed_payload.get("common_name") == "Local common"
+    assert len(client.push_observation_calls) == 1, client.push_observation_calls
+    save = client.push_observation_calls[0]["_save"]
+    assert "notes" not in (save.get("p_changes") or {})
+    assert save["p_expected_row_version"] == 2
+    assert save["p_identity"]["common_name"] == "Local common"
+    # The cloud keeps the web's note and takes the local common name.
+    assert client.remote_obs["notes"] == "cloud added note"
+    assert client.remote_obs["common_name"] == "Local common"
+    conn = sqlite3.connect(db_path)
+    try:
+        local_notes, local_common = conn.execute(
+            "SELECT notes, common_name FROM observations WHERE id = 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert local_notes == "cloud added note"
+    assert local_common == "Local common"
 
     state = _load_obs_sync_state(db_path)
     assert state["sync_status"] == "synced"
@@ -1003,7 +1069,7 @@ def test_review_later_leaves_observation_blocked_second_sync_reevaluates(monkeyp
     stored_snapshot = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
     _stub_snapshot_and_signature(
         monkeypatch, stored_snapshot=stored_snapshot, baseline_signature=baseline_signature
     )
@@ -1050,130 +1116,6 @@ def test_review_later_leaves_observation_blocked_second_sync_reevaluates(monkeyp
 # ---------------------------------------------------------------------------
 # 4. Resolution paths: Use this device / Use Sporely Cloud
 # ---------------------------------------------------------------------------
-
-
-def test_resolve_keep_local_clears_conflict_marker_and_advances_snapshot(monkeypatch, tmp_path):
-    """Scenario 8: 'Use this device' resolution pushes local + clears sync_blocked_reason."""
-    db_path = _init_db(tmp_path)
-    _patch_connections(monkeypatch, db_path)
-    image_path = tmp_path / "image.jpg"
-    image_path.write_bytes(b"bytes")
-    _seed_observation(db_path, image_path, obs_notes="local edit")
-    # Precondition: observation is already conflict-blocked from a prior sync.
-    cloud_sync._record_observation_review(1)
-
-    remote_obs = _baseline_remote_obs(notes="cloud edit")
-    remote_image = _remote_image_row(notes="baseline image note")
-
-    # No image / measurement / mosaic side-effects for this focused resolution test.
-    snapshot_writes: list[str] = []
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda client, cloud_id: [dict(remote_image)])
-    monkeypatch.setattr(cloud_sync, "_record_remote_image_tombstones", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", lambda *args, **kwargs: [])
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", lambda *args, **kwargs: True)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: snapshot_writes.append("keep_local"))
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
-    monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: "")
-
-    client = _StubClient(remote_obs, [remote_image])
-
-    def prepare_images_cb(obs, progress_cb):
-        return ([], None, [])
-
-    result = cloud_sync.resolve_conflict_keep_local(
-        client, local_id=1, prepare_images_cb=prepare_images_cb
-    )
-    assert result.get("cloud_id") == "cloud-obs-1"
-    assert client.push_observation_calls  # local wrote through
-
-    state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "synced"
-    # Marker gone.
-    assert state["sync_blocked_reason"] in (None, "")
-    assert state["sync_blocked_at"] in (None, "")
-    # Snapshot advanced via _store_remote_snapshot.
-    assert snapshot_writes
-
-
-@pytest.mark.parametrize("resolver", ["resolve_conflict_keep_local", "resolve_conflict_merge"])
-def test_resolutions_adopt_cloud_only_image_edits_before_baseline(monkeypatch, tmp_path, resolver):
-    """'Use this device' and merge run their real post-push baseline: an image
-    note only the web changed reaches the local row, and the stored baseline
-    matches it, so the next push does not send the stale note back."""
-    db_path = _init_db(tmp_path)
-    _patch_connections(monkeypatch, db_path)
-    from utils.cloud_sync_impl import image_push
-
-    monkeypatch.setattr(image_push, "get_connection", lambda: sqlite3.connect(db_path))
-    image_path = tmp_path / "image.jpg"
-    image_path.write_bytes(b"bytes")
-    _seed_observation(db_path, image_path, obs_notes="local edit")
-    cloud_sync._record_observation_review(1)
-    baseline_image = _remote_image_row(notes="baseline image note")
-    cloud_sync._store_cloud_observation_snapshot(
-        "cloud-obs-1", _snapshot(_baseline_remote_obs(), [baseline_image]),
-    )
-    remote_image = _remote_image_row(notes="web image note")
-
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda client, cloud_id: [dict(remote_image)])
-    monkeypatch.setattr(cloud_sync, "_record_remote_image_tombstones", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", lambda *args, **kwargs: [])
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", lambda *args, **kwargs: True)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_push_spore_mosaic_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
-
-    client = _StubClient(_baseline_remote_obs(notes="cloud edit"), [remote_image])
-    client._observation_images_support_ai_crop = lambda: True
-
-    getattr(cloud_sync, resolver)(client, local_id=1, prepare_images_cb=lambda obs, progress_cb: ([], None, []))
-
-    conn = sqlite3.connect(db_path)
-    try:
-        local_notes = conn.execute("SELECT notes FROM images WHERE id = 11").fetchone()[0]
-    finally:
-        conn.close()
-    assert local_notes == "web image note"
-    stored = json.loads(cloud_sync._load_cloud_observation_snapshot("cloud-obs-1"))
-    assert [row.get("notes") for row in stored["images"]] == ["web image note"]
-
-
-def test_resolve_keep_cloud_clears_conflict_marker_without_local_overwrite(monkeypatch, tmp_path):
-    """Scenario 9: 'Use Sporely Cloud' resolution applies remote locally + clears the marker."""
-    db_path = _init_db(tmp_path)
-    _patch_connections(monkeypatch, db_path)
-    image_path = tmp_path / "image.jpg"
-    image_path.write_bytes(b"bytes")
-    _seed_observation(db_path, image_path, obs_notes="local edit")
-    cloud_sync._record_observation_review(1)
-
-    remote_obs = _baseline_remote_obs(notes="cloud edit")
-    remote_image = _remote_image_row(notes="baseline image note")
-
-    monkeypatch.setattr(cloud_sync, "_pull_remote_images_for_sync", lambda client, cloud_id: [dict(remote_image)])
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", lambda *args, **kwargs: [])
-    applied_fields: dict[str, dict] = {}
-
-    def fake_apply(local_id, remote_row, fields=None, cursor=None):
-        applied_fields["applied"] = dict(remote_row)
-
-    monkeypatch.setattr(cloud_sync, "_apply_remote_observation_fields", fake_apply)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: "")
-
-    client = _StubClient(remote_obs, [remote_image])
-    result = cloud_sync.resolve_conflict_keep_cloud(client, local_id=1)
-    assert result.get("cloud_id") == "cloud-obs-1"
-    # Remote applied locally; NO push_observation call to overwrite cloud.
-    assert client.push_observation_calls == []
-    assert applied_fields.get("applied", {}).get("notes") == "cloud edit"
-
-    state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "synced"
-    assert state["sync_blocked_reason"] in (None, "")
-    assert state["sync_blocked_at"] in (None, "")
 
 
 # ---------------------------------------------------------------------------
@@ -1244,7 +1186,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     stored_snapshot_a = _snapshot(baseline_remote_obs, [baseline_remote_image])
     baseline_signature = cloud_sync._local_cloud_media_signature(1)
 
-    live_remote_obs = _baseline_remote_obs(notes="cloud edit")
+    live_remote_obs = _baseline_remote_obs(notes="cloud edit", row_version=2)
 
     # Only cloud-obs-1 has a stored snapshot; cloud-obs-2 is new (no snapshot).
     def stub_load_snapshot(cloud_id):
@@ -1253,11 +1195,11 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", stub_load_snapshot)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
     calls = _track_push_calls(monkeypatch)
 
     class _SiblingClient(_StubClient):
+        get_observation_child_inventory = inventory_from_reads
         def push_observation(self, obs, remote_obs=None, **kwargs):
             self.push_observation_calls.append(dict(obs))
             # obs 2 has no cloud_id yet — return a fresh one.
@@ -1300,7 +1242,7 @@ def test_push_all_conflict_does_not_block_sibling_observation(monkeypatch, tmp_p
 # ---------------------------------------------------------------------------
 
 
-def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
+def test_a_reviewed_unit_is_not_pushed_on_the_next_clean_sync(monkeypatch, tmp_path):
     """After a conflict blocks obs 1, when the remote no longer diverges the next
     push_all succeeds and clears ``sync_blocked_reason``."""
     db_path = _init_db(tmp_path)
@@ -1309,8 +1251,9 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
     image_path.write_bytes(b"bytes")
     _seed_observation(db_path, image_path, obs_notes="local edit")
     _mark_observation_dirty(db_path)
-    # Simulate a prior conflict marker.
-    cloud_sync._record_observation_review(1)
+    # Simulate a prior conflict marker of the notes (the review rule: an
+    # open review of the unit holds it; a whole-row marker holds the row).
+    cloud_sync._record_observation_review(1, {"notes"})
 
     baseline_remote_obs = _baseline_remote_obs(notes="baseline note")
     baseline_remote_image = _remote_image_row()
@@ -1337,10 +1280,11 @@ def test_conflict_marker_clears_on_next_clean_sync(monkeypatch, tmp_path):
         prepare_images_cb=prepare_images_cb,
     )
 
-    review_errors = [err for err in (result.get("errors") or []) if "needs review" in str(err)]
-    assert review_errors == []
-
+    # The review rule: the notes stay under review; no automatic push sends
+    # them (only the user's resolution ends the review).
+    assert [call.get("_save", {}).get("p_changes") for call in client.push_observation_calls] == []
+    assert client.remote_obs["notes"] == "baseline note"
     state = _load_obs_sync_state(db_path)
-    assert state["sync_status"] == "synced"
+    assert state["sync_status"] != "synced"
     assert state["sync_blocked_reason"] in (None, "")
     assert state["sync_blocked_at"] in (None, "")

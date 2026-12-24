@@ -10,7 +10,8 @@ in Stage S7 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import math
+
+from database import observation_sync_state
 
 from database.models import (
     ImageDB,
@@ -18,17 +19,23 @@ from database.models import (
     ObservationDB,
 )
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.baseline import (
     _load_cloud_observation_snapshot,
+    accepted_asymmetry_with_kept,
     _parse_cloud_observation_snapshot,
 )
 from utils.cloud_sync_impl.common import (
     _normalize_cloud_media_key,
     _safe_int,
 )
-from utils.cloud_sync_impl.conflict_plan import build_conflict_plan_baseline
+from utils.cloud_sync_impl.conflict_plan import (
+    _conflict_plan_local_observation_fingerprint,
+    build_conflict_plan_baseline,
+)
 from utils.cloud_sync_impl.errors import CloudSyncError
 from utils.cloud_sync_impl.image_payloads import (
+    _apply_pushed_sample_fields,
     _deleted_remote_image_identity_keys,
     _remote_image_payload,
 )
@@ -40,6 +47,7 @@ from utils.cloud_sync_impl.preflight import (
     _locally_tombstoned_snapshot_image_identity_keys,
     _no_baseline_image_differences,
 )
+from utils.cloud_sync_impl.pull_identity import photo_held_in_another_observation
 from utils.cloud_sync_impl.push_payloads import (
     _analyze_observation_field_changes,
     _baseline_observation_compare_payload,
@@ -49,7 +57,11 @@ from utils.cloud_sync_impl.reconciliation.asymmetry import (
     _filter_accepted_one_sided_images,
     _filter_accepted_one_sided_measurements,
 )
-from utils.cloud_sync_impl.reconciliation.location_provenance import LOCATION_COORDINATE_FIELDS
+from utils.cloud_sync_impl.reconciliation.location_provenance import (
+    LOCATION_CLOUD_ONLY_BUNDLE_FIELDS,
+    LOCATION_COORDINATE_FIELDS,
+    LOCATION_PROVENANCE_FIELDS,
+)
 from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
 from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
@@ -66,21 +78,20 @@ from utils.cloud_sync_impl.reconciliation.images import (
 from utils.cloud_sync_impl.reconciliation.measurements import (
     _baseline_measurement_compare_payload,
     _local_measurement_snapshot_payload,
-    _measurement_field_values_match,
     _measurement_payloads_match,
     _measurement_push_diff_fields,
     _remote_measurement_snapshot_payload,
 )
 from utils.cloud_sync_impl.reconciliation.fields import (
+    CLASSIFIED_OBSERVATION_FIELDS,
     CONFLICT_DIALOG_FIELDS,
     CONFLICT_FIELD_LABELS,
 )
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_snapshot_value,
     _normalize_sync_key_value,
-    _observation_field_values_match,
 )
-from utils.cloud_sync_impl.remote_reads import _pull_remote_measurements_for_images
+from utils.cloud_sync_impl.capabilities import read_child_inventory
 
 
 # The per-field rows (``CONFLICT_DIALOG_FIELDS``) and their labels
@@ -255,11 +266,11 @@ def _summarize_image_changes(
     for key in shared_keys:
         c_meta = _image_metadata_payload(current_map[key])
         b_meta = _image_metadata_payload(baseline_map[key])
-        if c_meta == b_meta:
+        if compare.rows_same(compare.PHOTO, c_meta, b_meta):
             continue
         seen_groups: set[str] = set()
         for field, value in c_meta.items():
-            if value == b_meta.get(field):
+            if compare.same_photo(field, value, b_meta.get(field)):
                 continue
             group = _image_metadata_group_for_field(field)
             if group in seen_groups:
@@ -348,7 +359,7 @@ def _apply_location_bundle_to_conflict_rows(
                 'field': field,
                 'label': CONFLICT_FIELD_LABELS.get(field, field),
                 **values,
-                'local_changed': not _observation_field_values_match(field, values['local'], values['baseline']),
+                'local_changed': not compare.same_observation(field, values['local'], values['baseline']),
                 'remote_changed': True,
                 'bundle': 'location',
             })
@@ -358,16 +369,257 @@ def _apply_location_bundle_to_conflict_rows(
             automatic_field_decisions.append({'field': field, 'action': 'pull_cloud', **values})
 
 
+#: A dependent unit and the unit it depends on (D0 §4.4, §5.3).
+_DEPENDENCY_OF = {'assessment': 'identity', 'geography': 'point'}
+
+
+def _add_secondary_field_rows(
+    local_obs: dict,
+    remote_obs: dict | None,
+    baseline_obs: dict,
+    *,
+    local_payload: dict,
+    remote_payload: dict,
+    field_rows: list[dict],
+    adoption_review: bool,
+    reviewed: set[str] = frozenset(),
+) -> None:
+    """Rows for the classified fields outside the per-field dialog list (the
+    assessment, the country, the AI selection, citation and the rest), so
+    nothing the user must decide is held without a chooser.
+
+    A unit gets rows when it changed on both sides, when its dependency (the
+    taxon, the point) has a row and the two sides hold different values (it
+    travels with the side chosen there, and may be chosen apart), or, for an
+    adoption review, whenever it differs. Every row names its D0 ``unit``;
+    a unit of several fields is one ``bundle`` whose ``bundle_leader`` row
+    carries the choice. ``region_id`` follows the country (never chosen).
+    """
+    from utils.cloud_sync_impl.observation_save_push import dependency_replaces_dependent, field_unit
+
+    if not remote_obs:
+        return
+    for row in field_rows:
+        row.setdefault('unit', field_unit(str(row.get('field') or '')))
+    shown_fields = {str(row.get('field') or '') for row in field_rows}
+    dialog_fields = set(CONFLICT_DIALOG_FIELDS) | set(LOCATION_COORDINATE_FIELDS)
+    changes = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
+    conflict_fields = set(changes.get('conflict_fields') or ())
+    local_only = set(changes.get('local_only_fields') or ())
+    remote_only = set(changes.get('remote_only_fields') or ())
+    shown_units = {row.get('unit') for row in field_rows if row.get('unit')}
+    units: dict[str, list[str]] = {}
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
+        unit = field_unit(field)
+        if unit is None or field in dialog_fields or field in shown_fields:
+            continue
+        units.setdefault(unit, []).append(field)
+    for unit, fields in units.items():
+        differing = [
+            field for field in fields
+            if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field))
+        ]
+        if not differing:
+            continue
+        two_sided = bool(set(fields) & conflict_fields) or (
+            bool(set(fields) & local_only) and bool(set(fields) & remote_only)
+        )
+        with_dependency = _DEPENDENCY_OF.get(unit) in shown_units
+        under_review = observation_sync_state.WHOLE_ROW_REVIEW in set(reviewed) or any(
+            _unit_under(field, reviewed) for field in fields)
+        if not (adoption_review or two_sided or with_dependency or under_review):
+            continue
+        for index, field in enumerate(fields):
+            row = {
+                'field': field,
+                'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+                'baseline': baseline_obs.get(field),
+                'local': local_payload.get(field), 'remote': remote_payload.get(field),
+                'local_changed': adoption_review or field in local_only or field in conflict_fields,
+                'remote_changed': adoption_review or field in remote_only or field in conflict_fields,
+                'unit': unit,
+            }
+            if len(fields) > 1:
+                row['bundle'] = unit
+                row['bundle_leader'] = index == 0
+            if with_dependency:
+                row['dependent_of'] = _DEPENDENCY_OF[unit]
+                if not any(f in local_only or f in conflict_fields or f in set(changes.get('shared_same_fields') or ())
+                           for f in fields) and dependency_replaces_dependent(
+                        _DEPENDENCY_OF[unit], local_obs, remote_obs):
+                    # This device never changed it: beside this device's new
+                    # taxon or point it is the old one's, which the
+                    # replacement clears (D0 §4.4, §5.1).
+                    row['cleared_with_dependency'] = True
+            field_rows.append(row)
+
+
+def _review_read_states(observation_id: int) -> dict[str, bool]:
+    """The row's review units (intent-store names) and whether each was read."""
+    return _review_states_and_ids(observation_id)[0]
+
+
+def _review_states_and_ids(observation_id: int) -> tuple[dict[str, bool], dict[str, int]]:
+    """One read of the row's reviews: their read states by unit name, and
+    their ids by stored unit (the ids a comparison shows)."""
+    from database.schema import get_connection
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT unit, cloud_read, review_id FROM observation_sync_reviews WHERE observation_id = ?",
+            (int(observation_id),),
+        ).fetchall()
+    finally:
+        conn.close()
+    states: dict[str, bool] = {}
+    for unit, read, _review_id in rows:
+        name = observation_sync_state._review_unit_name(unit)
+        states[name] = states.get(name, True) and bool(read)
+    return states, {str(unit): int(review_id) for unit, _read, review_id in rows}
+
+
+def _unit_under(field, review_units: set[str]) -> bool:
+    """Whether ``field``'s unit is among these review units (``*`` is the
+    whole row only for an adoption review, decided by the caller)."""
+    return observation_sync_state.review_protects(set(review_units) - {observation_sync_state.WHOLE_ROW_REVIEW},
+                                                  str(field or ''))
+
+
+def _add_adoption_location_rows(local_obs: dict, remote_obs: dict | None, field_rows: list[dict]) -> None:
+    """An adoption review shows a differing location provenance pair with
+    the point (one bundle, one choice), even at equal coordinates."""
+    from utils.cloud_sync_impl.reconciliation.location_provenance import (
+        LOCATION_PROVENANCE_FIELDS,
+        provenance_pair,
+        row_carries_provenance,
+    )
+
+    if not remote_obs or not row_carries_provenance(remote_obs):
+        return
+    local_pair, remote_pair = provenance_pair(local_obs), provenance_pair(remote_obs)
+    if local_pair == remote_pair:
+        return
+    present = {str(row.get('field') or '') for row in field_rows}
+    for field in LOCATION_COORDINATE_FIELDS:
+        if field not in present:
+            field_rows.append({
+                'field': field, 'label': CONFLICT_FIELD_LABELS.get(field, field),
+                'baseline': None, 'local': local_obs.get(field), 'remote': remote_obs.get(field),
+                'local_changed': True, 'remote_changed': True, 'bundle': 'location', 'unit': 'point',
+            })
+    for field, local_value, remote_value in zip(LOCATION_PROVENANCE_FIELDS, local_pair, remote_pair):
+        field_rows.append({
+            'field': field, 'label': field.replace('_', ' ').capitalize(),
+            'baseline': None, 'local': local_value, 'remote': remote_value,
+            'local_changed': True, 'remote_changed': True, 'bundle': 'location', 'unit': 'point',
+        })
+
+
+def _held_copy(held: dict) -> dict:
+    """This device's copy of a photo the cloud moved to the observation
+    compared (``photo_held_in_another_observation``), for display and for the
+    choice that moves it, with its fingerprint (read before its values)."""
+    from database.schema import get_connection
+    from utils.cloud_sync_impl.sync_commit import child_state
+
+    conn = get_connection()
+    try:
+        fingerprint = child_state(conn.cursor(), 'photo', held['id'], held['observation_id'])
+    finally:
+        conn.close()
+    raw = dict(ImageDB.get_image(held['id']) or {})
+    observation = ObservationDB.get_observation(held['observation_id'])
+    return {
+        **_local_image_snapshot_payload(raw), 'local_id': held['id'], 'observation_id': held['observation_id'],
+        'title': _observation_display_name(observation), 'date': str((observation or {}).get('date') or ''),
+        'thumbnail_source': str(raw.get('filepath') or '').strip() or None,
+        'measurement_count': len(MeasurementDB.get_measurements_for_image(held['id'])),
+        'child_state': {f'photo:{held["id"]}': fingerprint},
+    }
+
+
+def _surface_automatically_held_units(
+    local_obs: dict,
+    remote_obs: dict | None,
+    baseline_obs: dict | None,
+    *,
+    field_rows: list[dict],
+    automatic_field_decisions: list[dict],
+) -> None:
+    """Move to the dialog the one-sided rows the ordinary push would hold.
+
+    The push never lets a one-sided change drop a dependent that either side
+    changed (``_apply_dependent_rules``): a taxon or point beside an
+    assessment or country it would replace or leave stale stays in review.
+    The dialog has no assessment or country row, so the dependency itself
+    becomes a manual row, and its choice carries the dependent of the same
+    side. Computed with the push's own classification, so the push and the
+    dialog never disagree about what is held.
+    """
+    from utils.cloud_sync_impl.observation_save_push import (
+        DECISION_CONFLICT,
+        _apply_dependent_rules,
+        classify_units,
+        field_unit,
+    )
+    from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
+
+    if not remote_obs or not baseline_obs:
+        return
+    choices = {field_unit(str(entry.get('field') or '')) for entry in automatic_field_decisions} - {None}
+    if not choices:
+        return
+    # The ordinary push's own rule (``save_linked_observation``): the pair a
+    # one-sided change would hold is a review.
+    classified = classify_units(_analyze_observation_field_changes(local_obs, remote_obs, baseline_obs))
+    decisions = dict(classified.decisions)
+    _apply_dependent_rules(local_obs, remote_obs, classified.decisions, decisions, {}, set(decisions),
+                           classified.field_changes)
+    held = {unit for unit in choices if decisions.get(unit) == DECISION_CONFLICT}
+    if not held:
+        return
+    for entry in [e for e in automatic_field_decisions if field_unit(str(e.get('field') or '')) in held]:
+        automatic_field_decisions.remove(entry)
+        field = entry['field']
+        row = {
+            'field': field,
+            'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+            'baseline': entry.get('baseline'), 'local': entry.get('local'), 'remote': entry.get('remote'),
+            'local_changed': entry.get('action') == 'push_local',
+            'remote_changed': entry.get('action') == 'pull_cloud',
+            'held_with_dependent': True,
+        }
+        if field in LOCATION_COORDINATE_FIELDS:
+            row['bundle'] = 'location'
+        field_rows.append(row)
+
+
 def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: str | None = None) -> dict:
-    """Enhanced conflict details with filename-level media differences."""
+    """Enhanced conflict details with filename-level media differences.
+
+    ``plan_baseline['shown']`` records what this comparison showed (the
+    cloud rows with their versions, the local row's revision, link and
+    baseline revision read before them, the reviews read): Apply rebases
+    onto exactly that, or refuses (``resolution.apply_resolution``)."""
+    from utils.cloud_sync_impl.tombstones import _queued_deletions
+    from utils.cloud_sync_impl.sync_commit import read_guard, review_locks
+
+    guard = read_guard(int(local_id))
+    # The local child rows' fingerprints are read before any value shown:
+    # a sync-owned child write landing after it refuses the Apply instead of
+    # being recorded as what the comparison showed.
+    local_state = local_child_state(int(local_id))
     local_obs = ObservationDB.get_observation(int(local_id))
     if not local_obs:
         raise CloudSyncError(f'Local observation {local_id} not found')
 
     resolved_cloud_id = str(cloud_id or local_obs.get('cloud_id') or '').strip()
-    remote_obs = client.get_observation(resolved_cloud_id)
-
-    remote_images_raw = client.pull_image_metadata(resolved_cloud_id, include_deleted_for_sync=True) or []
+    # One coherent read (R2a): the observation, its photos and their
+    # measurements from one snapshot, never several GETs.
+    inventory = read_child_inventory(client, resolved_cloud_id)
+    remote_obs = dict(inventory['observation'])
+    remote_images_raw = [dict(row) for row in inventory['images']]
     snapshot = _parse_cloud_observation_snapshot(_load_cloud_observation_snapshot(resolved_cloud_id))
     baseline_obs = _baseline_observation_compare_payload(snapshot.get('observation') or {})
     baseline_images = [dict(row or {}) for row in (snapshot.get('images') or [])]
@@ -380,10 +632,9 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         for row in remote_images_raw
         if not str(row.get('deleted_at') or '').strip() and should_pull_cloud_image_to_desktop(row)
     ]
-    remote_measurements = _pull_remote_measurements_for_images(
-        client,
-        [str(row.get('id') or '').strip() for row in remote_images if str(row.get('id') or '').strip()],
-    )
+    shown_photo_ids = {str(row.get('id') or '').strip() for row in remote_images}
+    remote_measurements = [dict(row) for row in inventory['measurements']
+                           if str(row.get('image_id') or '').strip() in shown_photo_ids]
 
     # 1. Field comparisons — simplified sync model.
     #
@@ -393,7 +644,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     # ``is_draft`` field never opens the dialog; if both sides changed
     # differently it resolves automatically to Draft (the safer state) and is
     # also reported in ``automatic_decisions``.
-    local_obs = _guard_local_location_precision(local_obs, baseline_obs, remote_obs)
+    raw_local_obs = local_obs
+    if not set(_review_read_states(int(local_id))) & {observation_sync_state.WHOLE_ROW_REVIEW, 'location_precision'}:
+        # (A reviewed precision is shown as stored: the user decides it.)
+        local_obs = _guard_local_location_precision(local_obs, baseline_obs, remote_obs)
     local_payload = _observation_compare_payload(local_obs, local=True)
     remote_payload = _observation_compare_payload(remote_obs, local=False)
     field_rows: list[dict] = []
@@ -403,10 +657,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         r_val = remote_payload.get(field)
         b_val = baseline_obs.get(field)
         # (a) already converged — no work.
-        if _observation_field_values_match(field, l_val, r_val):
+        if compare.same_observation(field, l_val, r_val):
             continue
-        local_changed = not _observation_field_values_match(field, l_val, b_val)
-        remote_changed = not _observation_field_values_match(field, r_val, b_val)
+        local_changed = not compare.same_observation(field, l_val, b_val)
+        remote_changed = not compare.same_observation(field, r_val, b_val)
         # (b) only local changed → push local automatically.
         if local_changed and not remote_changed:
             automatic_field_decisions.append({
@@ -434,7 +688,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             elif not local_is_draft and not remote_is_draft:
                 # Both flipped to Published — treat as converged Published.
                 # (This can only happen if the values reported by
-                # _observation_field_values_match differ despite both being
+                # compare.same_observation differ despite both being
                 # falsy; extremely unlikely but handled defensively.)
                 chosen_side = 'local'
             automatic_field_decisions.append({
@@ -510,6 +764,52 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             'local_changed': _local_identity_is_claim(local_obs),
             'remote_changed': _remote_identity_changed_since(remote_obs, baseline_obs),
         })
+
+    _surface_automatically_held_units(
+        local_obs, remote_obs, snapshot.get('observation') or None,
+        field_rows=field_rows, automatic_field_decisions=automatic_field_decisions,
+    )
+    adoption_review = not str(local_obs.get('cloud_id') or '').strip()
+    # The reviews this comparison shows, read once, with their ids (S3):
+    # Apply decides only these, so a review re-recorded after this read
+    # stays open.
+    reviews, shown_review_ids = _review_states_and_ids(int(local_id))
+    if automatic_field_decisions:
+        # An unlinked row beside its keyed copy (a create-adoption review),
+        # or one a resolution linked to it and did not finish: no baseline
+        # says which side changed what (a local clear reads as unchanged
+        # against the empty base, a local value as a local change against
+        # the judged copy), so every difference is the user's to choose;
+        # none is automatic. The same for a unit under an unread review (a
+        # cloud change after a save whose receipt lost its image): only the
+        # user decides it.
+        for entry in list(automatic_field_decisions):
+            if entry.get('action') not in {'push_local', 'pull_cloud'}:
+                continue
+            if not adoption_review and snapshot and observation_sync_state.WHOLE_ROW_REVIEW not in reviews \
+                    and not _unit_under(entry.get('field'), set(reviews)):
+                # (Every unit under review is the user's: the review rule
+                # lets no automatic path decide it.)
+                continue
+            automatic_field_decisions.remove(entry)
+            field = entry['field']
+            row = {
+                'field': field,
+                'label': CONFLICT_FIELD_LABELS.get(field, field.replace('_', ' ').title()),
+                'baseline': entry.get('baseline'), 'local': entry.get('local'), 'remote': entry.get('remote'),
+                'local_changed': True, 'remote_changed': True,
+            }
+            if field in LOCATION_COORDINATE_FIELDS:
+                row['bundle'] = 'location'
+            field_rows.append(row)
+    if adoption_review or observation_sync_state.WHOLE_ROW_REVIEW in reviews \
+            or _unit_under('gps_latitude', set(reviews)):
+        _add_adoption_location_rows(local_obs, remote_obs, field_rows)
+    _add_secondary_field_rows(
+        local_obs, remote_obs, baseline_obs, local_payload=local_payload, remote_payload=remote_payload,
+        field_rows=field_rows, adoption_review=adoption_review or not snapshot,
+        reviewed=set(reviews),
+    )
 
     # 2. Detailed Image Differences
     local_images_raw = ImageDB.get_images_for_observation(int(local_id))
@@ -658,6 +958,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             'local': None,
             'remote': _review_image(raw, payload, local=False),
         }
+        held = photo_held_in_another_observation(int(local_id), raw)
+        if held is not None:
+            # Moved here in the cloud; this device's copy is elsewhere.
+            pair['held_copy'] = _held_copy(held)
+            local_state['child_state'].update(pair['held_copy'].pop('child_state'))
         image_pairs.append(pair)
         if remote_id:
             remote_pair_by_id[remote_id] = pair
@@ -735,11 +1040,11 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if baseline is None:
             return 'Current geometry' if _geometry_available(current) else 'No geometry'
         changed_length = any(
-            not _measurement_field_values_match(field, (current or {}).get(field), baseline.get(field))
+            not compare.same_measurement(field, (current or {}).get(field), baseline.get(field))
             for field in ('p1_x', 'p1_y', 'p2_x', 'p2_y')
         )
         changed_width = any(
-            not _measurement_field_values_match(field, (current or {}).get(field), baseline.get(field))
+            not compare.same_measurement(field, (current or {}).get(field), baseline.get(field))
             for field in ('p3_x', 'p3_y', 'p4_x', 'p4_y')
         )
         if changed_length and changed_width:
@@ -792,7 +1097,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             and local_geometry == remote_geometry
             and local_geometry not in {'Unchanged', 'No geometry'}
             and any(
-                not _measurement_field_values_match(
+                not compare.same_measurement(
                     field, local_values.get(field), remote_values.get(field)
                 )
                 for field in geometry_fields
@@ -824,7 +1129,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                     'automatic_policy': 'local_desktop',
                 }
                 for field in _MEASUREMENT_PRESENTATION_FIELDS
-                if local_values and remote_values and not _measurement_field_values_match(
+                if local_values and remote_values and not compare.same_measurement(
                     field, local_values.get(field), remote_values.get(field)
                 )
             ],
@@ -847,13 +1152,13 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 result['change_origin'] = 'baseline_unavailable'
             else:
                 local_changed = any(
-                    not _measurement_field_values_match(
+                    not compare.same_measurement(
                         field, local_values.get(field), baseline_values.get(field)
                     )
                     for field in diff_fields
                 )
                 remote_changed = any(
-                    not _measurement_field_values_match(
+                    not compare.same_measurement(
                         field, remote_values.get(field), baseline_values.get(field)
                     )
                     for field in diff_fields
@@ -932,9 +1237,23 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             identity_reasons=identity_reasons,
         ))
 
+    automatic_media_decisions: list[dict] = []
+    queued_deletions = _queued_deletions(int(local_id))
     for remote_measurement in remote_measurements:
         remote_measurement_id = str(remote_measurement.get('id') or '').strip()
         if remote_measurement_id in paired_remote_measurement_ids:
+            continue
+        if (remote_pair_by_id.get(str(remote_measurement.get('image_id') or '')) or {}).get('held_copy'):
+            continue                # goes where its photo goes
+        deleted_here = observation_sync_state.queued_deletion_of(queued_deletions, remote_measurement) is not None
+        unit = observation_sync_state.measurement_unit(remote_measurement_id)
+        if deleted_here and not adoption_review and not any(review_locks(stored, unit) for stored in reviews):
+            # Deleted on this device and not under review: the next sync
+            # deletes it in the cloud.
+            automatic_media_decisions.append({
+                'kind': 'measurement', 'side': 'cloud_only', 'action': 'delete_automatic',
+                'local_id': None, 'cloud_id': remote_measurement_id,
+            })
             continue
         if any(
             pair.get('cloud_id') == remote_measurement_id
@@ -942,12 +1261,12 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             if pair.get('status') == 'identity_conflict'
         ):
             continue
-        measurement_pairs.append(_measurement_review_pair(
+        measurement_pairs.append({**_measurement_review_pair(
             None,
             remote_measurement,
             status='cloud_only',
             pairing='unpaired',
-        ))
+        ), 'deleted_here': deleted_here})
 
     measurement_differences = [
         pair for pair in measurement_pairs if pair.get('status') != 'same'
@@ -971,18 +1290,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         image_id = str(row.get('image_id') or '').strip()
         remote_measurement_counts[image_id] = remote_measurement_counts.get(image_id, 0) + 1
 
-    image_metadata_fields = (
-        'image_type', 'micro_category', 'objective_name',
-        'scale_microns_per_pixel', 'mount_medium', 'stain', 'sample_type', 'sample_source',
-        'contrast', 'notes', 'gps_source', 'crop_mode',
-    )
-    def _review_image_values_match(left, right) -> bool:
-        if left in (None, '') and right in (None, ''):
-            return True
-        try:
-            return math.isclose(float(left), float(right), rel_tol=1e-6, abs_tol=1e-6)
-        except (TypeError, ValueError):
-            return _normalize_snapshot_value(left) == _normalize_snapshot_value(right)
+    image_metadata_fields = compare.PHOTO_REVIEW_FIELDS
 
     for pair in image_pairs:
         local_image = pair.get('local') or {}
@@ -1005,8 +1313,8 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                     'remote': remote_image.get('sort_order'),
                     'automatic_policy': 'local_desktop',
                 }
-            ] if not _review_image_values_match(
-                local_image.get('sort_order'), remote_image.get('sort_order')
+            ] if not compare.same_photo(
+                'sort_order', local_image.get('sort_order'), remote_image.get('sort_order')
             ) else []
             # As for measurements: an unlinked local image is reviewed
             # without a baseline row against its keyed cloud copy.
@@ -1026,10 +1334,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 None,
             )
             metadata_details = []
+            local_raw = local_images_raw_by_id.get(_safe_int(local_image.get('local_id')))
             if baseline_image is None:
                 # No baseline row: the push gate's comparison, so every image
                 # it blocks has a difference here to decide.
-                local_raw = local_images_raw_by_id.get(_safe_int(local_image.get('local_id')))
                 no_baseline_diff = _no_baseline_image_differences(local_image, local_raw, remote_image)
                 metadata_diff = list(no_baseline_diff)
                 for field, (local_value, remote_value) in no_baseline_diff.items():
@@ -1041,14 +1349,20 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                         'change_origin': 'baseline_unavailable',
                     })
             else:
-                metadata_diff = [
-                    field for field in image_metadata_fields
-                    if not _review_image_values_match(local_image.get(field), remote_image.get(field))
-                ]
+                # The push's sample spelling on every side, as the preflight
+                # compares them ('Not_set' is NULL; legacy Spore_print is a
+                # source); the rows still show the values as stored.
+                local_cmp = dict(local_image)
+                _apply_pushed_sample_fields(local_cmp, local_raw or local_image)
+                remote_cmp = dict(remote_image)
+                _apply_pushed_sample_fields(remote_cmp, dict(remote_image))
+                base_cmp = dict(baseline_image)
+                _apply_pushed_sample_fields(base_cmp, dict(baseline_image))
+                metadata_diff = compare.differing(compare.PHOTO, image_metadata_fields, local_cmp, remote_cmp)
                 for field in metadata_diff:
                     baseline_value = baseline_image.get(field)
-                    local_changed = not _review_image_values_match(local_image.get(field), baseline_value)
-                    cloud_changed = not _review_image_values_match(remote_image.get(field), baseline_value)
+                    local_changed = not compare.same_photo(field, local_cmp.get(field), base_cmp.get(field))
+                    cloud_changed = not compare.same_photo(field, remote_cmp.get(field), base_cmp.get(field))
                     metadata_details.append({
                         'field': field,
                         'baseline': baseline_value,
@@ -1093,7 +1407,29 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         if pair.get('status') in {'local_only', 'cloud_only', 'possible_match', 'identity_conflict'}
     ]
 
-    measurement_data_available = bool(local_measurements or remote_measurements)
+    # ── B3: filter out accepted-asymmetry items whose fingerprint is unchanged ──
+    # The cloud side from the baseline, this device's side from the rows' own
+    # records (§10.5 (a)).
+    accepted_asymmetry = accepted_asymmetry_with_kept(
+        snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None)
+    local_meas_all_raw = list(MeasurementDB.get_measurements_for_observation(int(local_id)) or [])
+    image_pairs, filtered_image_pair_ids = _filter_accepted_one_sided_images(
+        image_pairs, accepted_asymmetry, local_images_raw, remote_images,
+    )
+    measurement_pairs, filtered_measurement_pair_ids = _filter_accepted_one_sided_measurements(
+        measurement_pairs, accepted_asymmetry, local_meas_all_raw, remote_measurements,
+    )
+    # A recompute is offered only when spore measurements exist on either side
+    # (non-spore measurements give no statistics, and an Apply requesting a
+    # recompute without a source is refused whole: R2a part 2 round 2 item 11).
+    # (The spore types are ``MeasurementDB.statistics_from_measurements``'s.)
+    # A measurement kept only in the cloud is never downloaded, so it is no
+    # source (R2c round 2 item 12).
+    kept_in_cloud = {str(cloud or '').strip() for local, cloud in filtered_measurement_pair_ids if not local}
+    measurement_data_available = any(
+        m.get('measurement_type') in (None, '', 'manual', 'spore', 'spores') and m.get('length_um') is not None
+        for m in [*local_measurements, *(m for m in remote_measurements
+                                          if str(m.get('id') or '').strip() not in kept_in_cloud)])
     derived_statistics_rows = [
         row for row in field_rows if row.get('field') == 'spore_statistics'
     ]
@@ -1108,15 +1444,6 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         'rows': derived_statistics_rows,
     } if derived_statistics_rows else None
 
-    # ── B3: filter out accepted-asymmetry items whose fingerprint is unchanged ──
-    accepted_asymmetry = snapshot.get('accepted_asymmetry') if isinstance(snapshot, dict) else None
-    local_meas_all_raw = list(MeasurementDB.get_measurements_for_observation(int(local_id)) or [])
-    image_pairs, filtered_image_pair_ids = _filter_accepted_one_sided_images(
-        image_pairs, accepted_asymmetry, local_images_raw, remote_images,
-    )
-    measurement_pairs, filtered_measurement_pair_ids = _filter_accepted_one_sided_measurements(
-        measurement_pairs, accepted_asymmetry, local_meas_all_raw, remote_measurements,
-    )
     # If a paired measurement is filtered we may still have its parent image
     # pair; drop empty measurement_conflicts referring to filtered rows.
     measurement_differences = [
@@ -1142,10 +1469,15 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             or pair.get('status') in {'identity_conflict', 'possible_match'}
         )
 
-    automatic_media_decisions: list[dict] = []
     kept_image_pairs: list[dict] = []
+    children_reviewed = adoption_review or observation_sync_state.covers_children(reviews)
     for pair in image_pairs:
         status = pair.get('status')
+        if children_reviewed and status in {'local_only', 'cloud_only'}:
+            # An adoption review is the user's whole: unpaired media stay
+            # choices of the dialog, never automatic.
+            kept_image_pairs.append(pair)
+            continue
         if status == 'local_only' and not _pair_is_ambiguous(pair):
             local_side = dict(pair.get('local') or {})
             automatic_media_decisions.append({
@@ -1164,18 +1496,21 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
                 'cloud_id': str(remote_side.get('cloud_id') or '').strip() or None,
             })
             continue
-        # For authoritatively-paired images with metadata_diff, drop the diff
-        # entirely unless BOTH sides changed relative to baseline.  One-sided
-        # metadata changes flow through ordinary sync.
+        # An authoritatively-paired photo whose differences all moved on ONE
+        # side flows through ordinary sync. A photo changed on both sides, in
+        # the same field or in different ones, is one decision shown whole:
+        # no automatic photo merge (owner decision 2026-12-17), so none of its
+        # fields is split off as automatic. Without a baseline which side
+        # changed is unknown: the photo is the user's too.
         if pair.get('pairing') == 'authoritative' and pair.get('metadata_diff_details'):
+            origins = {str(row.get('change_origin') or '').strip()
+                       for row in pair.get('metadata_diff_details') or []}
+            one_sided = origins <= {'local'} or origins <= {'cloud'}
             filtered_details = []
             for detail_row in pair.get('metadata_diff_details') or []:
                 change_origin = str(detail_row.get('change_origin') or '').strip()
-                # change_origin is 'local', 'cloud', 'both' or
-                # 'baseline_unavailable'.  'both' is a true divergence, and
-                # without a baseline which side changed is unknown: both are
-                # manual.  Only 'local'/'cloud' auto-sync.
-                if change_origin not in {'local', 'cloud'}:
+                if not one_sided or children_reviewed:
+                    # (Children under review are the user's: the review rule.)
                     filtered_details.append(detail_row)
                 else:
                     automatic_media_decisions.append({
@@ -1201,6 +1536,10 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
     kept_measurement_pairs: list[dict] = []
     for pair in measurement_pairs:
         status = pair.get('status')
+        if children_reviewed and status in {'local_only', 'cloud_only'}:
+            # Reviewed children: an unpaired measurement is the user's choice.
+            kept_measurement_pairs.append(pair)
+            continue
         if status == 'local_only':
             automatic_media_decisions.append({
                 'kind': 'measurement', 'side': 'local_only',
@@ -1223,7 +1562,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         # Matched measurement conflicts: check change_origin.  Only 'both'
         # requires manual review; 'local' / 'cloud' auto-sync.
         change_origin = str(pair.get('change_origin') or '').strip()
-        if status == 'values_differ' and change_origin in {'local', 'cloud'}:
+        if status == 'values_differ' and change_origin in {'local', 'cloud'} and not children_reviewed:
             automatic_media_decisions.append({
                 'kind': 'measurement', 'side': 'matched',
                 'action': f'auto_apply_{change_origin}',
@@ -1244,7 +1583,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             str(d.get('cloud_id') or '').strip()) in kept_conflict_ids
     ]
 
-    return {
+    detail = {
         'local_id': int(local_id),
         'cloud_id': resolved_cloud_id,
         'title': _observation_display_name(local_obs),
@@ -1283,6 +1622,9 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         },
         'has_manual_conflicts': bool(
             field_rows
+            # An adoption review is the user's whole: its unpaired media too.
+            or (children_reviewed and any(p.get('status') in {'local_only', 'cloud_only'} for p in image_pairs))
+            or ((children_reviewed or 'spore_statistics' in set(reviews)) and bool(derived_statistics))
             or [
                 p for p in measurement_pairs
                 if p.get('status') in {'values_differ', 'identity_conflict'}
@@ -1301,5 +1643,144 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
             remote_images=list(remote_images),
             local_measurements=local_meas_all_raw,
             remote_measurements=list(remote_measurements or []),
-        ),
+        ) | {'review_units': sorted(reviews), 'review_ids': shown_review_ids,
+             'local_observation_raw': _conflict_plan_local_observation_fingerprint(raw_local_obs)},
     }
+    detail['plan_baseline']['shown'] = shown_state(
+        local_id=int(local_id), guard=guard, cloud_id=resolved_cloud_id, remote_obs=remote_obs,
+        remote_images=remote_images, remote_measurements=list(remote_measurements or []),
+        review_ids=shown_review_ids, detail=detail, local_state=local_state,
+    )
+    return detail
+
+
+STATISTICS_UNIT = 'spore_statistics'
+#: The plan key of the guess (no unit, D0 §1.4); ``observation_save_push.GUESS_CHOICE``.
+_GUESS_CHOICE = 'species_guess'
+
+
+def item_unit(name: str) -> str | None:
+    """The unit a plan item's field decides (a bundle member decides its
+    bundle; the guess is its own key)."""
+    from utils.cloud_sync_impl.observation_save_push import field_unit
+    from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_GEOGRAPHY, BUNDLE_POINT
+
+    name = str(name or '').strip()
+    if name == 'species_guess':
+        return _GUESS_CHOICE
+    if name == 'region_id':
+        return BUNDLE_GEOGRAPHY
+    if name in LOCATION_PROVENANCE_FIELDS or name in LOCATION_CLOUD_ONLY_BUNDLE_FIELDS:
+        return BUNDLE_POINT
+    if name == STATISTICS_UNIT:
+        return STATISTICS_UNIT
+    return field_unit(name)
+
+
+
+# ── What the comparison showed ───────────────────────────────────────────────
+
+def local_child_state(local_id: int) -> dict:
+    """The fingerprints of the observation's local child rows (each with its
+    child baseline) and of its create marker, read in one snapshot."""
+    from database.schema import get_connection
+    from utils.cloud_sync_impl.sync_commit import _marker_state, child_state
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        children = {}
+        for kind, sql in (('photo', 'SELECT id FROM images WHERE observation_id = ?'),
+                          ('measurement', 'SELECT m.id FROM spore_measurements m JOIN images i '
+                                          'ON i.id = m.image_id WHERE i.observation_id = ?')):
+            for (row_id,) in cursor.execute(sql, (int(local_id),)).fetchall():
+                children[f'{kind}:{int(row_id)}'] = child_state(cursor, kind, int(row_id), int(local_id))
+        marker = _marker_state(cursor, int(local_id))
+        revision = observation_sync_state.baseline_revision(cursor, int(local_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return {'child_state': children, 'create_marker': marker, 'baseline_revision': revision}
+
+
+def shown_state(*, local_id: int, guard, cloud_id: str, remote_obs: dict, remote_images: list[dict],
+                remote_measurements: list[dict], review_ids: dict[str, int], detail: dict,
+                local_state: dict) -> dict:
+    """The ``shown`` record of a comparison (``get_conflict_detail``): the
+    cloud rows it read (with their versions), the local revision, link,
+    baseline revision and child fingerprints read before them, the reviews
+    read, and the decision keys it offered (so Apply knows whether every
+    shown row was decided)."""
+    specs = choice_specs(detail)
+    return {
+        'observation_id': int(local_id),
+        'child_state': dict(local_state.get('child_state') or {}),
+        'create_marker': local_state.get('create_marker'),
+        'cloud_id': str(cloud_id or '').strip(),
+        'edit_seq': int(guard.edit_seq) if guard is not None else None,
+        'link_generation': int(guard.link_generation) if guard is not None else None,
+        # Read before the cloud rows; the Apply compares it in its
+        # transaction (a sync may run while the dialog is open).
+        'baseline_revision': int(local_state.get('baseline_revision') or 0) if guard is not None else None,
+        'review_ids': {str(unit): int(review_id) for unit, review_id in (review_ids or {}).items()},
+        'cloud_observation': dict(remote_obs or {}),
+        'cloud_photos': {str(row.get('id')): dict(row) for row in remote_images or [] if row.get('id') is not None},
+        'cloud_measurements': {str(row.get('id')): dict(row) for row in remote_measurements or []
+                               if row.get('id') is not None},
+        'field_units': sorted({unit for spec in specs if spec['kind'] == 'field'
+                               for unit in [item_unit(spec['field'])] if unit}),
+        'child_keys': sorted(coverage_key(spec) for spec in specs if spec['kind'] != 'field'),
+        'statistics': (detail.get('derived_statistics') or {}).get('status'),
+    }
+
+
+def coverage_key(item: dict) -> str:
+    """The identity of one offered choice, for a resolution's coverage:
+    kind, side and both ids (never one integer standing for either side)."""
+    kind = item.get('kind')
+    if kind == 'field':
+        return f"field:{item.get('field')}"
+    local_id = item.get('local_id')
+    try:
+        local_id = int(local_id) if local_id not in (None, '') else ''
+    except (TypeError, ValueError):
+        local_id = ''
+    return f"{kind}:{item.get('side') or ''}:{local_id or ''}:{str(item.get('cloud_id') or '').strip()}"
+
+
+def choice_specs(detail: dict) -> list[dict]:
+    """The choices a comparison offers, as the dialog builds them: one per
+    field row (a bundle by its members, any of which decides it), photo
+    metadata difference, one-sided photo and measurement."""
+    specs: list[dict] = []
+    for row in detail.get('field_rows') or []:
+        name = str(row.get('field') or '')
+        if name:
+            specs.append({'kind': 'field', 'field': name, 'key': f'field:{name}'})
+    for pair in detail.get('image_pairs') or []:
+        local = pair.get('local') or {}
+        remote = pair.get('remote') or {}
+        identity = str(local.get('local_id') or remote.get('cloud_id') or '')
+        if pair.get('metadata_diff_details'):
+            specs.append({'kind': 'image_metadata', 'identity': identity, 'key': f'image_metadata:{identity}',
+                          'local_id': local.get('local_id'), 'cloud_id': remote.get('cloud_id')})
+        if local and not remote:
+            specs.append({'kind': 'image', 'side': 'local_only', 'identity': identity, 'key': f'image:{identity}',
+                          'local_id': local.get('local_id'), 'cloud_id': local.get('cloud_id')})
+        elif remote and not local:
+            specs.append({'kind': 'image', 'side': 'cloud_only', 'identity': identity, 'key': f'image:{identity}',
+                          'local_id': remote.get('local_id'), 'cloud_id': remote.get('cloud_id'),
+                          'held_image_id': (pair.get('held_copy') or {}).get('local_id')})
+        for comparison in pair.get('measurement_conflicts') or []:
+            status = str(comparison.get('status') or 'values_differ')
+            side = {'values_differ': 'matched', 'local_only': 'local_only', 'cloud_only': 'cloud_only'}.get(status)
+            if side is None:
+                continue
+            m_identity = str(comparison.get('local_id') or comparison.get('cloud_id') or '')
+            specs.append({'kind': 'measurement', 'side': side, 'identity': m_identity,
+                          'key': f'measurement:{m_identity}',
+                          'local_id': comparison.get('local_id'), 'cloud_id': comparison.get('cloud_id'),
+                          'deleted_here': bool(comparison.get('deleted_here'))})
+    return specs
+
+

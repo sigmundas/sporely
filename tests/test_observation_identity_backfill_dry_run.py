@@ -9,6 +9,7 @@ concepts are never chosen between.
 """
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -91,6 +92,7 @@ def _db(tmp_path: Path, rows: list[dict]) -> Path:
             f"INSERT INTO observations ({', '.join(keys)}) VALUES ({', '.join('?' for _ in keys)})",
             tuple(row[k] for k in keys),
         )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return path

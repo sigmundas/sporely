@@ -62,7 +62,7 @@ def _link(obs_id: int, cloud_id: str = "c-1") -> None:
 def _reviews(obs_id: int) -> dict[str, dict]:
     with _conn() as conn:
         rows = conn.execute(
-            "SELECT unit, review_generation, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
+            "SELECT unit, review_id, cloud_read FROM observation_sync_reviews WHERE observation_id = ?",
             (obs_id,),
         ).fetchall()
     return {row["unit"]: dict(row) for row in rows}
@@ -104,7 +104,8 @@ def test_the_migration_moves_snapshots_and_holds_legacy_dirty_rows(tmp_path):
     counts = state.ensure_observation_sync_state_schema(conn.cursor())
     conn.commit()
 
-    assert counts == {"baselines": 2, "dropped_snapshots": 1, "held": 1, "reviews": 0}
+    assert {k: counts[k] for k in ("baselines", "dropped_snapshots", "held", "reviews")} == \
+        {"baselines": 2, "dropped_snapshots": 1, "held": 1, "reviews": 0}
     rows = {r[0]: r[1:] for r in conn.execute(
         "SELECT id, sync_status, sync_held, sync_child_pending, sync_edit_seq, sync_link_generation "
         "FROM observations"
@@ -350,13 +351,15 @@ def test_an_ordinary_edit_never_dismisses_a_review(two_desktops):
     obs_id = _observation(notes="a", habitat="h")
     _link(obs_id)
     cloud_sync._record_observation_review(obs_id, {"notes"})
+    first_id = _reviews(obs_id)["notes"]["review_id"]
 
     ObservationDB.update_observation(obs_id, habitat="edited")
+    assert _reviews(obs_id)["notes"]["review_id"] == first_id, "an edit of another unit keeps the review's id"
     ObservationDB.update_observation(obs_id, notes="edited")
 
     reviews = _reviews(obs_id)
     assert set(reviews) == {"notes"}
-    assert reviews["notes"]["review_generation"] == 2, "an edit under review starts a new generation"
+    assert reviews["notes"]["review_id"] > first_id, "an edit under review re-records it under a new id"
     assert reviews["notes"]["cloud_read"] == 0, "a dialog opened before the edit cannot resolve it"
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
@@ -370,9 +373,10 @@ def test_only_a_converged_classification_ends_a_review(two_desktops):
     assert cloud_sync._observation_under_review(obs_id)
     assert _row("observations", obs_id)["sync_status"] == "dirty"
 
+    # An automatic commit never ends a review (the review rule): only a
+    # resolution's rebase does (R4, ``tests/test_sync_r4_resolution.py``).
     assert commit_sync_result(read_guard(obs_id), settle=True, review=frozenset())
-    assert not cloud_sync._observation_under_review(obs_id)
-    assert _row("observations", obs_id)["sync_status"] == "synced"
+    assert cloud_sync._observation_under_review(obs_id)
 
 
 def test_review_child_pending_and_blocked_are_separately_selectable(two_desktops, tmp_path):
@@ -428,14 +432,32 @@ def test_production_never_stores_a_baseline_outside_the_guarded_commit():
     assert offenders == [], offenders
 
 
+# D3's save scheduler may not import the facade, so the facade hands it the
+# apply as a pure forwarder (bottom of utils/cloud_sync.py). The forwarder
+# passes the caller's keywords through; its one caller is checked below.
+_FACADE_HOOK_FORWARDER = "apply_remote_fields=lambda *args, **kwargs: _apply_remote_observation_fields(*args, **kwargs)"
+
+
 def test_production_sync_applies_run_inside_the_guarded_commit():
     text = (ROOT / "utils" / "cloud_sync.py").read_text(encoding="utf-8")
+    assert text.count(_FACADE_HOOK_FORWARDER) <= 1
+    forwarder = text.find(_FACADE_HOOK_FORWARDER)
+    forwarded_call = forwarder + _FACADE_HOOK_FORWARDER.index("_apply_remote_observation_fields(") \
+        if forwarder >= 0 else -1
     calls = [m.start() for m in re.finditer(r"(?<!def )_apply_remote_observation_fields\(", text)]
     for start in calls:
         snippet = text[start:start + 300]
         if "cursor=own" in snippet:
             continue                         # the test-only unguarded wrapper
+        if start == forwarded_call:
+            continue                         # the D3 hook forwarder, checked at its caller
         assert "cursor=cursor" in snippet, text[start - 200:start + 200]
+    # The forwarder's caller: the acknowledgement applies inside its commit.
+    save_push = (ROOT / "utils" / "cloud_sync_impl" / "observation_save_push.py").read_text(encoding="utf-8")
+    hook_calls = [m.start() for m in re.finditer(r"(?<!def )_apply_remote_observation_fields\(", save_push)]
+    assert hook_calls, "the save scheduler's apply moved: update this scan"
+    for start in hook_calls:
+        assert "cursor=cursor" in save_push[start:start + 300], save_push[start - 200:start + 200]
 
 
 # ── The one-time repair script ───────────────────────────────────────────────
@@ -506,7 +528,8 @@ def test_an_editor_left_open_across_a_pull_puts_its_edit_under_review(two_deskto
 
     ObservationDB.update_observation(obs_id, red_list_category="VU", shown=shown)
 
-    assert _reviews(obs_id) == {"assessment": {"unit": "assessment", "review_generation": 1, "cloud_read": 0}}
+    reviews = _reviews(obs_id)
+    assert set(reviews) == {"assessment"} and reviews["assessment"]["cloud_read"] == 0
     context = json.loads(_intents(obs_id)["assessment"]["context"])
     assert context["identity"]["genus"] == "Amanita", "decided for the taxon the editor showed"
 
@@ -618,20 +641,6 @@ def test_a_compound_edit_binds_the_dependent_to_the_new_dependency(two_desktops)
     assert (context["identity"]["genus"], context["identity"]["species"]) == ("Boletus", "edulis")
 
 
-def test_two_sync_results_from_one_read_never_both_commit(two_desktops):
-    """D0 §13.7: a second result read before the first committed is refused."""
-    obs_id = _observation()
-    _link(obs_id)
-    guard = read_guard(obs_id)
-
-    assert commit_sync_result(guard, baseline='{"observation":{"notes":"first"}}', review={"notes"})
-    late = commit_sync_result(guard, baseline='{"observation":{"notes":"older"}}', review=frozenset())
-
-    assert not late and late.reason == "baseline_revision"
-    assert json.loads(cloud_sync._load_cloud_observation_snapshot("c-1"))["observation"]["notes"] == "first"
-    assert cloud_sync._observation_under_review(obs_id)
-
-
 def test_a_child_mark_made_during_a_push_survives_its_settle(two_desktops):
     obs_id = _observation()
     _link(obs_id)
@@ -689,11 +698,11 @@ def test_an_account_reset_during_a_pull_lets_nothing_of_the_old_account_land(two
     with _conn() as conn:
         conn.execute("DELETE FROM observations WHERE id = ?", (gone,))   # a cloud-only row now
     cloud.edit_elsewhere("observations", int(_row("observations", kept)["cloud_id"]), notes="web")
-    cloud.at("after", "GET", "observation_images", reset_cloud_sync_state)
+    cloud.at("after", "POST", "rpc/get_observation_child_inventory", reset_cloud_sync_state)
 
     _pull(cloud.client(), full=True)
 
-    assert cloud.fired == ["after GET observation_images"]
+    assert cloud.fired == ["after POST rpc/get_observation_child_inventory"]
     with _conn() as conn:
         rows = conn.execute("SELECT id, cloud_id, notes FROM observations").fetchall()
     assert [(r["id"], r["cloud_id"], r["notes"]) for r in rows] == [(kept, None, "kept")], (
@@ -714,7 +723,5 @@ def test_a_sync_child_write_is_skipped_once_the_observation_moved(two_desktops, 
         ImageDB.update_image(image_id, notes="from cloud", sync_owned=True)
         assert _row("images", image_id)["notes"] == "user edit"
         cloud_sync.unlink_local_observation_from_cloud(obs_id)
-        assert not cloud_sync._reconcile_local_image_cloud_id(image_id, "c-img")
-        assert _row("images", image_id)["cloud_id"] is None, "no link for the old binding"
     finally:
         state.reset_child_write_guard(token)

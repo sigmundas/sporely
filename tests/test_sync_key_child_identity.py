@@ -36,6 +36,7 @@ from database import schema
 from database.models import ImageDB, MeasurementDB, ObservationDB
 from utils import cloud_sync
 from utils.cloud_sync_impl import fault_injection
+from tests.save_observation_server import SaveObservationServer, bump_row_version
 from tests.test_sync_key_observation_identity import (
     USER_ID,
     _FakeResponse,
@@ -45,7 +46,33 @@ from tests.test_sync_key_observation_identity import (
     two_desktops,  # noqa: F401  (fixture)
 )
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 _TABLES = ("observations", "observation_images", "spore_measurements")
+#: The D6 child version (redesign option B, approved 2026-12-18): photo and
+#: measurement rows carry a ``row_version`` that every content write moves;
+#: media keys, upload facts and ``updated_at`` leave it alone.
+_CHILD_TABLES = ("observation_images", "spore_measurements")
+#: What the derived jobs publish (R3): the mosaic atlases with their tiles
+#: (``measurement_id`` is the tiles' key; a tile goes with its atlas), and the
+#: spore summaries.
+_MOSAICS, _TILES, _SUMMARIES = ("spore_measurement_mosaics", "spore_measurement_mosaic_tiles",
+                                "observation_spore_summaries")
+_CHILD_UNVERSIONED = frozenset({
+    "updated_at", "media_version", "storage_path", "original_storage_path", "image_key", "thumb_key",
+    "storage_exif_safe", "upload_mode", "source_width", "source_height", "stored_width", "stored_height",
+    "stored_bytes", "row_version",
+})
+
+
+def bump_child_version(before: dict | None, after: dict) -> None:
+    if before is None:
+        after["row_version"] = 1
+        return
+    changed = any(before.get(c) != after.get(c) for c in set(before) | set(after) if c not in _CHILD_UNVERSIONED)
+    previous = int(before.get("row_version") or 1)
+    after["row_version"] = previous + 1 if changed else previous
 _PARENTS = {"observation_images": ("observation_id", "observations"),
             "spore_measurements": ("image_id", "observation_images")}
 _MEDIA_PREFIX = "/upload/"
@@ -54,9 +81,21 @@ _MEDIA_PREFIX = "/upload/"
 class ChildCloud:
     """Observations, images and measurements, plus media objects, for every client."""
 
+    #: Whether the server has D6 option B: child ``row_version`` and the
+    #: inventory RPC (False: a server the desktop refuses child sync with).
+    child_row_version = True
+    #: The inventory RPC's size limits (photo rows, measurement rows).
+    inventory_limits = (2000, 20000)
+
     def __init__(self):
         self.tables: dict[str, list[dict]] = {name: [] for name in _TABLES}
+        self.derived: dict[str, list[dict]] = {_MOSAICS: [], _TILES: [], _SUMMARIES: []}
+        #: callable(method, table, filters) -> error response or None, before a
+        #: derived table's request is handled; and the same for a media request.
+        self.fail_derived = None
+        self.fail_media = None
         self.objects: dict[str, int] = {}
+        self.object_bytes: dict[str, bytes] = {}
         self.requests: list[dict] = []
         self.media_requests: list[tuple[str, str]] = []
         self.inject_post_error: dict[str, _FakeResponse] = {}
@@ -70,6 +109,8 @@ class ChildCloud:
         self.media_upgrade_required = False  # every media PUT answers 426
         self.fail_get = None  # callable(table, filters) -> error response or None
         self._next_id = 5000
+        # save_observation / settle_save_attempt over the observation rows (D3).
+        self.saves = SaveObservationServer(lambda: self.tables["observations"], _now)
 
     # ── wiring ──────────────────────────────────────────────────────────
     def client(self, user_id: str = USER_ID) -> cloud_sync.SporelyCloudClient:
@@ -77,7 +118,7 @@ class ChildCloud:
         session = client._s
 
         def request(method, url, **kwargs):
-            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {})}
+            headers = {**dict(session.headers), **dict(kwargs.get("headers") or {}), "x-fake-user": user_id}
             return self.handle(method, url, headers=headers, payload=kwargs.get("json"))
 
         session.request = request
@@ -89,6 +130,10 @@ class ChildCloud:
     def rows(self, table: str) -> list[dict]:
         return [copy.deepcopy(row) for row in self.tables[table] if row["user_id"] == USER_ID]
 
+    def photo_objects(self) -> set[str]:
+        """The stored objects that are photos (not a mosaic atlas)."""
+        return {key for key in self.objects if "/spore_mosaic" not in key}
+
     def writes(self, table: str, method: str | None = None) -> list[dict]:
         return [
             r for r in self.requests
@@ -98,12 +143,21 @@ class ChildCloud:
     def edit_elsewhere(self, table: str, row_id: int, **values) -> None:
         for row in self.tables[table]:
             if row["id"] == row_id:
+                before = copy.deepcopy(row)
                 row.update(values)
                 row["updated_at"] = _now()
+                if table == "observations":
+                    bump_row_version(before, row)
+                elif table in _CHILD_TABLES and self.child_row_version:
+                    bump_child_version(before, row)
 
     def insert_legacy_row(self, table: str, **values) -> dict:
         """A row written by a released desktop: ``desktop_id``, no key."""
         row = self._new_row({"user_id": USER_ID, **values})
+        if table == "observations":
+            bump_row_version(None, row)
+        elif table in _CHILD_TABLES and self.child_row_version:
+            bump_child_version(None, row)
         self.tables[table].append(row)
         return copy.deepcopy(row)
 
@@ -111,6 +165,9 @@ class ChildCloud:
     def media(self, method, url, **kwargs):
         key = unquote(urlsplit(url).path.split(_MEDIA_PREFIX, 1)[-1])
         self.media_requests.append((method.upper(), key))
+        failure = self.fail_media(method.upper(), key) if self.fail_media is not None else None
+        if failure is not None:
+            return failure
         if method.upper() == "PUT":
             if self.kill_on_media_put:
                 self.kill_on_media_put = False
@@ -124,12 +181,18 @@ class ChildCloud:
             data = kwargs.get("data")
             body = data.read() if hasattr(data, "read") else bytes(data or b"")
             self.objects[key] = len(body)
+            self.object_bytes[key] = body
             if timeout == "after":
                 raise requests.Timeout("media upload answer lost after the bytes landed")
             return _FakeResponse(200, {"key": key})
         if method.upper() == "DELETE":
             self.objects.pop(key, None)
             return _FakeResponse(200, {"deleted": True})
+        if method.upper() == "GET" and key in self.objects and "/spore_mosaic" in key:
+            # (The owner's read of a stored atlas; photos keep answering 404.)
+            answer = _FakeResponse(200)
+            answer.content = self.object_bytes.get(key, b"")
+            return answer
         return _FakeResponse(404, {"error": "not found"})
 
     # ── PostgREST emulation ────────────────────────────────────────────
@@ -143,14 +206,27 @@ class ChildCloud:
             "method": method, "table": table, "path": path,
             "params": params, "headers": dict(headers), "payload": copy.deepcopy(payload),
         })
+        if table in self.derived:
+            return self._handle_derived(method, table, params, payload)
         if table not in _TABLES:
             if method == "GET":
                 return _FakeResponse(200, [])
+            if table == "rpc" and path == "rpc/get_observation_child_inventory":
+                return self._child_inventory(str(headers.get("x-fake-user") or USER_ID), dict(payload or {}))
             if table == "rpc":
+                answered = self.saves.handle(
+                    str(headers.get("x-fake-user") or USER_ID), path.split("/", 1)[-1], payload,
+                )
+                if answered is not None:
+                    status, body, extra = answered
+                    return _FakeResponse(status, body, extra)
                 return _FakeResponse(200, None)
             return _FakeResponse(201, [])
         filters = [(k, v) for k, v in params if k not in {"select", "order", "limit", "offset"}]
         if method == "GET":
+            if table in _CHILD_TABLES and not self.child_row_version and any(
+                    k == "select" and "row_version" in v.split(",") for k, v in params):
+                return _error(400, "42703", f"column {table}.row_version does not exist")
             failure = self.fail_get(table, filters) if self.fail_get is not None else None
             if failure is not None:
                 return failure
@@ -165,11 +241,80 @@ class ChildCloud:
         if method == "DELETE":
             matched = self._match(table, filters)
             self.tables[table] = [r for r in self.tables[table] if r not in matched]
+            if table == "spore_measurements":       # (its mosaic tile cascades)
+                gone = {str(r["id"]) for r in matched}
+                self.derived[_TILES] = [t for t in self.derived[_TILES] if str(t["measurement_id"]) not in gone]
+            if "return=representation" in str(headers.get("Prefer") or ""):
+                return _FakeResponse(200, copy.deepcopy(matched))
             return _FakeResponse(204)
         return _error(405, "PGRST000", "unsupported")
 
+    def _handle_derived(self, method: str, table: str, params, payload) -> _FakeResponse:
+        filters = [(k, v) for k, v in params if k not in {"select", "order", "limit", "offset"}]
+        failure = self.fail_derived(method, table, filters) if self.fail_derived is not None else None
+        if failure is not None:
+            return failure
+        rows = self._filter(list(self.derived[table]), filters)
+        if method == "GET":
+            query = dict(params)
+            rows = rows[int(query.get("offset") or 0):]
+            return _FakeResponse(200, copy.deepcopy(rows[: int(query["limit"])] if "limit" in query else rows))
+        if method == "POST":
+            added = []
+            for values in payload if isinstance(payload, list) else [payload]:
+                key = ("measurement_id",) if table == _TILES else (
+                    ("observation_id", "version") if table == _MOSAICS else ("observation_id", "context_hash"))
+                if any(all(str(r.get(k)) == str(values.get(k)) for k in key) for r in self.derived[table] + added):
+                    return _error(409, "23505", f'duplicate key value violates unique constraint "{table}_key"')
+                self._next_id += 1
+                added.append({**({} if table == _TILES else {"id": self._next_id}), **copy.deepcopy(values)})
+            self.derived[table].extend(added)
+            return _FakeResponse(201, copy.deepcopy(added))
+        if method == "PATCH":
+            for row in rows:
+                row.update(copy.deepcopy(payload))
+            return _FakeResponse(204)
+        self.derived[table] = [r for r in self.derived[table] if not any(r is gone for gone in rows)]
+        if table == _MOSAICS:
+            gone = {str(r["id"]) for r in rows}
+            self.derived[_TILES] = [t for t in self.derived[_TILES] if str(t["mosaic_id"]) not in gone]
+        return _FakeResponse(204)
+
+    def _child_inventory(self, user_id: str, payload: dict) -> _FakeResponse:
+        """``get_observation_child_inventory`` (D6, one snapshot): NULL for a
+        parent that is not the caller's; ``complete: false`` for a child of
+        another owner or over the size limits; PGRST202 without option B."""
+        if not self.child_row_version:
+            return _error(404, "PGRST202", "Could not find the function "
+                                           "public.get_observation_child_inventory(p_observation_id) "
+                                           "in the schema cache")
+        obs_id = str(payload.get("p_observation_id"))
+        parent = next((r for r in self.tables["observations"]
+                       if str(r["id"]) == obs_id and r.get("user_id") == user_id), None)
+        if parent is None:
+            return _FakeResponse(200, None)
+        images = [r for r in self.tables["observation_images"] if str(r.get("observation_id")) == obs_id]
+        image_ids = {str(r["id"]) for r in images}
+        measurements = [r for r in self.tables["spore_measurements"] if str(r.get("image_id")) in image_ids]
+        reason = None
+        if any(r.get("user_id") != user_id for r in images + measurements):
+            reason = "foreign_child"
+        elif len(images) > self.inventory_limits[0] or len(measurements) > self.inventory_limits[1]:
+            reason = "too_large"
+        if reason is not None:
+            return _FakeResponse(200, {"observation": copy.deepcopy(parent), "complete": False, "reason": reason})
+        return _FakeResponse(200, {
+            # (The whole parent row: columns nobody set are NULL, not absent.)
+            "observation": {"image_key": None, "thumb_key": None, **copy.deepcopy(parent)}, "complete": True,
+            "images": copy.deepcopy(sorted(images, key=lambda r: r["id"])),
+            "measurements": copy.deepcopy(sorted(measurements, key=lambda r: r["id"])),
+        })
+
     def _match(self, table: str, filters) -> list[dict]:
-        matched = list(self.tables[table])
+        return self._filter(list(self.tables[table]), filters)
+
+    @staticmethod
+    def _filter(matched: list[dict], filters) -> list[dict]:
         for column, expression in filters:
             op, _, value = expression.partition(".")
             if op == "eq":
@@ -224,7 +369,7 @@ class ChildCloud:
                                             f'"{table}_desktop_id_user_unique"')
         return None
 
-    def _post(self, table: str, payload: dict) -> _FakeResponse:
+    def _post(self, table: str, payload: dict, **_write_kw) -> _FakeResponse:
         injected = self.inject_post_error.pop(table, None) or self.refuse_posts.get(table)
         if injected is not None:
             return injected
@@ -233,21 +378,30 @@ class ChildCloud:
         if refusal is not None:
             self._next_id -= 1
             return refusal
+        if table == "observations":
+            bump_row_version(None, row)
+        elif table in _CHILD_TABLES and self.child_row_version:
+            bump_child_version(None, row)
         self.tables[table].append(row)
         if table in self.timeout_after_next_insert:
             self.timeout_after_next_insert.discard(table)
             raise requests.Timeout("read timed out after the INSERT landed")
         return _FakeResponse(201, [copy.deepcopy(row)])
 
-    def _patch(self, table, filters, payload: dict, headers: dict) -> _FakeResponse:
+    def _patch(self, table, filters, payload: dict, headers: dict, **_write_kw) -> _FakeResponse:
         updated = []
         for row in self._match(table, filters):
             candidate = {**row, **payload}
             refusal = self._refusal(table, candidate, row)
             if refusal is not None:
                 return refusal
+            before = copy.deepcopy(row)
             row.update(payload)
             row["updated_at"] = _now()
+            if table == "observations":
+                bump_row_version(before, row)
+            elif table in _CHILD_TABLES and self.child_row_version:
+                bump_child_version(before, row)
             updated.append(copy.deepcopy(row))
         prefer = str(headers.get("Prefer") or "")
         return _FakeResponse(200, updated) if "representation" in prefer else _FakeResponse(204)
@@ -319,15 +473,10 @@ def _measurement(image_id: int, length: float = 10.0, width: float = 6.0) -> int
     )
 
 
-def _prepare_all(observation, progress_cb=None):
-    """The desktop's prepare step, minus WebP encoding: every image not skipped."""
-    skip = set(observation.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY) or [])
-    items = [
-        {"image_row": row, "upload_path": row["filepath"]}
-        for row in ImageDB.get_images_for_observation(int(observation["id"]))
-        if int(row["id"]) not in skip
-    ]
-    return items, None, []
+def _prepare_all(observation, image_row, progress_cb=None):
+    """The desktop's per-photo prepare step, minus WebP encoding."""
+    row = ImageDB.get_image(int(image_row["id"])) or dict(image_row)
+    return {"image_row": row, "upload_path": row["filepath"]}, None, []
 
 
 def _push(client, *, images: bool = True) -> dict:
@@ -398,7 +547,7 @@ def test_children_are_created_with_their_keys_and_never_send_desktop_id(two_desk
     assert image_row["desktop_id"] is None and measurement_row["desktop_id"] is None
     assert str(_row("images", image_id)["cloud_id"]) == str(image_row["id"])
     assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(measurement_row["id"])
-    assert set(cloud.objects) == {image_row["storage_path"], cloud_sync.media_variant_key(image_row["storage_path"], "thumb")}
+    assert cloud.photo_objects() == {image_row["storage_path"], cloud_sync.media_variant_key(image_row["storage_path"], "thumb")}
     _no_desktop_id_and_no_key_patches(cloud)
 
     # A second push changes nothing: no echo PATCH from a compared desktop_id.
@@ -423,27 +572,25 @@ def test_kill_after_the_child_insert_adopts_it_on_retry(two_desktops, monkeypatc
     assert len(cloud.rows(table)) == 1
     writes_before = len(cloud.writes(table))
 
-    # A fresh client, as after a restart: the retry repeats the same create.
+    # A fresh client, as after a restart: the row's operation record links it
+    # to the row that carries its key, without a second create.
     _fault(monkeypatch, None)
     result, summary = _push_summary(cloud.client())
 
     assert result["errors"] == []
     [row] = cloud.rows(table)
     assert str(_row(local_table, local_id)["cloud_id"]) == str(row["id"])
-    retry_writes = cloud.writes(table)[writes_before:]
-    assert retry_writes[0]["method"] == "POST"
+    assert cloud.writes(table)[writes_before:] == []
     assert row["sync_key"] == _row(local_table, local_id)["sync_key"]
     assert summary[f"{cloud_sync.CHILD_TABLES[table].summary_prefix}_adopted"] == 1
     if table == "observation_images":
-        assert [w["method"] for w in retry_writes] == ["POST"], "adoption never PATCHes"
-        assert set(cloud.objects) == {
+        assert cloud.photo_objects() == {
             row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb"),
         }, "the adopted image's bytes went to its reserved key: one object"
         [parent] = cloud.rows("observations")
         assert parent["image_key"] == row["storage_path"], "the crash lost the cover; the retry restores it"
         assert parent["thumb_key"] == cloud_sync.media_variant_key(row["storage_path"], "thumb")
     else:
-        assert [w["method"] for w in retry_writes] == ["POST"], "adoption never PATCHes"
         assert str(row["image_id"]) == str(cloud.rows("observation_images")[0]["id"])
 
 
@@ -486,19 +633,20 @@ def test_image_adoption_leaves_a_partial_cover_alone(two_desktops, monkeypatch, 
     assert (parent["image_key"], parent["thumb_key"]) == ("existing.webp", None)
 
 
-def test_cover_restore_never_overwrites_a_cover_set_after_its_read(two_desktops):
+def test_a_cover_write_never_overwrites_a_cover_set_after_its_read(two_desktops, tmp_path):
+    from utils.cloud_sync_impl.child_reconcile import begin_child_pass
+    from utils.cloud_sync_impl.jobs import refresh_cover_keys
+
     cloud = ChildCloud()
-    parent = cloud.insert_legacy_row("observations", genus="Parent")
-    client = cloud.client()
+    obs_id = _observation()
+    _image(obs_id, tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    [parent] = cloud.rows("observations")
+    cloud.edit_elsewhere("observations", parent["id"], image_key=None, thumb_key=None)
+    ctx = begin_child_pass(cloud.client(), obs_id, str(parent["id"]))
+    cloud.edit_elsewhere("observations", parent["id"], image_key="concurrent.webp")
 
-    def concurrent_cover(table, filters):
-        # Another client sets a cover between the restore's read and its PATCH.
-        if table == "observations" and ("id", f"eq.{parent['id']}") in filters:
-            cloud.edit_elsewhere("observations", parent["id"], image_key="concurrent.webp")
-            cloud.after_get = None
-    cloud.after_get = concurrent_cover
-
-    client._restore_missing_observation_media_keys(str(parent["id"]), f"{USER_ID}/1/0_new.webp", 0)
+    refresh_cover_keys(cloud.client(), ctx)
 
     [row] = cloud.rows("observations")
     assert row["image_key"] == "concurrent.webp"
@@ -540,8 +688,10 @@ def test_timeout_after_a_successful_child_insert_adopts_without_a_duplicate(two_
 
     [row] = cloud.rows(table)
     assert str(_row(local_table, local_id)["cloud_id"]) == str(row["id"])
+    # S2: sent once; the lost answer is settled by the row's own key, never
+    # by a resend (the rewritten mechanics; the outcome is unchanged).
     posts = [w for w in cloud.writes(table, "POST")]
-    assert len(posts) == 2 and posts[0]["payload"]["sync_key"] == posts[1]["payload"]["sync_key"]
+    assert len(posts) == 1
     if table == "observation_images":
         assert len(cloud.objects) == 2
 
@@ -577,7 +727,7 @@ def test_kill_mid_upload_reuses_the_reserved_key_on_retry(two_desktops, tmp_path
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
     assert row["id"] == reserved["id"] and row["storage_path"] == reserved["storage_path"]
-    assert set(cloud.objects) == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
+    assert cloud.photo_objects() == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
     assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
@@ -588,16 +738,17 @@ def test_kill_after_upload_before_confirmation_reuses_the_key(two_desktops, monk
     with pytest.raises(_Killed):
         _push(cloud.client())
     [reserved] = cloud.rows("observation_images")
-    assert set(cloud.objects) == {reserved["storage_path"]}, "bytes landed, thumbnail and confirmation did not"
-    assert _row("images", image_id)["cloud_id"] is None
+    assert cloud.photo_objects() == {reserved["storage_path"]}, "bytes landed, thumbnail and confirmation did not"
+    # R2b: linked as soon as its row exists; its unacknowledged file stays owed.
+    assert str(_row("images", image_id)["cloud_id"]) == str(reserved["id"])
 
     _fault(monkeypatch, None)
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
     assert row["id"] == reserved["id"]
-    assert set(cloud.objects) == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
-    # First run: the create. Retry: the same create, adopted; no PATCH of it.
-    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST", "POST"]
+    assert cloud.photo_objects() == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
+    # First run: the create. Retry: the linked row's bytes, to its key; never a second row.
+    assert [w["method"] for w in cloud.writes("observation_images")].count("POST") == 1
     assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
@@ -751,7 +902,7 @@ def test_copied_database_with_unchanged_children_adopts_them_silently(two_deskto
     assert [w["method"] for w in cloud.writes("spore_measurements")] == ["POST"]
     assert cloud.rows("observation_images") == before["observation_images"]
     assert cloud.rows("spore_measurements") == before["spore_measurements"]
-    assert set(cloud.objects) == set(objects_before), "bytes go to the adopted row's key"
+    assert cloud.photo_objects() == {key for key in objects_before if "/spore_mosaic" not in key}, "bytes go to the adopted row's key"
     assert str(_row("images", image_id)["cloud_id"]) == str(before["observation_images"][0]["id"])
     assert str(_row("spore_measurements", measurement_id)["cloud_id"]) == str(before["spore_measurements"][0]["id"])
     assert summary["images_adopted"] == 1 and summary["measurements_adopted"] == 1
@@ -773,11 +924,16 @@ def test_copied_children_edited_elsewhere_raise_a_conflict_and_never_patch(
     expected = {name: cloud.rows(name) for name in _TABLES}
 
     two_desktops["B"].activate(monkeypatch)
-    for _attempt in range(2):
+    for attempt in range(2):
         cloud.requests.clear()
         result = _push(cloud.client())
-        assert any("differs from the local row" in str(error) for error in result["errors"]), result["errors"]
-        assert {w["method"] for w in cloud.writes(table)} == {"POST"}, "a differing copy is never PATCHed"
+        if attempt == 0:
+            assert any("differs from the local row" in str(error) for error in result["errors"]), result["errors"]
+            assert {w["method"] for w in cloud.writes(table)} == {"POST"}, "a differing copy is never PATCHed"
+        else:
+            # The review rule: the reviewed children are written by no
+            # automatic path until the user's resolution.
+            assert cloud.writes(table) == []
         for name in ("observation_images", "spore_measurements"):
             assert cloud.rows(name) == expected[name]
     local_table, local_id = (("images", image_id) if table == "observation_images"
@@ -814,7 +970,9 @@ def test_a_linked_measurement_whose_cloud_copy_was_purged_is_never_recreated(two
 
     cloud.requests.clear()
     result = _push(cloud.client())
-    assert any("was not found" in str(error) for error in result["errors"]), result["errors"]
+    # The complete inventory read proves it gone: that row is reviewed (R2a),
+    # never re-created or unlinked.
+    assert any("no longer in the cloud; review" in str(error) for error in result["errors"]), result["errors"]
     assert cloud.rows("spore_measurements") == []
     assert cloud.writes("spore_measurements") == []
     assert _row("spore_measurements", measurement_id)["cloud_id"] is not None
@@ -926,17 +1084,15 @@ def test_legacy_recovery_links_equal_keyless_children_without_any_cloud_write(tw
     assert _row("images", image_id)["legacy_recovery_pending"] == 0
     assert _row("spore_measurements", measurement_id)["legacy_recovery_pending"] == 0
     assert summary["images_adopted"] == 1 and summary["measurements_adopted"] == 1
-    assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"}] == [], (
+    assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"} and "/spore_mosaic" not in m[1]] == [], (
         "a legacy match may be another database's upload: its media are never written"
     )
-    assert [w for w in cloud.writes("observations", "PATCH")
-            if {"image_key", "thumb_key"} & set(w["payload"] or {})] == [], "no parent cover repair either"
 
     # A later sync does not upload the bytes either.
     cloud.requests.clear()
     _push(cloud.client())
     assert cloud.writes("observation_images") == []
-    assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"}] == []
+    assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"} and "/spore_mosaic" not in m[1]] == []
 
 
 def test_legacy_recovery_of_a_field_image_writes_no_media(two_desktops, tmp_path):
@@ -960,8 +1116,6 @@ def test_legacy_recovery_of_a_field_image_writes_no_media(two_desktops, tmp_path
     assert summary["images_adopted"] == 1
     assert cloud.writes("observation_images") == []
     assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"}] == []
-    assert [w for w in cloud.writes("observations", "PATCH")
-            if {"image_key", "thumb_key"} & set(w["payload"] or {})] == []
     _push(cloud.client())
     assert [m for m in cloud.media_requests if m[0] in {"PUT", "DELETE"}] == []
 
@@ -1057,20 +1211,22 @@ def test_an_upload_timeout_keeps_the_reserved_row_and_key_for_the_retry(two_desk
     [reserved] = cloud.rows("observation_images")
     assert reserved["storage_path"]
     assert cloud.writes("observation_images", "DELETE") == [], "the reservation is never rolled back"
-    assert set(cloud.objects) == ({reserved["storage_path"]} if when == "after" else set())
-    assert _row("images", image_id)["cloud_id"] is None
+    assert cloud.photo_objects() == ({reserved["storage_path"]} if when == "after" else set())
+    assert str(_row("images", image_id)["cloud_id"]) == str(reserved["id"]), "linked as soon as its row exists"
 
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
     assert (row["id"], row["storage_path"]) == (reserved["id"], reserved["storage_path"])
-    assert set(cloud.objects) == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
+    assert cloud.photo_objects() == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
     assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
-def test_a_definite_upload_refusal_still_rolls_back_the_new_row(two_desktops, tmp_path):
+def test_a_definite_upload_refusal_keeps_the_new_row_for_the_next_sync(two_desktops, tmp_path):
+    """R2b: a failed upload keeps the row it created (no DELETE rollback)
+    and the photo linked to it; the next sync uploads to its key."""
     cloud = ChildCloud()
     obs_id = _observation()
-    _image(obs_id, tmp_path, image_type="field")
+    image_id = _image(obs_id, tmp_path, image_type="field")
     real_media = cloud.media
 
     def refuse_put(method, url, **kwargs):
@@ -1080,9 +1236,23 @@ def test_a_definite_upload_refusal_still_rolls_back_the_new_row(two_desktops, tm
 
     client = cloud.client()
     client._get_media_worker()._session.request = refuse_put
-    assert _push(client)["errors"]
-    assert cloud.rows("observation_images") == []
-    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST", "DELETE"]
+    try:
+        result = _push(client)
+    except cloud_sync.CloudSyncError:
+        pass                    # (a refusal may stop the whole sync)
+    else:
+        assert result["errors"]
+    [kept] = cloud.rows("observation_images")
+    assert kept["storage_path"]
+    assert [w["method"] for w in cloud.writes("observation_images")] == ["POST"], "never rolled back"
+    assert cloud.objects == {}
+    assert str(_row("images", image_id)["cloud_id"]) == str(kept["id"]), "linked as soon as its row exists"
+
+    assert _push(cloud.client())["errors"] == []
+    [row] = cloud.rows("observation_images")
+    assert (row["id"], row["storage_path"]) == (kept["id"], kept["storage_path"])
+    assert cloud.photo_objects() == {row["storage_path"], cloud_sync.media_variant_key(row["storage_path"], "thumb")}
+    assert str(_row("images", image_id)["cloud_id"]) == str(row["id"])
 
 
 def test_a_linked_anchor_deleted_in_the_cloud_is_never_resurrected(two_desktops, tmp_path):
@@ -1095,16 +1265,16 @@ def test_a_linked_anchor_deleted_in_the_cloud_is_never_resurrected(two_desktops,
     ObservationDB.update_observation(obs_id, notes="edited after the web delete")
 
     cloud.requests.clear()
-    # The anchor step itself refuses, whoever reaches it first ...
+    # The anchor step leaves the photo to its own decision (the removal) ...
+    from utils.cloud_sync_impl import child_reconcile
+
     client = cloud.client()
-    anchors = cloud_sync._ensure_metadata_only_microscope_images_for_observation(
-        client, obs_id, str(_row("observations", obs_id)["cloud_id"]),
-    )
-    assert anchors["failed"] == 1
-    assert any("never resurrected" in failure for failure in anchors["failures"])
-    # ... and a full push holds the observation for review.
-    result = _push(client)
-    assert result["errors"]
+    ctx = child_reconcile.begin_child_pass(client, obs_id, str(_row("observations", obs_id)["cloud_id"]))
+    child_reconcile._reconcile_anchor_rows(client, ctx)
+    assert ctx.failed == [] and ctx.media_outcomes.get(image_id) is None
+    # ... and a full push settles: the observation is never stuck on it.
+    assert _push(client)["errors"] == []
+    assert _row("observations", obs_id)["sync_status"] == "synced"
 
     assert cloud.rows("observation_images") == deleted
     assert not [w for w in cloud.writes("observation_images", "PATCH")
@@ -1172,12 +1342,12 @@ def test_a_promotion_upload_timeout_keeps_the_reserved_key_for_the_retry(two_des
     reserved_key = anchor["storage_path"]
     assert reserved_key, "the promotion's reservation is kept"
     assert str(_row("images", image_id)["cloud_id"]) == str(anchor["id"])
-    assert set(cloud.objects) == ({reserved_key} if when == "after" else set())
+    assert cloud.photo_objects() == ({reserved_key} if when == "after" else set())
 
     assert _push(cloud.client())["errors"] == []
     [row] = cloud.rows("observation_images")
     assert (row["id"], row["storage_path"]) == (anchor["id"], reserved_key), "same row, same key"
-    assert set(cloud.objects) == {reserved_key, cloud_sync.media_variant_key(reserved_key, "thumb")}
+    assert cloud.photo_objects() == {reserved_key, cloud_sync.media_variant_key(reserved_key, "thumb")}
 
 
 @pytest.mark.parametrize("vanish", ["deleted", "purged"])
@@ -1209,51 +1379,6 @@ def test_a_judged_image_that_vanishes_before_the_baseline_stays_in_it(
     assert [str(image["id"]) for image in images] == [str(judged_id)], (
         "the removal after the adoption read stays a remote change against the judged baseline"
     )
-
-
-def test_judged_rows_never_outlive_an_interrupted_push(two_desktops, monkeypatch, tmp_path):
-    cloud = ChildCloud()
-    obs_id = _observation()
-    _image(obs_id, tmp_path, image_type="field")
-    _copy_database(two_desktops["A"], two_desktops["B"])
-    assert _push(cloud.client())["errors"] == []
-
-    two_desktops["B"].activate(monkeypatch)
-    adopted = {}
-
-    def note_adoption_read(read_table, filters):
-        if read_table == "observation_images" and any(
-            column == "sync_key" and value.startswith("eq.") for column, value in filters
-        ):
-            adopted["read"] = True
-
-    def fail_listing_after_adoption(read_table, filters):
-        # The baseline's child read fails after the adoption judged a row.
-        if adopted and read_table == "observation_images" and any(
-            column == "observation_id" for column, _ in filters
-        ):
-            return _error(400, "22P02", "listing refused")
-        return None
-
-    cloud.after_get = note_adoption_read
-    cloud.fail_get = fail_listing_after_adoption
-    client = cloud.client()
-    result = _push(client)
-    assert any("listing refused" in str(error) for error in result["errors"]), result["errors"]
-    assert adopted, "the adoption judged a row before the push stopped short of its baseline"
-    assert not getattr(client, "_judged_child_rows", {}), "dropped when the push ends"
-
-    cloud.fail_get = None
-    cloud.media_upgrade_required = True
-    _image(obs_id, tmp_path / "later", image_type="field", name="b.jpg")
-
-    # sync_all catches the refusal and goes on to pull with the same client.
-    result = cloud_sync.sync_all(
-        client, sync_images=True, prepare_images_cb=_prepare_all,
-        materialize_remote_images=False, full_pull=False,
-    )
-    assert result.get("upload_blocked") == "upgrade_required"
-    assert not getattr(client, "_judged_child_rows", {})
 
 
 # ── Review round 3: a crashed anchor promotion is rescheduled ────────────
@@ -1299,7 +1424,7 @@ def test_a_twice_crashed_anchor_promotion_resumes_on_the_next_ordinary_sync(
 
     [row] = cloud.rows("observation_images")
     assert (row["id"], row["storage_path"]) == (anchor["id"], reserved_key), "same row, same key"
-    assert set(cloud.objects) == {reserved_key, cloud_sync.media_variant_key(reserved_key, "thumb")}
+    assert cloud.photo_objects() == {reserved_key, cloud_sync.media_variant_key(reserved_key, "thumb")}
     assert _row("observations", obs_id)["sync_status"] == "synced"
     assert not cloud_sync._load_pending_image_promotion_key(obs_id, image_id), "promotion confirmed"
     assert not cloud_sync.redirty_interrupted_child_creates(), "no retry marker left"

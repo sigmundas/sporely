@@ -19,6 +19,7 @@ from database.schema import get_connection
 
 from utils.cloud_sync_impl.common import _safe_int
 from utils.cloud_sync_impl.image_policy import (
+    cloud_image_bytes_desired,
     _cloud_explicit_media_upload_selection,
     _cloud_image_storage_intent_initialized_ids,
     _ensure_cloud_image_storage_intent_initialized,
@@ -29,7 +30,6 @@ from utils.cloud_sync_impl.progress import (
     _increment_sync_summary,
 )
 from utils.cloud_sync_impl.reconciliation.values import _parse_sync_timestamp
-from utils.cloud_sync_impl.sync_state import _clear_local_cloud_media_signature
 
 
 _CLOUD_PENDING_IMAGE_REPAIR_VERSION_SETTING = 'cloud_pending_image_repair_version'
@@ -311,6 +311,21 @@ def _pending_cloud_pushable_image_ids(
             f"ORDER BY {', '.join(order_bits)}",
             (int(observation_id),),
         ).fetchall()
+        # "Keep only on this device": never pending (it is never uploaded).
+        from database import observation_sync_state as sync_state
+
+        try:
+            obs_row = conn.execute("SELECT cloud_id FROM observations WHERE id = ?",
+                                   (int(observation_id),)).fetchone()
+        except sqlite3.OperationalError:
+            obs_row = None          # (a database without linked observations)
+        obs_cloud_id = str((obs_row or [""])[0] or "").strip()
+        if obs_cloud_id:
+            kept = sync_state.kept_local_ids(conn.cursor(), "photo")
+            excluded_ids = {
+                _safe_int(dict(image).get("id")) for image in rows or []
+                if not str(dict(image).get("cloud_id") or "").strip() and _safe_int(dict(image).get("id")) in kept
+            }
     finally:
         conn.close()
 
@@ -449,13 +464,8 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
         len(dirty_ids),
     )
 
-    for obs_id in dirty_ids:
-        try:
-            _clear_local_cloud_media_signature(obs_id)
-        except Exception as exc:
-            print(
-                f"[cloud_sync] Could not clear local media signature for observation {obs_id}: {exc}"
-            )
+    # (Each photo's acknowledged file generation stays: it is that photo's
+    # byte evidence, and a pending sibling never makes it owed again; R2b.)
 
     conn = get_connection()
     try:
@@ -470,3 +480,72 @@ def _mark_cloud_observations_dirty_for_pending_local_images(
     finally:
         conn.close()
     return scan_completed
+
+
+def photo_file_replaced(img: dict, acknowledged: dict) -> bool:
+    """Whether the photo's file here is no longer the generation acknowledged
+    (path, size or modification time moved) and its cloud bytes are wanted. A
+    recovery copy or a missing file is the download's, never an upload."""
+    if str(img.get('source_role') or '').strip().lower() == 'cloud_recovery_cache' \
+            or str(img.get('file_purpose') or '').strip().lower() == 'cache':
+        return False
+    path = str(img.get('filepath') or '').strip()
+    try:
+        stat = Path(path).stat() if path else None
+    except OSError:
+        stat = None
+    if stat is None:
+        return False
+    current = {'path': str(img.get('filepath')), 'size': int(stat.st_size), 'mtime_ns': int(stat.st_mtime_ns)}
+    return any(acknowledged.get(key) != value for key, value in current.items()) \
+        and cloud_image_bytes_desired(int(img['observation_id']), int(img['id']), {'id': img['id']})
+
+
+def mark_observations_with_replaced_photo_files() -> list[int]:
+    """A media sync's per-photo file check (R2b round 1 item 8): every
+    linked photo whose file is no longer the generation acknowledged here
+    (path, size or modification time moved: replaced or edited outside the
+    app) marks its observation's child work pending, so the photo's own
+    byte decision runs even when nothing else of the observation changed.
+    Recovery copies, photos whose bytes are not wanted and missing files
+    owe nothing. Returns the observations marked."""
+    import json
+
+    conn = get_connection()
+    try:
+        try:
+            rows = conn.execute(
+                "SELECT i.id, i.observation_id, i.filepath, i.source_role, i.file_purpose, s.entry "
+                "FROM sync_photo_media_signatures s JOIN images i ON i.id = s.image_id "
+                "JOIN observations o ON o.id = i.observation_id "
+                "WHERE TRIM(COALESCE(o.cloud_id, '')) <> '' AND TRIM(COALESCE(i.cloud_id, '')) <> '' "
+                "ORDER BY i.observation_id, i.id"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if 'no such' not in str(exc):
+                raise
+            rows = []               # a database without photos or acknowledgements has none
+        conn.commit()
+    finally:
+        conn.close()
+    replaced: set[int] = set()
+    for image_id, observation_id, filepath, role, purpose, entry_text in rows:
+        if int(observation_id) in replaced:
+            continue
+        try:
+            acknowledged = ((json.loads(str(entry_text)) or {}).get('image') or {}).get('filepath') or {}
+        except ValueError:
+            acknowledged = {}
+        if photo_file_replaced({'id': image_id, 'observation_id': observation_id, 'filepath': filepath,
+                                'source_role': role, 'file_purpose': purpose}, acknowledged):
+            replaced.add(int(observation_id))
+    if replaced:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            for observation_id in sorted(replaced):
+                mark_child_pending(cursor, observation_id)
+            conn.commit()
+        finally:
+            conn.close()
+    return sorted(replaced)

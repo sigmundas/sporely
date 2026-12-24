@@ -79,8 +79,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_app_settings", lambda: dict(app_settings))
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda values: app_settings.update(values))
     from utils import reference_cloud_sync
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
     monkeypatch.setattr(
         reference_cloud_sync, "sync_reference_library",
@@ -88,7 +87,6 @@ def env(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *a, **k: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     cloud = _FakeCloud()
     return cloud
 
@@ -104,8 +102,7 @@ def _seed_contradictory_observation(cloud, *, notes="notes A"):
     obs = models.ObservationDB.get_observation(local_id)
     cloud_id = obs["cloud_id"]
     # Cloud independently binds identity A = 83668 (e.g. the web).
-    cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
-    cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
+    cloud.edit_from_other_device(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
     # No usable baseline: wipe the stored snapshot.
     cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     # Local's own committed identification is B, contradicting A, with no
@@ -125,8 +122,7 @@ def _seed_partial_local_identification(cloud, *, local_genus, local_species):
     _sync(cloud)
     obs = models.ObservationDB.get_observation(local_id)
     cloud_id = obs["cloud_id"]
-    cloud.rows[cloud_id]["selected_sporely_taxon_id"] = 83668
-    cloud.rows[cloud_id]["taxon_identity_state"] = "sporely_v2"
+    cloud.edit_from_other_device(cloud_id, selected_sporely_taxon_id=83668, taxon_identity_state="sporely_v2")
     cloud_sync._clear_cloud_observation_snapshot(cloud_id)
     _edit_locally(local_id, genus=local_genus, species=local_species)
     return local_id, cloud_id
@@ -316,6 +312,16 @@ def test_picker_resolution_to_the_cloud_concept_clears_the_conflict(env):
     ).to_row()
     _edit_locally(local_id, genus="Conocybe", species="rugosa", allow_nulls=True, **proven)
 
+    _sync(cloud)
+    # The review rule: the review ends by the user's resolution. The picker
+    # made the identity agree; the desktop's own guess is left to choose.
+    manual, errors = cloud_sync.finalize_sync_candidates(cloud, [{"local_id": local_id, "cloud_id": cloud_id}])
+    assert errors == [] and [r["field"] for r in manual[0]["detail"]["field_rows"]] == ["species_guess"]
+    resolved = cloud_sync.resolve_conflict_plan(cloud, local_id, cloud_id=cloud_id, plan={
+        "baseline": manual[0]["detail"]["plan_baseline"],
+        "items": [{"kind": "field", "field": "species_guess", "choice": "local"}],
+    })
+    assert resolved["settled"], resolved
     result = _sync(cloud)
 
     assert not any("needs review" in str(e).lower() for e in result.get("errors") or []), result["errors"]
@@ -335,11 +341,12 @@ def test_picker_resolution_to_a_different_concept_stays_under_review_not_a_clear
     with no baseline — the ALREADY-covered case
     (tests/test_cloud_identity_fail_closed.py::
     test_no_baseline_disagreement_stays_under_review_and_blocks_the_next_push):
-    the identity RPC is withheld and the observation stays under review, but
-    ordinary fields (here, genus/species) are still pushed per that existing
-    accepted partial-push policy. It must NOT go through the explicit-clear
-    path either (there is still no baseline to justify a clear), and it must
-    NOT silently bind the cloud to 99001 without review.
+    the identity is withheld and the observation stays under review. D3:
+    genus/species belong to the identity unit (D0 §4.1), which is withheld
+    whole, so the names do not go out without their concept either (that
+    would write the new names beside the old 83668). It must NOT go through
+    the explicit-clear path (there is still no baseline to justify a clear),
+    and it must NOT silently bind the cloud to 99001 without review.
     """
     cloud = env
     local_id, cloud_id = _seed_contradictory_observation(cloud)
@@ -358,14 +365,15 @@ def test_picker_resolution_to_a_different_concept_stays_under_review_not_a_clear
     assert local["sync_status"] == "dirty"
     assert any("needs review" in str(e).lower() for e in result.get("errors") or [])
     row = cloud.rows[cloud_id]
-    # Ordinary fields go out per the existing accepted partial-push policy...
-    assert (row["genus"], row["species"]) == ("Amanita", "muscaria")
-    # ...but the identity itself is withheld, never silently bound to 99001.
+    # The whole identity unit is withheld: never silently bound to 99001,
+    # and no new names beside the old concept.
     assert row["selected_sporely_taxon_id"] == 83668
-    select_rpcs = [p for name, p in cloud.rpcs if name == "set_observation_selected_taxon_v2"]
-    assert select_rpcs == [], "the identity RPC is withheld while under review, not silently issued"
-    clear_rpcs = [p for name, p in cloud.rpcs if name == "set_observation_identification_v2"]
-    assert clear_rpcs == [], "resolving to a new concept is a selection, not a clear"
+    assert (row["genus"], row["species"]) == ("Conocybe", "rugosa")
+    assert cloud.select_rpcs_since() == [], "the identity is withheld while under review, not silently issued"
+    assert cloud.clear_rpcs_since() == [], "resolving to a new concept is a selection, not a clear"
+    assert cloud.identity_saves_since() == []
+    # The local pick is kept for the review.
+    assert TaxonIdentity.from_row(local).sporely_taxon_id == 99001
 
 
 # ── (d): does a manual free-text rename (the supported non-picker action) ───
@@ -378,8 +386,8 @@ def test_manual_free_text_rename_does_not_clear_a_no_baseline_contradiction(env)
     `_on_taxon_identity_field_edited`, the same path Stage C's explicit-clear
     fix targets for a KNOWN baseline) — does NOT clear this conflict. Stage
     C's explicit-clear condition requires a stored baseline proving a
-    previously-synced identity (`_maybe_clear_stale_cloud_identity` returns
-    False immediately when `baseline_obs is None`), which Case F lacks by
+    previously-synced identity (since D3 `identity_clear_allowed` in
+    `observation_save_push` refuses when there is no baseline), which Case F lacks by
     definition. Renaming to yet another committed name (C) still contradicts
     the cloud's A and is still not a local identity claim, so the SAME guard
     keeps blocking it. There is no local UI action other than a picker
@@ -425,6 +433,7 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     assert under_review(_local(local_id))
 
     patches_before = len(cloud.patches)
+    rpcs_before = len(cloud.rpcs)
     _edit_locally(local_id, sharing_scope="private")
     result = _sync(cloud)
 
@@ -434,12 +443,16 @@ def test_public_to_private_narrowing_propagates_while_blocked(env):
     # were before the privacy change.
     assert (row["genus"], row["species"]) == ("Conocybe", "rugosa")
     assert row["selected_sporely_taxon_id"] == 83668
-    new_patches = cloud.patches[patches_before:]
-    assert new_patches, "the visibility PATCH must have been issued"
-    assert all(set(p.keys()) <= {"visibility"} for p in new_patches), (
+    assert cloud.patches[patches_before:] == [], "no PATCH: the narrowing is a versioned save (D0 §8)"
+    saves = cloud.rpcs[rpcs_before:]
+    assert [name for name, _params in saves] == ["save_observation"], saves
+    [(_name, params)] = saves
+    assert params["p_changes"] == {"visibility": "private"}, (
         "the privacy exception must carry ONLY the visibility column, nothing else"
     )
-    assert cloud.rpcs == [], "no identity RPC piggybacks on the privacy exception"
+    assert params.get("p_identity") is None and params.get("p_location") is None, (
+        "no identity or location operation piggybacks on the privacy exception"
+    )
 
     # The observation stays under review: the conflict marker is not
     # cleared and no baseline is falsely stored by the visibility PATCH.

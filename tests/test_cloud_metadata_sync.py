@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 
@@ -7,7 +8,18 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from utils.cloud_sync_impl import child_identity
+
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
 
 
 @pytest.fixture(autouse=True)
@@ -15,8 +27,7 @@ def _isolate_spore_summary_sync(monkeypatch):
     """Observation metadata tests do not exercise spore-summary networking."""
     from utils import reference_cloud_sync
 
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *args, **kwargs: 0)
     monkeypatch.setattr(
         reference_cloud_sync,
@@ -139,6 +150,7 @@ def _init_metadata_sync_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -247,19 +259,18 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
-    monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
+    # D3: the acknowledgement stores the baseline itself (not stubbed).
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     baseline_remote = {
         "id": "cloud-obs-1",
         "desktop_id": 1,
+        "row_version": 1,
         "date": "2026-05-01",
         "genus": "Agaricus",
         "species": "campestris",
@@ -303,6 +314,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     push_calls: list[dict] = []
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -313,7 +325,7 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -325,16 +337,12 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         def set_desktop_id(self, *args, **kwargs):
             return None
 
-        def push_observation(self, obs, remote_obs=None, **kwargs):
-            payload = dict(obs)
-            push_calls.append(payload)
-            for key, value in payload.items():
-                if key in {"id", "user_id", "desktop_id"}:
-                    continue
-                remote_state[key] = value
-            remote_state["id"] = "cloud-obs-1"
-            remote_state["desktop_id"] = 1
-            return "cloud-obs-1"
+    # D3: the real save scheduler, against a save_observation double over
+    # the one remote row (not this module's accepting stub).
+    from tests.save_observation_server import install_save_rpc
+
+    client = DummyClient()
+    install_save_rpc(client, lambda: [remote_state], user_id="user-123")
 
     models.ObservationDB.update_observation(
         1,
@@ -347,10 +355,11 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: _snapshot_observation(baseline_remote))
 
     result = cloud_sync.sync_all(
-        DummyClient(),
+        client,
         sync_images=False,
         materialize_remote_images=False,
     )
+    push_calls.extend(call["params"] for call in client.saves.calls if call["rpc"] == "save_observation")
 
     conn = sqlite3.connect(db_path)
     try:
@@ -361,10 +370,14 @@ def test_sync_all_refreshes_remote_after_push_and_preserves_remote_only_metadata
         conn.close()
 
     assert len(list_calls) == 2
-    assert push_calls and push_calls[0]["genus"] == "Agaricus"
-    assert push_calls[0]["species"] == "arvensis"
-    assert push_calls[0]["species_guess"] == "Agaricus arvensis"
-    assert push_calls[0]["notes"] == "cloud note"
+    # One versioned save carries the local identity unit (the name; the
+    # server derives species_guess) and never echoes the cloud-only note.
+    assert len(push_calls) == 1
+    assert push_calls[0]["p_identity"]["genus"] == "Agaricus"
+    assert push_calls[0]["p_identity"]["species"] == "arvensis"
+    assert "notes" not in push_calls[0]["p_changes"]
+    assert remote_state["species_guess"] == "Agaricus arvensis"
+    assert remote_state["notes"] == "cloud note"
     assert row == ("Agaricus", "arvensis", "cloud note", "synced")
     assert result["pushed"] == 1
     assert result["pulled"] == 1
@@ -401,13 +414,13 @@ def test_sync_all_ends_progress_on_neutral_finalizing_message(monkeypatch, tmp_p
     )
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -417,7 +430,7 @@ def test_sync_all_ends_progress_on_neutral_finalizing_message(monkeypatch, tmp_p
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -445,26 +458,21 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     db_path = tmp_path / "sporely.db"
     sqlite3.connect(db_path).close()
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
     monkeypatch.setattr(cloud_sync, "_load_local_observation_lookup", lambda: ({}, {}))
     monkeypatch.setattr(
         cloud_sync, "_find_local_observation_for_remote_cached",
         lambda *a, **k: (None, cloud_sync.KEY_FREE),
     )
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: "")
-    monkeypatch.setattr(
-        cloud_sync,
-        "_pull_remote_measurements_for_images",
-        lambda client, ids: [{"id": "m1", "image_id": "img-1"}],
-    )
+    pass
     monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **k: 1)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
 
     class DummyClient:
-        def pull_bulk_image_metadata(self, ids):
+        get_observation_child_inventory = inventory_from_photo_rows
+        def cloud_photo_rows(self, ids):
             return [{"id": "img-1", "observation_id": "cloud-obs-1"}]
 
         def set_desktop_id(self, *args, **kwargs):
@@ -481,11 +489,10 @@ def test_pull_all_emits_phase_progress_messages(monkeypatch, tmp_path):
     )
 
     assert "Checking local metadata cache…" in messages
-    assert "Loading cloud image metadata…" in messages
-    assert "Loading cloud measurements…" in messages
-    # EXIF check announced before the image-metadata fetch.
-    assert messages.index("Checking local metadata cache…") < messages.index("Loading cloud image metadata…")
-    assert messages.index("Loading cloud image metadata…") < messages.index("Loading cloud measurements…")
+    # R2a: no bulk child fetch; each observation's children are its own read.
+    assert "Loading cloud image metadata…" not in messages
+    assert messages.index("Checking local metadata cache…") < messages.index(
+        "Observation: Checking cloud observation 1/1…")
 
 
 def test_sync_all_emits_preflight_message_between_calibration_push_and_observation(monkeypatch, tmp_path, capsys):
@@ -520,13 +527,13 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
     )
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
@@ -536,7 +543,7 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
         def list_remote_calibrations(self):
             return []
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -572,7 +579,6 @@ def test_sync_all_emits_preflight_message_between_calibration_push_and_observati
     assert "observation preflight: complete" in output
     assert "observation preflight: remote observations refreshed count=" in output
     assert "pull preflight: candidate build complete count=" in output
-    assert "pull preflight: cloud image metadata fetched" in output
     assert "pull preflight: complete" in output
 
 
@@ -607,7 +613,7 @@ def test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_linked_cloud_user_id", lambda: "user-123")
     monkeypatch.setattr(cloud_sync, "_save_linked_cloud_user_id", lambda user_id: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
 
     remote_state = {
@@ -638,10 +644,11 @@ def test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match
     monkeypatch.setattr(client, "fetch_current_user_id", lambda: "user-123")
     monkeypatch.setattr(client, "list_remote_observations", lambda: [dict(remote_state)])
     monkeypatch.setattr(client, "list_remote_calibrations", lambda: [])
-    monkeypatch.setattr(client, "pull_bulk_image_metadata", lambda obs_cloud_ids: [])
+    pass
     monkeypatch.setattr(client, "pull_image_metadata", lambda cloud_id, include_deleted_for_sync=False: [])
+    monkeypatch.setattr(client, "get_observation_child_inventory", lambda cid, _c=client: inventory_from_reads(_c, cid))
     monkeypatch.setattr(client, "pull_measurements_for_images", lambda image_cloud_ids: [])
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patch_calls.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patch_calls.append((path, dict(payload))))
     monkeypatch.setattr(client, "_post", lambda *args, **kwargs: pytest.fail("no-op push should not POST"))
 
     first_result = cloud_sync.push_all(
@@ -688,14 +695,12 @@ def test_pull_all_keeps_conflict_fields_local_and_reports_review_needed(monkeypa
     )
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
     baseline_remote = {
@@ -715,13 +720,14 @@ def test_pull_all_keeps_conflict_fields_local_and_reports_review_needed(monkeypa
     remote_current = dict(baseline_remote, genus="Remote genus")
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
         def list_remote_observations(self):
             return [dict(remote_current)]
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -758,13 +764,11 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     _insert_observation(db_path, cloud_id="cloud-obs-1")
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *args, **kwargs: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *args, **kwargs: "")
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cloud_sync,
@@ -785,6 +789,7 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     baseline_remote = {
         "id": "cloud-obs-1",
         "desktop_id": 1,
+        "row_version": 1,
         "date": "2026-05-01",
         "genus": "Agaricus",
         "species": "campestris",
@@ -799,13 +804,14 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
     remote_current = dict(baseline_remote, notes="remote note")
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_photo_rows
         def fetch_current_user_id(self):
             return "user-123"
 
         def list_remote_observations(self):
             return [dict(remote_current)]
 
-        def pull_bulk_image_metadata(self, obs_cloud_ids):
+        def cloud_photo_rows(self, obs_cloud_ids):
             return []
 
         def pull_image_metadata(self, cloud_id, include_deleted_for_sync=False):
@@ -846,6 +852,9 @@ def test_pull_all_reports_deleted_remote_observations_in_sync_summary(monkeypatc
 
 
 def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client = cloud_sync.SporelyCloudClient("token", "user-123")
     posted_payloads: list[dict] = []
 
@@ -854,11 +863,10 @@ def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: True)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: True)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted_payloads.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-image-11"}],
+        lambda path, payload, **_write_kw: posted_payloads.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-image-11"}],
     )
 
     monkeypatch.setattr(child_identity, "committed_parent_cloud_id", lambda table, row: "cloud-obs-1")
@@ -887,6 +895,7 @@ def test_push_image_metadata_marks_reencoded_uploads_as_exif_safe(monkeypatch):
 
 
 class _RecordingMeasurementClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """Real client with `_get` stubbed to record the batched fetch requests."""
 
     def __init__(self, rows_by_image=None):

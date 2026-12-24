@@ -72,9 +72,25 @@ MAIN_DATABASE_TABLES: dict[str, InventoryPolicy] = {
     # Sync-integrity B2: the local sync state (baselines, intents, reviews):
     # cloud transport state, restored with a backup, never exported.
     "observation_sync_baselines": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # D3: the frozen create marker (D0 §10), the same kind of state.
+    "observation_sync_create_markers": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_intents": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_meta": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "observation_sync_reviews": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # Desktop sync redesign S3: one baseline per linked photo and measurement.
+    "child_sync_baselines": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # S4: child operation records, pending jobs, resolution tokens and staged
+    # file installs: the same kind of state.
+    "observation_sync_child_ops": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    "observation_sync_job_outputs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    "sync_pending_file_installs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # R2c: "keep only on this device", one record per local row.
+    "sync_kept_local_photos": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    "sync_kept_local_measurements": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # R5: the user's measurement deletions still to be sent (a restore empties it).
+    "measurement_tombstones": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
+    # R2c: the acknowledged local media signature, one entry per photo.
+    "sync_photo_media_signatures": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "portable_import_provenance": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),
     "session_logs": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.DEPENDENCY),
     "settings": InventoryPolicy(BackupPolicy.EXACT, PortablePolicy.EXCLUDE),

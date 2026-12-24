@@ -1211,7 +1211,8 @@ def _ensure_image_tombstones_table(cursor: sqlite3.Cursor) -> None:
             local_image_id INTEGER,
             image_type TEXT,
             filepath TEXT,
-            original_filepath TEXT
+            original_filepath TEXT,
+            intent TEXT NOT NULL DEFAULT 'unknown' CHECK (intent IN ('local', 'observed', 'unknown'))
         )
         """
     )
@@ -2103,11 +2104,9 @@ def init_database(
         "ALTER TABLE observations ADD COLUMN location_public INTEGER DEFAULT 1",
         "ALTER TABLE observations ADD COLUMN location_precision TEXT DEFAULT 'exact'",
         "ALTER TABLE observations ADD COLUMN spore_data_visibility TEXT DEFAULT 'public'",
-        # Local-only cache of the last sync's public spore-mosaic input signature
-        # (SHA-1 over eligible measurements + source-file fingerprints + pipeline
-        # version). Never synced to cloud. Cleared when local mosaic inputs
-        # change (see _clear_local_mosaic_signature). NULL means "no cached
-        # signature yet"; treated as "always rebuild".
+        # Local-only, never synced: what the served public spore mosaic was made
+        # from, ``<input digest>:<tiles>:<key>`` (an older build stored the digest
+        # alone); ``observation_sync_state.store_mosaic_evidence``.
         "ALTER TABLE observations ADD COLUMN mosaic_signature TEXT",
         "ALTER TABLE images ADD COLUMN cloud_id TEXT",
         "ALTER TABLE images ADD COLUMN synced_at TIMESTAMP",
@@ -2144,9 +2143,17 @@ def init_database(
     # of the settings snapshots and the legacy dirty rows.
     from .observation_sync_state import ensure_observation_sync_state_schema
 
-    ensure_observation_sync_state_schema(cursor)
+    sync_state_counts = ensure_observation_sync_state_schema(cursor)
+    # A staged file install a crash interrupted is dropped, both files kept (V2).
+    from .observation_sync_state import drop_interrupted_file_installs
+
+    sync_state_counts["file_installs_dropped"] = drop_interrupted_file_installs(cursor)
 
     conn.commit()
+    # The migrations' report (desktop sync redesign §10.4): once, after commit.
+    moved = {key: value for key, value in (sync_state_counts or {}).items() if value}
+    if moved:
+        print(f"[sync_state] local sync state migrated: {moved}", flush=True)
     conn.close()
 
     if run_model_backfills:

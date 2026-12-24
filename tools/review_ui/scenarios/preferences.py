@@ -127,7 +127,48 @@ def _credential_prompt_missing(context: ReviewContext) -> QWidget:
     return dialog
 
 
+def _sync_log_upload_again(context: ReviewContext) -> QWidget:
+    """The Sync log with an uncertain create (D0 §10): Upload again."""
+    from PySide6.QtCore import QCoreApplication
+
+    from ui.main_window import build_sync_log_dialog
+
+    text = "\n".join([
+        "Status: error",
+        "Summary: Cloud sync finished with 1 error.",
+        "Errors: 1",
+        "",
+        "Raw sync errors:",
+        "- obs 42: create uncertain: its INSERT got no answer and the cloud has no row with "
+        "its sync key; it is not uploaded again until you choose to",
+        "",
+        "Blocked observations:",
+        "- Observation 42: Cortinarius violaceus",
+        '  Reason: The upload of this observation may not have reached the cloud, and the cloud '
+        'has no copy of it. Choose "Upload again" in the sync log to create it.',
+    ])
+    dialog = build_sync_log_dialog(
+        context.host, text, [(QCoreApplication.translate("MainWindow", "Upload again"), lambda: None)],
+    )
+    dialog.show()
+    _settle(0.2)
+    return dialog
+
+
 def register_preferences_scenarios(registry: ScenarioRegistry) -> None:
+    for theme, locale in (("light", "nb_NO"), ("dark", "nb_NO"), ("light", "de_DE")):
+        registry.register(
+            ReviewScenario(
+                id=f"preferences.sync-log-upload-again-{locale[:2]}{'-dark' if theme == 'dark' else ''}",
+                group="preferences",
+                title=f"Sync log: an uncertain upload, Upload again ({locale[:2]}{', dark' if theme == 'dark' else ''})",
+                description="A create whose answer was lost and whose cloud copy was not found waits for the user (D0 §10).",
+                build=_sync_log_upload_again,
+                viewport=(760, 460),
+                locale=locale,
+                theme=theme,
+            )
+        )
     for theme in ("light", "dark"):
         suffix = "" if theme == "light" else "-dark"
         registry.register(

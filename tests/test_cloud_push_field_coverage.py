@@ -1,7 +1,7 @@
 """Systematic coverage: a desktop push sends only what the desktop edited.
 
 One authoritative classification of every ``observation_images`` column the
-desktop sends (``image_push._IMAGE_*_FIELDS``) and, per field and per image
+desktop sends (``reconcile_child.PHOTO_*_FIELDS``) and, per field and per image
 write path, the real push code with only HTTP faked: web-created state with web
 values in every field and a matching baseline, one desktop edit, then assert
 that no other field is sent with a value different from the cloud's.
@@ -14,10 +14,15 @@ import json
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import push_photo_pass  # noqa: E402
 from utils.cloud_sync_impl import baseline as baseline_mod
-from utils.cloud_sync_impl import image_push
-from utils.cloud_sync_impl.image_push import _image_patch_matches_remote
+from tests.sync_state_helpers import linked_observation_for
+from utils.cloud_sync_impl import reconcile_child
+from utils.cloud_sync_impl.reconciliation import compare
 from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at_to_local
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 USER_ID = "user-123"
 OBS = "cloud-obs-7000"
@@ -25,8 +30,8 @@ CID = "c-7000"
 UUID_B, UUID_C = "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
 
 _CLASSES = (
-    image_push._IMAGE_THREE_WAY_FIELDS, image_push._IMAGE_FILL_ONLY_FIELDS,
-    image_push._IMAGE_UPLOAD_OWNED_FIELDS, image_push._IMAGE_STRUCTURAL_FIELDS,
+    reconcile_child.PHOTO_CONTENT_FIELDS, reconcile_child.PHOTO_FILL_ONLY_FIELDS,
+    tuple(reconcile_child._PHOTO_ATTACH_FIELDS), reconcile_child.PHOTO_STRUCTURAL_FIELDS,
 )
 
 # Web values (cloud form) for every column; desktop edit values (local form).
@@ -55,6 +60,7 @@ EDIT = {
 def _web_row() -> dict:
     return {
         "id": CID, "observation_id": OBS, "user_id": USER_ID, "deleted_at": None,
+        "updated_at": "2026-10-16T00:00:00+00:00", "row_version": 3,
         "storage_path": f"{USER_ID}/{OBS}/0_web.webp", "storage_exif_safe": True,
         "upload_mode": "full", "source_width": 540, "source_height": 960,
         "stored_width": 540, "stored_height": 960, "stored_bytes": 22946, **WEB,
@@ -64,7 +70,7 @@ def _web_row() -> dict:
 def _local_row(**edit) -> dict:
     row = {k: v for k, v in WEB.items() if k != "original_filename"}
     row.update({
-        "id": 7001, "observation_id": 7000, "cloud_id": CID, "filepath": "/tmp/7001.webp",
+        "id": 7001, "observation_id": None, "cloud_id": CID, "filepath": "/tmp/7001.webp",
         "captured_at": _cloud_image_captured_at_to_local(WEB["captured_at"]),
         "sample_source": "Spore_print", "gps_source": 1, "ai_crop_is_custom": 1,
         "source_role": None, "file_purpose": None, "synced_at": "2026-10-16T00:00:00Z",
@@ -80,9 +86,8 @@ def test_every_column_the_desktop_sends_is_classified():
         "original_filename", "storage_exif_safe",
     }
     assert sent - classified == set()
-    # No column is in two classes; protection and adoption share one list.
+    # No column is in two classes.
     assert sum(len(c) for c in _CLASSES) == len(classified)
-    assert set(image_push._ADOPTABLE_IMAGE_FIELDS) <= set(image_push._IMAGE_THREE_WAY_FIELDS)
     # The real payload carries nothing unclassified.
     client, patches = _client(None, _web_row())
     client.push_image_metadata(_local_row(upload_mode="reduced", stored_bytes=1), OBS, "")
@@ -93,16 +98,28 @@ def _client(monkeypatch, remote):
     client = cloud_sync.SporelyCloudClient("token", USER_ID)
     patches = []
     client._get = lambda path: [dict(remote)] if path.startswith(f"observation_images?id=eq.{CID}") else []
-    client._patch = lambda path, payload: patches.append((path, dict(payload))) or [{}]
-    client._set_observation_media_keys = lambda *a, **k: None
+    client._patch = lambda path, payload, **_write_kw: patches.append((path, dict(payload))) or [
+        {**remote, **payload}]
+    linked_observation_for(OBS)
     baseline_mod._store_cloud_observation_snapshot(OBS, json.dumps({
         "schema_version": 2, "observation": {"id": OBS}, "images": [dict(remote)], "measurements": [],
     }))
     return client, patches
 
 
+def _same_as_cloud(key, value, remote) -> bool:
+    if key not in remote:
+        return key == "user_id"             # the PATCH filter column
+    if key == "captured_at":
+        return compare.same_photo(key, cloud_sync._normalize_image_captured_at_for_cloud(value, local=False),
+                                  remote[key])
+    if key in compare.PHOTO_FIELDS:
+        return compare.same_photo(key, value, remote[key])
+    return reconcile_child._same_raw(value, remote[key])
+
+
 def _changed_keys(body: dict, remote: dict) -> set[str]:
-    return {k for k, v in body.items() if not _image_patch_matches_remote({k: v}, remote)}
+    return {k for k, v in body.items() if not _same_as_cloud(k, v, remote)}
 
 
 def _push(path, client, img, remote, monkeypatch):
@@ -111,13 +128,10 @@ def _push(path, client, img, remote, monkeypatch):
     elif path == "replace":
         client.push_image_metadata(img, OBS, f"{USER_ID}/{OBS}/0_v2.webp", remote_row=remote)
     elif path == "resolution":
-        client._explicit_conflict_resolution = True
         client.push_image_metadata(img, OBS, "", remote_row=remote)
     elif path == "drift":
         monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _o: [dict(img)])
-        monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _o: {})
-        monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_a: True)
-        cloud_sync._reconcile_metadata_only_linked_images(client, {"id": 7000}, OBS, [remote])
+        push_photo_pass(client, {"id": linked_observation_for(OBS)}, OBS, [remote])
 
 
 @pytest.mark.parametrize("path", ["refresh", "replace", "drift", "resolution"])
@@ -165,16 +179,19 @@ _OBS_WEB = {
 }
 
 
-# Stop-rule finding (not fixed this round): the desktop stores a derived
-# species_guess ("Genus species") and sends it as a local edit, over a web
-# species_guess or after a web genus/species change.
-_DERIVED_GUESS = pytest.mark.xfail(strict=True, reason="derived species_guess sent as a desktop edit")
-_OBS_CASES = [pytest.param(f, marks=_DERIVED_GUESS) if f in {"genus", "species", "species_guess"} else f
-              for f in sorted(_OBS_WEB)]
+_OBS_CASES = sorted(_OBS_WEB)
+
+
+def _differs(value, other) -> bool:
+    return value != other and str(value) != str(other)
 
 
 @pytest.mark.parametrize("field", _OBS_CASES)
 def test_only_the_edited_observation_field_is_sent_changed(env, field):
+    """D3: one save_observation per observation carries only the edited
+    unit (its p_changes) and no identity or location operation; the web's
+    field (including a web genus/species/species_guess, which the desktop
+    once re-sent as a derived guess) survives in the cloud row."""
     cloud, local_id, cloud_id = env
     cloud.edit_from_other_device(cloud_id, **{field: _OBS_WEB[field]})
     desk_field = "location" if field == "notes" else "notes"
@@ -184,16 +201,27 @@ def test_only_the_edited_observation_field_is_sent_changed(env, field):
     _sync(cloud)
 
     for patch in cloud.patches:
-        changed = {k for k, v in patch.items() if k != "user_id" and v != before.get(k)
-                   and str(v) != str(before.get(k))}
+        changed = {k for k, v in patch.items() if k != "user_id" and _differs(v, before.get(k))}
         assert changed <= {desk_field}, (field, changed)
+    saves = [call["params"] for call in cloud.saves.calls if call["rpc"] == "save_observation"]
+    assert saves, "the desktop edit was not sent"
+    for params in saves:
+        changed = {k for k, v in (params.get("p_changes") or {}).items() if _differs(v, before.get(k))}
+        assert changed <= {desk_field}, (field, params)
+        assert params.get("p_identity") is None and params.get("p_location") is None, (field, params)
+    after = cloud.rows[cloud_id]
+    moved = {k for k in set(after) | set(before)
+             # user_id: the save double's owner column on the fake's rows.
+             if k not in {"updated_at", "row_version", "user_id"} and _differs(after.get(k), before.get(k))}
+    assert moved == {desk_field}, (field, moved)
     assert str(cloud.rows[cloud_id][field]) == str(_OBS_WEB[field])  # value, not JSON type
 
 
 @pytest.mark.parametrize("field", ["habitat_host_genus", "habitat", "open_comment", "habitat_host_species"])
 def test_observation_blank_local_text_never_turns_cloud_null_into_empty(env, field):
     cloud, local_id, cloud_id = env
-    cloud.rows[cloud_id][field] = None
+    # A web edit (bumps row_version where the value changes).
+    cloud.edit_from_other_device(cloud_id, **{field: None})
     models.ObservationDB.update_observation(local_id, **{field: "", "notes": "desktop value"})
 
     _sync(cloud)

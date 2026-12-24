@@ -17,9 +17,10 @@ there.
 Nothing that decides an outcome here is stubbed. The database is built by
 ``database.schema.init_database``; the observation is written by
 ``database.models.ObservationDB``; the identity repair is
-``database.audit_observation_identity``; the push is
-``cloud_sync.SporelyCloudClient.push_observation`` with only the HTTP
-boundary replaced; the pull is ``cloud_sync._apply_remote_observation_fields``.
+``database.audit_observation_identity``; the push is the real
+``cloud_sync.sync_all`` (D3: one version-checked ``save_observation``) with
+only the network replaced by the D0 server fake; the pull is
+``cloud_sync._apply_remote_observation_fields``.
 """
 from __future__ import annotations
 
@@ -255,6 +256,30 @@ def _observation_row(db_path: Path, obs_id: int) -> dict:
 _REPAIRABLE_COLUMNS = {"genus", "species", "sporely_taxon_id", *IDENTITY_COLUMNS}
 
 
+def _synced_then_repaired(tmp_path, monkeypatch, artifact):
+    """Observation 917 synced to its cloud row ``917`` before the repair (the
+    INSERT's row is the baseline), then repaired locally (``mark_dirty``: the
+    repair's path for a linked row). Returns the cloud,
+    the database, the observation id and the cloud row before the push."""
+    import copy
+
+    import database.models as _models
+    from tests.test_live_provider_identity_resolution import _cloud_class, run_sync, sync_profile
+
+    db_path = sync_profile(tmp_path, monkeypatch)
+    monkeypatch.setattr(_models, "get_database_path", lambda: db_path, raising=False)
+    obs_id = _build_917(db_path)
+    cloud = _cloud_class()(first_id=917)
+    assert run_sync(cloud)["errors"] == []
+    assert str(_observation_row(db_path, obs_id)["cloud_id"]) == "917"
+    report = audit(read_desktop_rows(db_path), artifact, origin="desktop")
+    # A linked row's repair marks it dirty, so the next sync pushes it.
+    stats = apply_repairs(report, observation_db_path=db_path, release_id=None, gate=_OPEN_GATE,
+                          mark_dirty=True)
+    assert stats.marked_dirty == 1
+    return cloud, db_path, obs_id, copy.deepcopy(cloud.rows["917"])
+
+
 # ── Part C ──────────────────────────────────────────────────────────────────
 
 
@@ -372,42 +397,34 @@ def test_917_survives_save_and_reload(tmp_path, monkeypatch, artifact):
 
 
 def test_917_pushes_the_proven_identity_and_nothing_else(tmp_path, monkeypatch, artifact):
-    """Sync sends the proven Sporely ID through the guarded RPC only."""
-    from utils.cloud_sync import SporelyCloudClient
+    """Sync sends the proven Sporely ID as the save's one identity operation
+    (with its provider tuple and the restored name) and nothing else: no
+    other observation field, no identity column outside the operation."""
+    from tests.test_live_provider_identity_resolution import run_sync
 
-    db_path = _fresh_db(tmp_path, monkeypatch)
-    obs_id = _build_917(db_path)
-    report = audit(read_desktop_rows(db_path), artifact, origin="desktop")
-    apply_repairs(report, observation_db_path=db_path, release_id=None, gate=_OPEN_GATE)
-    row = _observation_row(db_path, obs_id)
-    row["cloud_id"] = "917"
+    cloud, _db_path, _obs_id, before = _synced_then_repaired(tmp_path, monkeypatch, artifact)
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
 
-    remote = {"id": 917, "selected_sporely_taxon_id": None}
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "917"
-    patches: list[tuple] = []
-    rpcs: list[tuple] = []
-    client._patch = lambda *args, **kwargs: patches.append((args, kwargs))
-    client._rpc = lambda name, payload: rpcs.append((name, payload))
-
-    client.push_observation(row, remote_obs=remote)
-
-    assert rpcs == [
-        ("set_observation_identification_v2",
-         {"p_observation_id": 917, "p_sporely_taxon_id": 7821, "p_identity_state": "sporely_v2",
-          "p_source_system": "nortaxa", "p_namespace": "nortaxa_taxon_id", "p_external_id": "53482",
-          "p_raw_external_id": "NBIC:53482", "p_write_name": False,
-          "p_genus": None, "p_species": None, "p_common_name": None}),
-    ]
-    # Identity provenance is never an ordinary observation field; the guarded
-    # RPC stays the only identity channel.
-    for args, kwargs in patches:
-        payload = next(
-            (a for a in args if isinstance(a, dict)),
-            kwargs.get("payload") or kwargs.get("data") or {},
-        )
-        assert not (set(payload) & set(IDENTITY_COLUMNS))
+    (save,) = cloud.sent_saves(since)
+    assert save["p_identity"] == {
+        "action": "set_sporely", "sporely_taxon_id": 7821,
+        "genus": "Entoloma", "species": "conferendum", "common_name": None,
+        "provider": {"source_system": "nortaxa", "namespace": "nortaxa_taxon_id",
+                     "external_id": "53482", "raw_external_id": "NBIC:53482"},
+        "fallback": "external_unresolved"}
+    # A taxon replacement carries the assessment (D0 §4.4): here its clear.
+    assert save["p_changes"] == {"red_list_category": None, "red_list_categories_json": None}
+    assert save.get("p_location") is None
+    # Identity provenance is never an ordinary observation field; the save's
+    # identity operation stays the only identity channel.
+    assert cloud.identity_outside_save() == [] and cloud.other_rpcs() == []
+    after = cloud.rows["917"]
+    moved = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    assert moved <= {"genus", "species", "species_guess", "selected_sporely_taxon_id", "taxon_identity_state",
+                     "taxon_identity_source_system", "taxon_identity_namespace", "taxon_identity_external_id",
+                     "taxon_identity_raw_external_id", "row_version", "updated_at"}, moved
+    assert (after["selected_sporely_taxon_id"], after["taxon_identity_raw_external_id"]) == (7821, "NBIC:53482")
 
 
 def test_917_survives_the_pull_that_follows_the_push(tmp_path, monkeypatch, artifact):
@@ -495,32 +512,18 @@ def test_a_later_correct_selection_does_not_rewrite_the_historical_snapshot(
     checkable form of "the snapshot is immutable" is that the entire repair
     plus push emits no write naming the snapshot or its resolution link.
     """
-    from utils.cloud_sync import SporelyCloudClient
+    from tests.test_live_provider_identity_resolution import run_sync
 
-    db_path = _fresh_db(tmp_path, monkeypatch)
-    obs_id = _build_917(db_path)
-    report = audit(read_desktop_rows(db_path), artifact, origin="desktop")
-    apply_repairs(report, observation_db_path=db_path, release_id=None, gate=_OPEN_GATE)
-    row = _observation_row(db_path, obs_id)
-    row["cloud_id"] = "917"
+    cloud, db_path, obs_id, _before = _synced_then_repaired(tmp_path, monkeypatch, artifact)
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
 
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "917"
-    written: list[str] = []
-    client._patch = lambda *args, **kwargs: written.append(str(args))
-    client._rpc = lambda name, payload: written.append(f"{name}:{payload}")
-
-    client.push_observation(
-        row, remote_obs={"id": 917, "selected_sporely_taxon_id": None}
-    )
-
-    joined = " ".join(written)
-    assert "identification_snapshot" not in joined
-    assert "resolution_link" not in joined
-    assert "set_observation_identification_v2" in joined
+    written = json.dumps([cloud.rpcs[since:], cloud.patches, cloud.posts], default=str)
+    assert "identification_snapshot" not in written
+    assert "resolution_link" not in written
+    assert [save["p_identity"]["action"] for save in cloud.sent_saves(since)] == ["set_sporely"]
     # The provider history the snapshot was derived from is also intact.
-    assert row["ai_selected_scientific_name"] == "Entoloma conferendum"
+    assert _observation_row(db_path, obs_id)["ai_selected_scientific_name"] == "Entoloma conferendum"
 
 
 # ── Part D ──────────────────────────────────────────────────────────────────
@@ -682,35 +685,18 @@ def test_53482_round_trips_through_repair_push_and_pull(
 ):
     """Part D step 6, as one pass over the whole corrected path."""
     from utils import cloud_sync
-    from utils.cloud_sync import SporelyCloudClient
+    from tests.test_live_provider_identity_resolution import run_sync
 
-    db_path = _fresh_db(tmp_path, monkeypatch)
-    obs_id = _build_917(db_path)
+    cloud, db_path, obs_id, _before = _synced_then_repaired(tmp_path, monkeypatch, artifact)
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert [save["p_identity"]["sporely_taxon_id"] for save in cloud.sent_saves(since)] == [7821]
 
-    report = audit(read_desktop_rows(db_path), artifact, origin="desktop")
-    apply_repairs(report, observation_db_path=db_path, release_id=None, gate=_OPEN_GATE)
-
-    row = _observation_row(db_path, obs_id)
-    row["cloud_id"] = "917"
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "917"
-    client._patch = lambda *args, **kwargs: None
-    rpcs: list[tuple] = []
-    client._rpc = lambda name, payload: rpcs.append((name, payload))
-    client.push_observation(row, remote_obs={"id": 917,
-                                             "selected_sporely_taxon_id": None})
-    assert rpcs[0][1]["p_sporely_taxon_id"] == 7821
-
-    # The cloud now reflects the selection, and the pull preserves it.
-    cloud_sync._apply_remote_observation_fields(obs_id, {
-        "id": 917, "desktop_id": obs_id, "date": "2026-09-14 10:30",
-        "genus": "Entoloma", "species": "conferendum",
-        "ai_selected_taxon_id": "NBIC:53482",
-        "ai_selected_scientific_name": "Entoloma conferendum",
-        "selected_sporely_taxon_id": 7821,
-        "visibility": "private", "spore_data_visibility": "private",
-    })
+    # The cloud now holds the selection, and pulling its row preserves it.
+    remote = dict(cloud.rows["917"])
+    assert (remote["selected_sporely_taxon_id"], remote["genus"], remote["species"]) == (
+        7821, "Entoloma", "conferendum")
+    cloud_sync._apply_remote_observation_fields(obs_id, remote)
 
     final = _observation_row(db_path, obs_id)
     identity = TaxonIdentity.from_row(final)
@@ -719,12 +705,11 @@ def test_53482_round_trips_through_repair_push_and_pull(
     assert identity.state == STATE_SPORELY
     assert (final["genus"], final["species"]) == ("Entoloma", "conferendum")
 
-    # A second push is a no-op: the remote already carries the selection.
-    rpcs.clear()
-    final["cloud_id"] = "917"
-    client.push_observation(final, remote_obs={"id": 917,
-                                               "selected_sporely_taxon_id": 7821})
-    assert rpcs == []
+    # A second sync is a no-op: the cloud already carries the selection.
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.sent_saves(since) == []
+    assert TaxonIdentity.from_row(_observation_row(db_path, obs_id)).sporely_taxon_id == 7821
 
 
 # ── The real Stage 3 artifact, when this machine has it ─────────────────────

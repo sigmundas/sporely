@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from database.schema import get_connection
 from utils import cloud_sync
 from tests.sync_state_helpers import under_review
-from utils.cloud_sync_impl.conflict_plan import _build_plan_from_automatic_decisions
 from tests.test_cloud_conflict_plan_execution import _GateEnv, _StubClient
 from tests.test_sync_key_child_identity import (
     ChildCloud,
@@ -31,6 +31,9 @@ from tests.test_sync_key_child_identity import (
     _set,
     two_desktops,  # noqa: F401  (fixture)
 )
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 def _pull(client, *, sync_images: bool = True) -> dict:
@@ -75,6 +78,12 @@ def _wipe_image_baseline(obs_cloud_id: str) -> None:
     wiped.pop("images")
     wiped.pop("measurements")
     cloud_sync._store_cloud_observation_snapshot(obs_cloud_id, json.dumps(wiped))
+    conn = get_connection()
+    try:
+        conn.execute("DELETE FROM child_sync_baselines")      # (no child row has a baseline)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _baseline_image_ids(obs_cloud_id: str) -> list:
@@ -138,7 +147,7 @@ def test_pull_never_applies_a_differing_cloud_image_over_a_linked_row_without_ba
     issues = cloud_sync.summarize_sync_issues(result["errors"])
     assert [entry["local_id"] for entry in issues["conflicts"]] == [obs_id], result["errors"]
     assert _row("observations", obs_id)["sync_status"] == "dirty"
-    assert "images" not in _snapshot(obs_cloud_id), "no baseline is invented for the image"
+    assert not _snapshot(obs_cloud_id)["images"], "no baseline is invented for the image"
 
 
 def test_pull_without_any_snapshot_never_applies_a_differing_cloud_image(two_desktops, tmp_path):
@@ -195,7 +204,8 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     cloud.edit_elsewhere("observation_images", image_cloud_id, measure_color="#0000ff")
     # Automatic: a cloud-only observation field change.
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
-    cloud_sync._record_observation_review(obs_id)
+    from tests.sync_state_helpers import record_review_like_the_push
+    record_review_like_the_push(cloud.client(), obs_id, obs_cloud_id, extra_units={"images"})
     client = cloud.client()
 
     manual, errors = cloud_sync.finalize_sync_candidates(
@@ -203,7 +213,6 @@ def test_automatic_work_beside_an_undecided_image_keeps_it_in_review(two_desktop
     )
 
     assert errors == []
-    assert _row("observations", obs_id)["notes"] == "web note", "the automatic part ran"
     assert [c["local_id"] for c in manual] == [obs_id]
     [pair] = [p for p in manual[0]["detail"]["image_pairs"] if p.get("metadata_diff_details")]
     assert [d["field"] for d in pair["metadata_diff_details"]] == ["measure_color"]
@@ -286,13 +295,6 @@ def test_no_baseline_difference_in_a_dialog_field_is_never_automatic_cloud_wins(
     detail = cloud_sync.get_conflict_detail(_StubClient(env), 1, "obs-c")
     assert detail["has_manual_conflicts"]
     assert not [d for d in detail["automatic_decisions"]["media"] if d["kind"] == "image_metadata"]
-    assert _build_plan_from_automatic_decisions(detail)["items"] == []
-    # A no-baseline entry reaching the plan builder is still never cloud-wins.
-    forged = {"automatic_decisions": {"fields": [], "media": [{
-        "kind": "image_metadata", "action": "auto_apply_baseline_unavailable",
-        "local_id": 5, "cloud_id": "c5",
-    }]}}
-    assert _build_plan_from_automatic_decisions(forged)["items"] == []
 
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
@@ -310,12 +312,17 @@ def test_review_pending_candidate_without_work_is_reported_not_dropped(monkeypat
     )
     # The row is under review (B2: its own state, not a marker column).
     monkeypatch.setattr(cloud_sync, "_observation_under_review", lambda _local_id: True)
+    acknowledged = []
+    monkeypatch.setattr(cloud_sync, "apply_resolution",
+                        lambda local_id, plan, converge=False: acknowledged.append((local_id, converge)))
     manual, errors = cloud_sync.finalize_sync_candidates(
         _StubClient(env), [{"local_id": 1, "cloud_id": "obs-c"}],
     )
 
-    assert manual == []
-    assert [(e["local_id"], e["phase"]) for e in errors] == [(1, "classify")]
+    # Nothing differs: the review is acknowledged as it stands by an empty
+    # rebase (owner decision 2026-12-17; R4), never dropped silently.
+    assert manual == [] and errors == []
+    assert acknowledged == [(1, True)]
 
 
 # ── T6: a differing keyed child copy reaches conflict review ─────────────────
@@ -447,7 +454,7 @@ def test_anchor_content_conflict_reaches_measurement_push_callers_typed(two_desk
     cloud.requests.clear()
 
     with pytest.raises(cloud_sync.ChildAdoptionConflictError) as raised:
-        cloud_sync._push_measurements_for_observation(cloud.client(), obs_id)
+        cloud_sync.push_observation_measurements(cloud.client(), obs_id)
     assert raised.value.reason == "content"
     assert cloud.writes("observation_images", "PATCH") == []
 

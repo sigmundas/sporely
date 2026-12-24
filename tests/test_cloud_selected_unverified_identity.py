@@ -3,8 +3,8 @@
 ``PROOF_CLOUD_SELECTED_UNVERIFIED`` records that an integer came from the
 cloud's ``selected_sporely_taxon_id`` and that the receiving desktop confirmed
 only its presence in the installed taxonomy artifact. The cloud cannot prove
-the producer (pre-Stage-2 desktops asserted unproven integers through the same
-RPC), so the value is kept — displayed, restored, preserved across saves — but
+the producer (pre-Stage-2 desktops asserted unproven integers through the
+identity RPC), so the value is kept — displayed, restored, preserved across saves — but
 is never proven: it is never re-asserted to the cloud and never drives an
 identity-gated lookup. An explicit picker selection upgrades it to
 ``taxonomy_v2_artifact``.
@@ -122,38 +122,70 @@ def test_observation_db_persists_and_reads_it_back(real_db):
 # ── Cloud gate ───────────────────────────────────────────────────────────────
 
 
-class _RpcRecorder:
-    def __init__(self):
-        self.rpc_calls = []
+def _identity_request(local: dict, remote: dict):
+    """The real ``save_observation`` request for a sent identity unit (D3)."""
+    from utils.cloud_sync_impl.observation_save_push import build_save_request
+    from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_IDENTITY
 
-    def set_observation_selected_taxon(self, cloud_id, sporely_taxon_id):
-        self.rpc_calls.append((cloud_id, sporely_taxon_id))
+    request, carried = build_save_request(local, remote, {BUNDLE_IDENTITY})
+    return request, carried
+
+
+def _remote_row(selected) -> dict:
+    return {
+        "id": 14, "row_version": 2, "genus": "Conocybe", "species": "rugosa", "common_name": None,
+        "selected_sporely_taxon_id": selected,
+        "taxon_identity_state": "sporely_v2" if selected is not None else None,
+    }
 
 
 @pytest.mark.parametrize("remote_selected", [None, 83668, 99999])
 def test_push_never_reasserts_a_cloud_selected_identity(remote_selected):
-    recorder = _RpcRecorder()
-    obs = {"id": 917, **_cloud_83668().to_row()}
-    cloud_sync.SporelyCloudClient._sync_observation_selected_taxon(
-        recorder, "14", obs, remote_obs={"selected_sporely_taxon_id": remote_selected},
-    )
-    assert recorder.rpc_calls == [], "skip, never assert and never clear"
+    """Even with the identity unit forced into the request (no baseline), a
+    cloud-selected identity is never sent as a Sporely concept, and never
+    clears a concept the cloud holds."""
+    obs = {"id": 917, "genus": "Conocybe", "species": "rugosa", **_cloud_83668().to_row()}
+    request, carried = _identity_request(obs, _remote_row(remote_selected))
+    identity = request.identity
+    if remote_selected is None:
+        # Nothing to clear: the name travels alone, no concept is asserted.
+        assert identity is not None and identity["action"] == "clear"
+        assert "sporely_taxon_id" not in identity
+    else:
+        assert identity is None, "skip, never assert and never clear"
+        assert "identity" not in carried
+        assert not {"red_list_category", "red_list_categories_json"} & set(request.changes)
 
 
 def test_push_writes_nothing_for_a_proven_identity_the_cloud_already_holds():
     """A pulled selection re-derived from its own provider tuple is proven,
-    but the cloud already holds that concept: the push writes nothing."""
-    recorder = _RpcRecorder()
+    and the cloud already holds that concept with that tuple: the identity
+    operation restates the cloud row, so the save changes nothing."""
+    import copy
+
+    from tests.save_observation_server import SaveObservationServer
+
     proven = TaxonIdentity.unresolved_external(
         source_system="nortaxa", namespace="nortaxa_taxon_id", external_id="57217",
         raw_external_id="NBIC:57217", scientific_name="Conocybe rugosa", rank="species",
     ).resolved_to(83668, provenance="taxonomy_v2:tax-test:taxon_external_id_text_min")
     assert proven.is_proven_sporely
-    cloud_sync.SporelyCloudClient._sync_observation_selected_taxon(
-        recorder, "14", {"id": 917, **proven.to_row()},
-        remote_obs={"selected_sporely_taxon_id": 83668},
+    remote = {
+        **_remote_row(83668), "user_id": "user",
+        "taxon_identity_source_system": "nortaxa", "taxon_identity_namespace": "nortaxa_taxon_id",
+        "taxon_identity_external_id": "57217", "taxon_identity_raw_external_id": "NBIC:57217",
+    }
+    request, _carried = _identity_request(
+        {"id": 917, "genus": "Conocybe", "species": "rugosa", **proven.to_row()}, remote,
     )
-    assert recorder.rpc_calls == []
+    assert request.identity["sporely_taxon_id"] == 83668
+    assert request.changes == {}, "no assessment clear: the taxon is not replaced"
+
+    row = copy.deepcopy(remote)
+    server = SaveObservationServer(lambda: [row], lambda: "2026-12-17T00:00:00+00:00")
+    _status, body, _headers = server.save("user", request.params())
+    assert body["status"] == "no_change"
+    assert row == remote
 
 
 # ── Picker upgrade ───────────────────────────────────────────────────────────

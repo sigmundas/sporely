@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
@@ -118,7 +119,8 @@ def _seed_synced_observation(
     )
     seed_baseline(
         conn, cloud_id,
-        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp.", "row_version": 3}, '
+        '"images": [], "measurements": []}'
         % cloud_id,
     )
     conn.commit()
@@ -145,19 +147,14 @@ def _default_monkeypatches(monkeypatch, db_path):
         "pull_calibrations",
         lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []},
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_backfill_missing_exif_on_cloud_images",
-        lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
-    )
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda *a, **kw: [])
 
 
 class _MinimalClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Minimal fake client for pull_all isolation tests."""
 
     user_id = "user-probe"
@@ -173,7 +170,7 @@ class _MinimalClient:
     def list_remote_calibrations(self):
         return []
 
-    def pull_bulk_image_metadata(self, cloud_ids):
+    def cloud_photo_rows(self, cloud_ids):
         self.bulk_image_calls.append(list(cloud_ids))
         return [
             dict(img)
@@ -248,6 +245,7 @@ def test_child_change_forces_pull_candidate(tmp_path, monkeypatch):
 
 
 class _FakeClientWithProbe:
+    get_observation_child_inventory = inventory_from_reads
     """Client with list_image_changes_since using updated_at semantics."""
 
     user_id = "user-probe"
@@ -348,12 +346,12 @@ def test_probe_failure_nonfatal(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: {"pulled": 0, "errors": [], "deleted_remote": []})
 
     class _BustedProbeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -392,12 +390,12 @@ def test_cursor_not_advanced_on_pull_failure(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("pull failed")))
 
     class _GoodProbeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -458,8 +456,9 @@ def test_pullonly_allows_probe_methods():
 
 
 def test_convergence_still_fires_for_non_forced(tmp_path, monkeypatch):
-    """An obs NOT in forced_pull_cloud_ids where remote_updated > local_synced
-    but fields match the snapshot should converge (not become a pull candidate)."""
+    """An obs NOT in forced_pull_cloud_ids whose remote updated_at moved (a
+    child touch) but whose row_version equals the baseline's is no pull
+    candidate (D3: row_version candidate selection)."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
 
@@ -474,6 +473,7 @@ def test_convergence_still_fires_for_non_forced(tmp_path, monkeypatch):
     remote_obs = [{
         "id": cloud_id,
         "desktop_id": 777,
+        "row_version": 3,  # the baseline's version (D3)
         "updated_at": "2026-07-15T11:00:00+00:00",  # newer than synced_at
         "genus": "Panaeolus",
         "species": "sp.",
@@ -595,12 +595,12 @@ def test_metadata_update_forces_child_changed_candidate(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _capturing_pull_all)
 
     class _MetaUpdateClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return remote_obs
         def list_remote_calibrations(self): return []
@@ -689,13 +689,13 @@ def test_echo_own_write_does_not_loop(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
 
     # First sync: probe sees the echo row (own write).
     class _EchoClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         _probe_call_count = 0
 
@@ -764,12 +764,12 @@ def test_failed_pull_cursor_value_unchanged(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("pull failed")))
 
     class _ProbeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -812,7 +812,6 @@ def test_successful_pull_advances_cursor(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", lambda *a, **kw: {"pulled": 0, "errors": [], "deleted_remote": []})
@@ -821,6 +820,7 @@ def test_successful_pull_advances_cursor(monkeypatch):
     new_id = 'img-new'
 
     class _ProbeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -878,12 +878,12 @@ def test_second_noop_sync_zero_child_candidates(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
 
     class _Client:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -945,12 +945,12 @@ def test_bootstrap_missing_cursor_forces_scan_and_seeds(monkeypatch):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
     monkeypatch.setattr(cloud_sync, "pull_all", _fake_pull_all)
 
     class _BootstrapClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "u"
         def list_remote_observations(self): return []
         def list_remote_calibrations(self): return []
@@ -1108,6 +1108,7 @@ from urllib.parse import unquote as _unquote
 
 
 class _PagedProbeClient:
+    get_observation_child_inventory = inventory_from_reads
     """Client whose probe methods are the REAL SporelyCloudClient
     implementations (including _get_paginated offset paging); only the raw
     HTTP _get is emulated, honouring limit/offset and the updated_at=gte
@@ -1156,7 +1157,6 @@ def _run_sync_with_client(monkeypatch, client, settings_store):
     monkeypatch.setattr(cloud_sync, "push_all", lambda *a, **kw: {
         "pushed": 0, "total": 0, "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 0, "attempted": 0},
         "sync_summary": cloud_sync._new_sync_summary(),
     })
 
@@ -1295,6 +1295,7 @@ def test_cursor_id_numeric_ordering_across_digit_boundary():
 
 
 class _DesktopIdCountingClient:
+    get_observation_child_inventory = inventory_from_reads
     user_id = 'user-probe'
     is_pull_only = False
 
@@ -1311,39 +1312,5 @@ def _echo_monkeypatches(monkeypatch, local_images):
         staticmethod(lambda _obs_id: [dict(img) for img in local_images]),
     )
     monkeypatch.setattr(cloud_sync, '_local_tombstoned_cloud_image_ids', lambda _ids: set())
-    monkeypatch.setattr(cloud_sync, '_apply_remote_image_metadata_only_to_local', lambda *a, **kw: None)
+    pass
 
-
-def test_pull_skips_desktop_id_patch_when_link_already_correct(monkeypatch):
-    """A remote row whose desktop_id already equals the local image id must
-    NOT be PATCHed during pull — the write would advance updated_at and make
-    the sync's own echo look like a child change to the next probe."""
-    local_images = [{'id': 42, 'cloud_id': '5001', 'image_type': 'field'}]
-    remote_images = [{
-        'id': '5001', 'observation_id': 'cloud-1', 'image_type': 'field',
-        'storage_path': 'user/1/a.webp', 'desktop_id': 42,
-    }]
-    client = _DesktopIdCountingClient()
-    _echo_monkeypatches(monkeypatch, local_images)
-    cloud_sync._apply_remote_images_to_local(
-        client, 1, remote_images,
-        allow_delete=False, materialize_remote_images=False,
-    )
-    assert client.desktop_id_patches == []
-
-
-def test_pull_never_repairs_a_stale_desktop_id(monkeypatch):
-    """No client writes an identity onto a cloud row (per-record sync keys):
-    a stale ``desktop_id`` is left as it is, never relinked."""
-    local_images = [{'id': 42, 'cloud_id': '5001', 'image_type': 'field'}]
-    remote_images = [{
-        'id': '5001', 'observation_id': 'cloud-1', 'image_type': 'field',
-        'storage_path': 'user/1/a.webp', 'desktop_id': 7,   # stale link
-    }]
-    client = _DesktopIdCountingClient()
-    _echo_monkeypatches(monkeypatch, local_images)
-    cloud_sync._apply_remote_images_to_local(
-        client, 1, remote_images,
-        allow_delete=False, materialize_remote_images=False,
-    )
-    assert client.desktop_id_patches == []

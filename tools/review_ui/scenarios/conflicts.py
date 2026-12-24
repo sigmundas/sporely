@@ -245,10 +245,15 @@ def _mixed(context: ReviewContext):
     dialog = _dialog(context, _default_detail(fields=True, measurement=True))
     dialog._set_choice("field:common_name", "cloud")
     dialog._set_choice("measurement:31", "local")
-    dialog._set_choice("image:9", "upload")
-    dialog._set_choice("image:cloud-only", "keep_cloud")
+    dialog._set_choice("image:local:9", "upload")
+    dialog._set_choice("image:cloud:cloud-only", "keep_cloud")
     dialog._update_apply_enabled()
     context.app.processEvents()
+    # The scenario shows a fully chosen plan: every choice key it sets exists.
+    missing = [key for key in ("field:common_name", "measurement:31", "image:local:9", "image:cloud:cloud-only")
+               if key not in dialog._choice_groups]
+    if missing:
+        raise AssertionError(f"mixed-plan scenario: no choice named {missing}")
     return dialog
 
 
@@ -260,6 +265,35 @@ def _field_only(context: ReviewContext):
 
 def _local_cloud_images(context: ReviewContext):
     return _dialog(context, _default_detail(measurement=False))
+
+
+def _moved_photo_detail() -> dict:
+    """A photo the web moved to this observation while this device's copy is
+    in another one, and a measurement deleted here and changed in the cloud."""
+    detail = _default_detail(measurement=False)
+    deleted = {
+        **_measurement_conflict(), "status": "cloud_only", "local_id": None, "local_image_id": None,
+        "local_values": None, "change_origin": "added_cloud", "geometry_local": "Missing", "deleted_here": True,
+    }
+    measured = {
+        **detail["image_pairs"][0], "status": "measurements_differ",
+        "measurement_conflicts": [deleted], "measurement_pairs": [deleted],
+    }
+    moved = {
+        **detail["image_pairs"][2],
+        "held_copy": {
+            "local_id": 41, "observation_id": 580, "image_type": "field", "sort_order": 2,
+            "measurement_count": 0, "title": "Mycena galopus", "date": "2026-07-12",
+            "thumbnail_source": "missing.jpg",
+        },
+    }
+    detail["image_pairs"] = [moved, measured]
+    detail["measurement_conflicts"] = detail["measurement_pairs"] = [deleted]
+    return detail
+
+
+def _moved_photo(context: ReviewContext):
+    return _dialog(context, _moved_photo_detail())
 
 
 def _geometry(context: ReviewContext):
@@ -327,6 +361,74 @@ def _image_order(context: ReviewContext):
     return dialog
 
 
+def _dependents_detail() -> dict:
+    """A taxon conflict with the assessment shown as its dependent unit (the
+    category and per-country values as one bundle), a point conflict with
+    its country, and a citation conflict outside the per-field list (rows
+    as ``get_conflict_detail`` builds them)."""
+    detail = _default_detail(measurement=False)
+    detail["image_pairs"] = []
+
+    def row(field, label, baseline, local, remote, **extra):
+        return {"field": field, "label": label, "baseline": baseline, "local": local, "remote": remote,
+                "local_changed": local != baseline, "remote_changed": remote != baseline, **extra}
+
+    detail["field_rows"] = [
+        row("genus", "Genus", "Amanita", "Mycena", "Cortinarius", unit="identity"),
+        row("gps_latitude", "Latitude", 60.1, 51.1, 52.37, unit="point", bundle="location"),
+        row("gps_longitude", "Longitude", 10.2, 10.4, 4.9, unit="point", bundle="location"),
+        row("red_list_category", "Red list category", "LC", "EN", "VU", unit="assessment",
+            bundle="assessment", bundle_leader=True, dependent_of="identity"),
+        row("red_list_categories_json", "Red list categories json", None, None, {"NO": "VU"},
+            unit="assessment", bundle="assessment", bundle_leader=False, dependent_of="identity"),
+        row("country_code", "Country code", "NO", "NO", "NL", unit="geography",
+            dependent_of="point", cleared_with_dependency=True),
+        row("citation", "Citation", "Ås 2026", "Ås 2026a", "Ås 2026b", unit="citation"),
+    ]
+    return detail
+
+
+def _dependents(context: ReviewContext):
+    dialog = _dialog(context, _dependents_detail())
+    dialog._set_choice("field:genus", "local")
+    dialog._set_choice("field:gps_latitude", "cloud")
+    context.app.processEvents()
+    return dialog
+
+
+def _dependents_choices(context: ReviewContext):
+    return _dependents(context)
+
+
+def _whole_photo_detail() -> dict:
+    """One photo changed on both sides, in different fields: one whole-photo
+    choice, with what each side sends or replaces (owner refinement
+    2026-12-18)."""
+    detail = _default_detail(measurement=False)
+    pair = dict(detail["image_pairs"][0])
+    pair["status"] = "metadata_differs"
+    pair["metadata_diff_details"] = [
+        {"field": "notes", "local": "Clamp connections at every septum", "remote": "Clamps present",
+         "baseline": "Clamps present", "change_origin": "local"},
+        {"field": "stain", "local": "Congo red", "remote": "Melzer's reagent", "baseline": "Congo red",
+         "change_origin": "cloud"},
+        {"field": "mount_medium", "local": "Water", "remote": "KOH 3%", "baseline": "Glycerol",
+         "change_origin": "both"},
+    ]
+    detail["image_pairs"] = [pair]
+    return detail
+
+
+def _whole_photo(context: ReviewContext):
+    dialog = _dialog(context, _whole_photo_detail())
+    # Show the photo's differences, its consequences and its choice.
+    context.app.processEvents()
+    bar = dialog._right_scroll.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    context.app.processEvents()
+    return dialog
+
+
 def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
     scenarios = (
         ReviewScenario(
@@ -352,6 +454,33 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             description="Unpaired local and cloud media remain visible as explicit choices.",
             viewport=VIEWPORT,
             build=_local_cloud_images,
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo",
+            group="conflict",
+            title="Photo moved in the cloud, measurement deleted here",
+            description="This device's copy can be moved here; the deleted measurement can be deleted in the cloud.",
+            viewport=(1240, 1100),
+            build=_moved_photo,
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo-dark-nb",
+            group="conflict",
+            title="Photo moved in the cloud, dark, Norwegian",
+            description="The same choices in the dark theme with Norwegian labels.",
+            viewport=(1240, 1100),
+            build=_moved_photo,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.moved-photo-small-de",
+            group="conflict",
+            title="Photo moved in the cloud, small window, German",
+            description="The same choices in a small window with German labels.",
+            viewport=(900, 640),
+            build=_moved_photo,
+            locale="de_DE",
         ),
         ReviewScenario(
             id="conflict.geometry",
@@ -402,6 +531,51 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             build=_image_order,
         ),
         ReviewScenario(
+            id="conflict.dependents",
+            group="conflict",
+            title="Assessment, country and other field rows",
+            description="Dependent rows follow the taxon and location choices; a citation row stands alone.",
+            viewport=VIEWPORT,
+            build=_dependents,
+        ),
+        ReviewScenario(
+            id="conflict.dependents-choices",
+            group="conflict",
+            title="Dependent row choosers",
+            description="The assessment and country choosers follow the taxon and location choices.",
+            viewport=(1240, 1500),
+            build=_dependents_choices,
+        ),
+        ReviewScenario(
+            id="conflict.dependents-choices-nb",
+            group="conflict",
+            title="Dependent row choosers in Norwegian, dark",
+            description="The dependent choosers with Norwegian hints in the dark theme.",
+            viewport=(1240, 1500),
+            build=_dependents_choices,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.dependents-small-dark-nb",
+            group="conflict",
+            title="Dependent rows, small window, dark, Norwegian",
+            description="The dependent rows at a small size in the dark theme with a long-string locale.",
+            viewport=(900, 640),
+            build=_dependents,
+            theme="dark",
+            locale="nb_NO",
+        ),
+        ReviewScenario(
+            id="conflict.dependents-de",
+            group="conflict",
+            title="Dependent rows in German",
+            description="The dependent rows with German labels.",
+            viewport=VIEWPORT,
+            build=_dependents,
+            locale="de_DE",
+        ),
+        ReviewScenario(
             id="conflict.light",
             group="conflict",
             title="Conflict dialog in light mode",
@@ -419,6 +593,22 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             build=_mixed,
             theme="dark",
         ),
+    )
+    scenarios += tuple(
+        ReviewScenario(
+            id=f"conflict.whole-photo{suffix}",
+            group="conflict",
+            title=f"Whole-photo choice and its consequences{title}",
+            description="One photo changed on both sides in different fields: what each choice sends or replaces.",
+            viewport=size,
+            build=_whole_photo,
+            **extra,
+        )
+        for suffix, title, size, extra in (
+            ("", "", VIEWPORT, {}),
+            ("-nb-dark", " (nb_NO, dark)", VIEWPORT, {"locale": "nb_NO", "theme": "dark"}),
+            ("-de-small", " (de_DE, small window)", (900, 700), {"locale": "de_DE"}),
+        )
     )
     for scenario in scenarios:
         registry.register(scenario)

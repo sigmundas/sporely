@@ -963,10 +963,12 @@ class DatabaseBundleOptionsDialog(QDialog):
         }
 
 
-def build_sync_log_dialog(parent: QWidget, text: str) -> QDialog:
+def build_sync_log_dialog(parent: QWidget, text: str, actions=None) -> QDialog:
     """The Sync log: the last cloud sync's status, summary and errors.
 
     One builder for the main window and Preferanser (stage 10d1).
+    ``actions``: ``(label, callback)`` pairs shown as extra buttons; a click
+    runs the callback and closes the log.
     """
     dialog = QDialog(parent)
     dialog.setWindowTitle(QCoreApplication.translate("MainWindow", "Sync log"))
@@ -984,8 +986,21 @@ def build_sync_log_dialog(parent: QWidget, text: str) -> QDialog:
 
     buttons = QDialogButtonBox(QDialogButtonBox.Ok, Qt.Horizontal, dialog)
     buttons.accepted.connect(dialog.accept)
+    for label, callback in actions or ():
+        button = buttons.addButton(label, QDialogButtonBox.ActionRole)
+        button.clicked.connect(lambda _checked=False, run=callback: (run(), dialog.accept()))
     layout.addWidget(buttons)
     return dialog
+
+
+def _create_uncertain_observation_ids() -> list[int]:
+    """Unlinked observations whose cloud create is uncertain (D0 §10)."""
+    try:
+        from utils.cloud_sync import create_uncertain_observation_ids
+
+        return list(create_uncertain_observation_ids())
+    except Exception:
+        return []
 
 
 class SettingsHubDialog(QDialog):
@@ -5825,7 +5840,21 @@ class MainWindow(GeometryMixin, QMainWindow):
         return "\n".join(lines)
 
     def _build_cloud_sync_details_dialog(self) -> QDialog:
-        return build_sync_log_dialog(self, self._cloud_sync_details_text())
+        actions = []
+        uncertain = _create_uncertain_observation_ids()
+        if uncertain:
+            # D0 §10: an upload whose answer was lost and whose cloud copy was
+            # not found is never repeated automatically; the user decides.
+            actions.append((self.tr("Upload again"), lambda ids=tuple(uncertain): self._recreate_uncertain_creates(ids)))
+        return build_sync_log_dialog(self, self._cloud_sync_details_text(), actions)
+
+    def _recreate_uncertain_creates(self, observation_ids) -> None:
+        try:
+            from utils.cloud_sync import recreate_uncertain_creates
+
+            recreate_uncertain_creates(observation_ids)
+        except Exception as exc:
+            QMessageBox.warning(self, self.tr("Upload again"), str(exc))
 
     def _show_cloud_sync_details_dialog(self) -> None:
         self._build_cloud_sync_details_dialog().exec()
@@ -18745,18 +18774,19 @@ class MainWindow(GeometryMixin, QMainWindow):
         except Exception:
             return False
 
-    def prepare_cloud_sync_image_uploads(self, observation: dict, progress_cb=None):
+    def prepare_cloud_sync_image_upload(self, observation: dict, image_row: dict, progress_cb=None):
         if not hasattr(self, "observations_tab") or self.observations_tab is None:
-            return [], None, []
+            return None, None, []
         try:
-            return self.observations_tab.prepare_cloud_sync_image_uploads(
+            return self.observations_tab.prepare_cloud_sync_image_upload(
                 observation,
+                image_row,
                 progress_cb=progress_cb,
             )
         except Exception as exc:
             if "image too large for plan" in str(exc).lower():
                 raise
-            return [], None, [str(exc)]
+            return None, None, [str(exc)]
 
     def open_artsobservasjoner_settings_dialog(self):
         """Open online publishing settings dialog."""
@@ -20252,10 +20282,8 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.stats_table.update_stats(stats)
 
         if self.active_observation_id:
-            obs_stats = MeasurementDB.get_statistics_for_observation(
-                self.active_observation_id,
-                measurement_category='spores'
-            )
+            # (The stored text goes to the cloud: nothing kept only here.)
+            obs_stats = MeasurementDB.shared_spore_statistics(self.active_observation_id)
             self._update_observation_spore_statistics(self.active_observation_id, obs_stats)
 
     def _update_observation_spore_statistics(self, observation_id: int, stats: dict) -> None:

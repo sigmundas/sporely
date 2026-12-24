@@ -15,6 +15,7 @@ Covers:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 import uuid
@@ -25,6 +26,18 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import acknowledge_current_media, seed_baseline  # noqa: E402
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
 
 
 def _init_db(tmp_path):
@@ -48,7 +61,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             folder_path TEXT,
             artsdata_id INTEGER,
-            publish_target TEXT
+            publish_target TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         CREATE TABLE calibrations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -145,6 +158,7 @@ def _init_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -364,6 +378,7 @@ def _snapshot(remote_obs, remote_images, remote_measurements=None):
 
 
 class _StubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     def __init__(self, remote_obs, remote_images, remote_measurements=None):
         self.user_id = "user-123"
         self.remote_obs = dict(remote_obs)
@@ -383,13 +398,13 @@ class _StubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def pull_measurements_for_images(self, image_cloud_ids):
         return [dict(row) for row in self.remote_measurements]
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         record = dict(img)
         record["_obs_cloud_id"] = obs_cloud_id
         record["_storage_path"] = storage_path
@@ -422,26 +437,26 @@ class _StubClient:
                 return {"id": cloud_id, "deleted_at": None} if cloud_id else None
         return None
 
-    def _using_default_r2_loader(self):
-        return False
-
     # ── Stage D spore-summary sync stubs ────────────────────────────────
     #
-    # `_push_summary_for_current_observation` (utils/cloud_sync.py) uses
+    # The spore-summary job (`jobs.run_jobs`, S4b) uses
     # the REST primitives below. These tests do not exercise the summary
     # pipeline, so treat every request as a no-op that yields "no existing
     # remote rows" — the helper then decides there is nothing to reconcile
     # and the observation-level `result["errors"]` stays clean.
+    def _get_paginated(self, path, **_kwargs):
+        return []
+
     def _get(self, path):
         return []
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         return [{"id": 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         return None
 
 
@@ -502,10 +517,10 @@ def test_pull_all_applies_cloud_only_ai_crop_without_conflict(monkeypatch, tmp_p
 
     client = _StubClient(baseline_remote_obs, [updated_remote_image])
 
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
+    seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_pull_remote_measurements_for_images", lambda *args, **kwargs: [])
+    pass
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *args, **kwargs: None)
 
@@ -533,7 +548,7 @@ def test_pull_all_applies_cloud_only_ai_crop_without_conflict(monkeypatch, tmp_p
         finally:
             conn.close()
 
-    monkeypatch.setattr(cloud_sync, "_sync_existing_remote_image_to_local", _fake_sync_existing)
+    pass
 
     result = cloud_sync.pull_all(
         client,
@@ -569,8 +584,9 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     image_path.write_bytes(b"stable-bytes")
     _seed_observation_with_synced_image(db_path, image_path)
 
-    # Baseline signature reflects "no AI crop yet".
-    baseline_signature = cloud_sync._local_cloud_media_signature(1)
+    # Baseline signature reflects "no AI crop yet"; the photo's file is the
+    # generation a completed media sync acknowledged (R2b's only evidence).
+    baseline_signature = acknowledge_current_media(1)
 
     # Apply a local-only AI crop change and mark the observation dirty.
     conn = sqlite3.connect(db_path)
@@ -596,29 +612,23 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_pending_local_images", lambda **_kwargs: None)
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
+    seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
 
     client = _StubClient(remote_obs, [remote_image])
 
     prepare_calls: list[int] = []
-    image_prep_calls: list[tuple[int, str, bool]] = []
     measurement_push_calls: list[int] = []
 
-    def prepare_images_cb(obs, progress_cb):
-        prepare_calls.append(int(obs["id"]))
-        return ([], None, [])
+    def prepare_images_cb(obs, image_row, progress_cb=None):
+        prepare_calls.append(int(image_row["id"]))
+        return (None, None, [])
 
-    def fake_push_images_for_observation(client_arg, obs, cloud_id, *, prepare_images_cb=None, **kwargs):
-        image_prep_calls.append((int(obs["id"]), str(cloud_id), prepare_images_cb is not None))
-        return True
-
-    monkeypatch.setattr(cloud_sync, "_push_images_for_observation", fake_push_images_for_observation)
     monkeypatch.setattr(
         cloud_sync,
-        "_push_measurements_for_observation",
-        lambda *args, **kwargs: measurement_push_calls.append(int(args[1])),
+        "reconcile_child_measurements",
+        lambda *args, **kwargs: measurement_push_calls.append(int(args[1].observation_id)),
     )
 
     result = cloud_sync.push_all(
@@ -630,9 +640,10 @@ def test_push_all_metadata_only_for_local_ai_crop_edit(monkeypatch, tmp_path):
     )
 
     assert result["errors"] == []
+    # R2b: the photo's file is the acknowledged generation, so no bytes are
+    # owed: it is never prepared nor uploaded (its metadata goes alone).
     assert prepare_calls == []
-    # _push_images_for_observation is invoked WITHOUT prepare_images_cb.
-    assert image_prep_calls == [(1, "cloud-obs-1", False)]
+    assert client.uploaded_bytes == []
     assert measurement_push_calls == [1]
 
 
@@ -647,11 +658,9 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
     image_path.write_bytes(b"stable-bytes")
     _seed_observation_with_synced_image(db_path, image_path)
 
-    # Record a stored file signature so file_matches is True at push time.
-    file_sig = cloud_sync._file_content_signature(str(image_path))
-    cloud_sync._store_cloud_image_file_signature(1, 11, file_sig)
-
-    baseline_signature = cloud_sync._local_cloud_media_signature(1)
+    # The photo's file is the acknowledged generation (R2b: the only
+    # evidence that its bytes are unchanged).
+    baseline_signature = acknowledge_current_media(1)
 
     conn = sqlite3.connect(db_path)
     try:
@@ -676,11 +685,11 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sync, "_mark_cloud_observations_dirty_for_pending_local_images", lambda **_kwargs: None)
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda cloud_id: stored_snapshot)
+    seed_baseline(db_path, "cloud-obs-1", stored_snapshot)   # (R2a: the rows' own baselines)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda observation_id: baseline_signature)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda observation_id: baseline_signature)
-    monkeypatch.setattr(cloud_sync, "_push_measurements_for_observation", lambda *args, **kwargs: None)
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    monkeypatch.setattr(cloud_sync, "reconcile_child_measurements", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda ids: set())
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_local_image_ids", lambda *args, **kwargs: set())
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
@@ -688,7 +697,7 @@ def test_metadata_only_sync_does_not_upload_bytes(monkeypatch, tmp_path):
 
     client = _StubClient(remote_obs, [remote_image])
 
-    def prepare_images_cb(obs, progress_cb):
+    def prepare_images_cb(obs, image_row, progress_cb=None):
         raise AssertionError("prepare_images_cb must not be called for metadata-only sync")
 
     result = cloud_sync.push_all(
@@ -878,6 +887,7 @@ def test_calibration_is_active_only_difference_is_not_a_conflict(monkeypatch, tm
     ]
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-123"
 
         def list_remote_calibrations(self):

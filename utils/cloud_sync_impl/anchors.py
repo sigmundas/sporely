@@ -9,15 +9,14 @@ in Stage S5 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import math
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from database.models import ImageDB, get_image_tombstones_by_local_image_id
+from database.models import ImageDB
 from database.schema import get_connection
 from utils.r2_storage import media_variant_key
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.capabilities import (
     METADATA_PURPOSE_OWNER_SYNC,
     METADATA_PURPOSE_PUBLIC_MICROSCOPY,
@@ -35,23 +34,18 @@ from utils.cloud_sync_impl.child_identity import (
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     CloudSyncError,
-    is_cloud_auth_error,
-    is_cloud_temporary_unavailable_error,
 )
-from utils.cloud_sync_impl.image_identity import _reconcile_local_image_cloud_id
 from utils.cloud_sync_impl.image_policy import (
-    _cloud_explicit_media_upload_selection,
-    _cloud_image_storage_excluded_image_ids,
     cloud_image_bytes_desired,
     microscope_image_requires_owner_sync_anchor,
     microscope_image_requires_public_spore_anchor,
 )
 from utils.cloud_sync_impl.preflight import _image_calibration_uuid
 from utils.cloud_sync_impl.progress import _cloud_sync_current_summary, _increment_sync_summary
-from utils.cloud_sync_impl.reconciliation.values import _normalize_snapshot_value
 from utils.cloud_sync_impl.sync_state import (
     _clear_pending_image_promotion_key,
     _cloud_metadata_only_image_ids,
+    _load_pending_image_promotion_key,
     _set_cloud_image_metadata_only_state,
     _store_pending_image_promotion_key,
 )
@@ -108,17 +102,17 @@ def _rollback_anchor_promotion(
     local_image_id: int,
     cloud_image_id: str,
     reserved_key: str,
-) -> None:
-    """Failure path of the anchor promotion: restore the clean anchor.
+) -> bool:
+    """End an anchor promotion that did not complete (it failed, or its
+    bytes are no longer wanted): restore the clean anchor.
 
-    Removes any partial derivative/thumb objects, then releases the
-    reservation — restoring ``storage_path`` to NULL only when the row
-    still carries the key reserved by this attempt. The existing
-    metadata-anchor row itself is never deleted. All steps are
-    best-effort: the caller re-raises the original upload error either
-    way, and when the release cannot be confirmed the pending marker is
-    kept so the next sync treats the lingering non-NULL storage_path as
-    unconfirmed bytes instead of trusting it.
+    Removes the full and thumb objects, then releases the reservation —
+    restoring ``storage_path`` to NULL only when the row still carries the
+    key reserved by this attempt. The metadata-anchor row itself is never
+    deleted. When a step cannot be confirmed (``False``) the reservation and
+    the pending marker stay, the one trail to objects that may still be
+    stored: the next sync resumes the upload onto that key, or removes it
+    when the bytes are not wanted.
     """
     try:
         client._storage_remove([
@@ -126,12 +120,11 @@ def _rollback_anchor_promotion(
             media_variant_key(reserved_key, 'thumb'),
         ])
     except Exception as exc:
-        # Orphaned partials are overwritten by the retry (which reuses the
-        # reserved key), so a failed delete only costs temporary storage.
         print(
-            f'[cloud_sync] anchor promotion rollback: partial object cleanup '
-            f'failed for {reserved_key}: {exc}'
+            f'[cloud_sync] anchor promotion rollback: object cleanup failed for '
+            f'{reserved_key}: {exc}; keeping its reservation for the next sync'
         )
+        return False
     try:
         released = client.release_image_storage_path_reservation(
             cloud_image_id, reserved_key,
@@ -143,14 +136,34 @@ def _rollback_anchor_promotion(
             f'the pending marker so the retry re-uploads instead of '
             f'trusting the reserved storage_path'
         )
-        return
+        return False
     if not released:
         print(
             f'[cloud_sync] anchor promotion rollback: cloud image '
             f'{cloud_image_id} no longer carries the reserved key '
             f'{reserved_key}; leaving remote state untouched'
         )
+    else:
+        _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
     _clear_pending_image_promotion_key(observation_id, local_image_id)
+    return bool(released)
+
+
+def release_unwanted_promotion(client: 'SporelyCloudClient', observation_id: int, local_image_id: int,
+                               remote_row: dict) -> bool:
+    """Remove the objects of a promotion that never completed when the
+    photo's cloud bytes are no longer wanted (unchecked after a failed
+    upload), and demote its row to the file-less anchor, whether or not
+    measurements still need that row. Returns whether the row was demoted;
+    raises ``CloudSyncError`` when the removal is not confirmed."""
+    reserved = _load_pending_image_promotion_key(observation_id, local_image_id)
+    if not reserved or reserved != _normalize_cloud_media_key(remote_row.get('storage_path')) \
+            or cloud_image_bytes_desired(observation_id, local_image_id):
+        return False
+    if not _rollback_anchor_promotion(client, observation_id, local_image_id, str(remote_row.get('id')), reserved):
+        raise CloudSyncError(f'image {local_image_id}: its unwanted cloud bytes were not removed; tried again '
+                             f'by the next sync')
+    return True
 
 
 # Column subset that is safe to send on a metadata-only microscope image
@@ -218,23 +231,20 @@ def _metadata_only_microscope_image_payload(
     return payload
 
 
-def _cancel_microscope_anchor_tombstones(
-    local_image_id: int,
-    *cloud_image_ids: str,
-) -> None:
-    tombstones = get_image_tombstones_by_local_image_id([local_image_id])
-    ids = {
-        str(value or '').strip()
-        for value in cloud_image_ids
-        if str(value or '').strip()
-    }
-    local_tombstone = tombstones.get(int(local_image_id))
-    if local_tombstone:
-        local_cloud_id = str(local_tombstone.get('deleted_cloud_id') or '').strip()
-        if local_cloud_id:
-            ids.add(local_cloud_id)
-    for cloud_image_id in ids:
-        ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_image_id)
+def _cancel_microscope_anchor_tombstones(observation_id: int, local_image_id: int, cloud_image_id: str) -> None:
+    """Forget the queued removal of an anchor row that is needed, only while
+    the photo is still linked to that row in that observation (one
+    statement: a photo moved since the read queued the removal of its old
+    row, which stays)."""
+    conn = get_connection()
+    try:
+        conn.execute(
+            'DELETE FROM image_tombstones WHERE deleted_cloud_id = ? AND EXISTS '
+            '(SELECT 1 FROM images WHERE id = ? AND observation_id = ? AND cloud_id = ?)',
+            (str(cloud_image_id), int(local_image_id), int(observation_id), str(cloud_image_id)))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _remote_image_row_matches_anchor_payload(
@@ -247,22 +257,7 @@ def _remote_image_row_matches_anchor_payload(
     for field in _METADATA_ONLY_IMG_FIELDS:
         if field not in payload:
             continue
-        remote_value = remote.get(field)
-        payload_value = payload.get(field)
-        if (
-            isinstance(remote_value, (int, float))
-            and not isinstance(remote_value, bool)
-            and isinstance(payload_value, (int, float))
-            and not isinstance(payload_value, bool)
-        ):
-            if math.isclose(
-                float(remote_value),
-                float(payload_value),
-                rel_tol=1e-9,
-                abs_tol=1e-12,
-            ):
-                continue
-        if _normalize_snapshot_value(remote_value) != _normalize_snapshot_value(payload_value):
+        if not compare.same_photo(field, payload.get(field), remote.get(field)):
             return False
     if str(remote.get('image_type') or '').strip().lower() != 'microscope':
         return False
@@ -283,6 +278,7 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
     image_row: dict,
     *,
     remote_images: list[dict] | None = None,
+    write_purpose=None,
 ) -> str | None:
     """Create or reuse a metadata-only cloud row for a microscope image.
 
@@ -472,17 +468,15 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
             and not _normalize_cloud_media_key(remote_row.get('storage_path'))
             and _remote_metadata_purpose(client, remote_row) != desired_purpose
         ):
-            client._patch(
-                f'observation_images?id=eq.{remote_cloud_id}'
-                f'&user_id=eq.{client.user_id}',
-                {'metadata_purpose': desired_purpose},
-            )
-        _cancel_microscope_anchor_tombstones(
-            local_image_id, existing_local_cloud_id, remote_cloud_id,
-        )
-        _reconcile_local_image_cloud_id(
-            local_image_id, remote_cloud_id, mark_synced=True,
-        )
+            # The row's own pinned write (its review lock and privacy hold
+            # included), like any other change of a photo row: the child
+            # reconciler's ``write_purpose``.
+            if write_purpose is None:
+                raise CloudSyncError(f'image {local_image_id}: its anchor purpose is owed and no row writer was given')
+            write_purpose(remote_row, desired_purpose)
+        # (Already linked: validated, never linked again. A photo moved since
+        # the read keeps its cleared link and the removal of its old row.)
+        _cancel_microscope_anchor_tombstones(obs_local_id, local_image_id, remote_cloud_id)
         _set_cloud_image_metadata_only_state(
             obs_local_id,
             local_image_id,
@@ -537,10 +531,8 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
 
     if adopted is not None:
         _increment_sync_summary(_cloud_sync_current_summary(), 'images_adopted')
-    _cancel_microscope_anchor_tombstones(
-        local_image_id, existing_local_cloud_id, cloud_image_id,
-    )
     _commit_anchor_link(obs_local_id, local_image_id, cloud_image_id)
+    _cancel_microscope_anchor_tombstones(obs_local_id, local_image_id, cloud_image_id)
     _set_cloud_image_metadata_only_state(obs_local_id, local_image_id, not adopted_storage_path)
     print(
         f'[cloud_sync] Mosaic image metadata: linked '
@@ -553,12 +545,25 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
 
 def _commit_anchor_link(obs_local_id: int, local_image_id: int, cloud_image_id: str) -> None:
     """Commit a new anchor link with its cleared create markers, together."""
+    from database.observation_sync_state import child_write_allowed
+
     conn = get_connection()
     try:
-        conn.execute(
-            'UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ?',
-            (str(cloud_image_id), datetime.now(timezone.utc).isoformat(), int(local_image_id)),
-        )
+        conn.execute('BEGIN IMMEDIATE')
+        linked = 0
+        if child_write_allowed(conn.cursor(), int(obs_local_id)):
+            # Only the unlinked photo of this observation the create was
+            # made for (a photo moved meanwhile keeps its id, not its parent).
+            linked = conn.execute(
+                "UPDATE images SET cloud_id = ?, synced_at = ? WHERE id = ? AND observation_id = ? "
+                "AND TRIM(COALESCE(cloud_id, '')) = ''",
+                (str(cloud_image_id), datetime.now(timezone.utc).isoformat(), int(local_image_id),
+                 int(obs_local_id)),
+            ).rowcount
+        if not linked:
+            conn.rollback()
+            raise CloudSyncError(f'image {local_image_id}: moved, relinked or edited while its anchor was '
+                                 f'created; not linked')
         clear_legacy_marker(conn, 'images', int(local_image_id))
         clear_child_create_pending(conn, int(obs_local_id))
         conn.commit()
@@ -566,178 +571,30 @@ def _commit_anchor_link(obs_local_id: int, local_image_id: int, cloud_image_id: 
         conn.close()
 
 
-def _ensure_metadata_only_microscope_images_for_observation(
-    client: 'SporelyCloudClient',
-    obs_local_id: int,
-    obs_cloud_id: str,
-) -> dict:
-    """Loop wrapper around ``_ensure_metadata_only_microscope_image_for_public_spores``.
-
-    Walks every local microscope image on the observation and validates or
-    establishes the cloud anchor required by its public measurements.
-    Non-fatal per-image failures are logged and counted, but do not stop
-    the loop. Auth / temporary errors propagate so the backfill aborts.
-    Returns a counters dict with:
-
-    * ``considered`` / ``ensured`` / ``skipped`` / ``failed`` — counts.
-    * ``cloud_ids`` — every microscope anchor cloud id ensured this cycle.
-    * ``metadata_only_cloud_ids`` — existing legitimate metadata-only
-      anchors, never rows downgraded because of publication selection.
-    * ``adoption_conflicts`` — each :class:`ChildAdoptionConflictError`
-      behind a failure, kept typed so the caller can route a content
-      conflict to review.
-    """
-    counters = {
-        'considered': 0,
-        'ensured': 0,
-        'skipped': 0,
-        'failed': 0,
-        'failures': [],
-        'cloud_ids': [],
-        'metadata_only_cloud_ids': [],
-        'adoption_conflicts': [],
-    }
-    if not obs_cloud_id:
-        return counters
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    try:
-        cursor = conn.execute(
-            """
-            SELECT images.*
-            FROM images
-            WHERE images.observation_id = ?
-              AND images.image_type = 'microscope'
-            ORDER BY images.id
-            """,
-            (obs_local_id,),
-        )
-        rows = [dict(r) for r in cursor.fetchall()]
-    finally:
-        conn.close()
-
-    if not rows:
-        return counters
-
-    selected_image_ids = _cloud_explicit_media_upload_selection(obs_local_id)
-
-    puller = getattr(client, 'pull_image_metadata', None)
-    remote_images: list[dict] = []
-    if callable(puller):
-        try:
-            remote_images = [
-                dict(row or {})
-                for row in (
-                    puller(obs_cloud_id, include_deleted_for_sync=True) or []
-                )
-            ]
-        except TypeError:
-            remote_images = [
-                dict(row or {})
-                for row in (puller(obs_cloud_id) or [])
-            ]
-
-    for image_row in rows:
-        counters['considered'] += 1
-        local_image_id = _safe_int(image_row.get('id'))
-        try:
-            result = _ensure_metadata_only_microscope_image_for_public_spores(
-                client,
-                obs_local_id,
-                obs_cloud_id,
-                image_row,
-                remote_images=remote_images,
-            )
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            counters['failed'] += 1
-            failure_msg = f'local_image={local_image_id}: {type(exc).__name__}: {exc}'
-            counters['failures'].append(failure_msg)
-            if isinstance(exc, ChildAdoptionConflictError):
-                counters['adoption_conflicts'].append(exc)
-            print(
-                f'[cloud_sync] Mosaic image metadata: failed '
-                f'{failure_msg}',
-                flush=True,
-            )
-            continue
-        if result:
-            counters['ensured'] += 1
-            counters['cloud_ids'].append(str(result))
-            remote_match = next(
-                (
-                    remote for remote in remote_images
-                    if str(remote.get('id') or '').strip() == str(result)
-                ),
-                None,
-            )
-            if (
-                local_image_id not in selected_image_ids
-                and remote_match
-                and not _normalize_cloud_media_key(remote_match.get('storage_path'))
-            ):
-                counters['metadata_only_cloud_ids'].append(str(result))
-        else:
-            counters['skipped'] += 1
-            if _retire_unneeded_owner_sync_parent(
-                client, obs_local_id, image_row, remote_images,
-            ):
-                counters.setdefault('retired_cloud_ids', []).append(
-                    str(image_row.get('cloud_id') or '')
-                )
-
-    return counters
-
-
-def _observation_has_owner_sync_candidates(obs_local_id: int) -> bool:
-    """Local-only check: any measured microscope image whose bytes are
-    excluded, or any recorded metadata-only parent (a retirement candidate)."""
-    conn = get_connection()
-    try:
-        image_ids = [
-            int(row[0]) for row in conn.execute(
-                """
-                SELECT DISTINCT i.id FROM images i
-                JOIN spore_measurements m ON m.image_id = i.id
-                WHERE i.observation_id = ? AND i.image_type = 'microscope'
-                """,
-                (int(obs_local_id),),
-            ).fetchall()
-        ]
-    except sqlite3.OperationalError:
-        # No measurement/image tables (a partial database): nothing to sync.
-        image_ids = []
-    finally:
-        conn.close()
-    excluded = _cloud_image_storage_excluded_image_ids(obs_local_id)
-    return bool(set(image_ids) & excluded) or bool(_cloud_metadata_only_image_ids(obs_local_id))
-
-
-def _retire_unneeded_owner_sync_parent(
+def retire_unneeded_owner_sync_parent(
     client: 'SporelyCloudClient',
     obs_local_id: int,
     image_row: dict,
     remote_images: list[dict],
+    remote_measurements: list[dict],
 ) -> bool:
-    """Queue a cloud-copy tombstone for an owner-sync parent nothing needs.
+    """Queue a cloud-copy removal of an owner-sync parent nothing needs (one
+    photo row's decision in the child reconciler).
 
-    Called only for images neither parent intent requires. Retires the
-    parent only when it is provably unnecessary everywhere:
+    Retires the parent only when it is provably unnecessary everywhere:
 
     * the server has the capability and marks the row ``owner_sync`` (a
       legacy or public-microscopy parent keeps its existing lifecycle);
     * it is a live metadata-only row (no bytes) and the owner has not asked
       for the image's bytes to be kept in the cloud;
-    * the image has no local measurements AND the cloud has none on it — a
-      device that simply has not downloaded the measurements yet must never
-      retire the parent that carries them.
+    * the image has no local measurements AND the observation's coherent
+      read holds none on it (``remote_measurements``) — a device that simply
+      has not downloaded the measurements yet must never retire the parent
+      that carries them.
 
-    It only queues a cloud-copy tombstone; the canonical tombstone push
-    (`_push_pending_image_tombstones`) performs the soft delete on the next
-    sync that runs it (in the normal chain the tombstone push precedes the
-    parent pass, so retirement converges over two syncs). A later
-    measurement revives the parent through `_cancel_microscope_anchor_tombstones`.
+    It only queues the removal; the observation's removal sender sends it on
+    a later sync. A later measurement revives the parent through
+    `_cancel_microscope_anchor_tombstones`.
     """
     local_image_id = _safe_int(image_row.get('id'))
     cloud_image_id = str(image_row.get('cloud_id') or '').strip()
@@ -765,13 +622,7 @@ def _retire_unneeded_owner_sync_parent(
         return False
     if _remote_metadata_purpose(client, remote) != METADATA_PURPOSE_OWNER_SYNC:
         return False
-    try:
-        remote_measurements = client.pull_measurements_for_images([cloud_image_id]) or []
-    except Exception as exc:
-        if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-            raise
-        return False
-    if remote_measurements:
+    if any(str((m or {}).get('image_id') or '').strip() == cloud_image_id for m in remote_measurements or []):
         return False
     queued = ImageDB.queue_image_tombstone_for_local_image(local_image_id)
     if queued:
@@ -781,63 +632,3 @@ def _retire_unneeded_owner_sync_parent(
             flush=True,
         )
     return bool(queued)
-
-
-def _ensure_metadata_anchors_for_public_spore_observation(
-    client: 'SporelyCloudClient',
-    obs: dict,
-    obs_local_id: int,
-    obs_cloud_id: str,
-) -> dict:
-    """Public spore pre-step: create metadata-only microscope image anchors.
-
-    Runs immediately before the normal-sync measurement push for any
-    observation whose ``spore_data_visibility='public'``. Mirrors the
-    backfill path so newly-added measurements on unshared microscope
-    frames reach public sporePoints without a manual backfill run.
-
-    Auth / temporary cloud errors propagate — the caller aborts. Other
-    per-image errors are logged (already inside the helper) and the
-    per-observation wrapper's own catch keeps sync moving.
-    """
-    empty = {
-        'considered': 0,
-        'ensured': 0,
-        'skipped': 0,
-        'failed': 0,
-        'failures': [],
-        'cloud_ids': [],
-        'metadata_only_cloud_ids': [],
-        'adoption_conflicts': [],
-    }
-    if obs_local_id <= 0 or not obs_cloud_id:
-        return empty
-    visibility = str(
-        (obs or {}).get('spore_data_visibility') or 'public'
-    ).strip().lower()
-    # Owner cross-device sync does not depend on publication: with the
-    # owner-sync capability every observation's measured microscope images
-    # get a parent. Without it, only public spore data needs one.
-    if visibility != 'public' and not (
-        _observation_has_owner_sync_candidates(obs_local_id)
-        and _owner_sync_parents_supported(client)
-    ):
-        return empty
-    try:
-        result = _ensure_metadata_only_microscope_images_for_observation(
-            client, obs_local_id, obs_cloud_id,
-        )
-        inner_failures = result.get('failures') or []
-        if inner_failures:
-            return {**result, 'failures': inner_failures}
-        return result
-    except Exception as exc:
-        if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-            raise
-        exc_msg = f'{type(exc).__name__}: {exc}'
-        print(
-            f'[cloud_sync] Mosaic image metadata: observation failed '
-            f'local={obs_local_id} cloud={obs_cloud_id}: {exc}',
-            flush=True,
-        )
-        return {**empty, 'failures': [exc_msg]}

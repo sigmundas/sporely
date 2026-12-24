@@ -10,8 +10,8 @@ The identity travels as the virtual observation field ``taxon_identity``:
   stored before identity joined change detection ("unknown baseline");
 * an identity follows the identification it names, so a cloud identity change
   against a locally edited genus/species is a conflict;
-* only a proven local identity counts as a local change to push (the RPC gate
-  accepts nothing else), so unpushable local states never loop.
+* only a proven local identity counts as a local change to push (the
+  identity operation asserts nothing else), so unpushable local states never loop.
 """
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from database import models, schema
 from database.taxon_lookup import InstalledTaxonConcept
 from utils import cloud_sync
 from utils.taxon_identity import PROOF_CLOUD_SELECTED_UNVERIFIED, TaxonIdentity
+# The real-SQLite, real-sync fixture with the save_observation server fake.
+from tests.test_cloud_sync_identity_clear import env  # noqa: F401
 
 F = cloud_sync.TAXON_IDENTITY_SYNC_FIELD
 RELEASE = "tax-2026.09.23-01"
@@ -251,18 +253,31 @@ def test_snapshot_records_the_cloud_identity_key():
 
 
 def test_identity_only_cloud_change_is_a_meaningful_remote_change():
-    stored = cloud_sync._cloud_observation_snapshot(_remote(83668), [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], stored) is False
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(99), [], [], stored) is True
+    """D3: a remote change is a row_version different from the baseline's
+    (deletion item 13). An identity-only web edit bumps it: the identity
+    columns are versioned (the server trigger, faked by bump_row_version)."""
+    from tests.save_observation_server import bump_row_version
+
+    before = _remote(83668, row_version=1)
+    stored = cloud_sync._cloud_observation_snapshot(before, [], [])
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(before), stored) is False
+    after = _remote(99, row_version=1)
+    bump_row_version(before, after)
+    assert after["row_version"] == 2, "an identity-only edit is a versioned change"
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(after, stored) is True
 
 
 def test_pre_identity_snapshot_reconciles_once_then_is_quiet():
+    """A snapshot stored before identity tracking (and before D3's
+    row_version) is an unknown baseline: compared once; the snapshot then
+    stored with the row's version is quiet."""
+    remote = _remote(83668, row_version=4)
     old = json.dumps({"schema_version": 2, "observation": {
-        k: v for k, v in _snapshot_of(_remote(83668))["observation"].items() if k != F
+        k: v for k, v in _snapshot_of(remote)["observation"].items() if k not in {F, "row_version"}
     }})
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], old) is True
-    new = cloud_sync._cloud_observation_snapshot(_remote(83668), [], [])
-    assert cloud_sync._remote_snapshot_has_meaningful_changes(_remote(83668), [], [], new) is False
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), old) is True
+    new = cloud_sync._cloud_observation_snapshot(remote, [], [])
+    assert cloud_sync._remote_snapshot_has_meaningful_changes(dict(remote), new) is False
 
 
 def test_three_way_analysis_reports_identity_with_the_identification():
@@ -296,36 +311,6 @@ def test_baseline_payload_keeps_unknown_distinct_from_empty():
     # Idempotent: callers pass an already-normalised baseline back in.
     once = cloud_sync._baseline_observation_compare_payload({"id": "14", F: "sporely:1"})
     assert cloud_sync._baseline_observation_compare_payload(once)[F] == "sporely:1"
-
-
-@pytest.mark.parametrize("identity, baseline_key, expected", [
-    (_proven(83668), "", True),          # picked on desktop, not yet asserted
-    (_proven(83668), UNKNOWN, True),     # pre-identity snapshot: still has to go out
-    (_proven(83668), "sporely:83668", False),
-    (_cloud_selected(83668), "", False), # cloud-derived: nothing to push
-    (_NBIC, "", False),                  # unpushable: never keeps a row dirty
-])
-def test_local_real_changes_count_only_a_pushable_identity(monkeypatch, identity, baseline_key, expected):
-    snapshot_obs = {**_snapshot_of(_remote(None))["observation"]}
-    if baseline_key is UNKNOWN:
-        snapshot_obs.pop(F)
-    else:
-        snapshot_obs[F] = baseline_key
-    stored = json.dumps({"schema_version": 2, "observation": snapshot_obs})
-    monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _cid: stored)
-    # Media and measurements report "no change", so the identity is the only
-    # thing that can make the answer True.
-    monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda _id: "sig")
-    monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda _id: "")
-    local = _local(identity)
-    local.update({k: v for k, v in snapshot_obs.items() if k not in {"id", "desktop_id", F}})
-    local["id"], local["cloud_id"] = 917, "14"
-
-    assert cloud_sync._local_has_real_changes_since_snapshot(local, "14") is expected
-
-    # Control: the same row with no identity has no real change.
-    bare = {k: v for k, v in local.items() if not k.startswith("taxon_identity") and k != "sporely_taxon_id"}
-    assert cloud_sync._local_has_real_changes_since_snapshot(bare, "14") is False
 
 
 # ── Applying a remote-only identity change ───────────────────────────────────
@@ -372,33 +357,49 @@ def test_identity_only_remote_change_is_applied_through_the_virtual_field(real_d
 # ── Conflict resolution ──────────────────────────────────────────────────────
 
 
-def test_keep_local_identity_resolution_uses_the_rpc_gate_never_a_column_patch(monkeypatch):
-    from tests.test_cloud_conflict_plan_execution import (
-        _RecordingClient, _baseline_from_state, _patch_common,
+
+
+def test_keep_local_identity_resolution_uses_the_rpc_gate_never_a_column_patch(env):
+    """D3: the dialog's "keep this device's identity" goes out as one
+    version-checked ``save_observation`` whose ``p_identity`` is the proven
+    local concept; no PATCH and no ``p_changes`` entry carries an identity
+    column. Drives the real sync, conflict detail and resolution executor
+    against the shared server fake."""
+    from tests.test_cloud_sync_identity_clear import _edit_locally, _establish_proven_identity, _local, _sync
+    from utils.taxon_identity import IDENTITY_COLUMNS
+
+    cloud, local_id, cloud_id = env
+    _establish_proven_identity(cloud, local_id, cloud_id)  # baseline: sporely:83668
+    # The web picks 77; the desktop picks 99: an identity conflict.
+    cloud.edit_from_other_device(
+        cloud_id, selected_sporely_taxon_id=77, taxon_identity_state="sporely_v2",
+        taxon_identity_source_system="sporely", taxon_identity_namespace="sporely_taxon_id",
+        taxon_identity_external_id="77",
     )
+    _edit_locally(local_id, allow_nulls=True, **_proven(99).to_row())
+    _sync(cloud)
+    assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] == 77, "a conflict is never pushed by sync"
 
-    local_obs = {**_local(_proven(99)), "id": 1, "cloud_id": "14"}
-    remote_obs = _remote(77)
-    baseline = _baseline_from_state(local_obs, remote_obs, [], [], [], [])
-    _patch_common(monkeypatch, local_obs=local_obs, remote_obs=remote_obs)
-
-    class _Client(_RecordingClient):
-        def __init__(self, **kw):
-            super().__init__(**kw)
-            self.rpc_calls = []
-
-        def set_observation_selected_taxon(self, cloud_id, sporely_taxon_id):
-            self.rpc_calls.append((cloud_id, sporely_taxon_id))
-
-        _sync_observation_selected_taxon = cloud_sync.SporelyCloudClient._sync_observation_selected_taxon
-
-    client = _Client(remote_obs=remote_obs)
-    cloud_sync.resolve_conflict_plan(client, 1, plan={
-        "baseline": baseline,
+    detail = cloud_sync.get_conflict_detail(cloud, local_id, cloud_id)
+    assert [(r["field"], r["local"], r["remote"]) for r in detail["field_rows"]] == [
+        (F, "sporely:99", "sporely:77"),
+    ]
+    rpcs_before, patches_before = len(cloud.rpcs), len(cloud.patches)
+    result = cloud_sync.resolve_conflict_plan(cloud, local_id, plan={
+        "baseline": detail["plan_baseline"],
         "items": [{"kind": "field", "field": F, "choice": "local"}],
     })
-    assert client.rpc_calls == [("14", 99)]
-    assert all(F not in payload for _path, payload in client.patches)
+
+    assert result["settled"] is True
+    saves = [payload for name, payload in cloud.rpcs[rpcs_before:] if name == "save_observation"]
+    assert [name for name, _ in cloud.rpcs[rpcs_before:]] == ["save_observation"]
+    assert len(saves) == 1
+    assert saves[0]["p_identity"]["action"] == "set_sporely"
+    assert saves[0]["p_identity"]["sporely_taxon_id"] == 99
+    assert not set(saves[0]["p_changes"]) & (set(IDENTITY_COLUMNS) | {"selected_sporely_taxon_id"})
+    assert cloud.patches[patches_before:] == [], "never a column PATCH"
+    assert cloud.rows[cloud_id]["selected_sporely_taxon_id"] == 99
+    assert TaxonIdentity.from_row(_local(local_id)).sporely_taxon_id == 99
 
 
 @pytest.mark.parametrize("local_identity, remote_selected, expected", [
@@ -463,28 +464,36 @@ def test_three_way_analysis_pushes_a_resolution_of_the_cloud_tuple():
 
 
 def test_a_resolution_of_the_cloud_tuple_goes_out_through_the_guarded_rpc():
-    from utils.cloud_sync import SporelyCloudClient
+    """D3: the desktop's resolution of the cloud's own NorTaxa tuple is one
+    identity operation (``set_sporely`` with that tuple beside it), and the
+    server fake then holds the concept and the tuple; no identity column
+    travels in ``p_changes``."""
+    import copy
 
-    client = object.__new__(SporelyCloudClient)
-    client.user_id = "00000000-0000-4000-8000-000000000001"
-    client._resolve_existing_observation_for_push = lambda _obs, remote_obs=None: "14"
-    patches: list[tuple] = []
-    rpcs: list[tuple] = []
-    client._patch = lambda *args, **kwargs: patches.append((args, kwargs))
-    client._rpc = lambda name, payload: rpcs.append((name, payload))
+    from tests.save_observation_server import SaveObservationServer
+    from utils.cloud_sync_impl.observation_save_push import build_save_request
+    from utils.cloud_sync_impl.reconciliation.fields import BUNDLE_IDENTITY
+    from utils.taxon_identity import IDENTITY_COLUMNS
 
-    client.push_observation(_local(_NBIC.resolved_to(626909)), remote_obs=_remote_nbic("53482"))
+    remote = {**_remote_nbic("53482"), "id": 14, "user_id": "user", "row_version": 4, "common_name": None,
+              "red_list_category": None, "red_list_categories_json": None}
+    request, carried = build_save_request(_local(_NBIC.resolved_to(626909)), remote, {BUNDLE_IDENTITY})
 
-    assert [name for name, _ in rpcs] == ["set_observation_identification_v2"]
-    payload = rpcs[0][1]
-    assert payload["p_sporely_taxon_id"] == 626909
-    assert (payload["p_source_system"], payload["p_namespace"], payload["p_external_id"]) == (
+    identity = request.identity
+    assert "identity" in carried
+    assert (identity["action"], identity["sporely_taxon_id"]) == ("set_sporely", 626909)
+    provider = identity["provider"]
+    assert (provider["source_system"], provider["namespace"], provider["external_id"]) == (
         "nortaxa", "nortaxa_taxon_id", "53482",
     )
-    from utils.taxon_identity import IDENTITY_COLUMNS
-    for args, kwargs in patches:
-        body = next((a for a in args if isinstance(a, dict)), {})
-        assert not (set(body) & set(IDENTITY_COLUMNS))
+    assert not (set(request.changes) & set(IDENTITY_COLUMNS))
+
+    row = copy.deepcopy(remote)
+    server = SaveObservationServer(lambda: [row], lambda: "2026-12-17T00:00:00+00:00")
+    _status, body, _headers = server.save("user", request.params())
+    assert (body["status"], body["identity_outcome"]) == ("updated", "applied")
+    assert row["selected_sporely_taxon_id"] == 626909
+    assert row["taxon_identity_external_id"] == "53482"
 
 
 @pytest.mark.parametrize("remote_species, expected", [

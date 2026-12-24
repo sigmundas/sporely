@@ -15,6 +15,7 @@ from database.models import ObservationDB
 from database.reverse_location_lookup import normalize_country_code
 from utils.publish_targets import normalize_publish_target
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
 from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
@@ -38,7 +39,6 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
     _normalize_observation_json_value,
     _normalize_snapshot_value,
-    _observation_field_values_match,
     _OBSERVATION_FLOAT_FIELDS,
     _OBSERVATION_INT_FIELDS,
     _sharing_scope_to_cloud_visibility,
@@ -61,11 +61,11 @@ from utils.cloud_sync_impl.reconciliation.fields import (
 # - Avoid user-facing conflicts for harmless reduced cloud media copies.
 # The observation columns the push serializes come from the field registry
 # (``reconciliation.fields.PUSH_PAYLOAD_COLUMNS``). Red List is pushable so a
-# desktop-derived value can round-trip; local NULL is protected from wiping
-# the cloud by `_merge_cloud_selected_ai_fields`. `country_code` is normalized
+# desktop-derived value can round-trip; a save sends only the units the user
+# changed (D3), so a local NULL never wipes an unchanged cloud value. `country_code` is normalized
 # to NULL or ^[A-Z]{2}$; `region_id` is preserve-only: serialized for
-# comparison; a write never carries its value, only the NULL a coordinate
-# move implies (`_shape_geography_patch_payload`, and the POST drops it).
+# comparison; a write never carries it (a `set_point` clears it on the
+# server, D0 §5.1, and the POST drops it).
 
 
 def _normalize_observation_field_value(field: str, value):
@@ -280,10 +280,10 @@ def _analyze_observation_field_changes(local_obs: dict | None, remote_obs: dict 
         baseline_value = baseline_payload.get(field)
         local_value = local_payload.get(field)
         remote_value = remote_payload.get(field)
-        local_changed = not _observation_field_values_match(field, local_value, baseline_value)
-        remote_changed = not _observation_field_values_match(field, remote_value, baseline_value)
+        local_changed = not compare.same_observation(field, local_value, baseline_value)
+        remote_changed = not compare.same_observation(field, remote_value, baseline_value)
         if local_changed and remote_changed:
-            if _observation_field_values_match(field, local_value, remote_value):
+            if compare.same_observation(field, local_value, remote_value):
                 shared_same_fields.append(field)
             else:
                 conflict_fields.append(field)

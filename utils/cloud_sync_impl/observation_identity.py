@@ -24,8 +24,9 @@ import uuid
 from datetime import datetime
 
 from database.schema import get_connection
-from utils.taxon_identity import TaxonIdentity
+from utils.taxon_identity import SPORELY_SOURCE_SYSTEM, STATE_EXTERNAL_UNRESOLVED, TaxonIdentity
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils.cloud_sync_impl.errors import (
     CloudSyncError,
     CloudWriteRejectedError,
@@ -44,7 +45,6 @@ from utils.cloud_sync_impl.push_payloads import (
 from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
 from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
-    _observation_field_values_match,
 )
 
 SYNC_KEY_UNIQUE_INDEXES = {
@@ -135,7 +135,156 @@ def interrupted_identity_step(obs: dict, remote: dict) -> bool:
     return (
         identity.is_proven_sporely
         and _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')) is None
+        # No identity at all: a row created with its own unresolved
+        # identity (another client's create) is a difference, not the
+        # unfinished step of this desktop's create.
+        and all(
+            column in remote and not str(remote.get(column) or '').strip()
+            for column in _PHASE_TWO_IDENTITY_COLUMNS
+        )
         and remote_row_never_updated(remote)
+    )
+
+
+#: What a D3 phase-1 INSERT leaves empty when the identity needs phase 2.
+_PHASE_TWO_FIELDS = frozenset({
+    'genus', 'species', 'common_name', 'species_guess',
+    'red_list_category', 'red_list_categories_json',
+})
+_PHASE_TWO_IDENTITY_COLUMNS = (
+    'selected_sporely_taxon_id', 'taxon_identity_state', 'taxon_identity_source_system',
+    'taxon_identity_namespace', 'taxon_identity_external_id', 'taxon_identity_raw_external_id',
+)
+
+
+def needs_identity_phase_two(obs: dict) -> bool:
+    """The create's identity needs its own operation (D0 §10): a proven
+    concept or an external tuple (the save scheduler's rule)."""
+    identity = TaxonIdentity.from_row(obs)
+    if identity.is_proven_sporely:
+        return True
+    return bool(
+        identity.state == 'external_unresolved' and identity.source_system
+        and identity.namespace and identity.external_id
+    )
+
+
+def interrupted_phase_one(obs: dict, remote: dict) -> bool:
+    """A D3 create interrupted between its INSERT and phase 2: the row is
+    exactly as phase 1 left it (version 1, never updated, identity and
+    assessment empty). Adopted at version 1; phase 2 then runs as the
+    ordinary versioned save of a local change (D0 §10 point 3)."""
+    if not needs_identity_phase_two(obs):
+        return False
+    version = remote.get('row_version')
+    if version is not None and _normalize_observation_int_value(version) != 1:
+        return False
+    if not remote_row_never_updated(remote):
+        return False
+    if any(column not in remote for column in _PHASE_TWO_IDENTITY_COLUMNS):
+        # A read without the identity columns proves nothing.
+        return False
+    for column in (*_PHASE_TWO_FIELDS, *_PHASE_TWO_IDENTITY_COLUMNS):
+        if remote.get(column) not in (None, ''):
+            return False
+    return True
+
+
+# ── The identity operation (D0 §4.1), shared with the save builder ─────
+
+def _text_or_none(value) -> str | None:
+    text = str(value).strip() if value is not None else ''
+    return text or None
+
+
+def build_identity_operation(local: dict) -> dict:
+    """``p_identity`` for the local identity unit (D0 §4.1, §4.2).
+
+    The name is the local name. A proven Sporely concept is ``set_sporely``
+    (with its provider tuple, and the unresolved fallback when the evidence
+    is not Sporely's own: #112's policy); a local external tuple is
+    ``set_external_unresolved``; anything else is ``clear`` with the name:
+    an unproven local concept is never asserted.
+    """
+    identity = TaxonIdentity.from_row(local)
+    operation: dict = {
+        'genus': _text_or_none(local.get('genus')),
+        'species': _text_or_none(local.get('species')),
+        'common_name': _text_or_none(local.get('common_name')),
+    }
+    provider = None
+    if identity.has_external_evidence and identity.source_system and identity.namespace and identity.external_id:
+        provider = {
+            'source_system': identity.source_system,
+            'namespace': identity.namespace,
+            'external_id': identity.external_id,
+            'raw_external_id': identity.raw_external_id,
+        }
+    if identity.is_proven_sporely:
+        operation.update(action='set_sporely', sporely_taxon_id=int(identity.sporely_taxon_id))
+        if provider is not None:
+            operation['provider'] = provider
+            if identity.source_system != SPORELY_SOURCE_SYSTEM:
+                operation['fallback'] = 'external_unresolved'
+    elif identity.state == STATE_EXTERNAL_UNRESOLVED and provider is not None:
+        operation.update(action='set_external_unresolved', provider=provider)
+    else:
+        operation['action'] = 'clear'
+    return operation
+
+
+def _requested_identity_columns(operation: dict) -> dict:
+    provider = operation.get('provider') or {}
+    action = operation.get('action')
+    return {
+        'genus': operation.get('genus'), 'species': operation.get('species'),
+        'common_name': operation.get('common_name'),
+        'selected_sporely_taxon_id': operation.get('sporely_taxon_id') if action == 'set_sporely' else None,
+        'taxon_identity_state': {'set_sporely': 'sporely_v2',
+                                 'set_external_unresolved': 'external_unresolved'}.get(action),
+        'taxon_identity_source_system': provider.get('source_system'),
+        'taxon_identity_namespace': provider.get('namespace'),
+        'taxon_identity_external_id': provider.get('external_id'),
+        'taxon_identity_raw_external_id': provider.get('raw_external_id'),
+    }
+
+
+def _identity_unit_matches(obs: dict, remote: dict, *, legacy: bool = False) -> bool:
+    """Whether ``remote`` holds the identity a create of ``obs`` writes, as
+    the classifier compares identities. Comparing only the selected ID is
+    never enough (D0 §10 point 3): two different unresolved identities both
+    carry none, so without a selected concept the state and the provider
+    tuple (source, namespace, external id; each column on its own) must
+    match. Beside a selected concept the cloud's provider tuple is its own
+    identification provenance (a released desktop wrote the Sporely tuple,
+    the web a provider's), so the concept alone decides; the verbatim raw
+    value never does. A row read without these columns proves nothing and
+    fails closed. The name is compared with the other create fields."""
+    operation = build_identity_operation(obs)
+    expected = _requested_identity_columns(operation)
+    if any(column not in remote for column in _PHASE_TWO_IDENTITY_COLUMNS):
+        return False
+    provider = operation.get('provider') or {}
+    if operation.get('action') == 'set_external_unresolved' and provider.get('source_system') == 'sporely' \
+            and provider.get('namespace') == 'sporely_taxon_id' \
+            and _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')) is not None \
+            and str(provider.get('external_id') or '').strip() == str(remote.get('selected_sporely_taxon_id')):
+        # A local Sporely-namespace tuple naming exactly the cloud's concept
+        # is that concept (the classifier's key and the save's restatement).
+        return True
+    want = _normalize_observation_int_value(expected.get('selected_sporely_taxon_id'))
+    if want != _normalize_observation_int_value(remote.get('selected_sporely_taxon_id')):
+        return False
+    if want is not None:
+        return True
+    if legacy and not any(_text_or_none(remote.get(column)) for column in _PHASE_TWO_IDENTITY_COLUMNS[1:5]):
+        # ``legacy``: compared with what a released desktop (v0.9.25) sent.
+        # It uploaded an unresolved observation's name and skipped its
+        # provider tuple, so a row without any identity is that upload.
+        return True
+    return all(
+        _text_or_none(expected.get(column)) == _text_or_none(remote.get(column))
+        for column in _PHASE_TWO_IDENTITY_COLUMNS[1:5]
     )
 
 
@@ -145,6 +294,7 @@ def observation_create_content_matches(
     *,
     location_pair: tuple[str | None, str | None] | None = None,
     allow_interrupted_identity: bool = False,
+    legacy: bool = False,
 ) -> bool:
     """Whether ``remote`` holds exactly what a create of ``obs`` uploads.
 
@@ -156,14 +306,17 @@ def observation_create_content_matches(
     difference (see :func:`interrupted_identity_step`); a cleared or changed
     selection still is. ``location_pair`` is the pair the create sent (see
     :func:`create_location_pair`); ``None`` skips the pair, for rows written
-    by older desktops that never uploaded it.
+    by older desktops that never uploaded it. ``legacy``: ``remote`` is a
+    released desktop's keyless upload, compared with what that build sent
+    (an unresolved identity's name without its provider tuple).
     """
-    identity = TaxonIdentity.from_row(obs)
-    expected_taxon_id = identity.sporely_taxon_id if identity.is_proven_sporely else None
-    remote_taxon_id = _normalize_observation_int_value(remote.get('selected_sporely_taxon_id'))
-    if remote_taxon_id != expected_taxon_id and not (
-        allow_interrupted_identity and interrupted_identity_step(obs, remote)
-    ):
+    # A released desktop's INSERT carried the names and the assessment (its
+    # taxon RPC came after): no D3 phase one is ever a legacy upload.
+    phase_one = bool(allow_interrupted_identity and not legacy and interrupted_phase_one(obs, remote))
+    interrupted = phase_one or bool(allow_interrupted_identity and interrupted_identity_step(obs, remote))
+    if not interrupted and not _identity_unit_matches(obs, remote, legacy=legacy):
+        # (It compares the selected concept first; a local Sporely-namespace
+        # tuple of the cloud's own concept is that concept.)
         return False
     if location_pair is not None:
         remote_pair = (remote.get(LOCATION_SOURCE_FIELD), remote.get(LOCATION_STATUS_FIELD))
@@ -173,9 +326,9 @@ def observation_create_content_matches(
     local_payload = _observation_compare_payload(obs, local=True)
     remote_payload = _observation_compare_payload(remote, local=False)
     for field in CLASSIFIED_OBSERVATION_FIELDS:
-        if field not in create_fields:
+        if field not in create_fields or (phase_one and field in _PHASE_TWO_FIELDS):
             continue
-        if not _observation_field_values_match(field, local_payload.get(field), remote_payload.get(field)):
+        if not compare.same_observation(field, local_payload.get(field), remote_payload.get(field)):
             return False
     return True
 
@@ -190,7 +343,8 @@ def _read_observations(client, filters: str, *, limit: int) -> list[dict]:
     )
 
 
-def adopt_observation_by_sync_key(client, obs: dict, sync_key: str) -> tuple[str, dict]:
+def adopt_observation_by_sync_key(client, obs: dict, sync_key: str, *,
+                                  allow_interrupted_identity: bool = True) -> tuple[str, dict]:
     """Resolve a create that hit this database's own row; never writes.
 
     Returns ``(cloud_id, remote_row)`` when the content equals the local row.
@@ -210,7 +364,7 @@ def adopt_observation_by_sync_key(client, obs: dict, sync_key: str) -> tuple[str
     if not observation_create_content_matches(
         obs, remote,
         location_pair=create_location_pair(client, obs),
-        allow_interrupted_identity=True,
+        allow_interrupted_identity=allow_interrupted_identity,
     ):
         raise ObservationAdoptionConflictError(
             f"observation {obs.get('id')}: its cloud copy {cloud_id} (same sync key) "
@@ -273,7 +427,12 @@ def recover_legacy_observation(client, obs: dict) -> tuple[dict | None, bool]:
     rows = _read_observations(
         client, f'sync_key=is.null&desktop_id=eq.{local_id}', limit=2,
     )
-    if len(rows) == 1 and observation_create_content_matches(obs, dict(rows[0] or {})):
+    if len(rows) == 1 and observation_create_content_matches(
+        obs, dict(rows[0] or {}), legacy=True,
+        # v0.9.25 set the selected taxon in a separate RPC after the INSERT:
+        # a crash between the two left a never-updated row without one.
+        allow_interrupted_identity=True,
+    ):
         if str(rows[0].get('id') or '').strip():
             return dict(rows[0]), False
     # No match, several matches or different content: an earlier upload may

@@ -57,9 +57,10 @@ def test_report_sends_desktop_app_and_the_running_version():
 def test_client_method_posts_the_rpc_payload(monkeypatch):
     sent: list[tuple[str, dict]] = []
     client = cloud_sync.SporelyCloudClient(access_token="t", user_id="user-a", refresh_token=None)
-    monkeypatch.setattr(client, "_rpc", lambda name, body=None: sent.append((name, body)))
+    monkeypatch.setattr(client, "_rpc", lambda name, body=None, *, write: sent.append((name, body, write)))
     client.record_client_activity("desktop_app", "1.1.0")
-    assert sent == [("record_client_activity", {"p_client": "desktop_app", "p_app_version": "1.1.0"})]
+    assert sent == [("record_client_activity", {"p_client": "desktop_app", "p_app_version": "1.1.0"},
+                     "account.client_activity")]
 
 
 def test_rpc_goes_through_the_write_path_and_respects_an_upload_refusal(monkeypatch):

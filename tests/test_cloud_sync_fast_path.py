@@ -16,6 +16,7 @@ Design goal: with 220 observations, a no-op Refresh does 0 bulk fetches.
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,11 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +69,7 @@ def _init_db(tmp_path):
             sync_blocked_at TEXT,
             genus TEXT,
             species TEXT,
-            common_name TEXT
+            common_name TEXT, mosaic_signature TEXT, spore_data_visibility TEXT
         );
         CREATE TABLE images (
             id INTEGER PRIMARY KEY,
@@ -102,16 +107,18 @@ def _init_db(tmp_path):
             p1_x REAL, p1_y REAL, p2_x REAL, p2_y REAL,
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL,
-            measured_at TEXT
+            measured_at TEXT, cloud_id TEXT
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
 
 
 class _RecordingClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Instrumented fake client so tests can assert what network calls fire."""
 
     user_id = "user-fast-path"
@@ -142,7 +149,7 @@ class _RecordingClient:
                 return dict(row)
         return {"id": str(cloud_id)}
 
-    def pull_bulk_image_metadata(self, cloud_ids):
+    def cloud_photo_rows(self, cloud_ids):
         self.bulk_image_calls.append(list(cloud_ids))
         return [
             dict(img)
@@ -175,19 +182,11 @@ def _default_monkeypatches(monkeypatch, db_path):
         lambda *args, **kwargs: {"pulled": 0, "total": 0, "errors": []},
     )
     monkeypatch.setattr(
-        cloud_sync,
-        "_backfill_missing_exif_on_cloud_images",
-        lambda: {"scanned": 0, "opened": 0, "updated": 0, "skipped_cached": 0},
-    )
-    monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
     monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
-    )
-    monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **kw: None)
@@ -213,65 +212,65 @@ def test_push_all_fast_path_runs_lightweight_spore_reconciliation(tmp_path, monk
         "_reconcile_missing_spore_measurements",
         lambda *a, **kw: reconcile_calls.append("measurements") or 0,
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_reconcile_missing_spore_summaries",
-        lambda *a, **kw: reconcile_calls.append("summaries") or 0,
-    )
 
     client = _RecordingClient([])
     cloud_sync.push_all(
         client, sync_images=False, sync_calibrations=False, full_pull=False
     )
-    assert reconcile_calls == ["measurements", "summaries"]
+    assert reconcile_calls == ["measurements"]
 
 
-def test_push_all_fast_path_flushes_image_tombstones_without_dirty_observations(
-    tmp_path,
-    monkeypatch,
-):
+def _queue_removal_for_synced_observation(db_path):
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE image_tombstones (deleted_cloud_id TEXT PRIMARY KEY, deleted_at TEXT, "
+            "delete_synced_at TEXT, local_observation_id INTEGER, deleted_observation_cloud_id TEXT, "
+            "local_image_id INTEGER)"
+        )
+        conn.execute(
+            "INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (604, '2026-05-01', 'cloud-604', 'synced')"
+        )
+        conn.execute(
+            "INSERT INTO image_tombstones (deleted_cloud_id, deleted_at, local_observation_id) "
+            "VALUES ('cloud-image-3694', '2026-05-02', 604)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_queued_photo_removal_makes_its_synced_observation_part_of_the_push(tmp_path, monkeypatch):
+    """R2a: a removal is its observation's own work, sent before that
+    observation's child read; a quiet sync selects the observation for it,
+    and a removal's warning is the push's error."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
-
-    tombstone_calls: list[object] = []
+    _queue_removal_for_synced_observation(db_path)
+    order: list[tuple] = []
     monkeypatch.setattr(
         cloud_sync,
-        "_push_pending_image_tombstones",
-        lambda client: tombstone_calls.append(client) or [],
+        "push_observation_photo_removals",
+        lambda client, obs_id, cloud_id: order.append(("removals", obs_id, cloud_id))
+        or ["obs 604: could not sync cloud image tombstone cloud-image-3694"],
     )
 
-    client = _RecordingClient([])
+    def _read(client, obs_id, cloud_id, *a, **k):
+        order.append(("read", obs_id, cloud_id))
+        raise cloud_sync.CloudSyncError("stop after the read")
+
+    monkeypatch.setattr(cloud_sync, "begin_child_pass", _read)
+
     result = cloud_sync.push_all(
-        client,
+        _RecordingClient([{"id": "cloud-604"}]),
         sync_images=False,
         sync_calibrations=False,
         full_pull=False,
+        remote_obs=[{"id": "cloud-604"}],
     )
 
-    assert tombstone_calls == [client]
-    assert result["total"] == 0
-    assert result["errors"] == []
-
-
-def test_push_all_surfaces_image_tombstone_failures(tmp_path, monkeypatch):
-    db_path = _init_db(tmp_path)
-    _default_monkeypatches(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_push_pending_image_tombstones",
-        lambda client: ["obs 604: could not sync cloud image tombstone 3694"],
-    )
-
-    result = cloud_sync.push_all(
-        _RecordingClient([]),
-        sync_images=False,
-        sync_calibrations=False,
-        full_pull=False,
-    )
-
-    assert result["errors"] == [
-        "obs 604: could not sync cloud image tombstone 3694"
-    ]
+    assert order == [("removals", 604, "cloud-604"), ("read", 604, "cloud-604")]
+    assert "obs 604: could not sync cloud image tombstone cloud-image-3694" in result["errors"]
 
 
 def test_push_all_full_pull_still_runs_reconciliation(tmp_path, monkeypatch):
@@ -284,19 +283,12 @@ def test_push_all_full_pull_still_runs_reconciliation(tmp_path, monkeypatch):
         "_reconcile_missing_spore_measurements",
         lambda *a, **kw: reconcile_calls.append("measurements") or 0,
     )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_reconcile_missing_spore_summaries",
-        lambda *a, **kw: reconcile_calls.append("summaries") or 0,
-    )
 
     client = _RecordingClient([])
     cloud_sync.push_all(
         client, sync_images=False, sync_calibrations=False, full_pull=True
     )
-    assert reconcile_calls == ["measurements", "summaries"], (
-        f"Full-pull push must still run both reconciliation scans; got {reconcile_calls}"
-    )
+    assert reconcile_calls == ["measurements"]
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +305,8 @@ def _seed_synced_observation(db_path, *, local_id=555, cloud_id="cloud-555", syn
     )
     seed_baseline(
         conn, cloud_id,
-        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp."}, "images": [], "measurements": []}'
+        '{"observation": {"id": "%s", "genus": "Panaeolus", "species": "sp.", "row_version": 3}, '
+        '"images": [], "measurements": []}'
         % cloud_id,
     )
     conn.commit()
@@ -330,7 +323,8 @@ def test_pull_all_fast_path_returns_early_when_nothing_changed(tmp_path, monkeyp
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        # Remote is OLDER than local synced_at → no work.
+        # D3: the acknowledged row_version → no work.
+        "row_version": 3,
         "updated_at": "2026-07-15T11:00:00+00:00",
     }]
     client = _RecordingClient(remote_obs)
@@ -365,7 +359,6 @@ def _complete_noop_push_result():
         "total": 0,
         "errors": [],
         "spore_measurement_reconcile": {"candidates": 0, "attempted": 0},
-        "spore_summary_reconcile": {"candidates": 86, "attempted": 0},
         "sync_summary": summary,
     }
 
@@ -408,7 +401,6 @@ def test_sync_all_reuses_initial_remote_list_after_proven_noop_push(monkeypatch,
     [
         lambda result: result.update(total=1, pushed=1),
         lambda result: result["spore_measurement_reconcile"].update(attempted=1),
-        lambda result: result["spore_summary_reconcile"].update(attempted=1),
         lambda result: result["sync_summary"].update(images_deleted_remote=1),
     ],
 )
@@ -430,7 +422,7 @@ def test_incomplete_push_result_requires_remote_list_refresh():
 
 
 def test_pull_all_fast_path_still_pulls_when_remote_updated(tmp_path, monkeypatch):
-    """A newer remote updated_at must survive fast-path pruning."""
+    """A newer remote row_version must survive fast-path pruning (D3)."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
     _seed_synced_observation(db_path, local_id=555, cloud_id="cloud-555", synced_at="2026-07-15T12:00:00+00:00")
@@ -438,7 +430,8 @@ def test_pull_all_fast_path_still_pulls_when_remote_updated(tmp_path, monkeypatc
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        # Remote NEWER than local synced_at → must pull.
+        # Content changed since the baseline (D3: row_version) → must pull.
+        "row_version": 4,
         "updated_at": "2026-07-15T13:00:00+00:00",
         "genus": "Panaeolus",
         "species": "reticulatus",
@@ -475,9 +468,10 @@ def test_pull_all_fast_path_pulls_new_remote_without_local_row(tmp_path, monkeyp
     }]
     client = _RecordingClient(remote_obs)
 
-    # _create_local_from_remote runs a lot of image-import machinery; stub it
-    # so we can exercise only the candidate-pruning contract.
-    monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **kw: 999)
+    # _create_local_from_remote runs a lot of import machinery; stub it so we
+    # can exercise only the candidate-pruning contract.
+    created = []
+    monkeypatch.setattr(cloud_sync, "_create_local_from_remote", lambda *a, **kw: created.append(a[0]) or 999)
 
     cloud_sync.pull_all(
         client,
@@ -487,9 +481,9 @@ def test_pull_all_fast_path_pulls_new_remote_without_local_row(tmp_path, monkeyp
         sync_images=False,
         full_pull=False,
     )
-    # New observation → still a candidate → bulk fetch runs for it.
-    assert len(client.bulk_image_calls) == 1
-    assert client.bulk_image_calls[0] == ["cloud-new"]
+    # New observation → still a candidate → imported (its children are its
+    # own inventory read inside the import, R2a).
+    assert [row["id"] for row in created] == ["cloud-new"]
 
 
 def test_pull_all_full_pull_fetches_everything(tmp_path, monkeypatch):
@@ -502,7 +496,8 @@ def test_pull_all_full_pull_fetches_everything(tmp_path, monkeypatch):
     remote_obs = [{
         "id": "cloud-555",
         "desktop_id": 555,
-        "updated_at": "2026-07-15T11:00:00+00:00",  # older, would prune under fast path
+        "row_version": 3,  # unchanged, would prune under fast path
+        "updated_at": "2026-07-15T11:00:00+00:00",
     }]
     client = _RecordingClient(remote_obs)
 
@@ -827,6 +822,8 @@ def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
         field: _normalize_snapshot_value(remote.get(field))
         for field in SNAPSHOT_OBSERVATION_FIELDS
     }
+    if "row_version" in remote:
+        obs_part["row_version"] = remote["row_version"]
     snapshot = '{"observation": %s, "images": [], "measurements": []}' % (
         __import__("json").dumps(obs_part, sort_keys=True)
     )
@@ -836,16 +833,13 @@ def _seed_snapshot_matching_remote(db_path, cloud_id, remote):
     conn.close()
 
 
-def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(tmp_path, monkeypatch):
-    """The exact live-log scenario: 119 observations survive prune because
-    their remote updated_at is newer than local synced_at, but the fields
-    haven't actually changed. First fast pull must converge them so the
-    second fast pull sees zero candidates and zero bulk fetches."""
+def test_a_remote_touch_that_keeps_the_row_version_is_no_candidate(tmp_path, monkeypatch):
+    """D3 (deletion item 13): the live-log "119 survivors" pattern (a remote
+    updated_at newer than the local synced_at, the fields unchanged) is no
+    candidate at all: the row_version equals the acknowledged one, so the
+    fast pull skips it without a bulk fetch and writes nothing."""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
-
-    # Seed a synced observation whose remote updated_at is newer than local
-    # synced_at (the "119 survivors" pattern).
     cloud_id = "cloud-conv"
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -855,21 +849,18 @@ def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(
     )
     conn.commit()
     conn.close()
-
     remote = {
         "id": cloud_id,
         "desktop_id": 777,
-        "updated_at": "2026-07-15T12:00:00+00:00",  # newer than local synced_at
+        "row_version": 5,
+        "updated_at": "2026-07-15T12:00:00+00:00",  # a child touch: newer than synced_at
         "genus": "Panaeolus",
         "species": "reticulatus",
     }
     _seed_snapshot_matching_remote(db_path, cloud_id, remote)
-
     client = _RecordingClient([remote])
 
-    # First fast pull: candidate survives updated_at prune, cheap-convergence
-    # branch fires (observation fields match) → no bulk fetch.
-    cloud_sync.pull_all(
+    result = cloud_sync.pull_all(
         client,
         remote_obs=[remote],
         sync_calibrations=False,
@@ -877,50 +868,22 @@ def test_fast_pull_converges_when_remote_updated_at_bumped_but_fields_unchanged(
         sync_images=False,
         full_pull=False,
     )
-    assert client.bulk_image_calls == [], (
-        f"Cheap convergence must skip bulk fetch when observation fields match "
-        f"the snapshot; got {client.bulk_image_calls}"
-    )
 
-    # After that pass, synced_at should be bumped to >= remote.updated_at.
+    assert client.bulk_image_calls == []
+    assert result.get("fast_path_used") is True
+    assert result.get("skipped_unchanged") == 1
     row = _connect(db_path).execute(
         "SELECT synced_at, sync_status FROM observations WHERE id = 777"
     ).fetchone()
-    from utils.cloud_sync import _parse_sync_timestamp
-    remote_ts = _parse_sync_timestamp(remote["updated_at"])
-    local_ts = _parse_sync_timestamp(row["synced_at"])
     assert row["sync_status"] == "synced"
-    assert local_ts is not None and remote_ts is not None
-    assert local_ts >= remote_ts, (
-        f"synced_at must be at least as recent as remote updated_at after "
-        f"convergence; got synced_at={row['synced_at']} vs remote={remote['updated_at']}"
-    )
-
-    # Second fast pull: nothing should be a candidate. Zero bulk fetches, and
-    # `fast_path_used=True` in the early-return.
-    client2 = _RecordingClient([remote])
-    result2 = cloud_sync.pull_all(
-        client2,
-        remote_obs=[remote],
-        sync_calibrations=False,
-        materialize_remote_images=False,
-        sync_images=False,
-        full_pull=False,
-    )
-    assert client2.bulk_image_calls == []
-    assert result2.get("fast_path_used") is True, (
-        "Second fast pull must reach the no-op fast path early-return; the "
-        "steady-state convergence goal is that repeated Refresh does no "
-        "network work when nothing changed"
-    )
-    assert result2.get("skipped_unchanged") == 1
+    assert row["synced_at"] == "2026-07-15T10:00:00+00:00", "nothing was written"
 
 
 def test_fast_pull_deep_convergence_when_reconcile_finds_no_change(tmp_path, monkeypatch):
-    """If the fast-path cheap convergence branch can't decide (e.g. missing
-    timestamp on either side) the candidate falls through to the reconcile
-    loop. When that loop finds remote_changed=False, the new else branch
-    must stamp synced so the next pull converges."""
+    """A moved row_version whose fields equal the baseline (a web change and
+    revert) is a candidate; the reconcile loop finds no change and settles
+    the row. (This harness stubs the snapshot store; the stored version is
+    covered by the fake-cloud tests.)"""
     db_path = _init_db(tmp_path)
     _default_monkeypatches(monkeypatch, db_path)
 
@@ -937,11 +900,13 @@ def test_fast_pull_deep_convergence_when_reconcile_finds_no_change(tmp_path, mon
     remote = {
         "id": cloud_id,
         "desktop_id": 778,
+        "row_version": 7,
+        "date": "2026-07-15",
         "updated_at": "2026-07-15T12:00:00+00:00",
         "genus": "Panaeolus",
         "species": "reticulatus",
     }
-    _seed_snapshot_matching_remote(db_path, cloud_id, remote)
+    _seed_snapshot_matching_remote(db_path, cloud_id, dict(remote, row_version=6))
 
     client = _RecordingClient([remote])
     cloud_sync.pull_all(

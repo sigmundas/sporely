@@ -22,6 +22,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.taxon_identity import TaxonIdentity
 from tests.test_cloud_sync_conflict_preflight import (  # noqa: F401  (autouse fixture)
     _StubClient,
@@ -38,6 +39,9 @@ from tests.test_cloud_sync_conflict_preflight import (  # noqa: F401  (autouse f
 )
 
 F = cloud_sync.TAXON_IDENTITY_SYNC_FIELD
+# The real baseline helpers, before any test's harness stubs them.
+_REAL_LOAD_SNAPSHOT = cloud_sync._load_cloud_observation_snapshot
+_REAL_STORE_REMOTE_SNAPSHOT = cloud_sync._store_remote_snapshot
 
 
 def _proven(taxon_id):
@@ -132,25 +136,29 @@ def _add_identity_columns(db_path, identity: TaxonIdentity):
 
 
 class _SnapshotStore:
-    """The real snapshot bookkeeping, held in memory.
+    """The real snapshot bookkeeping: the baseline row in the database.
 
-    The preflight harness stubs `_store_remote_snapshot` to a no-op, which is
-    exactly why the first fix looked sufficient: what the post-push snapshot
-    records as baseline decides what the NEXT sync does.
+    The preflight harness stubs `_store_remote_snapshot` to a fixed text,
+    which is exactly why the first fix looked sufficient: what the post-push
+    snapshot records as baseline decides what the NEXT sync does. D3's
+    acknowledgement stores its baseline through the real helper inside its
+    commit (with the withheld fields kept), so this store is the real one.
     """
 
+    CLOUD_ID = "cloud-obs-1"
+
     def __init__(self, initial: str):
-        self.value = initial
+        self.initial = initial
+
+    @property
+    def value(self) -> str:
+        return _REAL_LOAD_SNAPSHOT(self.CLOUD_ID)
 
     def install(self, monkeypatch):
-        monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", lambda _cid: self.value)
-
-        def _store(client, cloud_id, remote=None, remote_images=None, remote_measurements=None, **_kw):
-            remote_row = remote or client.get_observation(cloud_id)
-            images = remote_images if remote_images is not None else client.pull_image_metadata(cloud_id)
-            self.value = cloud_sync._cloud_observation_snapshot(remote_row, images, remote_measurements or [])
-
-        monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _store)
+        if self.initial:
+            cloud_sync._store_cloud_observation_snapshot(self.CLOUD_ID, self.initial)
+        monkeypatch.setattr(cloud_sync, "_load_cloud_observation_snapshot", _REAL_LOAD_SNAPSHOT)
+        monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", _REAL_STORE_REMOTE_SNAPSHOT)
 
 
 def _push_env(monkeypatch, tmp_path, *, baseline_selected, remote_selected, with_snapshot=True):
@@ -172,7 +180,9 @@ def _push_env(monkeypatch, tmp_path, *, baseline_selected, remote_selected, with
     store = _SnapshotStore(_snapshot(baseline_remote, [image]) if with_snapshot else "")
     store.install(monkeypatch)
     _track_push_calls(monkeypatch)
-    live_remote = {**_baseline_remote_obs(), "genus": "Pholiotina" if remote_selected != baseline_selected else "Amanita",
+    baseline_remote["row_version"] = 1
+    live_remote = {**_baseline_remote_obs(), "row_version": 1 if remote_selected == baseline_selected else 2,
+                   "genus": "Pholiotina" if remote_selected != baseline_selected else "Amanita",
                    "selected_sporely_taxon_id": remote_selected,
                    "taxon_identity_state": "sporely_v2" if remote_selected else None}
     client = _StubClient(live_remote, [image])
@@ -185,8 +195,10 @@ def _edit_and_push(db_path, client, live_remote, notes):
     conn.commit()
     conn.close()
     _mark_observation_dirty(db_path)
+    # The push reads the cloud row as it is now (a real fetch): after a save
+    # that is the save's own answer row, with its new row_version.
     return cloud_sync.push_all(
-        client, remote_obs=[dict(live_remote)], sync_images=True, sync_calibrations=False,
+        client, remote_obs=[dict(client.remote_obs)], sync_images=True, sync_calibrations=False,
         prepare_images_cb=lambda obs, progress_cb: ([], None, []),
     )
 
@@ -207,6 +219,7 @@ def test_cloud_only_identity_change_is_adopted_and_never_reverted_by_a_later_pus
     _edit_and_push(db_path, client, live, "first local edit")
     first = client.push_observation_calls[-1]
     assert first["notes"] == "first local edit"
+    assert first["_save"].get("p_identity") is None, "no identity operation for the stale 83668"
     assert TaxonIdentity.from_row(first).is_proven_sporely is False, "no RPC for the stale 83668"
     local = _local_identity(db_path)
     assert (local.source_system, local.external_id) == ("sporely", "99"), "adopted from the cloud"
@@ -219,14 +232,18 @@ def test_cloud_only_identity_change_is_adopted_and_never_reverted_by_a_later_pus
     _edit_and_push(db_path, client, live, "second local edit")
     second = client.push_observation_calls[-1]
     assert second["notes"] == "second local edit"
+    assert second["_save"].get("p_identity") is None
     assert TaxonIdentity.from_row(second).is_proven_sporely is False, \
         "the next push must not re-assert 83668 either"
+    assert client.remote_obs["selected_sporely_taxon_id"] == 99, "the web's identity stays in the cloud"
 
 
 def test_a_cloud_change_the_desktop_re_derives_is_adopted_proven_and_not_withheld(monkeypatch, tmp_path):
     """Web re-identified 83668 → 99 from NBIC:57217, and the installed
-    artifact resolves that tuple to 99: the adoption is proven, and the push
-    carries the cloud's own concept (its RPC then finds it in place)."""
+    artifact resolves that tuple to 99: the adoption is proven and not
+    withheld (no review). D3: a cloud-only identity is applied locally from
+    the save's answer row and is never sent back, so the save carries no
+    identity operation and the cloud keeps its own concept, not 83668."""
     import database.taxon_lookup as taxon_lookup
     from database.taxon_lookup import InstalledTaxonConcept
     from utils import vernacular_utils
@@ -248,8 +265,17 @@ def test_a_cloud_change_the_desktop_re_derives_is_adopted_proven_and_not_withhel
     _edit_and_push(db_path, client, live, "local edit")
     local = _local_identity(db_path)
     assert local.sporely_taxon_id == 99 and local.identity_proof == "external_id_resolution"
-    pushed = TaxonIdentity.from_row(client.push_observation_calls[-1])
-    assert pushed.sporely_taxon_id == 99, "the cloud's own concept, not the stale 83668"
+    save = client.push_observation_calls[-1]["_save"]
+    assert save["p_changes"] == {"notes": "local edit"}
+    assert save.get("p_identity") is None, "never the stale 83668"
+    assert client.remote_obs["selected_sporely_taxon_id"] == 99, "the cloud's own concept stays"
+    conn = sqlite3.connect(db_path)
+    try:
+        reviewed = conn.execute("SELECT 1 FROM observation_sync_reviews WHERE observation_id = 1").fetchone()
+        status = conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
+    assert reviewed is None and status == "synced", "the adoption is not withheld"
 
 
 def test_no_baseline_disagreement_stays_under_review_and_blocks_the_next_push(monkeypatch, tmp_path):
@@ -257,16 +283,17 @@ def test_no_baseline_disagreement_stays_under_review_and_blocks_the_next_push(mo
         monkeypatch, tmp_path, baseline_selected=None, remote_selected=99, with_snapshot=False,
     )
     result = _edit_and_push(db_path, client, live, "first local edit")
-    first = client.push_observation_calls[-1]
-    assert TaxonIdentity.from_row(first).is_proven_sporely is False
-    assert any("taxon identity" in str(e) for e in result.get("errors") or [])
+    # D3: with no baseline nothing proves a local change (intent spec §3.1
+    # rule 2): every difference is reviewed and nothing is sent.
+    assert client.push_observation_calls == []
+    assert any("needs review" in str(e) for e in result.get("errors") or [])
     assert _local_identity(db_path).sporely_taxon_id == 83668, "local claim untouched"
     conn = sqlite3.connect(db_path)
     status = conn.execute("SELECT sync_status FROM observations WHERE id = 1").fetchone()[0]
     reviewed = conn.execute("SELECT 1 FROM observation_sync_reviews WHERE observation_id = 1").fetchone()
     conn.close()
     assert status == "dirty" and reviewed, "the row stays under review"
-    assert F not in json.loads(store.value)["observation"], "baseline identity stays unknown"
+    assert not store.value or F not in json.loads(store.value)["observation"], "baseline identity stays unknown"
 
     calls_before = len(client.push_observation_calls)
     result = _edit_and_push(db_path, client, live, "second local edit")
@@ -297,6 +324,7 @@ def test_three_way_cloud_clear_is_adopted_not_reasserted(real_db):
 
 def test_missing_column_fallback_ignores_the_echoed_select_list():
     class _Client(cloud_sync.SporelyCloudClient):
+        get_observation_child_inventory = inventory_from_reads
         def __init__(self):
             self.user_id = "u"
 

@@ -13,6 +13,7 @@ from collections.abc import Callable
 
 from database.schema import get_connection
 
+from utils.cloud_sync_impl.child_reconcile import push_observation_measurements
 from utils.cloud_sync_impl.common import _CLOUD_SYNC_IN_BATCH_SIZE
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
@@ -20,9 +21,9 @@ from utils.cloud_sync_impl.errors import (
     is_cloud_auth_error,
     is_cloud_temporary_unavailable_error,
 )
-from utils.cloud_sync_impl.measurements import _push_measurements_for_observation
 from utils.cloud_sync_impl.progress import _cloud_sync_perf_counter
-from utils.cloud_sync_impl.spore_mosaic import _push_spore_mosaic_for_observation
+from utils.cloud_sync_impl.jobs import run_jobs
+from utils.cloud_sync_impl.reconcile_child import restore_photo_row
 
 
 def _reconcile_missing_spore_measurements(
@@ -37,8 +38,8 @@ def _reconcile_missing_spore_measurements(
     push loop.
 
     The main ``push_all`` loop only visits observations where
-    `cloud_id IS NULL OR sync_status = 'dirty'`. `_push_measurements_
-    for_observation` runs inside that loop; an observation that was
+    `cloud_id IS NULL OR sync_status = 'dirty'`. The measurement push
+    (``child_reconcile``) runs inside that loop; an observation that was
     once synced but never re-dirtied can end up with LOCAL measurements
     that never made it to cloud `spore_measurements`. The summary
     writer counts local measurements — so a summary row can advertise
@@ -51,7 +52,7 @@ def _reconcile_missing_spore_measurements(
     remote deletion. This keeps ordinary sync proportional to local pending
     work without losing periodic recovery from recreated cloud datasets.
 
-    `_push_measurements_for_observation` is per-measurement idempotent:
+    The measurement push is per-measurement idempotent:
     each row is either PATCHed (only if its payload differs from the
     remote) or POSTed if missing. Fully-covered observations therefore
     also survive an accidental extra call cheaply, but we still filter
@@ -72,7 +73,7 @@ def _reconcile_missing_spore_measurements(
     try:
         cursor = conn.cursor()
         # The reconciliation source query MUST mirror the filter
-        # used by `_push_measurements_for_observation` exactly. If we
+        # used by the measurement push (``child_reconcile``) exactly. If we
         # flag observations whose only "missing" measurements are
         # attached to non-microscope images or to tombstoned images,
         # the push helper refuses to push them, `spore_measurements
@@ -233,20 +234,14 @@ def _reconcile_missing_spore_measurements(
                 if int(row['local_id']) == local_id
                 and str(row.get('image_cloud_id') or '').strip() in deleted_image_ids
             })
-            for image_cloud_id in restore_ids:
-                client._patch(
-                    f'observation_images?id=eq.{image_cloud_id}'
-                    f'&user_id=eq.{client.user_id}',
-                    {'deleted_at': None},
-                )
-            _push_measurements_for_observation(client, local_id)
             cloud_observation_id = observation_cloud_ids.get(local_id, '')
+            for image_cloud_id in restore_ids:
+                # A child write like any other (S4b): it waits for the
+                # photo's review and for an unacknowledged narrowing.
+                restore_photo_row(client, local_id, cloud_observation_id, image_cloud_id)
+            push_observation_measurements(client, local_id)
             if cloud_observation_id:
-                _push_spore_mosaic_for_observation(
-                    client,
-                    local_id,
-                    cloud_observation_id,
-                )
+                run_jobs(client, local_id, errors=errors)
         except Exception as exc:
             if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
                 raise

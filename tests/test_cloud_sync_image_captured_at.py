@@ -8,6 +8,9 @@ import pytest
 from utils import cloud_sync
 from utils.cloud_sync_impl import child_identity
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 def _client(monkeypatch, *, existing_id="cloud-image-1"):
     client = cloud_sync.SporelyCloudClient("token", "user-1")
@@ -17,7 +20,6 @@ def _client(monkeypatch, *, existing_id="cloud-image-1"):
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     return client
 
 
@@ -28,12 +30,15 @@ def test_image_capture_time_is_in_explicit_sync_contract():
 
 
 def test_push_serializes_capture_time_without_touching_created_at(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client = _client(monkeypatch, existing_id=None)
     posts = []
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posts.append(dict(payload)) or [{"id": "cloud-image-new"}],
+        lambda path, payload, **_write_kw: posts.append(dict(payload)) or [{"id": "cloud-image-new"}],
     )
 
     monkeypatch.setattr(
@@ -59,48 +64,30 @@ def test_push_omits_null_capture_time_instead_of_falling_back_or_erasing(monkeyp
     client = _client(monkeypatch)
     _store_image_baseline("cloud-observation-1", ["cloud-image-1"])
     patches = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append(dict(payload)))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append(dict(payload)))
 
     client.push_image_metadata(
         {"id": 7, "image_type": "microscope", "captured_at": None},
         "cloud-observation-1",
         "",
-        remote_row={"id": "cloud-image-1", "observation_id": "cloud-observation-1"},
+        remote_row={"id": "cloud-image-1", "row_version": 1, "observation_id": "cloud-observation-1"},
     )
 
     assert "captured_at" not in patches[0]
     assert "created_at" not in patches[0]
 
 
-def test_pull_updates_local_capture_time_and_preserves_remote_null(monkeypatch):
-    updates = []
-    monkeypatch.setattr(cloud_sync.ImageDB, "update_image", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_update_image_columns_without_touching_observation",
-        lambda image_id, values: updates.append((image_id, dict(values))),
-    )
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: _NoopConnection())
+def test_an_applied_cloud_capture_time_is_written_in_local_time():
+    """R2a: a cloud capture time is applied by the photo's own decision
+    (``child_reconcile``), converted once to the local representation."""
+    from utils.cloud_sync_impl import reconcile_child
 
-    cloud_sync._apply_remote_image_metadata_only_to_local(
-        {"id": 3, "captured_at": None},
-        {
-            "id": "cloud-3",
-            "image_type": "microscope",
-            "captured_at": "2026-07-12T17:45:00+00:00",
-        },
+    columns, values = reconcile_child._photo_apply(
+        3, {"id": "cloud-3", "image_type": "microscope", "captured_at": "2026-07-12T17:45:00+00:00"},
+        ["captured_at"],
     )
-    expected_local = cloud_sync._cloud_image_captured_at_to_local(
-        "2026-07-12T17:45:00+00:00"
-    )
-    assert (3, {"captured_at": expected_local}) in updates
-
-    updates.clear()
-    cloud_sync._apply_remote_image_metadata_only_to_local(
-        {"id": 3, "captured_at": "2025-01-02 03:04:05"},
-        {"id": "cloud-3", "image_type": "microscope", "captured_at": None},
-    )
-    assert all("captured_at" not in values for _, values in updates)
+    assert columns == ["captured_at"]
+    assert values == [cloud_sync._cloud_image_captured_at_to_local("2026-07-12T17:45:00+00:00")]
 
 
 def test_capture_timestamp_timezone_round_trip_preserves_instant(monkeypatch):
@@ -189,58 +176,6 @@ def test_old_signature_capture_time_gap_marks_observation_dirty(monkeypatch):
     assert marked == [42]
 
 
-def test_existing_linked_image_backfill_uses_normal_metadata_patch(monkeypatch):
-    local_image = {
-        "id": 7,
-        "cloud_id": "cloud-7",
-        "filepath": "/tmp/existing-microscope.jpg",
-        "image_type": "microscope",
-        "captured_at": "2026-07-12T19:45:00+02:00",
-        "synced_at": "2026-07-13T00:00:00Z",
-    }
-    remote_image = {
-        "id": "cloud-7",
-        "desktop_id": 7,
-        "storage_path": "user/cloud-observation/cloud-7.jpg",
-        "image_type": "microscope",
-        "captured_at": None,
-    }
-    pushed = []
-
-    class Client:
-        def _observation_images_support_ai_crop(self):
-            return False
-
-        def _observation_images_support_upload_metadata(self):
-            return False
-
-        def push_image_metadata(self, image, observation_id, storage_path, *, remote_row=None):
-            pushed.append((dict(image), observation_id, storage_path))
-            remote_image["captured_at"] = cloud_sync._normalize_image_captured_at_for_cloud(
-                image.get("captured_at"), local=True
-            )
-            return "cloud-7"
-
-    monkeypatch.setattr(
-        cloud_sync.ImageDB,
-        "get_images_for_observation",
-        lambda _obs_id: [dict(local_image)],
-    )
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-
-    skipped = cloud_sync._reconcile_metadata_only_linked_images(
-        Client(),
-        {"id": 42},
-        "cloud-observation",
-        [remote_image],
-    )
-
-    assert skipped == {7}
-    assert len(pushed) == 1
-    assert remote_image["captured_at"] == "2026-07-12T17:45:00+00:00"
-
-
 class _NoopConnection:
     def execute(self, *_args, **_kwargs):
         return None
@@ -276,8 +211,10 @@ def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
     existing rows take the three-way path, not the no-baseline refusal."""
     import json
+    from tests.sync_state_helpers import linked_observation_for
     from utils.cloud_sync_impl import baseline as _baseline_mod
 
+    linked_observation_for(str(obs_cloud_id))
     _baseline_mod._store_cloud_observation_snapshot(str(obs_cloud_id), json.dumps({
         "schema_version": 2, "observation": {"id": str(obs_cloud_id)},
         "images": [{"id": str(i)} for i in image_ids], "measurements": [],

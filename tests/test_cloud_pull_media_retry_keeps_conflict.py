@@ -78,21 +78,12 @@ def test_a_restored_missing_file_does_not_stamp_a_field_conflict_synced(two_desk
     cloud.edit_elsewhere("observations", int(obs_cloud_id), notes="web note")
     Path(_row("images", image_id)["filepath"]).unlink()
 
-    applied = []
-    real_apply = cloud_sync._apply_remote_images_to_local
-
-    def recording_apply(*args, **kwargs):
-        applied.append(kwargs.get("allow_delete"))
-        return real_apply(*args, **kwargs)
-
-    monkeypatch.setattr(cloud_sync, "_apply_remote_images_to_local", recording_apply)
     client = cloud.client()
     result = cloud_sync.pull_all(
         client, remote_obs=client.list_remote_observations(), sync_calibrations=False,
         materialize_remote_images=True, sync_images=False, full_pull=True,
     )
 
-    assert False in applied, "the missing-media retry ran"
     assert any(method == "GET" for method, _key in cloud.media_requests), "it downloaded"
     assert Path(_row("images", image_id)["filepath"]).exists(), "the file was restored"
     row = _row("observations", obs_id)

@@ -10,6 +10,7 @@ import json
 import sqlite3
 import threading
 
+from database import observation_sync_state
 from database.models import CalibrationDB
 from database.schema import get_connection
 
@@ -129,9 +130,21 @@ def _reconcile_local_image_calibration_links() -> int:
     try:
         cursor = conn.cursor()
         try:
-            snapshot_rows = cursor.execute(
-                'SELECT cloud_id AS key, snapshot AS value FROM observation_sync_baselines',
-            ).fetchall()
+            # Selection and update in one write transaction: a relink or a
+            # review recorded meanwhile waits for it.
+            cursor.execute('BEGIN IMMEDIATE')
+            # The current photo baselines of linked observations (S3): one
+            # row per photo, read only under the binding it was stored for,
+            # and never for an observation whose children are under review.
+            snapshot_rows = [(int(row['observation_id']), row['snapshot']) for row in cursor.execute(
+                "SELECT c.observation_id, c.snapshot FROM child_sync_baselines c "
+                "JOIN observations o ON o.id = c.observation_id "
+                "AND o.sync_link_generation = c.link_generation "
+                "JOIN observation_sync_baselines b ON b.observation_id = o.id "
+                "AND b.cloud_id = o.cloud_id AND b.link_generation = c.link_generation "
+                "WHERE c.kind = 'photo' AND NOT EXISTS (SELECT 1 FROM observation_sync_reviews r "
+                "WHERE r.observation_id = o.id AND " + observation_sync_state.CHILD_REVIEW_SQL + ")",
+            ).fetchall()]
         except sqlite3.OperationalError:
             return 0
         if not snapshot_rows:
@@ -142,21 +155,21 @@ def _reconcile_local_image_calibration_links() -> int:
         calibration_count = len(calibration_lookup)
         try:
             local_image_rows = cursor.execute(
-                'SELECT id, cloud_id, calibration_id FROM images WHERE cloud_id IS NOT NULL'
+                'SELECT id, cloud_id, calibration_id, observation_id FROM images WHERE cloud_id IS NOT NULL'
             ).fetchall()
         except sqlite3.OperationalError:
             return 0
 
         local_images_by_cloud_id = {
-            str(row['cloud_id']).strip(): dict(row)
+            (_safe_int(row['observation_id']), str(row['cloud_id']).strip()): dict(row)
             for row in local_image_rows
             if str(row['cloud_id']).strip()
         }
         image_count = len(local_images_by_cloud_id)
         updates: list[tuple[int, int]] = []
 
-        for snapshot_row in snapshot_rows:
-            snapshot = _parse_cloud_observation_snapshot(snapshot_row['value'])
+        for observation_id, photo_snapshot in snapshot_rows:
+            snapshot = _parse_cloud_observation_snapshot(json.dumps({'images': [json.loads(photo_snapshot)]}))
             for remote_image in snapshot.get('images') or []:
                 calibration_uuid = _normalize_calibration_uuid(remote_image.get('calibration_uuid'))
                 if not calibration_uuid:
@@ -171,7 +184,7 @@ def _reconcile_local_image_calibration_links() -> int:
                 cloud_image_id = str(remote_image.get('id') or '').strip()
                 if not cloud_image_id:
                     continue
-                local_image_row = local_images_by_cloud_id.get(cloud_image_id)
+                local_image_row = local_images_by_cloud_id.get((observation_id, cloud_image_id))
                 if not local_image_row:
                     continue
                 current_calibration_id = _safe_int(local_image_row.get('calibration_id'))
@@ -585,7 +598,7 @@ def repair_calibrations_local_wins(
 
             client._patch(
                 f'calibrations?user_id=eq.{client.user_id}&id=eq.{cloud_row_id}',
-                patch_payload,
+                patch_payload, write='account.calibration',
             )
             repaired += 1
             fields = list(fields or _calibration_diff_fields(local_row, remote_row))

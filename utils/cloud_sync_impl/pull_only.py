@@ -12,20 +12,15 @@ from utils.cloud_sync_impl.errors import PullOnlyModeError
 
 _PULL_ONLY_BLOCKED_CLIENT_METHODS = frozenset({
     '_patch', '_post', '_delete', '_storage_remove',
-    'push_observation', '_create_observation', 'push_image_metadata', 'push_measurement',
-    'upload_image_file', 'upload_original_image_file',
-    'set_image_storage_path',
-    'set_observation_selected_taxon', 'clear_observation_selected_taxon',
-    'set_observation_identification',
-    # Preserves a concept the cloud release lacks as external_unresolved.
-    '_preserve_identity_missing_from_cloud_release',
-    'set_observation_location',
+    # The one write method every writer above sends through (sync_writer).
+    '_send_write',
+    'push_observation', '_create_observation', '_recover_create', '_adopt_keyed_copy',
+    'save_observation_rpc', 'settle_save_attempt_rpc', '_send_rpc_once', '_save_answer', 'push_image_metadata', 'push_measurement',
+    'upload_image_file', 'upload_original_image_file', '_photo_upload_worker',
     'set_image_original_storage_path',
-    '_restore_missing_observation_media_keys',
     'reserve_image_storage_path_for_promotion',
     'release_image_storage_path_reservation',
-    'soft_delete_image', 'delete_cloud_observation',
-    'delete_cloud_measurements_for_image',
+    'delete_cloud_observation',
     'push_calibration_reference_image', 'push_calibration_metadata',
     'sync_reference_work', 'sync_reference_taxon_treatment',
     'sync_reference_measurement_set', 'sync_observation_reference_use',
@@ -67,8 +62,6 @@ _PULL_ONLY_ALLOWED_READ_METHODS = frozenset({
     '_latch_upload_refusal',
     '_latch_media_upload_refusal',
     '_raise_write_rejection',
-    # Pure classification of a write refusal; no I/O.
-    '_is_missing_from_cloud_release',
     # Calibration reads
     'list_remote_calibrations',
     'find_remote_calibration',
@@ -84,7 +77,8 @@ _PULL_ONLY_ALLOWED_READ_METHODS = frozenset({
     'list_reference_client_devices',
     '_list_reference_library_feed',
     # Image / measurement metadata reads
-    'pull_bulk_image_metadata',
+    'get_observation_child_inventory',
+    'child_versions_ready',
     'pull_image_metadata',
     # Image read helpers (select list with optional ``ingest_method``, and
     # the read retried without it on a target lacking the column).
@@ -128,6 +122,8 @@ _PULL_ONLY_ALLOWED_RPC_NAMES = frozenset({
     'get_public_reference_contribution_v2',
     # Stage M owner feed: read-only, does not refresh the device record.
     'list_reference_library_feed',
+    # D6: one observation's child inventory in one snapshot (read-only).
+    'get_observation_child_inventory',
 })
 
 
@@ -154,6 +150,22 @@ class PullOnlyCloudClient:
         self._wrapped = wrapped
         self.write_attempts: list[str] = []
 
+    def _get_media_worker(self):
+        """A Worker client for downloads and probes only: every upload or
+        delete is refused before it is sent (Download from Cloud writes
+        nothing)."""
+        from utils.r2_storage import CloudflareMediaWorkerClient
+
+        worker = CloudflareMediaWorkerClient.from_access_token(self._wrapped.access_token)
+        worker.account = str(getattr(self._wrapped, 'user_id', '') or '')
+
+        def refuse():
+            self.write_attempts.append('media_write')
+            raise PullOnlyModeError("Media writes are not allowed during Download from Cloud")
+
+        worker.before_write = refuse
+        return worker
+
     def _block(self, name: str, reason: str):
         def _blocked(*_args, **_kwargs):
             self.write_attempts.append(name)
@@ -162,7 +174,7 @@ class PullOnlyCloudClient:
             )
         return _blocked
 
-    def _rpc(self, function_name: str, payload: dict | None = None):
+    def _rpc(self, function_name: str, payload: dict | None = None, *, write: str | None = None):
         rpc_name = str(function_name or '').strip()
         if rpc_name not in _PULL_ONLY_ALLOWED_RPC_NAMES:
             attempt = f'_rpc:{rpc_name or "<missing>"}'
@@ -171,7 +183,7 @@ class PullOnlyCloudClient:
                 f"Unrecognized or write-capable RPC '{rpc_name}' is not allowed "
                 "during Download from Cloud"
             )
-        return self._wrapped._rpc(rpc_name, payload)
+        return self._wrapped._rpc(rpc_name, payload, write=write)
 
     def __getattr__(self, name: str):
         # __getattr__ only fires for attributes not found on ``self``; the

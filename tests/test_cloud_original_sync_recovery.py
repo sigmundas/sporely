@@ -1,4 +1,5 @@
 import json
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils import original_sync_policy as policy
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
@@ -40,6 +42,7 @@ def _create_sync_db(tmp_path: Path) -> Path:
             );
             """
         )
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()
@@ -127,6 +130,7 @@ def _seed_image(
 
 
 class _RecoveryClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, remote_images: list[dict] | None = None, payload: bytes = b"cloud-original"):
         super().__init__("token", "user-123")
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]

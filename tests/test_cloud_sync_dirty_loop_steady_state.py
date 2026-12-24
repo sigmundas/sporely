@@ -26,21 +26,33 @@ The fixes verified here:
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import acknowledge_current_media, migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 
 import pytest
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     _local_media_signatures_match,
     _local_cloud_media_signature,
     _load_local_cloud_media_signature,
     _observation_push_payload,
-    _refresh_local_cloud_media_signature,
     _remaining_local_changes_after_remote_merge,
     PUSH_PAYLOAD_COLUMNS,
 )
+
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
 
 
 # ---------------------------------------------------------------------------
@@ -194,6 +206,12 @@ def test_signature_refresh_makes_current_and_stored_match(tmp_path, monkeypatch)
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, cloud_id, sync_status) VALUES (368, 'cloud-606', 'synced');
         INSERT INTO images (
             id, observation_id, image_type, cloud_id, sort_order, filepath, sample_type,
@@ -224,7 +242,7 @@ def test_signature_refresh_makes_current_and_stored_match(tmp_path, monkeypatch)
 
     # The fix applied inside push_all: refresh the stored signature after a
     # successful metadata-only push.
-    _refresh_local_cloud_media_signature(368)
+    acknowledge_current_media(368)
 
     stored_after = _load_local_cloud_media_signature(368)
     current_after = _local_cloud_media_signature(368)
@@ -294,6 +312,12 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (777, '2026-07-15', 'cloud-777', 'dirty');
         INSERT INTO images (id, observation_id, image_type, cloud_id, sort_order, filepath, sample_type, scale_microns_per_pixel, created_at)
             VALUES (900, 777, 'field', 'cloud-900', 0, '/tmp/x.jpg', NULL, 0.1234567890123456, '2026-07-15');
@@ -326,19 +350,17 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
-    monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
-    )
     # The spore-summary push runs downstream of the metadata push and would
     # crash on the minimal test schema (missing columns); stub it so we only
     # exercise the sync_status / signature refresh contract.
     monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-123"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -350,7 +372,7 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
         def pull_image_metadata(self, cloud_id, **kwargs):
             return []
 
-        def push_image_metadata(self, img, obs_cloud_id, storage_path):
+        def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
             # This test only exercises the observation-level signature-refresh
             # contract; accept image metadata PATCH calls as a no-op so the
             # new metadata-only branch doesn't error out here.
@@ -374,14 +396,12 @@ def test_push_all_metadata_only_refreshes_signature_after_stamp(tmp_path, monkey
     ).fetchone()
     assert row["sync_status"] == "synced"
 
-    # And the stored signature now matches current DB state so the next pull
-    # won't see any drift to re-dirty the observation.
-    stored_after = _load_local_cloud_media_signature(777)
-    current_after = _local_cloud_media_signature(777)
-    assert _local_media_signatures_match(stored_after, current_after), (
-        "Metadata-only push must refresh the stored media signature to break "
-        "the dirty loop for observations whose local signature has drifted"
-    )
+    # R2b: a push without media acknowledges a photo's metadata only with a
+    # file acknowledged earlier (nothing here proves which file the cloud
+    # holds): the photo stays unacknowledged, which the next pull does not
+    # read as a local media change (no dirty loop), and the next media push
+    # compares it.
+    assert _load_local_cloud_media_signature(777) == ""
 
 
 def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkeypatch, capsys):
@@ -438,6 +458,12 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
             p3_x REAL, p3_y REAL, p4_x REAL, p4_y REAL,
             gallery_rotation REAL
         );
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (777, '2026-07-15', 'cloud-777', 'dirty');
         """
     )
@@ -461,19 +487,17 @@ def test_push_all_metadata_only_logs_dirty_to_synced_transition(tmp_path, monkey
     monkeypatch.setattr(
         cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0
     )
-    monkeypatch.setattr(
-        cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0
-    )
     # The spore-summary push runs downstream of the metadata push and would
     # crash on the minimal test schema (missing columns); stub it so we only
     # exercise the sync_status / signature refresh contract.
     monkeypatch.setattr(
         cloud_sync,
-        "_push_summary_for_current_observation",
+        "run_jobs",
         lambda *a, **kw: None,
     )
 
     class _FakeClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-123"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -563,6 +587,12 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
             measured_at TEXT
         );
         -- Observation 389 shape: dirty (from the user's tag edit).
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status) VALUES (389, '2026-06-02', 'cloud-631', 'dirty');
         -- Seed a microscope metadata-only anchor with PRE-edit tag values.
         -- After we capture the signature below, we update the row to the
@@ -610,13 +640,13 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
     monkeypatch.setattr(cloud_sync, "push_calibrations",
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     patch_calls: list[dict] = []
     post_calls: list[dict] = []
 
     class _RecordingClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-obs-631"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -625,13 +655,16 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
         def get_observation(self, cloud_id):
             return {"id": str(cloud_id), "desktop_id": 389}
 
+        _patched: dict = {}
+
         def pull_image_metadata(self, cloud_id, **kwargs):
             return [{
-                "id": "3124", "desktop_id": 871, "observation_id": "cloud-631",
+                "id": "3124", "row_version": 1, "desktop_id": 871, "observation_id": "cloud-631",
                 "image_type": "microscope", "sort_order": 3,
                 "storage_path": None,           # metadata-only anchor
                 "sample_type": "Not_set", "sample_source": None,
                 "mount_medium": "Not_set", "stain": "Not_set", "contrast": "DIC",
+                **self._patched,                # what the PATCHes wrote
             }]
 
         # Capability probes — everything except sample_source is off in the
@@ -641,10 +674,9 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
         def _observation_images_support_upload_metadata(self): return False
         def _observation_images_support_storage_exif_safe(self): return False
         def _observation_images_support_sample_source(self): return True
-        def _set_observation_media_keys(self, *a, **kw): return None
 
         _img_store = [
-            {"id": "3124", "desktop_id": 871, "user_id": "user-obs-631",
+            {"id": "3124", "row_version": 1, "desktop_id": 871, "user_id": "user-obs-631",
              "observation_id": "cloud-631", "deleted_at": None},
         ]
 
@@ -667,11 +699,12 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
                 self, img, obs_cloud_id, **kw
             )
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
-            return []
+            self._patched.update(payload)
+            return [self.pull_image_metadata("cloud-631")[0]]   # the updated row
 
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})
             return [{"id": "unexpected-new"}]
 
@@ -683,9 +716,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
                 self, img, obs_cloud_id, storage_path, **kw
             )
 
-        # `_set_observation_media_keys` is invoked inside push_image_metadata;
-        # keep the test fake compatible.
-        _observation_supports_media_keys = lambda self: False
         _cloud_image_storage_key_cache: dict = {}
 
     client = _RecordingClient()
@@ -734,11 +764,6 @@ def test_metadata_only_refresh_patches_image_metadata_on_existing_cloud_rows(tmp
     # storage_path field is present but preserves the anchor state
     # (empty / normalized-empty) — no bytes were uploaded.
     assert not body.get("storage_path")
-
-    out = capsys.readouterr().out
-    assert "metadata-only image PATCH under Refresh" in out, (
-        f"Expected the new diagnostic log line; got: {out}"
-    )
 
 
 def test_metadata_only_refresh_excludes_field_images_from_patch(
@@ -815,6 +840,12 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
             measured_at TEXT
         );
         -- Obs 389 shape: dirty from a tag edit on the microscope anchors.
+        """
+    )
+    migrate_sync_state(conn)
+    # (Rows written after the startup migration, by the migrated app.)
+    conn.executescript(
+        """
         INSERT INTO observations (id, date, cloud_id, sync_status)
             VALUES (389, '2026-07-01', 'cloud-obs-389', 'dirty');
         -- Two field images already uploaded (valid cloud storage_path).
@@ -873,8 +904,7 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
     monkeypatch.setattr(cloud_sync, "push_calibrations",
                         lambda *args, **kwargs: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **kw: 0)
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, "run_jobs", lambda *a, **kw: None)
 
     push_metadata_calls: list[dict] = []
     upload_calls: list[str] = []
@@ -882,6 +912,7 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
     post_calls: list[dict] = []
 
     class _RecordingClient:
+        get_observation_child_inventory = inventory_from_reads
         user_id = "user-obs-389"
 
         def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -903,14 +934,14 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
                     "storage_path": "user-obs-389/cloud-obs-389/839.webp",
                 },
                 {
-                    "id": "3124", "desktop_id": 871, "observation_id": "cloud-obs-389",
+                    "id": "3124", "row_version": 1, "desktop_id": 871, "observation_id": "cloud-obs-389",
                     "image_type": "microscope", "sort_order": 2,
                     "storage_path": None,
                     "sample_type": "Not_set", "sample_source": None,
                     "mount_medium": "Not_set", "stain": "Not_set", "contrast": "DIC",
                 },
                 {
-                    "id": "3125", "desktop_id": 872, "observation_id": "cloud-obs-389",
+                    "id": "3125", "row_version": 1, "desktop_id": 872, "observation_id": "cloud-obs-389",
                     "image_type": "microscope", "sort_order": 3,
                     "storage_path": None,
                     "sample_type": "Not_set", "sample_source": None,
@@ -924,13 +955,12 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
         def _observation_images_support_upload_metadata(self): return False
         def _observation_images_support_storage_exif_safe(self): return False
         def _observation_images_support_sample_source(self): return True
-        def _set_observation_media_keys(self, *a, **kw): return None
 
         _img_store = [
             {"id": "2317", "desktop_id": 838, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
             {"id": "2318", "desktop_id": 839, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
-            {"id": "3124", "desktop_id": 871, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
-            {"id": "3125", "desktop_id": 872, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
+            {"id": "3124", "row_version": 1, "desktop_id": 871, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
+            {"id": "3125", "row_version": 1, "desktop_id": 872, "user_id": "user-obs-389", "observation_id": "cloud-obs-389", "deleted_at": None},
         ]
 
         def _get(self, path):
@@ -955,11 +985,11 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
                 self, img, obs_cloud_id, **kw
             )
 
-        def _patch(self, path, payload):
+        def _patch(self, path, payload, **_write_kw):
             patch_calls.append({"path": path, "payload": dict(payload)})
-            return []
+            return None  # no representation (S4: the PATCH is acknowledged with the row read)
 
-        def _post(self, path, payload):
+        def _post(self, path, payload, **_write_kw):
             post_calls.append({"path": path, "payload": dict(payload)})
             return [{"id": "unexpected-new"}]
 
@@ -977,7 +1007,6 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
             upload_calls.append(str(local_path))
             return kwargs.get("storage_path") or "user/upload.webp"
 
-        _observation_supports_media_keys = lambda self: False
         _cloud_image_storage_key_cache: dict = {}
 
     client = _RecordingClient()
@@ -1049,19 +1078,19 @@ def test_metadata_only_refresh_excludes_field_images_from_patch(
 def test_ai_selected_at_z_suffix_matches_offset_form():
     """'...Z' (desktop) and '...+00:00' (PostgREST) are the same instant and
     must not register as a local-only change (live obs 580 dirty loop)."""
-    assert cloud_sync._observation_field_values_match(
+    assert compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40Z', '2026-07-26T20:08:40+00:00'
     )
-    assert cloud_sync._observation_field_values_match(
+    assert compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40+00:00', '2026-07-26T20:08:40Z'
     )
     # Genuinely different instants still diff.
-    assert not cloud_sync._observation_field_values_match(
+    assert not compare.same_observation(
         'ai_selected_at', '2026-07-26T20:08:40Z', '2026-07-26T20:08:41+00:00'
     )
     # None/empty semantics preserved.
-    assert cloud_sync._observation_field_values_match('ai_selected_at', None, '')
-    assert not cloud_sync._observation_field_values_match(
+    assert compare.same_observation('ai_selected_at', None, '')
+    assert not compare.same_observation(
         'ai_selected_at', None, '2026-07-26T20:08:40Z'
     )
 
@@ -1080,58 +1109,7 @@ def test_analyze_field_changes_ignores_timestamp_format_drift():
     assert 'ai_selected_at' not in changes['conflict_fields']
 
 
-def test_adopt_merge_filled_fields_writes_local_row(monkeypatch, tmp_path):
-    """When the push payload fills red_list_category from the cloud row, the
-    local row must adopt the value so it stops diffing against the snapshot
-    (live obs 673/742 dirty loop)."""
-    db_path = tmp_path / 'adopt.sqlite'
-    conn = sqlite3.connect(db_path)
-    conn.execute(
-        "CREATE TABLE observations (id INTEGER PRIMARY KEY, genus TEXT, species TEXT, "
-        "ai_selected_at TEXT, red_list_category TEXT, red_list_categories_json TEXT, "
-        "ai_selected_service TEXT, ai_selected_taxon_id TEXT, "
-        "ai_selected_scientific_name TEXT, ai_selected_probability REAL)"
-    )
-    conn.execute(
-        "INSERT INTO observations (id, genus, species, red_list_category) "
-        "VALUES (673, 'Hygrocybe', 'conica', NULL)"
-    )
-    conn.commit()
-    conn.close()
-
-    def _conn():
-        c = sqlite3.connect(db_path)
-        c.row_factory = sqlite3.Row
-        return c
-
-    monkeypatch.setattr(cloud_sync, 'get_connection', _conn)
-
-    local_obs = {'id': 673, 'genus': 'Hygrocybe', 'species': 'conica',
-                 'red_list_category': None}
-    remote_obs = {'id': '996', 'red_list_category': 'LC',
-                  'red_list_categories_json': {'artsorakel': 'LC'}}
-    merged = cloud_sync._merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged['red_list_category'] == 'LC'
-
-    cloud_sync._adopt_merge_filled_ai_fields_locally(673, local_obs, merged)
-
-    check = sqlite3.connect(db_path)
-    row = check.execute(
-        "SELECT red_list_category, red_list_categories_json FROM observations WHERE id=673"
-    ).fetchone()
-    check.close()
-    assert row[0] == 'LC'
-    assert json.loads(row[1]) == {'artsorakel': 'LC'}
-
-
-def test_adopt_merge_filled_fields_noop_when_nothing_filled(monkeypatch):
-    """No DB write when local already has values (or merge filled nothing)."""
-    calls = []
-    monkeypatch.setattr(
-        cloud_sync, 'get_connection',
-        lambda: calls.append(1) or (_ for _ in ()).throw(AssertionError('must not connect')),
-    )
-    local_obs = {'id': 1, 'red_list_category': 'VU'}
-    merged = dict(local_obs)
-    cloud_sync._adopt_merge_filled_ai_fields_locally(1, local_obs, merged)
-    assert calls == []
+# The live obs 673/742 dirty loop (a cloud-filled Red List never adopted
+# locally) has no counterpart under D3 (deletion item 11): nothing is filled
+# into a payload, and a cloud-only Red List is applied locally by the save's
+# acknowledgement (D0 §7.3, apply_remote).

@@ -24,9 +24,12 @@ from .schema import (
     APP_SETTINGS_LOCK,
 )
 from .observation_sync_state import (
+    CHILD_REVIEW_SQL,
     child_write_allowed,
     forget_cloud_binding,
+    kept_local_ids,
     mark_child_pending,
+    queue_measurement_deletions,
     record_child_edits_for_images,
     record_child_edits_for_measurements,
     record_local_child_edit,
@@ -848,10 +851,22 @@ def _upsert_image_tombstone(
     image_type: str | None = None,
     filepath: str | None = None,
     original_filepath: str | None = None,
+    intent: str,
 ) -> None:
+    """Record a photo removal and whose intent it is (redesign §10.5 (b)).
+
+    ``intent='local'``: the user removed the photo (or its cloud copy, or
+    moved it away) here: pending (to be sent), even over an earlier record
+    of the same cloud row that was synced or observed, with this removal's
+    time. ``intent='observed'``: a removal read in the cloud: recorded as
+    done (``delete_synced_at``), never sent; it does not change the intent
+    of an earlier local record (only one whose intent is unknown)."""
     cloud_id = str(deleted_cloud_id or "").strip()
     if not cloud_id:
         return
+    if intent not in ("local", "observed"):
+        raise ValueError(f"unknown removal intent {intent!r}")
+    fresh_intent = intent == "local"
     def _clean_text(value) -> str | None:
         text = str(value or "").strip()
         return text or None
@@ -869,19 +884,40 @@ def _upsert_image_tombstone(
             local_image_id,
             image_type,
             filepath,
-            original_filepath
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            original_filepath,
+            intent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(deleted_cloud_id) DO UPDATE SET
+        """ + (
+            "intent = 'local'," if fresh_intent
+            else "intent = CASE WHEN intent = 'unknown' THEN excluded.intent ELSE intent END,"
+        ) + (
+            # A fresh removal over an earlier record: pending again (over a
+            # synced or observed record, with this removal's time) and where
+            # the photo is now.
+            """
+            deleted_at = CASE
+                WHEN delete_synced_at IS NOT NULL OR deleted_at IS NULL OR excluded.deleted_at < deleted_at
+                THEN excluded.deleted_at
+                ELSE deleted_at
+            END,
+            delete_synced_at = NULL,
+            deleted_observation_cloud_id = COALESCE(excluded.deleted_observation_cloud_id, deleted_observation_cloud_id),
+            local_observation_id = COALESCE(excluded.local_observation_id, local_observation_id),
+            local_image_id = COALESCE(excluded.local_image_id, local_image_id),
+            """ if fresh_intent else """
             deleted_at = CASE
                 WHEN deleted_at IS NULL OR excluded.deleted_at < deleted_at
                 THEN excluded.deleted_at
                 ELSE deleted_at
             END,
             delete_synced_at = COALESCE(delete_synced_at, excluded.delete_synced_at),
-            deleted_storage_path = COALESCE(deleted_storage_path, excluded.deleted_storage_path),
             deleted_observation_cloud_id = COALESCE(deleted_observation_cloud_id, excluded.deleted_observation_cloud_id),
             local_observation_id = COALESCE(local_observation_id, excluded.local_observation_id),
             local_image_id = COALESCE(local_image_id, excluded.local_image_id),
+            """
+        ) + """
+            deleted_storage_path = COALESCE(deleted_storage_path, excluded.deleted_storage_path),
             image_type = COALESCE(image_type, excluded.image_type),
             filepath = COALESCE(filepath, excluded.filepath),
             original_filepath = COALESCE(original_filepath, excluded.original_filepath)
@@ -897,6 +933,7 @@ def _upsert_image_tombstone(
             _clean_text(image_type),
             _clean_text(filepath),
             _clean_text(original_filepath),
+            intent,
         ),
     )
 
@@ -1114,7 +1151,12 @@ def reconcile_legacy_publish_exclusion_tombstones() -> dict[str, int]:
                     (t.deleted_storage_path IS NOT NULL AND t.deleted_storage_path = i.filepath)
                  OR (t.deleted_storage_path IS NOT NULL AND t.deleted_storage_path = i.original_filepath)
               )
-            """
+            """ + (
+                # The review rule: reviewed children are not unlinked here.
+                " AND NOT EXISTS (SELECT 1 FROM observation_sync_reviews r WHERE r.observation_id = "
+                "i.observation_id AND " + CHILD_REVIEW_SQL + ")"
+                if "observation_sync_reviews" in table_names else ""
+            )
         ).fetchall()
 
         image_columns = _table_columns(cursor, "images")
@@ -3410,6 +3452,7 @@ class ImageDB:
                     deleted_storage_path=None,
                     deleted_observation_cloud_id=observation_cloud_ids.get(observation_id or 0),
                     local_observation_id=observation_id,
+                    intent="local",
                     image_type=str(row["image_type"] or "").strip() or None,
                     filepath=filepath,
                     original_filepath=original_filepath,
@@ -3560,6 +3603,7 @@ class ImageDB:
                         image_type=image["image_type"],
                         filepath=image["filepath"],
                         original_filepath=image["original_filepath"],
+                        intent="local",
                     )
                     # This tombstone tracks only the old remote row. It must
                     # not hide the still-active local image at its destination.
@@ -4020,6 +4064,10 @@ class ImageDB:
                     deleted_observation_cloud_id=deleted_observation_cloud_id,
                     local_observation_id=observation_id,
                     local_image_id=image_id,
+                    # The user's deletion is a new removal; a pull applying a
+                    # cloud deletion records the removal it observed.
+                    intent="observed" if sync_owned else "local",
+                    delete_synced_at=_sqlite_now_text() if sync_owned else None,
                     image_type=image_type,
                     filepath=filepath,
                     original_filepath=original_filepath,
@@ -4730,11 +4778,14 @@ class MeasurementDB:
         conn = get_connection()
         try:
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM spore_measurements "
+            cursor.execute("BEGIN IMMEDIATE")
+            replaced = [row[0] for row in cursor.execute(
+                "SELECT id FROM spore_measurements "
                 "WHERE image_id = ? AND COALESCE(LOWER(measurement_type), '') = 'calibration'",
                 (image_id,),
-            )
+            ).fetchall()]
+            queue_measurement_deletions(cursor, replaced)
+            cursor.executemany("DELETE FROM spore_measurements WHERE id = ?", [(row_id,) for row_id in replaced])
             meas_id = MeasurementDB._insert_measurement(
                 cursor,
                 image_id,
@@ -4981,8 +5032,118 @@ class MeasurementDB:
     @staticmethod
     def get_statistics_for_observation(observation_id: int, measurement_category: str = 'spores') -> dict:
         """Calculate statistics for measurements of an observation."""
-        measurements = MeasurementDB.get_measurements_for_observation(observation_id)
+        return MeasurementDB.statistics_from_measurements(
+            MeasurementDB.get_measurements_for_observation(observation_id), measurement_category)
 
+    @staticmethod
+    def shared_spore_measurements(cursor, observation_id: int) -> List[dict]:
+        """The observation's measurements the statistics text may count:
+        none kept only on this device, nor any of a photo kept here (owner
+        decision 2026-12-23 A)."""
+        result = cursor.execute(
+            "SELECT m.* FROM spore_measurements m JOIN images i ON i.id = m.image_id WHERE i.observation_id = ?",
+            (int(observation_id),))
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, row)) for row in result.fetchall()]
+        measurements, photos = kept_local_ids(cursor, "measurement"), kept_local_ids(cursor, "photo")
+        return [row for row in rows if row["id"] not in measurements and row["image_id"] not in photos]
+
+    @staticmethod
+    def shared_spore_statistics(observation_id: int) -> dict:
+        """The statistics published as text (:meth:`shared_spore_measurements`)."""
+        conn = get_connection()
+        try:
+            rows = MeasurementDB.shared_spore_measurements(conn.cursor(), observation_id)
+        finally:
+            conn.close()
+        return MeasurementDB.statistics_from_measurements(rows, 'spores')
+
+    @staticmethod
+    def shared_spore_statistics_text(cursor, observation_id: int) -> str | None:
+        """The observation's statistics text as it should be now, under the
+        label (a language) the stored one has."""
+        stored = cursor.execute("SELECT spore_statistics FROM observations WHERE id = ?",
+                                (int(observation_id),)).fetchone()
+        return MeasurementDB.format_spore_statistics(
+            MeasurementDB.shared_spore_measurements(cursor, observation_id),
+            label=MeasurementDB._statistics_label(stored and stored[0]))
+
+    @staticmethod
+    def _statistics_label(stored) -> str:
+        label = re.match(r"[^\W\d_]+:", str(stored or ""))
+        return label.group() if label else "Spores:"
+
+    @staticmethod
+    def outgoing_spore_statistics(cursor, observation_id: int) -> str | None:
+        """The statistics text that may leave this device now: the stored
+        one, unless a spore kept only here counts in the observation's
+        statistics; then the text without it. One statement, so the text, the
+        rows and the choices are of one moment."""
+        result = cursor.execute(
+            "SELECT o.spore_statistics AS stored_text, "
+            "(TRIM(COALESCE(m.cloud_id, '')) = '' AND m.id IN (SELECT measurement_id FROM sync_kept_local_measurements)) "
+            "OR (TRIM(COALESCE(i.cloud_id, '')) = '' AND i.id IN (SELECT image_id FROM sync_kept_local_photos)) "
+            "AS kept_here, m.* FROM observations o "
+            "LEFT JOIN images i ON i.observation_id = o.id LEFT JOIN spore_measurements m ON m.image_id = i.id "
+            "WHERE o.id = ?", (int(observation_id),))
+        names = [column[0] for column in result.description]
+        rows = [dict(zip(names, row)) for row in result.fetchall()]
+        stored = rows[0]["stored_text"] if rows else None
+        rows = [row for row in rows if row["id"] is not None]
+        label = MeasurementDB._statistics_label(stored)
+        shared = MeasurementDB.format_spore_statistics([row for row in rows if not row["kept_here"]], label=label)
+        return (stored or None) if shared == MeasurementDB.format_spore_statistics(rows, label=label) else shared
+
+    @staticmethod
+    def refresh_kept_spore_statistics() -> list[int]:
+        """Rewrite the statistics text of every observation holding a
+        measurement kept only on this device whose text still counts it (a
+        choice made before the text left them out, or a kept photo moved
+        here). Recorded as this device's edit of that unit. Returns the
+        observations changed."""
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            if not kept_local_ids(cursor, "measurement") and not kept_local_ids(cursor, "photo"):
+                return []
+            stored = {row[0]: row[1] for row in cursor.execute(
+                "SELECT id, spore_statistics FROM observations WHERE COALESCE(spore_statistics, '') <> '' AND id IN ("
+                "SELECT i.observation_id FROM images i JOIN spore_measurements m ON m.image_id = i.id "
+                "WHERE m.id IN (SELECT measurement_id FROM sync_kept_local_measurements) "
+                "OR i.id IN (SELECT image_id FROM sync_kept_local_photos))").fetchall()}
+            wanted = {observation_id: MeasurementDB.outgoing_spore_statistics(cursor, observation_id)
+                      for observation_id in stored}
+        finally:
+            conn.close()
+        changed = sorted(key for key in stored if stored[key] != wanted[key])
+        for observation_id in changed:
+            ObservationDB.update_spore_statistics(observation_id, wanted[observation_id])
+        return changed
+
+    @staticmethod
+    def format_spore_statistics(measurements, *, label: str = "Spores:") -> str | None:
+        """The observation's spore statistics text from these measurement
+        rows (``None`` without spore measurements)."""
+        stats = MeasurementDB.statistics_from_measurements(list(measurements or []), 'spores')
+        if not stats:
+            return None
+        text = (
+            f"{label} ({stats['length_min']:.1f}-){stats['length_p5']:.1f}-"
+            f"{stats['length_p95']:.1f}(-{stats['length_max']:.1f}) um"
+        )
+        if stats.get('width_mean', 0) > 0:
+            text += (
+                f" x ({stats['width_min']:.1f}-){stats['width_p5']:.1f}-"
+                f"{stats['width_p95']:.1f}(-{stats['width_max']:.1f}) um"
+                f", Q = ({stats['ratio_min']:.1f}-){stats['ratio_p5']:.1f}-"
+                f"{stats['ratio_p95']:.1f}(-{stats['ratio_max']:.1f})"
+                f", Qm = {stats['ratio_mean']:.1f}"
+            )
+        return text + f", n = {stats['count']}"
+
+    @staticmethod
+    def statistics_from_measurements(measurements, measurement_category: str = 'spores') -> dict:
+        """Statistics of these measurement rows (one category)."""
         if measurement_category:
             category = measurement_category.lower()
             if category in ('spore', 'spores'):
@@ -5126,6 +5287,8 @@ class MeasurementDB:
                 observation_id = int(row[0]) if row and row[0] is not None else None
             except Exception:
                 observation_id = None
+            # The user's own deletion: its cloud copy goes with the next sync.
+            queue_measurement_deletions(cursor, [measurement_id])
             cursor.execute(
                 'DELETE FROM spore_annotations WHERE measurement_id = ?',
                 (measurement_id,)

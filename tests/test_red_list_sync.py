@@ -22,13 +22,13 @@ import json
 
 import pytest
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
+from tests.sync_state_helpers import empty_child_pass  # noqa: E402
 from utils.cloud_sync import (
     _analyze_observation_field_changes,
     _cloud_identification_prediction_taxon,
-    _merge_cloud_selected_ai_fields,
     _normalize_observation_field_value,
-    _observation_field_values_match,
     _remote_observation_extra_values,
     SNAPSHOT_OBSERVATION_FIELDS,
 )
@@ -134,16 +134,8 @@ def test_create_local_from_remote_forwards_red_list_category(monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
     # B2: the link install is guarded on a real row; this test fakes the row.
     monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_images",
-        lambda *args, **kwargs: {"warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
 
     remote = {
         "id": "cloud-abc",
@@ -173,16 +165,8 @@ def test_create_local_from_remote_handles_missing_red_list(monkeypatch):
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: _StubConnection())
     # B2: the link install is guarded on a real row; this test fakes the row.
     monkeypatch.setattr(cloud_sync, "install_link", lambda *a, **k: cloud_sync.CommitResult(True))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_images",
-        lambda *a, **kw: {"warnings": [], "errors": [], "complete": True},
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *a, **kw: {"warnings": []},
-    )
+    monkeypatch.setattr(cloud_sync, "reconcile_children", empty_child_pass)
+    pass
 
     cloud_sync._create_local_from_remote({"id": "c1", "date": "2026-07-15"})
     assert captured.get("red_list_category") is None
@@ -269,7 +253,7 @@ def test_field_diff_does_not_flag_conflict_when_local_and_remote_agree():
 def test_red_list_categories_json_string_and_dict_compare_equal():
     string_form = '{"no": "LC"}'
     dict_form = {"no": "LC"}
-    assert _observation_field_values_match(
+    assert compare.same_observation(
         "red_list_categories_json",
         _normalize_observation_field_value("red_list_categories_json", string_form),
         _normalize_observation_field_value("red_list_categories_json", dict_form),
@@ -277,7 +261,7 @@ def test_red_list_categories_json_string_and_dict_compare_equal():
 
 
 def test_red_list_categories_json_none_matches_missing():
-    assert _observation_field_values_match(
+    assert compare.same_observation(
         "red_list_categories_json",
         _normalize_observation_field_value("red_list_categories_json", None),
         _normalize_observation_field_value("red_list_categories_json", ""),
@@ -289,45 +273,36 @@ def test_red_list_categories_json_none_matches_missing():
 # ---------------------------------------------------------------------------
 
 
+def _units_sent(local_obs, remote_obs, baseline_obs):
+    changes = _analyze_observation_field_changes(local_obs, remote_obs, baseline_obs)
+    classification = cloud_sync.classify_units(changes)
+    return classification, classification.units(cloud_sync.DECISION_SEND)
+
+
 def test_push_preserves_cloud_red_list_when_local_null():
-    """`_merge_cloud_selected_ai_fields` is the forward-compatible guard: if
-    red-list ever becomes a pushable field, a local NULL must never overwrite
-    a cloud-populated value on an unrelated desktop edit."""
-    local_obs = {
-        "id": 1,
-        "notes": "edited on desktop",
-        "red_list_category": None,
-        "red_list_categories_json": None,
-    }
-    remote_obs = {
-        "id": "cloud-abc",
-        "red_list_category": "LC",
-        "red_list_categories_json": {"no": "LC"},
-    }
-    merged = _merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged["red_list_category"] == "LC"
-    assert merged["red_list_categories_json"] == {"no": "LC"}
-    # And unrelated fields on the local edit are preserved.
-    assert merged["notes"] == "edited on desktop"
+    """D3 (deletion item 11): a save carries only the units the user changed,
+    so a local NULL Red List the desktop never edited is no edit and never
+    overwrites a cloud-populated value on an unrelated desktop edit; the
+    cloud's value is applied locally instead."""
+    baseline = {"id": "cloud-abc", "notes": "before", "red_list_category": None,
+                "red_list_categories_json": None}
+    local_obs = {"id": 1, "notes": "edited on desktop", "red_list_category": None,
+                 "red_list_categories_json": None}
+    remote_obs = {"id": "cloud-abc", "notes": "before", "red_list_category": "LC",
+                  "red_list_categories_json": {"no": "LC"}}
+    classification, send = _units_sent(local_obs, remote_obs, baseline)
+    assert send == {"notes"}
+    assert classification.decisions["assessment"] == cloud_sync.DECISION_APPLY_REMOTE
 
 
 def test_push_keeps_desktop_red_list_when_local_populated():
-    """When the desktop DOES have a red-list value (e.g. from a local
-    Artsorakel guess), the merge must not clobber it with the remote."""
-    local_obs = {
-        "id": 1,
-        "red_list_category": "NT",
-        "red_list_categories_json": '{"no": "NT"}',
-    }
-    remote_obs = {
-        "id": "cloud-abc",
-        "red_list_category": "LC",
-        "red_list_categories_json": {"no": "LC"},
-    }
-    merged = _merge_cloud_selected_ai_fields(local_obs, remote_obs)
-    assert merged["red_list_category"] == "NT"
-    # local_obs kept as-is; merge only fills gaps.
-    assert merged["red_list_categories_json"] == '{"no": "NT"}'
+    """A Red List the desktop set (e.g. from a local Artsorakel guess) is its
+    own edit and is sent whole."""
+    baseline = {"id": "cloud-abc", "red_list_category": None, "red_list_categories_json": None}
+    local_obs = {"id": 1, "red_list_category": "NT", "red_list_categories_json": '{"no": "NT"}'}
+    remote_obs = {"id": "cloud-abc", "red_list_category": None, "red_list_categories_json": None}
+    classification, send = _units_sent(local_obs, remote_obs, baseline)
+    assert send == {"assessment"}
 
 
 # ---------------------------------------------------------------------------
@@ -344,9 +319,8 @@ def test_snapshot_obs_fields_include_red_list_columns():
 def test_red_list_columns_are_pushable_with_null_safe_merge():
     """Red-list is now pushable so desktop-derived values (e.g. from a local
     AI-selection fallback) round-trip to cloud. A local NULL cannot wipe the
-    cloud value because `_merge_cloud_selected_ai_fields` fills in the remote
-    value first — verified in `test_push_preserves_cloud_red_list_when_local_null`
-    above. Keeping the fields pull-only was a source of the obs 368 dirty loop:
+    cloud value because a save carries only the units the user changed (D3)
+    — verified in `test_push_preserves_cloud_red_list_when_local_null` above. Keeping the fields pull-only was a source of the obs 368 dirty loop:
     a local `LC` never left the desktop, so pull kept flagging it as
     local_only_field on every sync."""
     assert "red_list_category" in cloud_sync.PUSH_PAYLOAD_COLUMNS

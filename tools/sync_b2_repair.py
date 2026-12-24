@@ -46,7 +46,7 @@ def _differing_units(local_row: dict, snapshot_text: str) -> list[str]:
         _observation_compare_payload,
     )
     from utils.cloud_sync_impl.reconciliation.fields import CLASSIFIED_OBSERVATION_FIELDS
-    from utils.cloud_sync_impl.reconciliation.values import _observation_field_values_match
+    import utils.cloud_sync_impl.reconciliation.compare as compare
 
     baseline = _parse_cloud_observation_snapshot(snapshot_text).get("observation") or {}
     if not baseline:
@@ -57,7 +57,7 @@ def _differing_units(local_row: dict, snapshot_text: str) -> list[str]:
     for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in baseline:
             continue
-        if _observation_field_values_match(field, local_payload.get(field), base_payload.get(field)):
+        if compare.same_observation(field, local_payload.get(field), base_payload.get(field)):
             continue
         column = "sharing_scope" if field == "visibility" else field
         unit = state.unit_for_column(column)
@@ -145,8 +145,14 @@ def main(argv: list[str] | None = None) -> int:
         source.backup(conn)
         source.close()
     try:
-        state.ensure_observation_sync_state_schema(conn.cursor())
-        conn.commit()
+        if args.apply and not state.sync_state_migrated(conn.cursor()):
+            # One migration entry point (owner decision 2026-12-22): the
+            # app's startup migration, with its repairs before it.
+            print("refused: this profile has not been migrated; start Sporely once, then run this again")
+            return 2
+        if not args.apply:
+            state.ensure_observation_sync_state_schema(conn.cursor())
+            conn.commit()
         report = survey(conn)
         print(json.dumps(report, indent=2, sort_keys=True))
         if args.apply:

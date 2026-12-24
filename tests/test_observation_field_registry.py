@@ -33,6 +33,7 @@ import pytest
 
 from database import schema
 from database.models import ObservationDB
+import utils.cloud_sync_impl.reconciliation.compare as compare
 from utils import cloud_sync
 from utils.cloud_sync_impl.reconciliation import fields as registry
 from utils.cloud_sync_impl.reconciliation import identity, location_provenance, values
@@ -273,7 +274,7 @@ def _sides(field: str, obs_id: int, cloud, obs_cloud_id: str) -> tuple:
 
 
 def _agree(field: str, *values_) -> bool:
-    return all(cloud_sync._observation_field_values_match(field, values_[0], v) for v in values_[1:])
+    return all(compare.same_observation(field, values_[0], v) for v in values_[1:])
 
 
 def _plan(client, obs_id, obs_cloud_id, items: list[dict]) -> dict:
@@ -306,15 +307,9 @@ def test_the_classifier_sees_a_two_sided_edit_of_every_synced_field(two_desktops
     assert field.name in changes[expected], changes
 
 
-_NOT_IN_DIALOG = pytest.mark.xfail(
-    strict=True, reason="audit D6: the push blocks on a field the dialog cannot show (C2)",
-)
-
-
 @pytest.mark.parametrize("field", [
     pytest.param(
         f, id=f.name,
-        marks=() if f.dialog_order is not None and f.name != 'is_draft' else _NOT_IN_DIALOG,
     )
     for f in SYNCED_FIELDS if f.name != 'is_draft'
 ])
@@ -432,17 +427,19 @@ def test_a_refused_plan_does_not_link_an_unlinked_row_first(two_desktops):
 
 # ── Derived ──────────────────────────────────────────────────────────────────
 
+#: 'local' closed in D3 stage 2: the chosen name travels as the identity
+#: operation, and the server derives the guess from it (D0 §1.4).
 _GUESS_GAPS = {
     'cloud': "C3: the plan's partial pull applies genus and species with allow_nulls, "
              "which skips update_observation's guess derivation (models.py:2412), so the "
              "old local guess stays beside the cloud name",
-    'local': "C3: the cloud keeps a guess the web never maintains, and choosing the "
-             "local name does not send the derived guess with it",
 }
 
 
 @pytest.mark.parametrize("choice", [
-    pytest.param(c, marks=pytest.mark.xfail(strict=True, reason=_GUESS_GAPS[c])) for c in ("local", "cloud")
+    pytest.param(c, marks=pytest.mark.xfail(strict=True, reason=_GUESS_GAPS[c])) if c in _GUESS_GAPS
+    else pytest.param(c)
+    for c in ("local", "cloud")
 ])
 def test_species_guess_follows_the_chosen_name(two_desktops, choice):
     """The web never writes the guess (audit §5): only the names move there."""
@@ -486,7 +483,7 @@ def test_spore_statistics_follow_the_measurements(two_desktops, tmp_path):
     client = cloud.client()
     assert _push(client)["errors"] == []
     obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
-    expected = cloud_sync._format_recomputed_spore_statistics(obs_id)
+    expected = _stats_of(obs_id)
     assert expected, "the fixture's measurement yields statistics"
     stale = '{"stale": true}'
     _set("observations", obs_id, spore_statistics=stale, sync_status="dirty")
@@ -560,11 +557,10 @@ def test_choosing_the_cloud_point_brings_the_whole_bundle(two_desktops):
     assert _is_quiet(cloud, client)
 
 
-_NOT_YET_ENFORCED = {
-    registry.BUNDLE_IDENTITY: "the name is decided column by column until D3's identity operation",
-    registry.BUNDLE_AI_SELECTION: "D0 §14.1 item 1: the AI selection is decided field by field until D3",
-    registry.BUNDLE_ASSESSMENT: "D0 §14.1 item 1: the assessment is decided field by field until D3",
-}
+#: Every splittable bundle is enforced since D3 stage 2 (the plan refuses a
+#: unit chosen from both sides; D0 §14.1 item 1). A new bundle the desktop
+#: does not enforce yet gets its reason here.
+_NOT_YET_ENFORCED: dict[str, str] = {}
 
 #: Bundles with two or more members the executor can decide.
 _SPLITTABLE = sorted({
@@ -628,3 +624,10 @@ def test_a_bundle_is_never_split_between_the_sides(two_desktops, bundle):
         else:
             pytest.fail(f"{member.name} holds neither side's edit: {row[member.local_column]!r}")
     assert len(sides) == 1, f"{first.name} and {second.name} came from different sides"
+
+
+def _stats_of(observation_id):
+    """The observation's spore statistics text (``MeasurementDB.format_spore_statistics``)."""
+    from database.models import MeasurementDB
+
+    return MeasurementDB.format_spore_statistics(MeasurementDB.get_measurements_for_observation(int(observation_id)))

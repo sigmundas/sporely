@@ -26,6 +26,11 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import acknowledge_current_media, migrate_sync_state, push_photos  # noqa: E402
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 USER_ID = "user-123"
@@ -42,7 +47,8 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 cloud_id TEXT,
                 sync_status TEXT,
                 synced_at TEXT,
-                date TEXT
+                date TEXT,
+                spore_data_visibility TEXT
             );
             CREATE TABLE images (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,7 +64,38 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 sort_order INTEGER,
                 notes TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                synced_at TEXT
+                synced_at TEXT,
+                scale_microns_per_pixel REAL,
+                resample_scale_factor REAL,
+                mount_medium TEXT,
+                stain TEXT,
+                sample_type TEXT,
+                contrast TEXT,
+                measure_color TEXT,
+                crop_mode TEXT,
+                gps_source INTEGER,
+                ai_crop_x1 REAL,
+                ai_crop_y1 REAL,
+                ai_crop_x2 REAL,
+                ai_crop_y2 REAL,
+                ai_crop_source_w INTEGER,
+                ai_crop_source_h INTEGER,
+                ai_crop_is_custom INTEGER
+            );
+            CREATE TABLE spore_measurements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                image_id INTEGER NOT NULL,
+                length_um REAL,
+                width_um REAL,
+                measurement_type TEXT,
+                notes TEXT,
+                p1_x REAL, p1_y REAL,
+                p2_x REAL, p2_y REAL,
+                p3_x REAL, p3_y REAL,
+                p4_x REAL, p4_y REAL,
+                gallery_rotation INTEGER,
+                measured_at TEXT,
+                cloud_id TEXT
             );
             CREATE TABLE settings (
                 key TEXT PRIMARY KEY,
@@ -79,6 +116,8 @@ def _create_sync_db(tmp_path: Path) -> Path:
             );
             """
         )
+        conn.execute("INSERT INTO observations (id, cloud_id, sync_status) VALUES (465, '762', 'synced')")
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()
@@ -129,6 +168,7 @@ def _get_setting(db_path: Path, key: str) -> str | None:
 
 
 class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """In-memory client whose ``upload_image_file`` enforces the Worker's
     storage_path check: the named row must exist and must already carry
     exactly the key being uploaded (mirrors ``verifyImageRowMatchesUpload``).
@@ -226,7 +266,7 @@ class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
         self.storage_objects.add(key)
         return key
 
-    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None) -> str:
+    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None, **_kw) -> str:
         desktop_id = img.get("id")
         existing = next(
             (
@@ -261,13 +301,13 @@ class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
         self.metadata_calls.append({"cloud_id": cloud_id, "storage_path": storage_path})
         return cloud_id
 
-    def _storage_remove(self, storage_paths: list[str]) -> None:
+    def _storage_remove(self, storage_paths: list[str], **_write_kw) -> None:
         cleaned = [cloud_sync.normalize_media_key(p) for p in (storage_paths or [])]
         self.storage_remove_calls.append(cleaned)
         for key in cleaned:
             self.storage_objects.discard(key)
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, **_write_kw) -> None:
         self.delete_calls.append(str(path))
 
 
@@ -296,25 +336,25 @@ def _setup_bare_anchor_case(tmp_path, monkeypatch, *, fail_uploads: int = 0):
     ]
     client = _PromotionSyncClient(remote_rows, fail_uploads=fail_uploads)
 
-    def prepare_anchor_image(observation, progress_cb=None):
-        skip_ids = set(observation.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY) or [])
-        items = [
-            {"image_row": row, "upload_path": str(image_path)}
-            for row in cloud_sync.ImageDB.get_images_for_observation(465)
-            if int(row["id"]) not in skip_ids
-        ]
-        return items, None, []
+    def prepare_anchor_image(observation, image_row, progress_cb=None):
+        # (R2b: the UI prepares only the photo being sent.)
+        return {"image_row": dict(image_row), "upload_path": str(image_path)}, None, []
 
     obs = {"id": 465, "spore_data_visibility": "private"}
     return db_path, image_path, client, prepare_anchor_image, obs
 
 
+def _push(client, obs, prepare_cb) -> bool:
+    """The media push's photo pass over the double's rows (R2b): whether
+    every photo's row and bytes went."""
+    return push_photos(client, obs, "762", client.pull_image_metadata("762", include_deleted_for_sync=True),
+                       prepare_photo_cb=prepare_cb)
+
+
 def test_bare_anchor_promotes_existing_row_without_new_identity(tmp_path, monkeypatch):
     db_path, _image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     # The reservation ran against the existing row, conditional path first.
     assert client.reserve_calls and client.reserve_calls[0][0] == "3044"
@@ -346,9 +386,7 @@ def test_promotion_failure_rolls_back_reservation_and_cleans_partials(tmp_path, 
         tmp_path, monkeypatch, fail_uploads=1,
     )
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
+    assert _push(client, obs, prepare_cb) is False
 
     reserved_key = client.reserve_calls[0][1]
     # Partial derivative + thumb cleanup ran for the reserved key.
@@ -372,12 +410,8 @@ def test_retry_after_failed_promotion_converges(tmp_path, monkeypatch):
         tmp_path, monkeypatch, fail_uploads=1,
     )
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is False
+    assert _push(client, obs, prepare_cb) is True
 
     # Two attempts, one surviving object, still exactly one remote row with
     # the original identity.
@@ -398,14 +432,11 @@ def test_interrupted_promotion_does_not_trust_reserved_key(tmp_path, monkeypatch
     stale_key = f"{USER_ID}/762/3_1782903791000.webp"
     client.remote_images[0]["storage_path"] = stale_key
     cloud_sync._store_pending_image_promotion_key(465, 1761, stale_key)
-    # Simulate the strongest skip signal: the stored file signature matches
-    # the current bytes exactly.
-    current_sig = cloud_sync._file_content_signature(str(image_path))
-    cloud_sync._store_cloud_image_file_signature(465, 1761, current_sig)
+    # Simulate the strongest skip signal: the photo's current file is the
+    # acknowledged generation (R2b: the only "bytes unchanged" evidence).
+    acknowledge_current_media(465)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     # Bytes were uploaded to the already-reserved key on the same row; no
     # second reservation, no new identity.
@@ -426,9 +457,7 @@ def test_interrupted_promotion_failure_rolls_back_to_clean_anchor(tmp_path, monk
     client.remote_images[0]["storage_path"] = stale_key
     cloud_sync._store_pending_image_promotion_key(465, 1761, stale_key)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
+    assert _push(client, obs, prepare_cb) is False
 
     assert client.release_calls == [("3044", stale_key)]
     assert client.remote_images[0]["storage_path"] is None
@@ -459,9 +488,7 @@ def test_promotion_upload_returning_none_is_treated_as_failure(tmp_path, monkeyp
 
     monkeypatch.setattr(client, "upload_image_file", none_upload)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
+    assert _push(client, obs, prepare_cb) is False
 
     reserved_key = client.reserve_calls[0][1]
     # Rollback ran: partials cleaned and the reservation released back to NULL.
@@ -503,9 +530,7 @@ def test_promotion_upload_none_keeps_marker_when_release_unconfirmed(tmp_path, m
         client, "release_image_storage_path_reservation", broken_release,
     )
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
+    assert _push(client, obs, prepare_cb) is False
 
     reserved_key = client.reserve_calls[0][1]
     # Marker kept: retry will see it and re-upload rather than skip on
@@ -521,9 +546,7 @@ def test_unchecked_image_with_null_storage_path_stays_metadata_only(tmp_path, mo
     _set_setting(db_path, cloud_sync._cloud_image_storage_excluded_ids_key(465), json.dumps([1761]))
     _set_setting(db_path, cloud_sync._cloud_image_storage_intent_ledger_key(465), json.dumps([1761]))
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     assert client.reserve_calls == []
     assert client.upload_calls == []
@@ -534,16 +557,14 @@ def test_unchecked_image_with_null_storage_path_stays_metadata_only(tmp_path, mo
 
 
 def test_protected_metadata_only_anchor_is_never_promoted(tmp_path, monkeypatch):
+    """A registered metadata-only anchor (no explicit byte-storage choice) is
+    never promoted: the intent initializer defaults it local-only, so its
+    bytes are not wanted. (R2b: the observation-wide anchor helper's
+    "protected" list is gone; the protection is the photo's byte intent.)"""
     db_path, _image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_ensure_metadata_anchors_for_public_spore_observation",
-        lambda *args, **kwargs: {"metadata_only_cloud_ids": ["3044"]},
-    )
+    cloud_sync._set_cloud_image_metadata_only_state(465, 1761, True)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     assert client.reserve_calls == []
     assert client.upload_calls == []
@@ -551,17 +572,16 @@ def test_protected_metadata_only_anchor_is_never_promoted(tmp_path, monkeypatch)
     assert not cloud_sync._load_pending_image_promotion_key(465, 1761)
 
 
-def test_byte_backed_unchanged_row_stays_on_fast_path(tmp_path, monkeypatch):
+def test_byte_backed_acknowledged_row_sends_no_bytes(tmp_path, monkeypatch):
+    """A byte-backed row whose local file is the acknowledged generation owes
+    no bytes (R2b: the acknowledged generation replaced the fast path)."""
     db_path, image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
     existing_key = f"{USER_ID}/762/3_1782903791000.webp"
     client.remote_images[0]["storage_path"] = existing_key
     client.storage_objects.add(existing_key)
-    current_sig = cloud_sync._file_content_signature(str(image_path))
-    cloud_sync._store_cloud_image_file_signature(465, 1761, current_sig)
+    acknowledge_current_media(465)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     assert client.reserve_calls == []
     assert client.upload_calls == []
@@ -569,22 +589,13 @@ def test_byte_backed_unchanged_row_stays_on_fast_path(tmp_path, monkeypatch):
 
 
 def test_unchanged_source_bytes_do_not_block_promotion(tmp_path, monkeypatch):
-    """`source bytes unchanged since last sync` is a fast-path reason for
-    byte-backed rows, but a bare anchor with bytes desired must still
+    """An acknowledged (unchanged) file owes no bytes for a byte-backed row, but a bare anchor with bytes desired must still
     promote even when the local file has not changed."""
     db_path, image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
-    current_sig = cloud_sync._file_content_signature(str(image_path))
-    cloud_sync._store_cloud_image_file_signature(465, 1761, current_sig)
-    # A stored local-media signature that says the file is unchanged.
-    monkeypatch.setattr(
-        cloud_sync,
-        "_local_image_source_bytes_unchanged",
-        lambda stored_stats, image_row: True,
-    )
+    # The current file is the acknowledged generation (unchanged).
+    acknowledge_current_media(465)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is True
+    assert _push(client, obs, prepare_cb) is True
 
     assert client.reserve_calls and client.reserve_calls[0][0] == "3044"
     assert len(client.upload_calls) == 1
@@ -607,9 +618,7 @@ def test_reservation_conflict_fails_retryable_without_touching_row(tmp_path, mon
 
     monkeypatch.setattr(client, "reserve_image_storage_path_for_promotion", racing_reserve)
 
-    assert cloud_sync._push_images_for_observation(
-        client, obs, "762", prepare_images_cb=prepare_cb,
-    ) is False
+    assert _push(client, obs, prepare_cb) is False
 
     assert client.upload_calls == []
     assert client.release_calls == []
@@ -617,7 +626,7 @@ def test_reservation_conflict_fails_retryable_without_touching_row(tmp_path, mon
     assert not cloud_sync._load_pending_image_promotion_key(465, 1761)
 
 
-def test_pending_marker_blocks_metadata_only_fast_path(tmp_path, monkeypatch):
+def test_pending_marker_owes_bytes_despite_acknowledged_file(tmp_path, monkeypatch):
     db_path = _create_sync_db(tmp_path)
     image_path = tmp_path / "micro.jpg"
     image_path.write_bytes(b"microscope-bytes")
@@ -630,11 +639,8 @@ def test_pending_marker_blocks_metadata_only_fast_path(tmp_path, monkeypatch):
     _patch_db_connections(monkeypatch, db_path)
     stale_key = f"{USER_ID}/762/3_1782903791000.webp"
     cloud_sync._store_pending_image_promotion_key(465, 1761, stale_key)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_local_image_source_bytes_unchanged",
-        lambda stored_stats, image_row: True,
-    )
+    # The current file is the acknowledged generation (unchanged).
+    acknowledge_current_media(465)
 
     remote_rows = [
         {
@@ -645,12 +651,15 @@ def test_pending_marker_blocks_metadata_only_fast_path(tmp_path, monkeypatch):
     ]
     client = _PromotionSyncClient(remote_rows)
 
-    skip_ids = cloud_sync._reconcile_metadata_only_linked_images(
-        client, {"id": 465}, "762", remote_rows,
+    from utils.cloud_sync_impl import image_push
+
+    owed, _generation = image_push.bytes_owed(
+        client, 465, cloud_sync.ImageDB.get_image(1761), remote_rows[0], pending_unlinked=set(),
     )
 
-    # The unconfirmed promotion must not be swallowed by the fast path.
-    assert 1761 not in skip_ids
+    # The unconfirmed promotion must not be swallowed by the acknowledged
+    # file: its bytes are owed to the reserved key.
+    assert owed == image_push.OWED_ATTACH  # the promotion is resumed onto its reserved key
 
 
 def test_pull_only_client_blocks_promotion_writers():
@@ -679,11 +688,11 @@ def test_reserve_and_release_are_conditional_owner_scoped_patches(monkeypatch):
         def json(self):
             return self._rows
 
-    def fake_request(method, url, *, refresh_on_auth_error=True, **kwargs):
+    def fake_request(method, url, **kwargs):  # the session: writes go through send_once
         requests.append((method, url, kwargs.get("json") or {}))
         return _Resp([{"id": "3044"}])
 
-    monkeypatch.setattr(client, "_request_with_refresh", fake_request)
+    monkeypatch.setattr(client._s, "request", fake_request)
 
     key = f"{USER_ID}/762/3_1782903791000.webp"
     assert client.reserve_image_storage_path_for_promotion("3044", key) is True
@@ -715,9 +724,7 @@ def test_reserve_returns_false_when_no_row_matches(monkeypatch):
         def json():
             return []
 
-    monkeypatch.setattr(
-        client, "_request_with_refresh", lambda *a, **k: _Resp()
-    )
+    monkeypatch.setattr(client._s, "request", lambda *a, **k: _Resp())
     assert client.reserve_image_storage_path_for_promotion(
         "3044", f"{USER_ID}/762/x.webp"
     ) is False

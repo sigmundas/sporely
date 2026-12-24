@@ -6,8 +6,8 @@ public spore mosaic — not merely "some bytes were uploaded". These tests run
 the production chain end to end for one observation:
 
     push_all
-      → _push_images_for_observation   (anchors, intent, byte upload)
-      → _push_measurements_for_observation
+      → the photo pass (child_reconcile: anchors, intent, each photo's bytes)
+      → the measurement pass (child_reconcile)
       → _push_spore_mosaic_for_observation
 
 Nothing in that chain is stubbed. The only interception point is the boundary
@@ -28,7 +28,9 @@ image to upload its bytes.
 """
 
 from __future__ import annotations
+from tests.sync_state_helpers import acknowledge_current_media, inventory_from_photo_rows, inventory_from_reads, link_created_measurement, seed_rows_baseline  # noqa: E402,F401
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import re
 import sqlite3
 import uuid
@@ -39,6 +41,19 @@ from PIL import Image
 
 from database import models
 from utils import cloud_spore_mosaic, cloud_sync
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +147,7 @@ def _init_db(tmp_path: Path) -> Path:
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -319,6 +335,7 @@ def _synced_field_image_row() -> dict:
 
 
 class _ChainClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Stateful stand-in for `observation_images` / `spore_measurements` / R2.
 
     Remote rows are mutated exactly where production mutates them (create,
@@ -359,7 +376,7 @@ class _ChainClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return [dict(row) for row in self.remote_images]
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return [dict(row) for row in self.remote_images]
 
     def _row_for_cloud_id(self, cloud_id) -> dict | None:
@@ -382,7 +399,7 @@ class _ChainClient:
         self._image_seq += 1
         return f"cloud-image-{self._image_seq}"
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, *, remote_row=None, **_kw):
         row = self._row_for_cloud_id(img.get("cloud_id")) or self._row_for_cloud_id(
             (remote_row or {}).get("id")
         )
@@ -451,11 +468,8 @@ class _ChainClient:
     def _build_original_storage_path(self, *args, **kwargs):
         return ""
 
-    def _storage_remove(self, keys):
+    def _storage_remove(self, keys, **_write_kw):
         return None
-
-    def _using_default_r2_loader(self):
-        return False
 
     # ── measurements ──────────────────────────────────────────────────────
     def pull_measurements_for_images(self, image_cloud_ids):
@@ -485,9 +499,12 @@ class _ChainClient:
             }
             self.remote_measurements.append(row)
         row["image_id"] = str(cloud_image_id)
-        row["length_um"] = meas.get("length_um")
-        row["width_um"] = meas.get("width_um")
+        # Every synced column, as the cloud stores what a push sends.
+        for column in ("length_um", "width_um", "measurement_type", "gallery_rotation", "p1_x", "p1_y",
+                       "p2_x", "p2_y", "p3_x", "p3_y", "p4_x", "p4_y", "measured_at"):
+            row[column] = meas.get(column)
         self.pushed_measurements.append((local_id, str(cloud_image_id)))
+        link_created_measurement(local_id, row["id"])
         return str(row["id"])
 
     def set_measurement_desktop_id(self, cloud_measurement_id, desktop_id):
@@ -513,7 +530,10 @@ class _ChainClient:
             return [dict(row) for row in self.remote_measurements]
         return []
 
-    def _post(self, path, payload):
+    def _get_paginated(self, path, **_kwargs):
+        return [] if "mosaic" in path else self._get(path)
+
+    def _post(self, path, payload, **_write_kw):
         if str(path or "") == "observation_images":
             row = {**dict(payload or {}), "id": self._next_image_cloud_id()}
             row.setdefault("deleted_at", None)
@@ -522,7 +542,7 @@ class _ChainClient:
             return [{"id": row["id"]}]
         return [{"id": 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         match = _ID_FILTER.search(str(path or ""))
         if match:
             row = self._row_for_cloud_id(match.group(1))
@@ -530,7 +550,7 @@ class _ChainClient:
                 row.update(dict(payload or {}))
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         match = _ID_FILTER.search(str(path or ""))
         if match:
             row = self._row_for_cloud_id(match.group(1))
@@ -548,7 +568,7 @@ class _ChainHarness:
     def __init__(self, monkeypatch, db_path: Path, tmp_path: Path):
         self.db_path = db_path
         self.tmp_path = tmp_path
-        # Which observation reached full image preparation (True) at all.
+        # Which photos the per-photo preparation was asked for.
         self.image_prep_calls: list[int] = []
         # Rows the mosaic pusher's own eligibility query handed to the
         # mosaic pipeline, per invocation.
@@ -557,16 +577,14 @@ class _ChainHarness:
         self.remote_obs = remote_obs
         self.client = _ChainClient(remote_obs, [_synced_field_image_row()])
 
-        # Stored signature == current signature: unchanged local render
-        # inputs, which is the exact state the image-prep fast paths key on.
-        baseline_signature = cloud_sync._local_cloud_media_signature(1)
+        # The photos as they are now are acknowledged (what a completed media
+        # sync leaves): the synced field photo owes no bytes.
+        acknowledge_current_media(1)
         # Real remote snapshot bookkeeping (stored in `settings`), seeded with
         # the pre-sync cloud state. Keeping the production store/load in the
         # loop is what lets a second sync see a consistent baseline instead of
         # reporting a spurious both-sides measurement conflict.
-        cloud_sync._store_remote_snapshot(
-            self.client, "cloud-obs-1", remote_obs, [_synced_field_image_row()], [],
-        )
+        seed_rows_baseline("cloud-obs-1", remote_obs, [_synced_field_image_row()], [])
 
         monkeypatch.setattr(cloud_sync, "get_images_dir", lambda: tmp_path)
         monkeypatch.setattr(
@@ -583,28 +601,7 @@ class _ChainHarness:
             lambda *a, **k: {"pushed": 0, "total": 0, "errors": []},
         )
         monkeypatch.setattr(
-            cloud_sync,
-            "_load_local_cloud_media_signature",
-            lambda observation_id: baseline_signature,
-        )
-        monkeypatch.setattr(
-            cloud_sync,
-            "_refresh_local_cloud_media_signature",
-            lambda observation_id: baseline_signature,
-        )
-        monkeypatch.setattr(
-            cloud_sync, "_push_pending_image_tombstones", lambda client: []
-        )
-
-        real_push_images = cloud_sync._push_images_for_observation
-
-        def recording_push_images(client_arg, obs, cloud_id, **kwargs):
-            if kwargs.get("prepare_images_cb") is not None:
-                self.image_prep_calls.append(int(obs["id"]))
-            return real_push_images(client_arg, obs, cloud_id, **kwargs)
-
-        monkeypatch.setattr(
-            cloud_sync, "_push_images_for_observation", recording_push_images
+            cloud_sync, "push_observation_photo_removals", lambda *a, **k: []
         )
 
         def recording_sources(rows, image_dir=None, **kwargs):
@@ -616,32 +613,17 @@ class _ChainHarness:
         monkeypatch.setattr(
             cloud_spore_mosaic, "sources_from_measurement_rows", recording_sources
         )
+        # (This stand-in stores no summary rows.)
+        monkeypatch.setattr(cloud_sync, "sync_observation_spore_summaries", lambda *a, **k: {"status": "synced"})
 
-    def _prepare_images_cb(self, obs, progress_cb):
-        """Stand in for the desktop's WebP preparation step.
-
-        Mirrors production semantics: images the sync told us to skip are not
-        prepared, and only images whose cloud bytes are desired produce an
-        upload candidate.
-        """
-        observation_id = int(obs["id"])
-        skip_ids = {
-            int(value)
-            for value in (obs.get(cloud_sync.CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY) or [])
-        }
-        prepared: list[dict] = []
-        for image_row in models.ImageDB.get_images_for_observation(observation_id):
-            image_id = int(image_row.get("id") or 0)
-            if image_id <= 0 or image_id in skip_ids:
-                continue
-            if not cloud_sync.cloud_image_bytes_desired(
-                observation_id, image_id, image_row
-            ):
-                continue
-            upload_path = self.tmp_path / f"prepared-{image_id}.webp"
-            upload_path.write_bytes(b"prepared-webp-bytes-%d" % image_id)
-            prepared.append({"image_row": dict(image_row), "upload_path": str(upload_path)})
-        return (prepared, None, [])
+    def _prepare_image_cb(self, obs, image_row, progress_cb=None):
+        """Stand in for the desktop's per-photo WebP preparation step (the
+        sync decides which photos owe bytes; this only prepares one)."""
+        image_id = int(image_row.get("id") or 0)
+        self.image_prep_calls.append(image_id)
+        upload_path = self.tmp_path / f"prepared-{image_id}.webp"
+        upload_path.write_bytes(b"prepared-webp-bytes-%d" % image_id)
+        return ({"image_row": dict(image_row), "upload_path": str(upload_path)}, None, [])
 
     def run(self, *, sync_images: bool = True) -> dict:
         return cloud_sync.push_all(
@@ -649,12 +631,8 @@ class _ChainHarness:
             remote_obs=[dict(self.remote_obs)],
             sync_images=sync_images,
             sync_calibrations=False,
-            prepare_images_cb=self._prepare_images_cb,
+            prepare_images_cb=self._prepare_image_cb,
         )
-
-    @property
-    def took_image_prep_fast_path(self) -> bool:
-        return self.image_prep_calls == []
 
     def mosaic_measurement_ids(self, invocation: int = 0) -> list[int]:
         return [int(row["id"]) for row in self.mosaic_source_rows[invocation]]
@@ -702,8 +680,9 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
     result = harness.run()
 
     assert result["errors"] == []
-    # 1. Full image preparation ran instead of the render-signature fast path.
-    assert harness.image_prep_calls == [1]
+    # 1. Only the pending photo was prepared (the acknowledged field photo
+    #    owes no bytes).
+    assert harness.image_prep_calls == [12]
 
     # 2. Intended cloud image identity: one remote row for local image 12,
     #    byte-backed, and the local row points at exactly that row.
@@ -734,8 +713,8 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
         assert str(row["cloud_id"]).startswith("cloud-meas-")
 
     # 5. Convergence, not a loop: nothing is pending any more, and a second
-    #    explicit sync re-takes the fast path without re-uploading bytes or
-    #    creating a second cloud image row.
+    #    explicit sync prepares nothing, re-uploads no bytes and creates no
+    #    second cloud image row.
     assert cloud_sync._pending_cloud_pushable_image_ids(1) == []
     assert _observation_status(db_path) == "synced"
 
@@ -743,7 +722,7 @@ def test_stranded_selected_microscope_media_converges_to_mosaic(db, monkeypatch)
     second = harness.run()
 
     assert second["errors"] == []
-    assert harness.image_prep_calls == [1]
+    assert harness.image_prep_calls == [12]
     assert harness.client.uploaded_bytes == [(12, storage_path)]
     assert len(harness.client.rows_for_sync_key(_image_sync_key(db_path, 12))) == 1
     assert _observation_status(db_path) == "synced"
@@ -781,8 +760,9 @@ def test_unselected_microscope_image_syncs_measurements_without_any_bytes(
     result = harness.run()
 
     assert result["errors"] == []
-    # No byte upload anywhere — the no-op image-prep fast path is preserved.
+    # No byte upload anywhere, and no photo was prepared.
     assert harness.client.uploaded_bytes == []
+    assert harness.image_prep_calls == []
 
     # A metadata-only anchor exists: cloud identity without cloud bytes.
     image_cloud_id = _image_cloud_id(db_path, 12)

@@ -20,8 +20,11 @@ OWNER_LAYERS: dict[str, int] = {
     # Stage S3: leaf and boundary owners.
     "utils.cloud_sync_impl": 0,
     "utils.cloud_sync_impl.common": 0,
-    "utils.cloud_sync_impl.capabilities": 0,
     "utils.cloud_sync_impl.errors": 1,
+    # R1: the option-B refusal raises a typed error.
+    "utils.cloud_sync_impl.capabilities": 2,
+    # R2c: the sync lock refuses with a typed error.
+    "utils.cloud_sync_impl.sync_lock": 2,
     "utils.cloud_sync_impl.sync_state": 1,
     # Sync-integrity B2: the guarded sync commit is a leaf over the database
     # state store.
@@ -37,7 +40,10 @@ OWNER_LAYERS: dict[str, int] = {
     # enforced separately by tests/test_cloud_sync_reconciliation_purity.py.
     "utils.cloud_sync_impl.logs": 0,
     "utils.cloud_sync_impl.local_files": 0,
-    "utils.cloud_sync_impl.reconciliation.values": 0,
+    # Pure value normalizers sit below the one comparator (redesign S1), which
+    # sits below every owner that compares synced values.
+    "utils.cloud_sync_impl.reconciliation.values": -1,
+    "utils.cloud_sync_impl.reconciliation.compare": 0,
     "utils.cloud_sync_impl.reconciliation.location_precision": 0,
     "utils.cloud_sync_impl.reconciliation.report": 0,
     "utils.cloud_sync_impl.sample_source": 0,
@@ -62,6 +68,9 @@ OWNER_LAYERS: dict[str, int] = {
     # below measurement owners; measurement reconciliation calls mosaic push.
     "utils.cloud_sync_impl.exif": 0,
     "utils.cloud_sync_impl.mosaic_signature": 0,
+    # R3: what the derived jobs read, and whether they are owed: read by the
+    # widening check (disclosure), the push's selection and the job runner.
+    "utils.cloud_sync_impl.job_inputs": 1,
     "utils.cloud_sync_impl.image_files": 1,
     "utils.cloud_sync_impl.status_messages": 1,
     "utils.cloud_sync_impl.pending_images": 3,
@@ -69,8 +78,12 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.image_pull": 8,
     "utils.cloud_sync_impl.image_push": 8,
     "utils.cloud_sync_impl.measurements": 8,
-    "utils.cloud_sync_impl.spore_mosaic": 9,
-    "utils.cloud_sync_impl.measurement_reconcile": 10,
+    "utils.cloud_sync_impl.spore_mosaic": 10,
+    # S4b: the automatic jobs (mosaic, spore summaries) with their pending
+    # records run the mosaic owner; the measurement repair records and runs
+    # them.
+    "utils.cloud_sync_impl.jobs": 11,
+    "utils.cloud_sync_impl.measurement_reconcile": 12,
     # Stage S7: the conflict-plan model sits above the baseline owner (which
     # must never import it); read-only conflict detail sits above the model.
     # Conflict execution stays in the facade and imports both downward.
@@ -98,6 +111,40 @@ OWNER_LAYERS: dict[str, int] = {
     # owners pass into the pure identity classifier.
     "utils.cloud_sync_impl.installed_taxonomy": 0,
     "utils.cloud_sync_impl.identity_refusals": 1,
+    # Sync-integrity D3: the save_observation wire (send-once client methods)
+    # is a leaf over the errors; the save scheduler (attempt, dispatch,
+    # acknowledgement) sits above the baseline, the location-precision
+    # guard and the payload owners it composes.
+    "utils.cloud_sync_impl.observation_save": 3,
+    # Redesign S2: the one write boundary (tickets, send_once) sits on the
+    # errors; every writer imports it.
+    "utils.cloud_sync_impl.sync_writer": 2,
+    "utils.cloud_sync_impl.observation_save_push": 6,
+    # The frozen create marker and the single-send INSERT (D0 §10) build the
+    # create's phase 2 with the save scheduler, one layer below.
+    "utils.cloud_sync_impl.observation_create": 7,
+    # Redesign S4: the one decision per linked photo sits below the baseline
+    # store (a bulk snapshot never baselines a photo whose local row differs)
+    # and the push preflight that classify with it; the writer's child authorization
+    # reads the save scheduler's privacy hold; per-row reconciliation acts on
+    # both, above the baseline and calibration owners.
+    "utils.cloud_sync_impl.photo_decision": 3,
+    # S4b: the one decision per linked measurement, beside the photo's; the
+    # baseline store and per-row reconciliation classify with it.
+    "utils.cloud_sync_impl.measurement_decision": 3,
+    # S4b: the disclosure rules (narrowing, widening, the privacy hold) sit
+    # on the payloads; the child writer asks them and sits below the create
+    # identity owner, which authorizes every child create.
+    "utils.cloud_sync_impl.disclosure": 3,
+    "utils.cloud_sync_impl.child_writer": 4,
+    "utils.cloud_sync_impl.reconcile_child": 8,
+    # R4: a resolution as a local rebase decides on the comparison
+    # (conflict detail) and builds per-row baselines (reconcile_child).
+    "utils.cloud_sync_impl.resolution": 9,
+    # R2a part 2: the one per-row child reconciler acts through the photo
+    # and measurement writers, the photo byte helpers and the anchors; the
+    # mosaic backfill and the measurement repair push through it.
+    "utils.cloud_sync_impl.child_reconcile": 9,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

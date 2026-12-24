@@ -3,14 +3,15 @@ and unhandled CloudSyncError leaving obs dirty.
 
 Covers three specific propagation paths:
 
-Gap A — anchor identity conflict failures surface in the returned failures list
-         from _ensure_metadata_anchors_for_public_spore_observation.
+Gap A — anchor identity conflict failures surface as the photo's failure in
+         the child pass (``_reconcile_anchor_rows``, R2b).
 Gap B — per-image upload CloudSyncError appears in push_all errors list.
 Gap C — any CloudSyncError escaping the image phase marks obs dirty.
 """
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,12 +22,14 @@ import pytest
 from database import models
 from tests.cloud_sync_owner_patching import patch_facade_object
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     ImageIdentityConflictError,
     CloudSyncError,
-    _ensure_metadata_anchors_for_public_spore_observation,
-    _ensure_metadata_only_microscope_images_for_observation,
 )
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 # ---------------------------------------------------------------------------
@@ -34,96 +37,34 @@ from utils.cloud_sync import (
 # ---------------------------------------------------------------------------
 
 
-def _make_simple_client():
-    client = MagicMock()
-    client.pull_image_metadata = MagicMock(return_value=[])
-    return client
+def test_anchor_helper_records_failure_message(monkeypatch, tmp_path):
+    """A per-photo anchor failure is that photo's outcome in the child pass
+    (R2b: ``_reconcile_anchor_rows``; the observation-wide anchor helpers and
+    their ``failures`` counters are gone)."""
+    from utils.cloud_sync_impl import child_reconcile
 
+    db_path = _int_init_db(tmp_path)
+    _int_common_patches(monkeypatch, db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO observations (id, cloud_id, sync_status) VALUES (1, 'cloud-obs-1', 'dirty')")
+    conn.execute("INSERT INTO images (id, observation_id, cloud_id, filepath, image_type, sort_order) "
+                 "VALUES (42, 1, NULL, '/tmp/img.jpg', 'microscope', 0)")
+    conn.commit()
+    conn.close()
 
-def test_anchor_helper_records_failure_message():
-    """Per-image exception in _ensure_metadata_only_microscope_images_for_observation
-    appends to counters['failures']."""
-    client = _make_simple_client()
+    def conflict(*_a, **_kw):
+        raise ImageIdentityConflictError('conflict!')
 
-    fake_row = {
-        'id': 42,
-        'image_type': 'microscope',
-        'cloud_id': None,
-        'filepath': '/tmp/img.jpg',
-        'sort_order': 0,
-    }
+    monkeypatch.setattr(cloud_sync, '_ensure_metadata_only_microscope_image_for_public_spores', conflict)
+    ctx = child_reconcile.ChildPass(observation_id=1, obs_cloud_id='cloud-obs-1', photos={}, measurements={})
+    child_reconcile._reconcile_anchor_rows(_MinimalStubClient(), ctx)
 
-    with patch_facade_object(cloud_sync, 'get_connection') as mock_conn, \
-         patch_facade_object(cloud_sync, '_cloud_explicit_media_upload_selection', return_value=set()), \
-         patch_facade_object(
-             cloud_sync,
-             '_ensure_metadata_only_microscope_image_for_public_spores',
-             side_effect=ImageIdentityConflictError('conflict!'),
-         ):
-        conn = MagicMock()
-        cursor = MagicMock()
-        cursor.fetchall.return_value = [fake_row]
-        conn.execute.return_value = cursor
-        conn.__enter__ = MagicMock(return_value=conn)
-        conn.__exit__ = MagicMock(return_value=False)
-        mock_conn.return_value = conn
-
-        result = _ensure_metadata_only_microscope_images_for_observation(
-            client,
-            obs_local_id=1,
-            obs_cloud_id='cloud-obs-1',
-        )
-
-    assert result['failed'] == 1
-    assert len(result['failures']) == 1
-    assert 'local_image=42' in result['failures'][0]
-    assert 'ImageIdentityConflictError' in result['failures'][0]
-    assert 'conflict!' in result['failures'][0]
-
-
-def test_anchor_wrapper_propagates_failures():
-    """_ensure_metadata_anchors_for_public_spore_observation includes failures
-    from the inner helper in its returned dict."""
-    client = _make_simple_client()
-    obs = {'id': 1, 'spore_data_visibility': 'public', 'cloud_id': 'cloud-1'}
-
-    inner_result = {
-        'considered': 1, 'ensured': 0, 'skipped': 0, 'failed': 1,
-        'failures': ['local_image=42: ImageIdentityConflictError: conflict!'],
-        'cloud_ids': [],
-        'metadata_only_cloud_ids': [],
-    }
-
-    with patch_facade_object(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        return_value=inner_result,
-    ):
-        result = _ensure_metadata_anchors_for_public_spore_observation(
-            client, obs, obs_local_id=1, obs_cloud_id='cloud-1',
-        )
-
-    assert result.get('failures') == inner_result['failures']
-
-
-def test_anchor_wrapper_outer_exception_returns_failures():
-    """When _ensure_metadata_only_microscope_images_for_observation raises a
-    non-auth exception, the wrapper catches it and returns failures list."""
-    client = _make_simple_client()
-    obs = {'id': 1, 'spore_data_visibility': 'public', 'cloud_id': 'cloud-1'}
-
-    with patch_facade_object(
-        cloud_sync,
-        '_ensure_metadata_only_microscope_images_for_observation',
-        side_effect=RuntimeError('unexpected boom'),
-    ):
-        result = _ensure_metadata_anchors_for_public_spore_observation(
-            client, obs, obs_local_id=1, obs_cloud_id='cloud-1',
-        )
-
-    assert result.get('failures')
-    assert 'RuntimeError' in result['failures'][0]
-    assert 'unexpected boom' in result['failures'][0]
+    assert not ctx.settled
+    assert len(ctx.failed) == 1
+    assert 'photo 42' in ctx.failed[0]
+    assert 'ImageIdentityConflictError' in ctx.failed[0]
+    assert 'conflict!' in ctx.failed[0]
+    assert ctx.media_outcomes.get(42) == 'wait'
 
 
 # ---------------------------------------------------------------------------
@@ -135,76 +76,35 @@ def test_anchor_wrapper_outer_exception_returns_failures():
 # ---------------------------------------------------------------------------
 
 
-def test_per_image_upload_failure_recorded_in_summary_warnings():
+def test_per_image_upload_failure_recorded_in_summary_warnings(monkeypatch, tmp_path):
     """When upload_image_file raises a non-fatal CloudSyncError, the failure is
-    appended to the summary_warnings list passed to _push_images_for_observation."""
+    the photo's own (R2b: ``ctx.failed``, surfaced as a summary warning) and
+    the pass is not settled."""
+    from tests.sync_state_helpers import push_photo_pass
+
+    db_path = _int_init_db(tmp_path)
+    image_path = tmp_path / 'img.jpg'
+    image_path.write_bytes(b'fake')
+    _int_seed_dirty_obs(db_path, image_path)
+    _int_common_patches(monkeypatch, db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE observations SET cloud_id = 'cloud-1' WHERE id = 1")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(cloud_sync, '_ensure_cloud_image_storage_intent_initialized', lambda *a, **kw: None)
+    monkeypatch.setattr(cloud_sync, 'cloud_image_bytes_desired', lambda *a, **kw: True)
+    monkeypatch.setattr(cloud_sync, '_pending_cloud_pushable_image_ids', lambda *a, **kw: [11])
+
+    client = _MinimalStubClient('cloud-1')
+    client.push_image_metadata = MagicMock(return_value='cloud-img-11')
+    client.upload_image_file = MagicMock(side_effect=ImageIdentityConflictError('duplicate found'))
+
     summary_warnings: list[str] = []
-    client = MagicMock()
-    client.pull_image_metadata = MagicMock(return_value=[])
-    client._observation_images_support_ai_crop = MagicMock(return_value=False)
-    client._observation_images_support_upload_metadata = MagicMock(return_value=False)
-    # push_image_metadata returns the cloud id string for the image
-    client.push_image_metadata = MagicMock(return_value='cloud-img-10')
-    # upload_image_file raises non-fatal CloudSyncError
-    client.upload_image_file = MagicMock(
-        side_effect=ImageIdentityConflictError('duplicate found')
-    )
+    child_pass = push_photo_pass(client, {'id': 1}, 'cloud-1', [], summary_warnings=summary_warnings)
 
-    obs = {'id': 1, 'cloud_id': 'cloud-1', 'spore_data_visibility': 'private'}
-    obs_cloud_id = 'cloud-1'
-
-    img_row = {
-        'id': 10, 'observation_id': 1, 'image_type': 'field',
-        'cloud_id': None, 'filepath': '/tmp/img.jpg',
-        'sort_order': 0, 'storage_path': None,
-    }
-    prepared_items = [{'image_row': img_row, 'upload_path': '/tmp/img.jpg'}]
-
-    with patch_facade_object(
-        cloud_sync, '_ensure_metadata_anchors_for_public_spore_observation',
-        return_value={
-            'considered': 0, 'ensured': 0, 'skipped': 0, 'failed': 0,
-            'failures': [], 'cloud_ids': [], 'metadata_only_cloud_ids': [],
-        },
-    ), patch_facade_object(
-        cloud_sync, '_push_pending_image_tombstones', return_value=[],
-    ), patch_facade_object(
-        cloud_sync, '_ensure_cloud_image_storage_intent_initialized', return_value=None,
-    ), patch_facade_object(
-        cloud_sync, 'cloud_image_bytes_desired', return_value=True,
-    ), patch_facade_object(
-        cloud_sync, '_local_tombstoned_cloud_image_ids', return_value=set(),
-    ), patch_facade_object(
-        cloud_sync, '_cloud_sync_current_summary', return_value={},
-    ), patch_facade_object(
-        cloud_sync, '_increment_sync_summary', return_value=None,
-    ), patch_facade_object(
-        cloud_sync, '_reconcile_metadata_only_linked_images', return_value=set(),
-    ), patch_facade_object(
-        cloud_sync, '_cloud_sync_current_profiler', return_value=None,
-    ), patch_facade_object(
-        cloud_sync, '_advance_progress', return_value=None,
-    ), patch_facade_object(
-        cloud_sync, '_emit_progress', return_value=None,
-    ), patch_facade_object(
-        cloud_sync, 'is_full_resolution_original_sync_enabled', return_value=True,
-    ):
-        # Build a minimal prepared_items path: patch prepare_images_cb to return our item
-        def fake_prepare(obs_arg, progress_cb):
-            return prepared_items, None, []
-
-        result = cloud_sync._push_images_for_observation(
-            client,
-            obs,
-            obs_cloud_id,
-            prepare_images_cb=fake_prepare,
-            summary_warnings=summary_warnings,
-        )
-
-    # result should be False (had_failures)
-    assert result is False, f"Expected False (failure) but got {result!r}"
-    # The failure message must appear in summary_warnings
-    assert any('Image 10' in w or 'duplicate' in w for w in summary_warnings), (
+    assert client.upload_image_file.called
+    assert child_pass.settled is False
+    assert any('photo 11' in w and 'duplicate found' in w for w in summary_warnings), (
         f"Expected image failure in summary_warnings but got: {summary_warnings}"
     )
 
@@ -221,7 +121,7 @@ def test_gap_c_mark_obs_dirty_called_in_generic_cloud_sync_error_branch():
     dirty_calls: list[int] = []
 
     with patch_facade_object(
-        cloud_sync, '_push_images_for_observation',
+        cloud_sync, 'reconcile_child_photos',
         side_effect=CloudSyncError('generic boom'),
     ), patch_facade_object(
         cloud_sync, 'mark_observation_dirty',
@@ -350,6 +250,7 @@ def _int_init_db(tmp_path: Path) -> Path:
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -392,13 +293,12 @@ def _int_load_sync_status(db_path: Path, obs_id: int = 1) -> str:
 def _int_common_patches(monkeypatch, db_path: Path) -> None:
     monkeypatch.setattr(cloud_sync, 'get_connection', lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(models, 'get_connection', lambda: sqlite3.connect(db_path))
-    monkeypatch.setattr(cloud_sync, '_push_summary_for_current_observation', lambda *a, **kw: None)
-    monkeypatch.setattr(cloud_sync, '_reconcile_missing_spore_summaries', lambda *a, **kw: 0)
+    monkeypatch.setattr(cloud_sync, 'run_jobs', lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, '_reconcile_missing_spore_measurements', lambda *a, **kw: 0)
     monkeypatch.setattr(cloud_sync, '_mark_cloud_observations_dirty_for_media_changes', lambda: None)
     monkeypatch.setattr(cloud_sync, '_mark_cloud_observations_dirty_for_pending_local_images', lambda **_: None)
     monkeypatch.setattr(cloud_sync, 'push_calibrations', lambda *a, **kw: {'pushed': 0, 'total': 0, 'errors': []})
-    monkeypatch.setattr(cloud_sync, '_push_pending_image_tombstones', lambda client: [])
+    monkeypatch.setattr(cloud_sync, 'push_observation_photo_removals', lambda *a, **k: [])
     monkeypatch.setattr(cloud_sync, '_local_tombstoned_cloud_image_ids', lambda ids: set())
     monkeypatch.setattr(cloud_sync, '_local_tombstoned_local_image_ids', lambda *a, **kw: set())
     monkeypatch.setattr(cloud_sync, 'is_full_resolution_original_sync_enabled', lambda: False)
@@ -407,11 +307,11 @@ def _int_common_patches(monkeypatch, db_path: Path) -> None:
     monkeypatch.setattr(cloud_sync, '_load_cloud_observation_snapshot', lambda cloud_id: '')
     monkeypatch.setattr(cloud_sync, '_load_local_cloud_media_signature', lambda obs_id: '')
     monkeypatch.setattr(cloud_sync, '_store_remote_snapshot', lambda *a, **kw: None)
-    monkeypatch.setattr(cloud_sync, '_refresh_local_cloud_media_signature', lambda obs_id: None)
     monkeypatch.setattr(cloud_sync, '_push_spore_mosaic_for_observation', lambda *a, **kw: None)
 
 
 class _MinimalStubClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """Minimal client stub for dirty-propagation integration tests."""
 
     def __init__(self, cloud_obs_id: str = 'cloud-obs-1') -> None:
@@ -430,7 +330,7 @@ class _MinimalStubClient:
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return []
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return []
 
     def pull_measurements_for_images(self, image_cloud_ids):
@@ -448,19 +348,16 @@ class _MinimalStubClient:
     def _observation_images_support_original_storage_path(self):
         return False
 
-    def _using_default_r2_loader(self):
-        return False
-
     def _get(self, path):
         return []
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         return [{'id': 1}]
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         return None
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         return None
 
 
@@ -477,8 +374,7 @@ def test_gap_d_image_anchor_failure_obs_stays_dirty(monkeypatch, tmp_path):
     push fails.
 
     Setup: dirty obs → push_observation succeeds → image push raises
-    ImageIdentityConflictError (via _push_images_for_observation returning False
-    with warning) → push_all completes.
+    ImageIdentityConflictError (the photo's failure in the child pass) → push_all completes.
 
     Assertions: sync_status='dirty', errors list contains the failure.
     """
@@ -490,14 +386,13 @@ def test_gap_d_image_anchor_failure_obs_stays_dirty(monkeypatch, tmp_path):
 
     conflict_msg = f'ImageIdentityConflictError: identity conflict detected'
 
-    def fake_push_images(client, obs, cloud_id, *, summary_warnings=None, **kwargs):
-        # Simulate _push_images_for_observation appending the conflict warning
-        # and returning False (had_failures).
-        if summary_warnings is not None:
-            summary_warnings.append(conflict_msg)
-        return False
+    def fake_photos(client, ctx, **kwargs):
+        # A photo's identity conflict is that photo's failure in the child
+        # pass (R2b), surfaced through the pass's ``failed``.
+        ctx.fail(f'photo 11 not uploaded: {conflict_msg}')
+        ctx.wait_photo(11)
 
-    monkeypatch.setattr(cloud_sync, '_push_images_for_observation', fake_push_images)
+    monkeypatch.setattr(cloud_sync, 'reconcile_child_photos', fake_photos)
 
     client = _MinimalStubClient()
     remote_obs: list[dict] = []  # no remote obs → obs is treated as new
@@ -506,7 +401,7 @@ def test_gap_d_image_anchor_failure_obs_stays_dirty(monkeypatch, tmp_path):
         remote_obs=remote_obs,
         sync_images=True,
         sync_calibrations=False,
-        prepare_images_cb=lambda obs, cb: ([], None, []),
+        prepare_images_cb=lambda obs, image_row, progress_cb=None: (None, None, []),
     )
 
     # Obs must be dirty, not synced.
@@ -529,7 +424,7 @@ def test_gap_d_image_anchor_failure_obs_stays_dirty(monkeypatch, tmp_path):
 
 
 def test_gap_e_measurement_push_failure_obs_stays_dirty(monkeypatch, tmp_path):
-    """Integration: non-auth CloudSyncError from _push_measurements_for_observation
+    """Integration: non-auth CloudSyncError from the measurement pass
     marks obs dirty and appears in push_all errors list.
 
     _push_measurements_for_current_observation (the closure in push_all) previously
@@ -547,15 +442,15 @@ def test_gap_e_measurement_push_failure_obs_stays_dirty(monkeypatch, tmp_path):
     _int_seed_dirty_obs(db_path, image_path)
     _int_common_patches(monkeypatch, db_path)
 
-    def fake_push_images(client, obs, cloud_id, *, summary_warnings=None, **kwargs):
+    def fake_photos(client, ctx, **kwargs):
         # Images succeed — this is the measurement failure path.
-        return True
+        return None
 
-    def fake_push_measurements(client, obs_local_id):
+    def fake_push_measurements(client, child_pass, **_kwargs):
         raise CloudSyncError('measurement upsert failed: unique constraint')
 
-    monkeypatch.setattr(cloud_sync, '_push_images_for_observation', fake_push_images)
-    monkeypatch.setattr(cloud_sync, '_push_measurements_for_observation', fake_push_measurements)
+    monkeypatch.setattr(cloud_sync, 'reconcile_child_photos', fake_photos)
+    monkeypatch.setattr(cloud_sync, 'reconcile_child_measurements', fake_push_measurements)
 
     client = _MinimalStubClient()
     result = cloud_sync.push_all(
@@ -563,7 +458,7 @@ def test_gap_e_measurement_push_failure_obs_stays_dirty(monkeypatch, tmp_path):
         remote_obs=[],
         sync_images=True,
         sync_calibrations=False,
-        prepare_images_cb=lambda obs, cb: ([], None, []),
+        prepare_images_cb=lambda obs, image_row, progress_cb=None: (None, None, []),
     )
 
     # Obs must be dirty after measurement failure.

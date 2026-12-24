@@ -1,4 +1,3 @@
-import json
 import sqlite3
 from pathlib import Path
 
@@ -6,7 +5,11 @@ import pytest
 
 from database import models
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads, migrate_sync_state, push_photos  # noqa: E402
 from utils import original_sync_policy as policy
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 def _create_sync_db(tmp_path: Path) -> Path:
@@ -29,12 +32,19 @@ def _create_sync_db(tmp_path: Path) -> Path:
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 synced_at TEXT
             );
+            CREATE TABLE observations (
+                id INTEGER PRIMARY KEY,
+                cloud_id TEXT
+            );
+            INSERT INTO observations (id, cloud_id) VALUES (1, 'cloud-obs-1');
             CREATE TABLE settings (
                 key TEXT PRIMARY KEY,
                 value TEXT
             );
             """
         )
+        conn.commit()
+        migrate_sync_state(conn)    # (a sync refuses an unmigrated database)
         conn.commit()
     finally:
         conn.close()
@@ -86,6 +96,7 @@ def _seed_image(
 
 
 class _MemoryOriginalSyncClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, remote_images: list[dict] | None = None):
         super().__init__("token", "user-123")
         self.remote_images = [dict(row or {}) for row in (remote_images or [])]
@@ -166,7 +177,7 @@ class _MemoryOriginalSyncClient(cloud_sync.SporelyCloudClient):
             raise cloud_sync.CloudSyncError("Original media upload failed: worker refused")
         return storage_path or self._build_original_storage_path(obs_cloud_id, img_cloud_id, local_path)
 
-    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None) -> str:
+    def push_image_metadata(self, img: dict, obs_cloud_id: str, storage_path: str, *, remote_row: dict | None = None, **_kw) -> str:
         payload = {col: img.get(col) for col in cloud_sync._IMG_PUSH_COLS}
         captured_at = cloud_sync._normalize_image_captured_at_for_cloud(
             img.get("captured_at"), local=True
@@ -213,7 +224,7 @@ class _MemoryOriginalSyncClient(cloud_sync.SporelyCloudClient):
                 row.update(payload)
         return None
 
-    def _storage_remove(self, keys: list[str]) -> None:
+    def _storage_remove(self, keys: list[str], **_write_kw) -> None:
         pass
 
     def set_image_original_storage_path(self, cloud_image_id: str, original_storage_path: str) -> None:
@@ -246,7 +257,7 @@ def test_original_upload_skips_when_setting_is_disabled_and_keeps_derivative_flo
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -275,7 +286,7 @@ def test_raw_lineage_does_not_upload_originals_by_default(monkeypatch, tmp_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -303,24 +314,14 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
 
     client = _MemoryOriginalSyncClient()
     summary_warnings: list[str] = []
-    result = cloud_sync._push_images_for_observation(
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        summary_warnings=summary_warnings
     )
 
     expected_key = client._build_original_storage_path("cloud-obs-1", "cloud-image-1", source_path)
-    snapshot_remote = {"id": "cloud-obs-1", "desktop_id": 1, "date": "2026-05-01"}
-
-    cloud_sync._store_remote_snapshot(
-        client,
-        "cloud-obs-1",
-        remote=snapshot_remote,
-        remote_images=None,
-        remote_measurements=[],
-    )
-    snapshot = json.loads(cloud_sync._load_cloud_observation_snapshot("cloud-obs-1"))
 
     assert result is True
     assert summary_warnings == []
@@ -336,7 +337,6 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
         }
     ]
     assert client.remote_images[0]["original_storage_path"] == expected_key
-    assert snapshot["images"][0]["original_storage_path"] == expected_key
 
 
 def test_converted_local_original_upload_prefers_original_filepath(monkeypatch, tmp_path):
@@ -358,7 +358,7 @@ def test_converted_local_original_upload_prefers_original_filepath(monkeypatch, 
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
     assert len(client.upload_image_calls) == 1
@@ -395,13 +395,18 @@ def test_ineligible_original_rows_are_skipped(monkeypatch, tmp_path, source_role
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: True)
 
     client = _MemoryOriginalSyncClient()
-    result = cloud_sync._push_images_for_observation(client, {"id": 1}, "cloud-obs-1")
+    result = push_photos(client, {"id": 1}, "cloud-obs-1")
 
     assert result is True
-    assert len(client.upload_image_calls) == 1
+    if source_role == "cloud_recovery_cache":
+        # A recovery copy's bytes are the cloud's: nothing is created or uploaded.
+        assert client.upload_image_calls == []
+        assert client.remote_images == []
+    else:
+        assert len(client.upload_image_calls) == 1
+        assert client.remote_images[0]["original_storage_path"] is None
     assert client.upload_original_calls == []
     assert client.original_patch_calls == []
-    assert client.remote_images[0]["original_storage_path"] is None
 
 
 def test_original_upload_failure_does_not_write_original_storage_path(monkeypatch, tmp_path):
@@ -423,14 +428,17 @@ def test_original_upload_failure_does_not_write_original_storage_path(monkeypatc
     client.fail_original_upload = True
     summary_warnings: list[str] = []
 
-    result = cloud_sync._push_images_for_observation(
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        summary_warnings=summary_warnings
     )
 
-    assert result is True
+    # A failed original fails the photo (the observation stays pending); its
+    # row and working bytes went, and the original stays owed while the
+    # cloud row names none.
+    assert result is False
     assert len(client.upload_image_calls) == 1
     assert len(client.push_metadata_calls) == 2
     assert len(client.upload_original_calls) == 1
@@ -460,16 +468,18 @@ def test_too_large_original_is_skipped(monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_sync, "FULL_RESOLUTION_ORIGINAL_UPLOAD_MAX_BYTES", 1)
 
     client = _MemoryOriginalSyncClient()
-    summary_warnings: list[str] = []
-    result = cloud_sync._push_images_for_observation(
+    original_summary: dict = {}
+    result = push_photos(
         client,
         {"id": 1},
         "cloud-obs-1",
-        summary_warnings=summary_warnings,
+        original_summary=original_summary
     )
 
     assert result is True
     assert len(client.upload_image_calls) == 1
     assert client.upload_original_calls == []
     assert client.original_patch_calls == []
-    assert any("too large" in warning for warning in summary_warnings)
+    # (The skip is counted in the sync summary; a photo's warnings no
+    # longer reach the pass.)
+    assert original_summary.get("skipped_too_large") == 1

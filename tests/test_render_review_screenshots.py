@@ -68,6 +68,17 @@ CONFLICT_IDS = {
     "conflict.image-order",
     "conflict.light",
     "conflict.dark",
+    "conflict.dependents",
+    "conflict.dependents-choices",
+    "conflict.dependents-choices-nb",
+    "conflict.dependents-small-dark-nb",
+    "conflict.dependents-de",
+    "conflict.whole-photo",
+    "conflict.whole-photo-nb-dark",
+    "conflict.whole-photo-de-small",
+    "conflict.moved-photo",
+    "conflict.moved-photo-dark-nb",
+    "conflict.moved-photo-small-de",
 }
 OTHER_UI_IDS = {
     "measure.metadata-tags",
@@ -190,6 +201,8 @@ PREFERENCES_IDS = {
     "preferences.cloud-login-failed", "preferences.credential-prompt-missing-nb",
     "preferences.credential-prompt-missing-de", "preferences.profile-not-loaded-nb",
     "preferences.profile-not-loaded-de",
+    "preferences.sync-log-upload-again-nb", "preferences.sync-log-upload-again-nb-dark",
+    "preferences.sync-log-upload-again-de",
 }
 RECALIBRATION_IDS = {
     "recalibration.update-existing",

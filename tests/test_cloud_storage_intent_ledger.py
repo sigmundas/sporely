@@ -20,6 +20,7 @@ Pins the incremental initialization model in
 
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -64,13 +65,14 @@ def _init_db(tmp_path: Path) -> Path:
             """
         )
         schema._ensure_image_tombstones_table(conn.cursor())
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()
     return db_path
 
 
-def _patch(monkeypatch, db_path: Path) -> None:
+def _patch(monkeypatch, db_path: Path, **_write_kw) -> None:
     monkeypatch.setattr(models, "get_connection", lambda: sqlite3.connect(db_path))
     monkeypatch.setattr(cloud_sync, "get_connection", lambda: sqlite3.connect(db_path))
 

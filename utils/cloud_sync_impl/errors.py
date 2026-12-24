@@ -47,6 +47,58 @@ class CloudTemporarilyUnavailableError(CloudSyncError):
     pass
 
 
+#: The user-facing refusal of a sync against a server without D6 option B.
+CHILD_VERSIONS_MISSING_MESSAGE = (
+    'Sporely Cloud is not ready for this version yet: syncing photos and measurements '
+    'needs a cloud update. Nothing was synced; your local data is unchanged.'
+)
+
+
+class CloudChildVersionsMissingError(CloudSyncError):
+    """The server lacks D6 option B (child ``row_version`` and the child
+    inventory RPC), which this desktop requires (redesign §11, R1): the
+    sync refuses before anything is read or written."""
+
+    def __init__(self):
+        super().__init__(CHILD_VERSIONS_MISSING_MESSAGE)
+
+
+#: The user-facing refusal of a sync on a database the startup migration has
+#: not migrated (owner decision 2026-12-22).
+SYNC_MIGRATION_MISSING_MESSAGE = (
+    'This database has not been upgraded for Sporely Cloud sync yet. Restart Sporely to '
+    'upgrade it. Nothing was synced; your local data is unchanged.'
+)
+
+
+class SyncMigrationMissingError(CloudSyncError):
+    """The database lacks the startup migration's R2c markers (§10.5): every
+    sync entry point refuses before anything is read or written. The startup
+    migration (``init_database``) is the only way sync state is created."""
+
+    def __init__(self):
+        super().__init__(SYNC_MIGRATION_MISSING_MESSAGE)
+
+
+class ChildInventoryRefusedError(CloudSyncError):
+    """One observation's coherent child read (``get_observation_child_inventory``)
+    was refused: the observation is not this account's, a child row belongs to
+    another account, or it has more photos or measurements than one read
+    serves. Its child sync is refused with this status; nothing falls back to
+    separate reads (several reads are several snapshots)."""
+
+    def __init__(self, obs_cloud_id, reason: str):
+        self.obs_cloud_id = str(obs_cloud_id or '').strip()
+        self.reason = str(reason or 'incomplete')
+        text = {
+            'missing': 'is not in this Sporely Cloud account',
+            'foreign_child': 'has a photo or measurement owned by another account',
+            'too_large': 'has more photos or measurements than one sync read serves',
+        }.get(self.reason, 'could not be read as one consistent set')
+        super().__init__(f'Cloud observation {self.obs_cloud_id} {text}; its photos and measurements '
+                         f'are not synced ({self.reason}).')
+
+
 class CloudReauthRequiredError(CloudSyncError):
     """Raised when the refresh endpoint proves the refresh token is dead.
 
@@ -69,19 +121,6 @@ class PullOnlyModeError(CloudSyncError):
     """
 
 
-class PartialConflictPlanError(CloudSyncError):
-    """Raised when a conflict plan fails mid-execution.
-
-    Carries the partial operation log so the caller (typically the in-dialog
-    apply worker) can present per-item statuses, keep the conflict visible,
-    and offer a safe retry using ``prior_result`` on the next call.
-    """
-
-    def __init__(self, message: str, *, partial_result: dict):
-        super().__init__(message)
-        self.partial_result = dict(partial_result or {})
-
-
 class ObservationIdentityConflictError(CloudSyncError):
     """Raised when observation push identity cannot be resolved safely.
 
@@ -91,12 +130,6 @@ class ObservationIdentityConflictError(CloudSyncError):
     the wrong row and POSTing would create a duplicate, so the push must
     fail and leave the observation dirty/retryable for review.
     """
-
-
-class ImageBaselineMissingError(CloudSyncError):
-    """An existing linked image has no stored baseline and its local and
-    cloud values differ: which copy changed is unknown, so the push sends no
-    descriptive image fields and the observation goes to review."""
 
 
 class ImageIdentityConflictError(CloudSyncError):
@@ -645,21 +678,6 @@ def format_cloud_sync_error_details(error) -> str:
         if fallback:
             parts.append(fallback)
     return " | ".join(parts)
-
-
-#: Distinguishing marker in the CloudSyncError message raised by
-#: `_verify_identity_clear_landed` — see `is_identity_clear_verification_failed_error`.
-_IDENTITY_CLEAR_VERIFICATION_FAILED_MARKER = 'identity clear did not take effect'
-
-
-def is_identity_clear_verification_failed_error(error) -> bool:
-    """Whether *error* is the read-back verification failure raised when a
-    rate-limit (or similar) row-suppression trigger cancelled an identity
-    clear while the RPC call itself did not raise (Stage C review round 2,
-    item 3)."""
-    _code, texts = _collect_sync_error_details(error)
-    haystack = ' '.join(dict.fromkeys(texts)).lower()
-    return _IDENTITY_CLEAR_VERIFICATION_FAILED_MARKER in haystack
 
 
 def is_privacy_slot_limit_error(error) -> bool:

@@ -8,6 +8,10 @@ import pytest
 from types import SimpleNamespace
 
 import utils.cloud_sync as cloud_sync
+from tests.test_sync_key_child_identity import two_desktops  # noqa: E402,F401  (fixture)
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 def _b64url(payload: bytes) -> str:
@@ -103,7 +107,10 @@ def test_cloud_client_retries_transient_503_with_backoff(monkeypatch):
     assert sleep_calls == [0.5]
 
 
-def test_cloud_client_retries_429_using_retry_after_without_losing_request(monkeypatch):
+def test_cloud_client_sends_a_write_once_and_reports_a_429_as_temporary(monkeypatch):
+    """Rewritten in S2 (one write boundary): a write is never resent below
+    its caller, not after a rate limit either; the next sync decides from its
+    own read. (Reads keep their transient retry.)"""
     client = cloud_sync.SporelyCloudClient("access-token", "user-123")
     responses = iter([
         _FakeResponse(False, 429, '{"status":"rate_limited"}', headers={"Retry-After": "7"}),
@@ -119,12 +126,11 @@ def test_cloud_client_retries_429_using_retry_after_without_losing_request(monke
     monkeypatch.setattr(client._s, "request", fake_request)
     monkeypatch.setattr(cloud_sync.time, "sleep", lambda seconds: sleep_calls.append(seconds))
 
-    result = client.share_reference_contribution("set-1", 123, 1, 1, 1)
+    with pytest.raises(cloud_sync.CloudTemporarilyUnavailableError):
+        client.share_reference_contribution("set-1", 123, 1, 1, 1)
 
-    assert result == {"status": "updated"}
-    assert sleep_calls == [7.0]
-    assert len(requests_seen) == 2
-    assert requests_seen[0][2] == requests_seen[1][2]
+    assert sleep_calls == []
+    assert len(requests_seen) == 1
 
 
 def test_cloud_request_auth_refresh_failure_is_temporarily_unavailable(monkeypatch):
@@ -364,22 +370,31 @@ def test_from_stored_credentials_refreshes_from_saved_refresh_token(monkeypatch)
     assert save_calls == [{}]
 
 
-def test_push_images_for_observation_surfaces_auth_errors(monkeypatch):
-    class DummyClient:
-        def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
-            raise cloud_sync.CloudSyncError(
-                'GET observation_images?observation_id=eq.26&select=*: {"code":"PGRST303","message":"JWT expired"}'
-            )
+def test_a_photo_byte_operation_surfaces_auth_errors(two_desktops, tmp_path, monkeypatch):
+    """R2b: an expired session during one photo's bytes stops the sync
+    (raised), never a per-photo failure that lets the push go on."""
+    from pathlib import Path
 
-    monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", lambda client: [])
+    from tests.sync_state_helpers import push_photos
+    from tests.test_sync_key_child_identity import ChildCloud, _create_full, _push, _row
+
+    cloud = ChildCloud()
+    obs_id, image_id, _measurement_id = _create_full(tmp_path)
+    assert _push(cloud.client())["errors"] == []
+    obs_cloud_id = str(_row("observations", obs_id)["cloud_id"])
+    path = Path(_row("images", image_id)["filepath"])
+    path.write_bytes(path.read_bytes() + b"edited")        # its bytes are owed again
+    client = cloud.client()
+
+    def expired(*_a, **_k):
+        raise cloud_sync.CloudSyncError(
+            'POST storage upload: {"code":"PGRST303","message":"JWT expired"}'
+        )
+
+    monkeypatch.setattr(client, "upload_image_file", expired)
 
     with pytest.raises(cloud_sync.CloudSyncError, match="JWT expired"):
-        cloud_sync._push_images_for_observation(
-            DummyClient(),
-            {"id": 1},
-            "cloud-obs-1",
-            prepare_images_cb=lambda obs, progress_cb: ([], None, []),
-        )
+        push_photos(client, {"id": obs_id}, obs_cloud_id)
 
 
 # ---------------------------------------------------------------------

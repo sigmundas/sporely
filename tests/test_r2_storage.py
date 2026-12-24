@@ -199,6 +199,7 @@ def test_media_worker_probe_uses_authenticated_one_byte_get():
 
 def test_media_worker_upload_sends_bearer_auth_and_worker_headers(monkeypatch, tmp_path):
     client = CloudflareMediaWorkerClient("test-access-token", base_url="https://upload.test")
+    client.account = "user_123"  # the account its write tickets bind
 
     captured = {}
 
@@ -220,6 +221,7 @@ def test_media_worker_upload_sends_bearer_auth_and_worker_headers(monkeypatch, t
         payload,
         "user_123/obs_456/photo.webp",
         content_type="image/webp",
+        write="media.upload",
         cache_control="public, max-age=31536000, immutable",
         upload_meta={
             "upload_mode": "reduced",
@@ -271,6 +273,7 @@ def test_media_worker_upload_sends_bearer_auth_and_worker_headers(monkeypatch, t
 
 def test_media_worker_upload_raises_structured_error_payload(monkeypatch):
     client = CloudflareMediaWorkerClient("test-access-token", base_url="https://upload.test")
+    client.account = "user_123"  # the account its write tickets bind
 
     def mock_request(self, method, url, **kwargs):
         return MockJsonResponse(
@@ -296,6 +299,7 @@ def test_media_worker_upload_raises_structured_error_payload(monkeypatch):
             b"fake-bytes",
             "user_123/obs_456/photo.webp",
             content_type="image/webp",
+            write="media.upload",
             cache_control="public, max-age=31536000, immutable",
             upload_meta={
                 "upload_mode": "reduced",
@@ -344,6 +348,7 @@ def test_media_worker_upload_raises_structured_error_payload(monkeypatch):
 
 def test_media_worker_download_uses_bearer_auth(monkeypatch, tmp_path):
     client = CloudflareMediaWorkerClient("test-access-token", base_url="https://upload.test")
+    client.account = "user_123"  # the account its write tickets bind
     captured = {}
 
     def mock_request(self, method, url, **kwargs):
@@ -366,6 +371,7 @@ def test_media_worker_download_uses_bearer_auth(monkeypatch, tmp_path):
 
 def test_media_worker_delete_tolerates_missing_objects(monkeypatch):
     client = CloudflareMediaWorkerClient("test-access-token", base_url="https://upload.test")
+    client.account = "user_123"  # the account its write tickets bind
     captured = {}
 
     def mock_request(self, method, url, **kwargs):
@@ -384,9 +390,10 @@ def test_media_worker_delete_tolerates_missing_objects(monkeypatch):
 
 def test_media_worker_delete_objects_attempts_every_identity_and_aggregates_failure(monkeypatch):
     client = CloudflareMediaWorkerClient("test-access-token", base_url="https://upload.test")
+    client.account = "user_123"  # the account its write tickets bind
     attempted = []
 
-    def fake_delete(key, *, timeout=120, ignore_missing=True):
+    def fake_delete(key, *, timeout=120, ignore_missing=True, **_write_kw):
         attempted.append(key)
         if key.endswith("original.heic"):
             raise CloudflareWorkerError("partial bucket failure", status_code=502)

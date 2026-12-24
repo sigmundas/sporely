@@ -8,6 +8,8 @@ from utils.cloud_sync_impl import child_identity
 from tests.sync_state_helpers import seed_baseline, baseline_text  # noqa: F401
 
 
+from tests.sync_state_helpers import inventory_from_reads
+
 def _create_calibrations_table(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -79,6 +81,13 @@ def _create_linkage_db(tmp_path):
                 key TEXT PRIMARY KEY,
                 value TEXT
             );
+            -- The observation the photos belong to (the linker reads only
+            -- the photo baselines of linked observations, S3).
+            CREATE TABLE observations (
+                id INTEGER PRIMARY KEY,
+                cloud_id TEXT
+            );
+            INSERT INTO observations (id, cloud_id) VALUES (1, 'cloud-obs-1');
             """
         )
         conn.commit()
@@ -93,6 +102,9 @@ def _patch_linkage_connections(monkeypatch, db_path):
 
 
 def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration_id(monkeypatch, tmp_path):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     db_path = _create_linkage_db(tmp_path)
     calibration_uuid = str(uuid.uuid4())
 
@@ -116,9 +128,8 @@ def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration
     posts: list[tuple[str, dict]] = []
 
     monkeypatch.setattr(client, "_resolve_existing_image_for_push", lambda img, obs_cloud_id, **kw: None)
-    monkeypatch.setattr(client, "_post", lambda path, payload: posts.append((path, dict(payload))) or [{"id": "cloud-img-1"}])
+    monkeypatch.setattr(client, "_post", lambda path, payload, **_write_kw: posts.append((path, dict(payload))) or [{"id": "cloud-img-1"}])
     monkeypatch.setattr(client, "_patch", lambda *args, **kwargs: None)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
@@ -151,7 +162,7 @@ def test_push_image_metadata_sends_calibration_uuid_instead_of_local_calibration
     assert posts[0][1]["observation_id"] == "cloud-obs-1"
 
 
-def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(monkeypatch, tmp_path):
+def test_an_inserted_cloud_photo_resolves_calibration_uuid_to_local_calibration_id(monkeypatch, tmp_path):
     db_path = _create_linkage_db(tmp_path)
     temp_root = tmp_path / "sync"
     temp_root.mkdir()
@@ -175,7 +186,6 @@ def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(
     monkeypatch.setattr(cloud_sync.tempfile, "mkdtemp", lambda prefix=None: str(temp_root))
     monkeypatch.setattr(cloud_sync, "generate_all_sizes", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_rename_to_detected_image_extension", lambda path: path)
-    monkeypatch.setattr(cloud_sync, "_store_cloud_image_file_signature", lambda *args, **kwargs: None)
 
     desktop_id_calls = []
     captured = {}
@@ -185,6 +195,7 @@ def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(
         return 23
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def download_image_file(self, storage_path, dest_path):
             dest = dest_path
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -195,20 +206,16 @@ def test_import_remote_images_resolves_calibration_uuid_to_local_calibration_id(
 
     monkeypatch.setattr(cloud_sync.ImageDB, "add_image", fake_add_image)
 
-    cloud_sync._import_remote_images(
+    cloud_sync.insert_cloud_photo(
         DummyClient(),
-        {"id": "cloud-obs-1"},
         1,
-        "cloud-obs-1",
-        remote_images=[
-            {
-                "id": "cloud-img-1",
-                "storage_path": "user-123/cloud-obs-1/cloud-img-1_image.jpg",
-                "original_filename": "image.jpg",
-                "image_type": "field",
-                "calibration_uuid": calibration_uuid,
-            }
-        ],
+        {
+            "id": "cloud-img-1",
+            "storage_path": "user-123/cloud-obs-1/cloud-img-1_image.jpg",
+            "original_filename": "image.jpg",
+            "image_type": "field",
+            "calibration_uuid": calibration_uuid,
+        },
     )
 
     assert captured["kwargs"]["calibration_id"] == 1
@@ -265,6 +272,7 @@ def test_pull_calibrations_reconciles_images_from_stored_snapshots(monkeypatch, 
         conn.close()
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def list_remote_calibrations(self):
             return [dict(row) for row in remote_rows]
 
@@ -351,6 +359,7 @@ def test_get_conflict_detail_uses_calibration_uuid_for_image_matching(monkeypatc
     )
 
     class DummyClient:
+        get_observation_child_inventory = inventory_from_reads
         def get_observation(self, cloud_id):
             return dict(remote_obs)
 

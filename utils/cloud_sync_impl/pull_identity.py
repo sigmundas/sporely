@@ -91,6 +91,28 @@ def classify_remote_sync_key(
     return KEY_IDENTITY_CONFLICT, holder
 
 
+def photo_held_in_another_observation(observation_id: int, remote_row: dict | None) -> dict | None:
+    """The local photo that is this cloud photo, by its link or its key, but
+    sits in another observation here: the cloud moved it, this device's copy
+    stayed. ``{'id', 'observation_id'}``, or ``None`` (a holder
+    linked to a third cloud row is an identity conflict, never a move)."""
+    cloud_id = str((remote_row or {}).get('id') or '').strip()
+    if not cloud_id:
+        return None
+    conn = get_connection()
+    try:
+        row = conn.execute('SELECT id, observation_id FROM images WHERE cloud_id = ? LIMIT 1', (cloud_id,)).fetchone()
+        holder = None if row is not None else local_sync_key_holder('images', remote_sync_key(remote_row))
+        if holder is not None and not holder['cloud_id']:
+            row = conn.execute('SELECT id, observation_id FROM images WHERE id = ?', (holder['id'],)).fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if row is None or row[1] is None or int(row[1]) == int(observation_id):
+        return None
+    return {'id': int(row[0]), 'observation_id': int(row[1])}
+
+
 def pull_key_skip_message(kind: str, remote_row: dict | None, outcome: str, holder: dict | None) -> str:
     """The warning pull records when it skips a cloud row its key ties to a local row."""
     cloud_id = str((remote_row or {}).get('id') or '').strip() or '?'

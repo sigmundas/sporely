@@ -28,6 +28,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from tests.test_cloud_media_measurement_mosaic_chain import (
     _ChainClient,
     _ChainHarness,
@@ -40,6 +41,16 @@ from tests.test_cloud_media_measurement_mosaic_chain import (
     db,  # noqa: F401  (fixture)
 )
 
+
+@pytest.fixture(autouse=True)
+def _d3_observation_saves_accepted(monkeypatch):
+    """D3: these tests' subject is not the observation write; it succeeds as
+    their old ``push_observation`` stub did (``tests/save_observation_server``)."""
+    from tests.save_observation_server import accept_observation_saves
+
+    accept_observation_saves(monkeypatch)
+
+
 CHEILOCYSTIDIA = [
     # Observation 917's three rows on image 7305 (local ids 7683-7685).
     (7683, 31.673798209905865, 8.36010427786138, 2308.675419687702, 2883.823745237539),
@@ -49,6 +60,7 @@ CHEILOCYSTIDIA = [
 
 
 class _OwnerSyncChainClient(_ChainClient):
+    get_observation_child_inventory = inventory_from_reads
     """The chain stand-in on a server that has the owner-sync capability.
 
     Records PATCHes (idempotence), keeps each measurement's full payload
@@ -65,9 +77,24 @@ class _OwnerSyncChainClient(_ChainClient):
     def _observation_images_support_metadata_purpose(self):
         return self.capability
 
-    def _patch(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
+        result = super()._post(path, payload, **_write_kw)
+        if str(path or "") == "observation_images":
+            # The server's row version (R2b: an anchor's purpose is an
+            # ordinary version-pinned child PATCH).
+            self.remote_images[-1].setdefault("row_version", 1)
+        return result
+
+    def _patch(self, path, payload, **_write_kw):
         self.patches.append((str(path), dict(payload or {})))
-        return super()._patch(path, payload)
+        super()._patch(path, payload)
+        match = _ID_FILTER.search(str(path or ""))
+        row = self._row_for_cloud_id(match.group(1)) if match else None
+        if row is not None and "row_version" in row:
+            row["row_version"] = int(row["row_version"]) + 1
+        if _write_kw.get("returning"):
+            return [dict(row)] if row is not None else []
+        return None
 
     def push_measurement(self, meas, cloud_image_id, remote_measurement_cache=None):
         cloud_id = super().push_measurement(meas, cloud_image_id, remote_measurement_cache)
@@ -95,14 +122,17 @@ def _harness(monkeypatch, db_path, tmp_path, *, capability=True, real_tombstones
     )
     conn.commit()
     conn.close()
-    real_tombstone_push = cloud_sync._push_pending_image_tombstones
+    real_tombstone_push = cloud_sync.push_observation_photo_removals
     harness = _ChainHarness(monkeypatch, db_path, tmp_path)
     client = _OwnerSyncChainClient(
         harness.remote_obs, list(harness.client.remote_images), capability=capability,
     )
     harness.client = client
     if real_tombstones:
-        monkeypatch.setattr(cloud_sync, "_push_pending_image_tombstones", real_tombstone_push)
+        from tests.sync_state_helpers import route_tombstones_to_fake
+
+        monkeypatch.setattr(cloud_sync, "push_observation_photo_removals", real_tombstone_push)
+        route_tombstones_to_fake(monkeypatch)
     return harness
 
 
@@ -198,7 +228,9 @@ def test_excluded_cheilocystidia_image_gets_an_owner_sync_parent_and_all_three_u
         int(row["id"]) not in {7683, 7684, 7685}
         for rows in harness.mosaic_source_rows for row in rows
     )
-    assert cloud_sync._current_local_mosaic_signature(1) == ""
+    conn = sqlite3.connect(db_path)
+    assert cloud_sync.load_job_inputs(conn.cursor(), 1).mosaic_rows() == []
+    conn.close()
     assert _observation_status(db_path) == "synced"
 
 
@@ -207,6 +239,7 @@ def test_private_observation_still_syncs_owner_measurements(db, monkeypatch):
     _seed_917_image(db_path, tmp_path)
     _set_spore_visibility(db_path, "private")
     harness = _harness(monkeypatch, db_path, tmp_path)
+    harness.remote_obs["spore_data_visibility"] = harness.client.remote_obs["spore_data_visibility"] = "private"
     harness.run()
     [parent] = harness.client.rows_for_sync_key(_image_sync_key(db_path, 12))
     assert parent["metadata_purpose"] == cloud_sync.METADATA_PURPOSE_OWNER_SYNC
@@ -342,19 +375,17 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
     harness = _harness(monkeypatch, db_path, tmp_path, real_tombstones=True)
     harness.run()
     cloud_image_id = _image_cloud_id(db_path, 12)
-    monkeypatch.setattr(cloud_sync, "list_pending_image_tombstones", lambda: [{
-        "deleted_cloud_id": cloud_image_id, "local_image_id": 12, "local_observation_id": 1,
-    }])
-    cancelled = []
-    monkeypatch.setattr(
-        cloud_sync.ImageDB, "clear_image_tombstone_by_deleted_cloud_id",
-        lambda cid: cancelled.append(cid) or True,
-    )
-    monkeypatch.setattr(cloud_sync, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
+    assert models.ImageDB.queue_image_tombstone_for_local_image(12) == cloud_image_id
+    monkeypatch.setattr(models, "reconcile_legacy_publish_exclusion_tombstones", lambda: {})
 
-    cloud_sync._push_pending_image_tombstones(harness.client)
+    conn = sqlite3.connect(db_path)
+    try:
+        obs_cloud_id = conn.execute("SELECT cloud_id FROM observations WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
+    cloud_sync.push_observation_photo_removals(harness.client, 1, obs_cloud_id)
 
-    assert cancelled == [cloud_image_id]
+    assert models.ImageDB.get_image_tombstone_by_deleted_cloud_id(cloud_image_id) is None, "cancelled"
     assert harness.client.soft_deleted == []
 
 
@@ -385,8 +416,8 @@ def test_fresh_profile_download_reconstructs_all_three(db, monkeypatch, tmp_path
     local_id = cloud_sync._create_local_from_remote(
         {**harness.remote_obs, "genus": "Conocybe", "species": "rugosa"},
         client=harness.client,
-        remote_images=remote_images,
-        remote_measurements=remote_measurements,
+        
+        
         materialize_remote_images=False,
     )
 
@@ -413,6 +444,7 @@ def test_fresh_profile_download_reconstructs_all_three(db, monkeypatch, tmp_path
 
 
 class _ProbeClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, *, supported: bool):
         self.user_id = "user-123"
         self.paths: list[str] = []

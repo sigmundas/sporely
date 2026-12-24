@@ -10,7 +10,6 @@ in Stage S4 of the cloud-sync extraction.
 from __future__ import annotations
 
 import json
-import math
 import uuid
 from datetime import (
     datetime,
@@ -67,15 +66,6 @@ _OBSERVATION_FLOAT_FIELDS = {
     'ai_selected_probability',
     'auto_threshold',
 }
-
-
-_OBSERVATION_FLOAT_ABS_TOL = 1e-9
-
-
-_OBSERVATION_FLOAT_REL_TOL = 1e-9
-
-
-_OBSERVATION_GPS_ABS_TOL = 1e-6
 
 
 def _normalize_observation_bool_value(value, *, default: bool | None = None) -> bool | None:
@@ -186,47 +176,6 @@ _SNAPSHOT_IMG_PASSIVE_FIELDS = [
 _OBSERVATION_TIMESTAMP_FIELDS = frozenset({'ai_selected_at'})
 
 
-def _normalize_observation_timestamp_value(value) -> str | None:
-    """Canonical instant for comparison: '...Z' and '...+00:00' must match.
-
-    The desktop stores UTC timestamps with a 'Z' suffix while PostgREST
-    returns '+00:00'; raw string equality treats the same instant as a
-    perpetual local-only change (dirty/push loop). Unparseable values fall
-    back to the stripped original so garbage still compares deterministically.
-    """
-    text = str(value or '').strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).isoformat()
-    except ValueError:
-        return text
-
-
-def _observation_field_values_match(field: str, left, right) -> bool:
-    if field in _OBSERVATION_TIMESTAMP_FIELDS:
-        return (
-            _normalize_observation_timestamp_value(left)
-            == _normalize_observation_timestamp_value(right)
-        )
-    if field in _OBSERVATION_FLOAT_FIELDS:
-        left_value = _normalize_observation_float_value(left)
-        right_value = _normalize_observation_float_value(right)
-        if left_value is None or right_value is None:
-            return left_value == right_value
-        return math.isclose(
-            left_value,
-            right_value,
-            rel_tol=_OBSERVATION_FLOAT_REL_TOL,
-            abs_tol=(
-                _OBSERVATION_GPS_ABS_TOL
-                if field in {'gps_latitude', 'gps_longitude'}
-                else _OBSERVATION_FLOAT_ABS_TOL
-            ),
-        )
-    return left == right
-
-
 def _parse_sync_timestamp(value) -> datetime | None:
     text = str(value or '').strip()
     if not text:
@@ -253,6 +202,65 @@ def _normalize_snapshot_value(value):
     if isinstance(value, (list, tuple)):
         return [_normalize_snapshot_value(v) for v in value]
     return str(value)
+
+
+# Measurement value normalizers (used by the measurement compare payloads
+# and by ``compare``).
+
+
+def _normalize_measurement_type_value(value) -> str:
+    text = str(value or 'manual').strip().lower()
+    return text or 'manual'
+
+
+def _normalize_measurement_timestamp_value(value) -> str | None:
+    parsed = _parse_sync_timestamp(value)
+    if parsed is not None:
+        return parsed.isoformat()
+    text = str(value or '').strip()
+    return text or None
+
+
+def _normalize_measurement_identity_value(value) -> str | None:
+    text = str(value or '').strip()
+    return text or None
+
+
+def _normalize_measurement_int_value(value, *, default: int | None = None) -> int | None:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except Exception:
+            return default
+    text = str(value or '').strip()
+    if not text:
+        return default
+    try:
+        return int(float(text))
+    except Exception:
+        return default
+
+
+def _normalize_measurement_float_value(value) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return float(int(value))
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except Exception:
+        return None
 
 
 def _normalize_image_captured_at_for_cloud(value, *, local: bool) -> str | None:

@@ -1,5 +1,6 @@
-"""Observation EXIF injection into pulled field images and the EXIF backfill
-of already-downloaded cloud images.
+"""Observation EXIF injection into pulled field images: a per-row patch of
+the downloaded file before it is installed (redesign §11.4 R2b; the
+database-wide backfill of already-downloaded files is gone).
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S6 of the cloud-sync extraction.
@@ -7,7 +8,6 @@ in Stage S6 of the cloud-sync extraction.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -205,150 +205,6 @@ def _load_obs_exif_fallback(observation_id: int, fallback_datetime: str | None =
                 datetime_str)
     except Exception:
         return None, None, None, None, fallback_datetime
-
-
-_SETTING_CLOUD_EXIF_BACKFILL_STATE = 'cloud_exif_backfill_checked'
-
-
-def _exif_file_signature(path: Path) -> str | None:
-    """Cheap file fingerprint (mtime + size) used to skip already-checked files.
-
-    A `stat()` is orders of magnitude cheaper than opening + decoding the image,
-    so it lets EXIF backfill avoid re-reading every cloud field image on a sync
-    where nothing has changed.
-    """
-    try:
-        st = path.stat()
-    except Exception:
-        return None
-    return f'{st.st_mtime_ns}:{st.st_size}'
-
-
-def _load_exif_backfill_state() -> dict:
-    try:
-        raw = SettingsDB.get_setting(_SETTING_CLOUD_EXIF_BACKFILL_STATE)
-        if raw:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                return {str(k): str(v) for k, v in data.items()}
-    except Exception:
-        pass
-    return {}
-
-
-def _save_exif_backfill_state(state: dict) -> None:
-    try:
-        SettingsDB.set_setting(
-            _SETTING_CLOUD_EXIF_BACKFILL_STATE,
-            json.dumps(state, separators=(',', ':')),
-        )
-    except Exception:
-        pass
-
-
-def _backfill_missing_exif_on_cloud_images() -> dict:
-    """Inject observation GPS/datetime into field images whose EXIF was stripped
-    by the web app's 2 MP conversion (cloud_id set but no EXIF datetime/GPS).
-
-    Runs at the start of each pull.  To avoid a multi-second hidden tax on every
-    no-change sync, files are fingerprinted by mtime+size: a file whose exact
-    version was already checked is skipped without opening/decoding it.  Files
-    are only opened when they are new or have changed since the last check.
-
-    Returns a counters dict (scanned / skipped_cached / opened / already_complete
-    / updated / missing_file) for instrumentation.
-    """
-    counters = {
-        'scanned': 0,
-        'skipped_cached': 0,
-        'opened': 0,
-        'already_complete': 0,
-        'updated': 0,
-        'missing_file': 0,
-    }
-    try:
-        from PIL import Image as _PilImg, ExifTags as _ET
-        conn = get_connection()
-        try:
-            rows = conn.execute(
-                '''
-                SELECT i.id, i.filepath, i.observation_id, i.image_type
-                FROM images i
-                WHERE i.cloud_id IS NOT NULL
-                  AND i.image_type != 'microscope'
-                  AND i.filepath IS NOT NULL
-                '''
-            ).fetchall()
-        finally:
-            conn.close()
-        if not rows:
-            return counters
-
-        prev_state = _load_exif_backfill_state()
-        new_state: dict[str, str] = {}
-        for row in rows:
-            counters['scanned'] += 1
-            image_id = str(row[0])
-            filepath = str(row[1] or '').strip()
-            if not filepath:
-                continue
-            p = Path(filepath)
-            if p.suffix.lower() not in {'.jpg', '.jpeg', '.webp'}:
-                continue
-            sig = _exif_file_signature(p)
-            if sig is None:
-                # File missing/unreadable: don't cache, so it is retried once it
-                # reappears (e.g. after media materialization).
-                counters['missing_file'] += 1
-                continue
-            if prev_state.get(image_id) == sig:
-                # Same file version already checked — skip the expensive open.
-                counters['skipped_cached'] += 1
-                new_state[image_id] = sig
-                continue
-
-            counters['opened'] += 1
-            try:
-                with _PilImg.open(p) as img:
-                    exif = img.getexif()
-                    tags = {_ET.TAGS.get(k, k): v for k, v in exif.items()} if exif else {}
-                    already_has_dt = any(
-                        t in tags for t in ('DateTimeOriginal', 'DateTimeDigitized', 'DateTime')
-                    )
-                    try:
-                        already_has_gps = bool(exif.get_ifd(0x8825))
-                    except Exception:
-                        already_has_gps = False
-                if already_has_dt and already_has_gps:
-                    counters['already_complete'] += 1
-                    new_state[image_id] = sig
-                    continue
-            except Exception:
-                # Leave uncached so a transient read error is retried next sync.
-                continue
-
-            obs_id = int(row[2] or 0)
-            if obs_id <= 0:
-                continue
-            lat, lon, altitude, gps_acc, date_str = _load_obs_exif_fallback(obs_id)
-            _inject_obs_exif_into_field_image(
-                p,
-                lat,
-                lon,
-                altitude,
-                date_str,
-                gps_accuracy=gps_acc,
-            )
-            counters['updated'] += 1
-            # Injection rewrites the file, so record the post-write signature to
-            # skip it next time.
-            new_state[image_id] = _exif_file_signature(p) or sig
-
-        if new_state != prev_state:
-            _save_exif_backfill_state(new_state)
-    except Exception as exc:
-        print(f'[cloud_sync] EXIF backfill skipped: {exc}')
-    return counters
 
 
 def _pull_injected_captured_at_key(image_id: int | str) -> str:

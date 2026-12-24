@@ -30,6 +30,7 @@ from utils.cloud_sync_impl.sync_state import (
     _cloud_image_storage_excluded_ids_key,
     _cloud_image_storage_intent_ledger_key,
     _cloud_metadata_only_image_ids,
+    _load_pending_image_promotion_key,
     mark_observation_media_dirty,
     remember_explicit_image_restore_source,
 )
@@ -211,6 +212,8 @@ def carry_cloud_image_storage_intent(
     source_observation_id: int | str,
     target_observation_id: int | str,
     image_ids,
+    *,
+    keep_source: bool = False,
 ) -> None:
     """Move images' recorded storage decisions with the images.
 
@@ -220,6 +223,8 @@ def carry_cloud_image_storage_intent(
     microscope photo. A recorded decision (checked or unchecked) moves to
     the target; an image with none stays undecided (its target state is
     left alone). Pass only images that actually moved. Local settings only.
+    ``keep_source``: only copied, before a move that may still be refused (a
+    decision about a photo the target does not hold means nothing there).
     """
     source_id = _safe_int(source_observation_id)
     target_id = _safe_int(target_observation_id)
@@ -227,10 +232,11 @@ def carry_cloud_image_storage_intent(
     if source_id <= 0 or target_id <= 0 or source_id == target_id or not ids:
         return
     with _STORAGE_INTENT_LOCK:
-        _carry_cloud_image_storage_intent_locked(source_id, target_id, ids)
+        _carry_cloud_image_storage_intent_locked(source_id, target_id, ids, keep_source)
 
 
-def _carry_cloud_image_storage_intent_locked(source_id: int, target_id: int, ids: set[int]) -> None:
+def _carry_cloud_image_storage_intent_locked(source_id: int, target_id: int, ids: set[int],
+                                             keep_source: bool) -> None:
     source_ledger = _cloud_image_storage_intent_initialized_ids(source_id)
     source_excluded = _cloud_image_storage_excluded_image_ids(source_id)
     target_ledger = _cloud_image_storage_intent_initialized_ids(target_id)
@@ -248,6 +254,8 @@ def _carry_cloud_image_storage_intent_locked(source_id: int, target_id: int, ids
         _set_cloud_image_storage_excluded_image_ids(target_id, new_target_excluded)
     if new_target_ledger != target_ledger:
         _set_cloud_image_storage_intent_initialized_ids(target_id, new_target_ledger)
+    if keep_source:
+        return
     if source_excluded & ids:
         _set_cloud_image_storage_excluded_image_ids(source_id, source_excluded - ids)
     if source_ledger & ids:
@@ -541,6 +549,10 @@ def set_image_cloud_selected(image_id: int, selected: bool) -> dict | None:
     elif selected and previous_state == CLOUD_IMAGE_STATE_METADATA_ONLY:
         mark_observation_media_dirty(observation_id)
         action = "upload_queued"
+    elif not selected and _load_pending_image_promotion_key(observation_id, image_id):
+        # An upload that never completed may have stored bytes: the next
+        # push removes them (``anchors.release_unwanted_promotion``).
+        mark_observation_media_dirty(observation_id)
 
     # Stage 1: keep the cloud-storage-desired excluded set aligned with the
     # checkbox. Only mutate when the observation is known; a checkbox without

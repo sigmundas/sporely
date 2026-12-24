@@ -68,14 +68,22 @@ def test_a_same_field_revert_after_a_lost_answer_is_never_overwritten(two_deskto
     assert _row("observations", obs_id)["sync_status"] == "dirty", "the review is durable"
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §3.3: converges without a user choice only "
-                                       "with D3's server receipt (D0 §6)")
 def test_a_same_field_revert_after_a_lost_answer_converges(two_desktops):
+    """Intent spec §3.3 with D3's server receipt (D0 §6, §7.3): the next sync
+    settles the lost attempt (its receipt proves "desktop note" landed), the
+    reverted local note reads as a new local change against that
+    acknowledged baseline, and the following save sends it. No user choice."""
     cloud, client, obs_id, obs_cloud_id = _revert_after_a_lost_answer()
+    calls_before = len(cloud.saves.calls)
 
     _sync_until_quiet(client)
 
     _converged(cloud, obs_id, obs_cloud_id, notes="first note")
+    later = cloud.saves.calls[calls_before:]
+    assert [c["rpc"] for c in later][:1] == ["settle_save_attempt"], "the lost attempt is settled first"
+    assert [c["params"]["p_changes"] for c in later if c["rpc"] == "save_observation"] == [
+        {"notes": "first note"}
+    ], "then the revert is sent once, as a new save"
 
 
 # ── Lossless date (spec §5, fourth challenge C1 #3) ──────────────────────────
@@ -119,16 +127,11 @@ def _assessment_edit_beside_a_web_reidentification():
     return cloud, client, obs_id, obs_cloud_id
 
 
-@pytest.mark.xfail(strict=True, reason="intent spec §4.1: B2 records the identity context; the "
-                                       "classifier that uses it is C1/C2's, the push D3's")
 def test_an_assessment_for_a_replaced_taxon_never_lands_beside_the_new_taxon(two_desktops):
-    """Its final assertions also hold if no sync runs at all: today's code has
-    no review store to observe. When B2/C1 removes this marker, it must also
-    assert the stored assessment review (cloud identity Boletus edulis, cloud
-    assessment empty, the local VU), resolve it, and check the local, cloud
-    and baseline values, as the model test
-    ``test_resolving_a_dependent_locally_binds_it_to_the_taxon_the_dialog_showed``
-    does."""
+    """The pull holds the web's taxon with the pending local assessment
+    (``hold_dependencies_of_local_dependents``); resolving the pair is
+    covered in ``tests/test_d3_conflict_executor.py``
+    (``test_ordinary_sync_never_moves_a_local_assessment_onto_the_clouds_new_taxon``)."""
     cloud, client, obs_id, obs_cloud_id = _assessment_edit_beside_a_web_reidentification()
 
     _sync_until_quiet(client)

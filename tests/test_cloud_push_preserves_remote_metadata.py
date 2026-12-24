@@ -7,14 +7,28 @@ desktop push NULLed the image's upload metadata (``stored_bytes``,
 ``captured_at`` the cloud never held, and turned NULL ``habitat_host_*`` into
 ``''``.
 
-These tests run the real ``SporelyCloudClient`` push code; only the HTTP
-transport (``_get`` / ``_patch``) is replaced.
+The image tests run the real ``SporelyCloudClient`` push code; only the HTTP
+transport (``_get`` / ``_patch``) is replaced. The observation tests drive the
+real sync with the ``save_observation`` double (D3).
+
+Desktop sync redesign S4 (owner decision 2026-12-17): each linked photo gets
+one decision (``reconcile_child``). A one-sided cloud edit is never
+overwritten (it is applied locally); a photo changed on both sides, even in
+different fields, is reviewed on its own row, never merged.
 """
 
 from __future__ import annotations
 
-from utils import cloud_sync
+import pytest
 
+from tests.test_cloud_sync_remote_only_adoption import env  # noqa: F401  (fixture)
+from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
+from tests.sync_state_helpers import apply_cloud_photos, push_photo_pass  # noqa: E402
+
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 USER_ID = "user-123"
 UPLOAD_META = ("upload_mode", "source_width", "source_height", "stored_width", "stored_height", "stored_bytes")
@@ -30,9 +44,12 @@ def _client(monkeypatch, remote_rows: dict[str, list[dict]] | None = None):
                 return [dict(r) for r in rows]
         return []  # column-support probes: column exists
 
-    def fake_patch(path, payload):
+    def fake_patch(path, payload, **_write_kw):
         patches.append((path, dict(payload)))
-        return [{"id": "x"}]
+        for prefix, rows in (remote_rows or {}).items():
+            if path.startswith(prefix) and rows:
+                return [{**rows[0], **payload}]      # the updated row (representation)
+        return None                                  # no representation: the row read
 
     monkeypatch.setattr(client, "_get", fake_get)
     monkeypatch.setattr(client, "_patch", fake_patch)
@@ -43,6 +60,7 @@ def _web_remote_image() -> dict:
     # Shape of web-created image 357 at the time of the desktop push.
     return {
         "id": "357",
+        "row_version": 1,   # what a photo write expects (D6 option B)
         "observation_id": "366",
         "user_id": USER_ID,
         "deleted_at": None,
@@ -69,7 +87,7 @@ def _pulled_local_image(**overrides) -> dict:
     # datetime; the dialog persisted UI defaults.
     row = {
         "id": 194,
-        "observation_id": 201,
+        "observation_id": None,     # the observation linked to the pushed cloud id
         "cloud_id": "357",
         "sort_order": 0,
         "image_type": "field",
@@ -105,8 +123,8 @@ def test_metadata_patch_of_pulled_image_keeps_web_upload_metadata(monkeypatch):
     # Derived from the local recovery copy; the cloud never held them.
     assert "original_filename" not in body
     assert "captured_at" not in body
-    # Blank text never replaces a cloud NULL.
-    assert body["objective_name"] is None
+    # Blank text never replaces a cloud NULL: not an edit, not sent.
+    assert "objective_name" not in body
 
 
 def test_metadata_patch_still_sends_upload_metadata_the_uploader_supplied(monkeypatch):
@@ -142,93 +160,91 @@ def test_new_image_create_payload_unchanged_for_desktop_rows():
     assert payload == {"objective_name": "", "captured_at": "x", "original_filename": "a.jpg"}
 
 
-def test_observation_patch_keeps_cloud_null_for_blank_local_text(monkeypatch):
-    remote_obs = {
-        "id": "366",
-        "user_id": USER_ID,
-        "date": "2026-10-13",
-        "habitat_host_genus": None,
-        "habitat_host_species": None,
-        "open_comment": None,
-        "notes": None,
-        "visibility": "public",
-        "is_draft": True,
-        "location_precision": "exact",
-    }
-    client, patches = _client(
-        monkeypatch, {"observations?id=eq.366": [remote_obs]},
-    )
-    local_obs = {
-        "id": 201,
-        "cloud_id": "366",
-        "date": "2026-10-13",
-        "habitat_host_genus": "",
-        "habitat_host_species": "",
-        "open_comment": "desktop edit",
-        "notes": "",
-        "sharing_scope": "public",
-        "is_draft": 1,
-        "location_precision": "exact",
-    }
-
-    client.push_observation(local_obs, remote_obs=remote_obs)
-
-    obs_patches = [body for path, body in patches if path.startswith("observations?id=eq.366")]
-    assert len(obs_patches) == 1
-    body = obs_patches[0]
-    assert body["open_comment"] == "desktop edit"
-    assert body["habitat_host_genus"] is None
-    assert body["habitat_host_species"] is None
-    assert body["notes"] is None
+# D3: a linked observation's fields travel only in ``save_observation``. The
+# two observation tests drive the real ``sync_all`` against the real schema
+# with the shared in-memory cloud and its save double.
 
 
-def test_observation_patch_still_clears_a_cloud_value_to_blank(monkeypatch):
+def _write_local_raw(local_id, **fields):
+    from database import schema
+
+    conn = schema.get_connection()
+    try:
+        sets = ", ".join(f"{column} = ?" for column in fields)
+        conn.execute(f"UPDATE observations SET {sets} WHERE id = ?", (*fields.values(), local_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _observation_saves(cloud) -> list[dict]:
+    return [params for name, params in cloud.rpcs if name == "save_observation"]
+
+
+def test_observation_patch_keeps_cloud_null_for_blank_local_text(env):
+    from database import models
+    from tests.test_cloud_sync_remote_only_adoption import _sync
+
+    cloud, local_id, cloud_id = env
+    blank_columns = ("habitat_host_genus", "habitat_host_species", "notes")
+    cloud.edit_from_other_device(cloud_id, open_comment=None, **{column: None for column in blank_columns})
+    assert _sync(cloud)["errors"] == []
+    cloud.rpcs.clear()
+    # The edit dialog persists blank text where the cloud holds NULL.
+    models.ObservationDB.update_observation(local_id, open_comment="desktop edit")
+    _write_local_raw(local_id, **{column: "" for column in blank_columns})
+
+    assert _sync(cloud)["errors"] == []
+
+    [save] = _observation_saves(cloud)
+    assert save["p_changes"]["open_comment"] == "desktop edit"
+    for column in blank_columns:
+        assert save["p_changes"].get(column) is None, column
+    row = cloud.rows[cloud_id]
+    assert row["open_comment"] == "desktop edit"
+    for column in blank_columns:
+        assert row[column] is None, f"{column}: a blank local text is not an edit of a cloud NULL"
+
+
+def test_observation_patch_still_clears_a_cloud_value_to_blank(env):
     # A real edit (cloud value -> blank) is still sent.
-    remote_obs = {
-        "id": "366", "user_id": USER_ID, "date": "2026-10-13",
-        "habitat_host_genus": "Betula", "visibility": "public",
-        "is_draft": True, "location_precision": "exact",
-    }
-    client, patches = _client(monkeypatch, {"observations?id=eq.366": [remote_obs]})
-    local_obs = {
-        "id": 201, "cloud_id": "366", "date": "2026-10-13",
-        "habitat_host_genus": "", "sharing_scope": "public",
-        "is_draft": 1, "location_precision": "exact",
-    }
+    from database import models
+    from tests.test_cloud_sync_remote_only_adoption import _sync
 
-    client.push_observation(local_obs, remote_obs=remote_obs)
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(cloud_id, habitat_host_genus="Betula")
+    assert _sync(cloud)["errors"] == []
+    assert models.ObservationDB.get_observation(local_id)["habitat_host_genus"] == "Betula"
+    cloud.rpcs.clear()
+    models.ObservationDB.update_observation(local_id, notes="edit")
+    _write_local_raw(local_id, habitat_host_genus="")
 
-    body = [b for p, b in patches if p.startswith("observations?id=eq.366")][0]
-    assert body["habitat_host_genus"] == ""
+    assert _sync(cloud)["errors"] == []
+
+    [save] = _observation_saves(cloud)
+    assert save["p_changes"]["habitat_host_genus"] == ""
+    assert cloud.rows[cloud_id]["habitat_host_genus"] == ""
+
+
+def _content_bodies(patches):
+    """Image PATCH bodies that carry a content field (``compare.PHOTO_FIELDS``)."""
+    from utils.cloud_sync_impl.reconciliation import compare
+
+    return [b for p, b in patches if p.startswith("observation_images?") and set(b) & set(compare.PHOTO_FIELDS)]
 
 
 def test_metadata_only_drift_ignores_values_the_push_keeps_at_cloud(monkeypatch):
     """A pulled image whose only local differences are the pull-injected
-    capture time and blank text is not drift: no PATCH (no-op write rule)."""
+    capture time and blank text is not a change: no content is sent."""
     _record_injected(194, "2026-10-13 14:30:00")
     local_image = _pulled_local_image(crop_mode=None, measure_color=None, synced_at="2026-10-16T00:00:00Z")
     remote_image = _web_remote_image()
-    pushed = []
+    _store_baseline("366", [remote_image])
+    client, patches = _client(monkeypatch)
 
-    class Client:
-        def _observation_images_support_ai_crop(self):
-            return False
+    client.push_image_metadata(local_image, "366", "", remote_row=remote_image)
 
-        def _observation_images_support_upload_metadata(self):
-            return True
-
-        def push_image_metadata(self, image, observation_id, storage_path, *, remote_row=None):
-            pushed.append(dict(image))
-            return "357"
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-
-    skipped = cloud_sync._reconcile_metadata_only_linked_images(Client(), {"id": 201}, "366", [remote_image])
-
-    assert skipped == {194}
-    assert pushed == []
+    assert _content_bodies(patches) == []
 
 
 def test_metadata_only_drift_still_patches_a_real_local_edit(monkeypatch):
@@ -236,26 +252,13 @@ def test_metadata_only_drift_still_patches_a_real_local_edit(monkeypatch):
         crop_mode=None, measure_color=None, notes="desktop note", synced_at="2026-10-16T00:00:00Z",
     )
     remote_image = _web_remote_image()
-    pushed = []
+    _store_baseline("366", [remote_image])
+    client, patches = _client(monkeypatch)
 
-    class Client:
-        def _observation_images_support_ai_crop(self):
-            return False
+    client.push_image_metadata(local_image, "366", "", remote_row=remote_image)
 
-        def _observation_images_support_upload_metadata(self):
-            return True
-
-        def push_image_metadata(self, image, observation_id, storage_path, *, remote_row=None):
-            pushed.append(dict(image))
-            return "357"
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-
-    cloud_sync._reconcile_metadata_only_linked_images(Client(), {"id": 201}, "366", [remote_image])
-
-    assert len(pushed) == 1
+    [body] = _content_bodies(patches)
+    assert body["notes"] == "desktop note"
 
 
 def _record_injected(local_image_id: int, value: str) -> None:
@@ -301,26 +304,16 @@ def test_user_set_capture_time_is_drift(monkeypatch):
         crop_mode=None, measure_color=None, captured_at="2026-10-13 09:15:00",
         synced_at="2026-10-16T00:00:00Z",
     )
-    pushed = []
+    remote_image = _web_remote_image()
+    _store_baseline("366", [remote_image])
+    client, patches = _client(monkeypatch)
 
-    class Client:
-        def _observation_images_support_ai_crop(self):
-            return False
+    client.push_image_metadata(local_image, "366", "", remote_row=remote_image)
 
-        def _observation_images_support_upload_metadata(self):
-            return True
-
-        def push_image_metadata(self, image, observation_id, storage_path, *, remote_row=None):
-            pushed.append(dict(image))
-            return "357"
-
-    monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-
-    cloud_sync._reconcile_metadata_only_linked_images(Client(), {"id": 201}, "366", [_web_remote_image()])
-
-    assert len(pushed) == 1
+    [body] = _content_bodies(patches)
+    assert body["captured_at"] == cloud_sync._normalize_image_captured_at_for_cloud(
+        "2026-10-13 09:15:00", local=True,
+    )
 
 
 def test_image_text_with_cloud_value_can_be_cleared(monkeypatch):
@@ -347,7 +340,7 @@ def test_legacy_pulled_copy_without_record_falls_back_to_observation_datetime(mo
     from utils.cloud_sync_impl import exif
 
     monkeypatch.setattr(exif.SettingsDB, "get_setting", staticmethod(lambda key, default=None: default))
-    img = _pulled_local_image(id=9001, captured_at="2026-10-13 14:30:00")
+    img = _pulled_local_image(id=9001, observation_id=201, captured_at="2026-10-13 14:30:00")
 
     monkeypatch.setattr(exif, "_load_obs_exif_fallback", lambda _oid, **_k: (None,) * 4 + ("2026-10-13T14:30:00+00:00",))
     assert exif._captured_at_is_pull_injected(img) is True
@@ -365,14 +358,18 @@ def test_legacy_pulled_copy_without_record_falls_back_to_observation_datetime(mo
 
 
 # ---------------------------------------------------------------------------
-# Cloud-only image edits are adopted locally before the post-push baseline
+# Cloud-only image edits are applied locally (reconcile_child) before the
+# post-push baseline; a photo changed on both sides is reviewed.
 # ---------------------------------------------------------------------------
 
 import json  # noqa: E402
 
 from database.schema import get_connection  # noqa: E402
+from database import observation_sync_state as state  # noqa: E402
+from tests.sync_state_helpers import linked_observation_for  # noqa: E402
 from utils.cloud_sync_impl import baseline as baseline_mod  # noqa: E402
 from utils.cloud_sync_impl import image_push  # noqa: E402
+from utils.cloud_sync_impl import reconcile_child  # noqa: E402
 
 
 def _insert_local_pulled_image(obs_id: int, image_id: int, cloud_image_id: str, notes, stain=None) -> None:
@@ -413,18 +410,21 @@ def _cloud_image(cloud_image_id: str, obs_cloud_id: str, **fields) -> dict:
         "id": cloud_image_id, "observation_id": obs_cloud_id, "sort_order": 0, "image_type": "field",
         "notes": None, "stain": None, "captured_at": None,
         "storage_path": f"{USER_ID}/{obs_cloud_id}/{cloud_image_id}.webp",
+        "row_version": 1,   # what a photo write expects (D6 option B)
     }
     row.update(fields)
     return row
 
 
 def _store_baseline(obs_cloud_id: str, images: list[dict]) -> None:
+    linked_observation_for(obs_cloud_id)
     baseline_mod._store_cloud_observation_snapshot(
         obs_cloud_id, json.dumps({"schema_version": 2, "observation": {"id": obs_cloud_id}, "images": images, "measurements": []}),
     )
 
 
 class _SnapshotClient:
+    get_observation_child_inventory = inventory_from_reads
     user_id = USER_ID
 
     def __init__(self, obs_cloud_id, images):
@@ -443,13 +443,16 @@ class _SnapshotClient:
 
 def _run_post_push_baseline(obs_cloud_id, obs_local_id, remote_images):
     client = _SnapshotClient(obs_cloud_id, remote_images)
-    baseline_mod._store_remote_snapshot(
-        client, obs_cloud_id, remote_measurements=[],
-        before_store_images=lambda rows: image_push._adopt_remote_image_edits_before_baseline(
-            client, obs_cloud_id, obs_local_id, rows,
-        ),
-    )
+    apply_cloud_photos(client, obs_cloud_id, obs_local_id)
     return json.loads(baseline_mod._load_cloud_observation_snapshot(obs_cloud_id))
+
+
+def _photo_reviews(obs_id: int) -> set[str]:
+    conn = get_connection()
+    try:
+        return {u for u in state.review_ids(conn.cursor(), obs_id) if state.is_child_unit(u)}
+    finally:
+        conn.close()
 
 
 def test_web_image_edit_reaches_local_row_and_baseline_without_dirtying():
@@ -471,6 +474,7 @@ def test_concurrent_local_edit_of_same_field_is_not_adopted_and_conflicts(monkey
 
     _run_post_push_baseline("cloud-obs-9102", 9102, [_cloud_image("c-9202", "cloud-obs-9102", notes="web note")])
     assert _local_image(9202)["notes"] == "desktop note"
+    assert _photo_reviews(9102) == {"photo:c-9202"}
 
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda *_a, **_k: set())
     report = cloud_sync._analyze_observation_push_conflicts(
@@ -485,39 +489,36 @@ def test_concurrent_local_edit_of_same_field_is_not_adopted_and_conflicts(monkey
     assert report.image_conflict_keys == ["cloud:c-9202"]
 
 
-def test_local_edit_of_other_field_is_pushed_and_web_edit_kept(monkeypatch):
+def test_local_edit_of_other_field_is_reviewed_not_merged(monkeypatch):
+    # Owner decision 2026-12-17: a photo changed on both sides, even in
+    # different fields, is a review of that photo. Nothing is sent or applied.
     _insert_local_pulled_image(9103, 9203, "c-9203", notes="old note", stain="Melzer")
     _store_baseline("cloud-obs-9103", [_cloud_image("c-9203", "cloud-obs-9103", notes="old note")])
     remote = _cloud_image("c-9203", "cloud-obs-9103", notes="web note")
     client, patches = _client(monkeypatch)
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
 
-    cloud_sync._reconcile_metadata_only_linked_images(client, {"id": 9103}, "cloud-obs-9103", [remote])
+    child_pass = push_photo_pass(client, {"id": 9103}, "cloud-obs-9103", [remote])
 
-    bodies = [b for p, b in patches if p.startswith("observation_images?id=eq.c-9203")]
-    assert len(bodies) == 1
-    assert bodies[0]["stain"] == "Melzer"
-    assert "notes" not in bodies[0]
-
-    # The post-push baseline then brings the web note into the local row.
-    _run_post_push_baseline("cloud-obs-9103", 9103, [dict(remote, stain="Melzer")])
-    assert _local_image(9203) == {"notes": "web note", "stain": "Melzer", "obs_status": "synced"}
+    assert child_pass.media_outcomes.get(9203) == "wait"     # held: its bytes wait with it
+    assert not child_pass.settled
+    assert [b for p, b in patches if p.startswith("observation_images?id=eq.c-9203")] == []
+    assert _photo_reviews(9103) == {"photo:c-9203"}
+    _run_post_push_baseline("cloud-obs-9103", 9103, [remote])
+    assert _local_image(9203)["notes"] == "old note"
 
 
 def _reconcile_with_baseline(monkeypatch, local_image: dict, baseline_image: dict, remote_image: dict, obs_cloud_id: str):
     _store_baseline(obs_cloud_id, [baseline_image])
     client, patches = _client(monkeypatch)
     monkeypatch.setattr(cloud_sync.ImageDB, "get_images_for_observation", lambda _obs_id: [dict(local_image)])
-    monkeypatch.setattr(cloud_sync, "_stored_local_media_signature_image_stats", lambda _obs_id: {})
-    monkeypatch.setattr(cloud_sync, "_local_image_source_bytes_unchanged", lambda *_args: True)
-    cloud_sync._reconcile_metadata_only_linked_images(client, {"id": local_image["observation_id"]}, obs_cloud_id, [remote_image])
+    push_photo_pass(
+        client, {"id": linked_observation_for(obs_cloud_id)}, obs_cloud_id, [remote_image])
     return [b for p, b in patches if p.startswith("observation_images?")]
 
 
 def test_blank_local_text_against_null_baseline_does_not_overwrite_web_edit(monkeypatch):
     local = _pulled_local_image(
-        id=9301, observation_id=9401, cloud_id="c-9301", captured_at=None, crop_mode=None,
+        id=9301, observation_id=None, cloud_id="c-9301", captured_at=None, crop_mode=None,
         measure_color=None, notes="", stain="Melzer", synced_at="2026-10-16T00:00:00Z",
     )
     base = _cloud_image("c-9301", "o-9401", notes=None)
@@ -525,15 +526,16 @@ def test_blank_local_text_against_null_baseline_does_not_overwrite_web_edit(monk
 
     bodies = _reconcile_with_baseline(monkeypatch, local, base, remote, "o-9401")
 
-    assert len(bodies) == 1  # the real local edit (stain) is pushed
-    assert bodies[0]["stain"] == "Melzer"
-    assert "notes" not in bodies[0]
+    # The blank note is no edit; the stain is. With the web note that is a
+    # change on both sides: reviewed, nothing sent.
+    assert bodies == []
+    assert _photo_reviews(linked_observation_for("o-9401")) == {"photo:c-9301"}
 
 
 def test_injected_capture_time_against_null_baseline_does_not_overwrite_web_capture_time(monkeypatch):
     _record_injected(9302, "2026-10-13 14:30:00")
     local = _pulled_local_image(
-        id=9302, observation_id=9402, cloud_id="c-9302", crop_mode=None, measure_color=None,
+        id=9302, observation_id=None, cloud_id="c-9302", crop_mode=None, measure_color=None,
         stain="Melzer", synced_at="2026-10-16T00:00:00Z",
     )
     base = _cloud_image("c-9302", "o-9402")
@@ -541,8 +543,9 @@ def test_injected_capture_time_against_null_baseline_does_not_overwrite_web_capt
 
     bodies = _reconcile_with_baseline(monkeypatch, local, base, remote, "o-9402")
 
-    assert len(bodies) == 1
-    assert "captured_at" not in bodies[0]
+    # The injected capture time is no edit; the web capture time is never
+    # overwritten (the stain edit makes it a review).
+    assert all("captured_at" not in body for body in bodies)
 
 
 def test_cloud_held_capture_time_record_stops_legacy_fallback(monkeypatch):
@@ -602,14 +605,14 @@ def test_refresh_patch_without_remote_row_keeps_web_notes_and_cloud_null(monkeyp
 
     client.push_image_metadata(_db_image(9601), "cloud-obs-9501", "")
 
-    body = _image_bodies(patches, "c-9601")[0]
-    assert "notes" not in body
-    assert body["stain"] is None  # blank local text never turns cloud NULL into ''
+    for body in _image_bodies(patches, "c-9601"):
+        assert "notes" not in body
+        assert "stain" not in body  # blank local text never turns cloud NULL into ''
 
 
 def test_replacing_bytes_keeps_web_notes(monkeypatch):
     # Codex finding 2: the prepared-image path PATCHes the new key with the
-    # remote row but no keep_remote_fields.
+    # remote row.
     _insert_local_pulled_image(9502, 9602, "c-9602", notes="old note")
     base = _cloud_image("c-9602", "cloud-obs-9502", notes="old note")
     _store_baseline("cloud-obs-9502", [base])
@@ -651,13 +654,13 @@ def test_web_capture_time_survives_two_pushes(monkeypatch):
     _run_post_push_baseline("cloud-obs-9504", 9504, [remote])
     client.push_image_metadata(_db_image(9604), "cloud-obs-9504", "")
 
-    first, second = _image_bodies(patches, "c-9604")
-    assert "captured_at" not in first
-    assert _normalize_image_captured_at_for_cloud(second.get("captured_at", remote["captured_at"]), local=False) \
-        == _normalize_image_captured_at_for_cloud(remote["captured_at"], local=False)
+    for body in _image_bodies(patches, "c-9604"):
+        assert _normalize_image_captured_at_for_cloud(body.get("captured_at", remote["captured_at"]), local=False) \
+            == _normalize_image_captured_at_for_cloud(remote["captured_at"], local=False)
 
 
 class _AiCropSnapshotClient(_SnapshotClient):
+    get_observation_child_inventory = inventory_from_reads
     def _observation_images_support_ai_crop(self):
         return True
 
@@ -691,7 +694,9 @@ _ADOPTED_FIELD_CASES = {
 
 
 def test_every_protected_field_has_a_second_push_case():
-    assert set(_ADOPTED_FIELD_CASES) == set(image_push._ADOPTABLE_IMAGE_FIELDS)
+    from utils.cloud_sync_impl.reconciliation import compare
+
+    assert set(_ADOPTED_FIELD_CASES) == set(compare.PHOTO_FIELDS) - {"calibration_uuid"}
 
 
 @pytest.mark.parametrize("field", sorted(_ADOPTED_FIELD_CASES))
@@ -707,28 +712,22 @@ def test_adopted_field_survives_the_second_push(monkeypatch, field):
 
     client.push_image_metadata(_db_image(image_id), obs_cloud, "")
     snapshot_client = _AiCropSnapshotClient(obs_cloud, [remote])
-    baseline_mod._store_remote_snapshot(
-        snapshot_client, obs_cloud, remote_measurements=[],
-        before_store_images=lambda rows: image_push._adopt_remote_image_edits_before_baseline(
-            snapshot_client, obs_cloud, obs_id, rows,
-        ),
-    )
+    apply_cloud_photos(snapshot_client, obs_cloud, obs_id)
     local_after = _db_image(image_id)
     client.push_image_metadata(local_after, obs_cloud, "")
 
-    first, second = _image_bodies(patches, cloud_image_id)
-    assert field not in first
-    # The local row now holds the cloud value, so the second push is not a
-    # desktop edit of it.
-    local_cmp = image_push._prepared_item_remote_payload(local_after, local_after["filepath"], "")
-    remote_cmp = image_push._remote_image_compare_payload(remote)
-    assert local_cmp[field] == remote_cmp[field]
-    assert image_push._image_fields_to_keep_at_cloud(client, local_after, obs_cloud, cloud_image_id, remote) == set()
+    # The cloud-only value is never sent, before or after it is applied.
     stale = image_push._prepared_item_remote_payload(
         dict(local_after, **{field: local_value}), local_after["filepath"], "",
     )[field]
-    if field in second:
-        assert second[field] != stale or stale == remote_cmp[field]
+    remote_cmp = image_push._remote_image_compare_payload(remote)
+    for body in _image_bodies(patches, cloud_image_id):
+        assert field not in body or body[field] != stale or stale == remote_cmp[field]
+    # The local row now holds the cloud value, so the second push is not a
+    # desktop edit of it.
+    local_cmp = image_push._prepared_item_remote_payload(local_after, local_after["filepath"], "")
+    assert local_cmp[field] == remote_cmp[field]
+    assert _photo_reviews(obs_id) == set()
 
 
 def test_fractional_web_capture_time_survives_two_pushes_without_a_noop_patch(monkeypatch):
@@ -748,23 +747,23 @@ def test_fractional_web_capture_time_survives_two_pushes_without_a_noop_patch(mo
     client.push_image_metadata(local, "cloud-obs-9505", "")
 
     bodies = _image_bodies(patches, "c-9605")
-    assert all(b.get("captured_at") in (None, remote["captured_at"]) for b in bodies)
-    assert "captured_at" not in bodies[0]
+    assert all("captured_at" not in b for b in bodies)
 
 
-def test_value_identical_patch_is_not_sent():
-    from utils.cloud_sync_impl.image_push import _image_patch_matches_remote
+def test_value_identical_patch_is_not_sent(monkeypatch):
+    # Representation-only differences (an offset spelling, an integer id as
+    # text, the filter column user_id) send nothing (no-op write rule).
+    _insert_local_pulled_image(9515, 9615, "c-9615", notes="n")
+    _set_local(9615, captured_at=cloud_sync._cloud_image_captured_at_to_local("2026-10-01T08:00:00+00:00"))
+    remote = dict(_cloud_image("c-9615", "cloud-obs-9515", notes="n", captured_at="2026-10-01 08:00:00+00"),
+                  storage_exif_safe=True, deleted_at=None, user_id=USER_ID, original_filename="9615.webp")
+    _store_baseline("cloud-obs-9515", [remote])
+    client, patches = _client(monkeypatch)
+    _record_injected(9615, "cloud")
 
-    remote = {"id": 360, "notes": "n", "sort_order": 0, "captured_at": "2026-10-01 08:00:00+00",
-              "storage_exif_safe": True, "observation_id": 369}
-    body = {"notes": "n", "sort_order": 0, "captured_at": "2026-10-01T08:00:00+00:00",
-            "storage_exif_safe": True, "observation_id": "369"}
-    assert _image_patch_matches_remote(body, remote)
-    assert not _image_patch_matches_remote(dict(body, notes="other"), remote)
-    assert not _image_patch_matches_remote(dict(body, stain="Melzer"), remote)  # column not in row
-    assert not _image_patch_matches_remote(dict(body, notes=None), remote)
-    # Columns the pull select never reads (meta-g6-b-edit-sync-1, audit 4504).
-    assert _image_patch_matches_remote(dict(body, user_id="u", storage_exif_safe=True), remote)
+    client.push_image_metadata(_db_image(9615), "cloud-obs-9515", "", remote_row=remote)
+
+    assert _image_bodies(patches, "c-9615") == []
 
 
 def test_choke_point_skips_patch_when_nothing_changes(monkeypatch):
@@ -772,7 +771,7 @@ def test_choke_point_skips_patch_when_nothing_changes(monkeypatch):
     local = _db_image(9606)
     client, patches = _client(monkeypatch)
     captured = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: captured.append(payload) or [{}])
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: captured.append(payload) or [{}])
     # Echo the first body back as the cloud row: an identical second push sends nothing.
     remote = dict(_cloud_image("c-9606", "cloud-obs-9506", notes="different"))
     _store_baseline("cloud-obs-9506", [remote])
@@ -783,26 +782,22 @@ def test_choke_point_skips_patch_when_nothing_changes(monkeypatch):
     assert len(captured) == 1
 
 
-def test_storage_exif_safe_false_in_cloud_is_not_skipped_as_noop(monkeypatch):
+def test_storage_exif_safe_is_sent_only_with_an_attached_object(monkeypatch):
+    # S4 (Codex round 2): the flag describes the bytes this push uploaded; a
+    # metadata write never marks a cloud object it did not upload as safe.
     _insert_local_pulled_image(9508, 9608, "c-9608", notes="same")
     local = _db_image(9608)
     client, _ = _client(monkeypatch)
     captured = []
-    monkeypatch.setattr(client, "_patch", lambda path, payload: captured.append(payload) or [{}])
-    remote = dict(_cloud_image("c-9608", "cloud-obs-9508", notes="x"))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: (
+        captured.append(payload) if path.startswith("observation_images?") else None) or [{}])
+    remote = dict(_cloud_image("c-9608", "cloud-obs-9508", notes="same"), storage_exif_safe=False)
     _store_baseline("cloud-obs-9508", [remote])
-    client.push_image_metadata(local, "cloud-obs-9508", "", remote_row=remote)
-    full = dict(remote, **captured[0])
-    full["storage_exif_safe"] = False
-    # The caller's row (pull select) lacks the flag; the cloud holds FALSE.
-    partial = {k: v for k, v in full.items() if k not in ("storage_exif_safe", "user_id")}
-    monkeypatch.setattr(client, "_get", lambda path: [dict(full)])
-    client.push_image_metadata(local, "cloud-obs-9508", "", remote_row=partial)
-    assert len(captured) == 2 and captured[1]["storage_exif_safe"] is True
-    # Cloud already TRUE: the identical PATCH is skipped.
-    full["storage_exif_safe"] = True
-    client.push_image_metadata(local, "cloud-obs-9508", "", remote_row=partial)
-    assert len(captured) == 2
+    client.push_image_metadata(local, "cloud-obs-9508", remote["storage_path"], remote_row=remote)
+    assert captured == [], "metadata unchanged, the object unchanged: nothing is written"
+    new_key = f"{USER_ID}/cloud-obs-9508/c-9608-v2.webp"
+    client.push_image_metadata(local, "cloud-obs-9508", new_key, remote_row=remote)
+    assert captured[-1]["storage_path"] == new_key and captured[-1]["storage_exif_safe"] is True
 
 
 def test_pulled_fractional_capture_time_stays_exact_through_two_pushes(monkeypatch):
@@ -869,7 +864,8 @@ def test_web_calibration_reassignment_is_kept_and_adopted(monkeypatch):
 
     for body in _image_bodies(patches, "c-9611"):
         assert body.get("calibration_uuid", uuid_b) == uuid_b
-    assert "calibration_uuid" in image_push._image_fields_to_keep_at_cloud(client, local, "cloud-obs-9511", "c-9611", remote)
+    decision = reconcile_child.classify_photo(local, remote, base)
+    assert decision.action == "apply" and "calibration_uuid" in decision.fields
 
 
 def test_existing_cloud_file_name_is_never_replaced(monkeypatch):
@@ -889,17 +885,16 @@ def test_existing_cloud_file_name_is_never_replaced(monkeypatch):
 
 
 def test_no_baseline_differing_image_is_refused_and_reviewed(monkeypatch):
-    from utils.cloud_sync_impl.errors import ImageBaselineMissingError
-
     _insert_local_pulled_image(9513, 9613, "c-9613", notes="old note")
     # What an incomplete pull leaves: an observation-only snapshot.
     _store_baseline("cloud-obs-9513", [])
     remote = _cloud_image("c-9613", "cloud-obs-9513", notes="web note")
     client, patches = _client(monkeypatch, {"observation_images?id=eq.c-9613": [remote]})
 
-    with pytest.raises(ImageBaselineMissingError):
+    with pytest.raises(cloud_sync.ChildOpHeld):
         client.push_image_metadata(_db_image(9613), "cloud-obs-9513", "")
     assert _image_bodies(patches, "c-9613") == []
+    assert _photo_reviews(9513) == {"photo:c-9613"}
 
     # The push preflight blocks it before any write, through the conflict path.
     monkeypatch.setattr(cloud_sync, "_local_tombstoned_cloud_image_ids", lambda *_a, **_k: set())
@@ -911,17 +906,18 @@ def test_no_baseline_differing_image_is_refused_and_reviewed(monkeypatch):
     )
     assert report.image_conflict_keys == ["cloud:c-9613"]
 
-    # An explicit resolution writes the chosen copy.
-    client._explicit_conflict_resolution = True
-    client.push_image_metadata(_db_image(9613), "cloud-obs-9513", "")
-    assert _image_bodies(patches, "c-9613")[0]["notes"] == "old note"
-    client._explicit_conflict_resolution = False
-
-    # Once a baseline exists (a later successful pull or snapshot), the
-    # ordinary three-way rule applies: the web note is kept, nothing refused.
+    # Once the review is ended and a baseline exists, the ordinary rule
+    # applies: the web note is a cloud-only change, never overwritten.
+    conn = get_connection()
+    try:
+        state.clear_review(conn.cursor(), 9513)
+        conn.commit()
+    finally:
+        conn.close()
+    patches.clear()
     _store_baseline("cloud-obs-9513", [dict(remote, notes="old note")])
     client.push_image_metadata(_db_image(9613), "cloud-obs-9513", "")
-    assert "notes" not in _image_bodies(patches, "c-9613")[-1]
+    assert all("notes" not in body for body in _image_bodies(patches, "c-9613"))
 
 
 def test_no_baseline_identical_image_is_not_refused(monkeypatch):

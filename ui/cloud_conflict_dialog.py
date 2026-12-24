@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 
-from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QIODevice, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QEvent, QIODevice, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,138 +35,45 @@ from PySide6.QtWidgets import (
 
 from utils.cloud_sync import (
     CloudSyncError,
-    PartialConflictPlanError,
     SporelyCloudClient,
     SporelyReadOnlyCloudClient,
     _resolve_existing_local_image_asset_path,
+    apply_resolution,
     get_conflict_detail,
-    resolve_conflict_keep_cloud,
-    resolve_conflict_keep_local,
-    resolve_conflict_merge,
-    resolve_conflict_plan,
 )
 from database.models import ObservationDB
 from database.schema import get_app_settings
 
 
-class ConflictResolutionWorker(QThread):
-    progress = Signal(str, int, int)
-    resolution_finished = Signal(bool)
-    error = Signal(str)
-
-    def __init__(self, decisions, prepare_images_cb=None):
-        super().__init__()
-        self.setObjectName("Cloud conflict resolution")
-        self.decisions = decisions
-        self.prepare_images_cb = prepare_images_cb
-
-    def run(self):
-        try:
-            client = SporelyCloudClient.from_stored_credentials()
-            if not client:
-                raise CloudSyncError('Not logged in to Sporely Cloud')
-            total = len(self.decisions)
-            resolved_any = False
-            for i, dec in enumerate(self.decisions):
-                if self.isInterruptionRequested():
-                    return
-                local_id = dec['local_id']
-                cloud_id = dec['cloud_id']
-                action = dec['action']
-                self.progress.emit(f"Resolving conflict {i+1} of {total}...", i, total)
-                
-                result = None
-                if action == 'keep_local':
-                    result = resolve_conflict_keep_local(client, local_id, prepare_images_cb=self.prepare_images_cb)
-                elif action == 'keep_cloud':
-                    allow_delete = dec.get('allow_delete', False)
-                    def _retryable_cloud_error(exc: Exception) -> bool:
-                        message = str(exc or '').lower()
-                        return any(
-                            token in message
-                            for token in (
-                                'connection aborted',
-                                'connection reset',
-                                'remote disconnected',
-                                'connection broken',
-                                'timed out',
-                                'read timed out',
-                                'broken pipe',
-                            )
-                        )
-                    try:
-                        result = resolve_conflict_keep_cloud(client, local_id, cloud_id=cloud_id or None, allow_delete=allow_delete)
-                    except Exception as exc:
-                        if not _retryable_cloud_error(exc):
-                            raise
-                        client_retry = SporelyCloudClient.from_stored_credentials()
-                        if client_retry is None:
-                            raise CloudSyncError('Not logged in to Sporely Cloud')
-                        result = resolve_conflict_keep_cloud(client_retry, local_id, cloud_id=cloud_id or None, allow_delete=allow_delete)
-                elif action == 'merge':
-                    result = resolve_conflict_merge(client, local_id, cloud_id=cloud_id or None, prepare_images_cb=self.prepare_images_cb)
-                elif action == 'plan':
-                    result = resolve_conflict_plan(
-                        client,
-                        local_id,
-                        cloud_id=cloud_id or None,
-                        plan=dict(dec.get('plan') or {}),
-                        prepare_images_cb=self.prepare_images_cb,
-                    )
-                if isinstance(result, dict) and result.get('blocked'):
-                    blocked_reason = str(result.get('blocked_reason') or '').strip()
-                    if blocked_reason:
-                        self.progress.emit(f"Conflict {i+1} blocked: {blocked_reason}", i + 1, total)
-                resolved_any = True
-            
-            self.progress.emit("Conflict resolution finished.", total, total)
-            self.resolution_finished.emit(resolved_any)
-        except Exception as e:
-            self.error.emit(str(e))
-
-
 class ConflictPlanApplyWorker(QThread):
-    """Run one per-item plan for one conflict; report per-op statuses.
+    """Apply one conflict's plan as a local rebase (R4): no network.
 
-    The dialog owns exactly one instance while an Apply is in flight.  On
-    success the caller removes the conflict from the list; on failure the
-    caller re-enables controls and displays the error inline.  The worker
-    itself never touches dialog UI directly.
+    The dialog owns exactly one instance while an Apply is in flight. On
+    success the caller removes the conflict from the list (the ordinary
+    sync after the dialog sends the choices); on failure (the observation
+    changed since the comparison) the caller keeps the choices and shows
+    the error inline. The worker never touches dialog UI directly.
     """
 
-    succeeded = Signal(dict)                         # result dict from resolve_conflict_plan
-    failed = Signal(str, object)                     # message, partial_result (may be None)
+    succeeded = Signal(dict)                         # result dict from apply_resolution
+    failed = Signal(str, object)                     # message, unused
 
     def __init__(self, *, local_id: int, cloud_id: str, plan: dict,
-                 prepare_images_cb=None, prior_result=None, parent=None):
+                 prepare_images_cb=None, parent=None):
         super().__init__(parent)
         self.setObjectName("Cloud conflict resolution (per-item)")
         self._local_id = int(local_id or 0)
         self._cloud_id = str(cloud_id or '').strip()
         self._plan = dict(plan or {})
-        self._prepare_images_cb = prepare_images_cb
-        self._prior_result = prior_result
 
     def run(self) -> None:
         try:
-            client = SporelyCloudClient.from_stored_credentials()
-            if client is None:
-                raise CloudSyncError('Not logged in to Sporely Cloud')
             if self.isInterruptionRequested():
                 return
-            result = resolve_conflict_plan(
-                client,
-                self._local_id,
-                cloud_id=self._cloud_id or None,
-                plan=self._plan,
-                prepare_images_cb=self._prepare_images_cb,
-                prior_result=self._prior_result,
-            )
+            result = apply_resolution(self._local_id, self._plan)
             if self.isInterruptionRequested():
                 return
             self.succeeded.emit(dict(result or {}))
-        except PartialConflictPlanError as exc:
-            self.failed.emit(str(exc), dict(exc.partial_result or {}))
         except Exception as exc:
             self.failed.emit(str(exc), None)
 
@@ -186,6 +93,35 @@ def _format_compare_value(field: str, value) -> str:
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False, sort_keys=True)
     return str(value)
+
+
+#: The dependent unit of a taxon or point row (D0 §4.4, §5.3).
+_DEPENDENT_UNIT_OF = {'identity': 'assessment', 'point': 'geography'}
+
+
+def _is_bundle_leader(row: dict, rows: list[dict]) -> bool:
+    return _bundle_leader_field(row, rows) == str(row.get('field') or '')
+
+
+def _bundle_leader_field(row: dict, rows: list[dict]) -> str:
+    """The field whose chooser decides ``row``'s bundle (itself when none)."""
+    bundle = row.get('bundle')
+    if not bundle:
+        return str(row.get('field') or '')
+    if bundle == 'location':
+        # Latitude leads; a longitude-only difference leads with longitude.
+        fields = {str(other.get('field') or '') for other in rows if other.get('bundle') == 'location'}
+        return 'gps_latitude' if 'gps_latitude' in fields else 'gps_longitude'
+    for other in rows:
+        if other.get('bundle') == bundle and other.get('bundle_leader'):
+            return str(other.get('field') or '')
+    return str(row.get('field') or '')
+
+
+def _join_present(texts) -> str:
+    """A bundle's member values, without the empty ones (``—`` if none)."""
+    present = [text for text in texts if text and text != '—']
+    return ', '.join(present) or '—'
 
 
 def _first_nonempty(*values) -> str:
@@ -468,7 +404,7 @@ class PhotoCard(QFrame):
         layout.addWidget(QLabel(self.tr('Measurements: {count}').format(
             count=int(self.image.get('measurement_count') or 0)
         )))
-        status_label = QLabel(_status_display(status, self), self)
+        status_label = QLabel(_status_display(status), self)
         status_palette = status_label.palette()
         status_palette.setColor(QPalette.WindowText, self.palette().color(QPalette.Link))
         status_label.setPalette(status_palette)
@@ -506,19 +442,20 @@ class PhotoCard(QFrame):
         self.thumbnail.setText('')
 
 
-def _status_display(status: str, widget: QWidget) -> str:
+def _status_display(status: str) -> str:
     labels = {
-        'same': widget.tr('Same'),
-        'local_only': widget.tr('Only on this device'),
-        'cloud_only': widget.tr('Only on Sporely Cloud'),
-        'metadata_differs': widget.tr('Metadata differs'),
-        'measurements_differ': widget.tr('Measurements differ'),
-        'values_differ': widget.tr('Values differ'),
-        'possible_match': widget.tr('Possible match — review required'),
-        'identity_conflict': widget.tr('Identity conflict — automatic resolution unavailable'),
-        'unavailable': widget.tr('Unavailable'),
+        'same': QCoreApplication.translate('widget', 'Same'),
+        'local_only': QCoreApplication.translate('widget', 'Only on this device'),
+        'cloud_only': QCoreApplication.translate('widget', 'Only on Sporely Cloud'),
+        'moved_in_cloud': QCoreApplication.translate('widget', 'Moved in Sporely Cloud'),
+        'metadata_differs': QCoreApplication.translate('widget', 'Metadata differs'),
+        'measurements_differ': QCoreApplication.translate('widget', 'Measurements differ'),
+        'values_differ': QCoreApplication.translate('widget', 'Values differ'),
+        'possible_match': QCoreApplication.translate('widget', 'Possible match — review required'),
+        'identity_conflict': QCoreApplication.translate('widget', 'Identity conflict — automatic resolution unavailable'),
+        'unavailable': QCoreApplication.translate('widget', 'Unavailable'),
     }
-    return labels.get(str(status or ''), widget.tr('Unavailable'))
+    return labels.get(str(status or ''), QCoreApplication.translate('widget', 'Unavailable'))
 
 
 class CloudConflictDialog(QDialog):
@@ -539,6 +476,11 @@ class CloudConflictDialog(QDialog):
         self._current_detail: dict | None = None
         self._choice_groups: dict[str, QButtonGroup] = {}
         self._choice_specs: dict[str, dict] = {}
+        # Dependent rows (an assessment, a country) follow the side chosen
+        # for their taxon or point until the user picks them on their own.
+        self._choice_units: dict[str, str] = {}
+        self._dependent_overridden: set[str] = set()
+        self._following_dependency = False
         self.decisions: list[dict] = []
         self.resolved_any = False
         # B1: In-dialog apply.  We keep the failing conflict visible in the
@@ -546,7 +488,6 @@ class CloudConflictDialog(QDialog):
         # partial_result so retry can skip already-completed operations.
         self._apply_worker: ConflictPlanApplyWorker | None = None
         self._pending_selection: dict[str, str] = {}
-        self._pending_prior_result: dict | None = None
         self._pending_conflict_row: int | None = None
 
         root = QVBoxLayout(self)
@@ -629,6 +570,11 @@ class CloudConflictDialog(QDialog):
         self._compare_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._compare_table.setSelectionMode(QTableWidget.NoSelection)
         self._compare_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        # Row heights follow the final column widths (rows sized while the
+        # columns were still narrow kept the height of wrapped text).
+        self._compare_table.horizontalHeader().sectionResized.connect(lambda *_args: self._fit_compare_rows())
+        self._compare_table_width = -1
+        self._compare_table.installEventFilter(self)
         self._right_layout.addWidget(self._compare_table)
         self._field_choices_container = QWidget(right)
         self._field_choices_layout = QVBoxLayout(self._field_choices_container)
@@ -773,11 +719,9 @@ class CloudConflictDialog(QDialog):
             self._show_loading()
 
     def _on_selection_changed(self, row: int) -> None:
-        # Changing the selected conflict discards any partial-result from a
-        # previous failure — that result only makes sense for its original
-        # conflict.
+        # Changing the selected conflict discards the choices kept from a
+        # failed Apply of another conflict.
         if row != self._pending_conflict_row:
-            self._pending_prior_result = None
             self._pending_selection = {}
             self._pending_conflict_row = None
         self._selection_generation += 1
@@ -871,6 +815,8 @@ class CloudConflictDialog(QDialog):
         self._current_detail = dict(detail)
         self._choice_groups.clear()
         self._choice_specs.clear()
+        self._choice_units.clear()
+        self._dependent_overridden.clear()
         identity = _conflict_identity(detail)
         self._title_label.setText(_conflict_headline(identity))
         self._identity_label.setText(_conflict_subtitle(identity, detail))
@@ -911,11 +857,15 @@ class CloudConflictDialog(QDialog):
             sentences.append(self.tr('{count} observation field(s) differ.').format(count=fields))
         pairs = detail.get('image_pairs') or []
         local_only = [pair for pair in pairs if pair.get('local') and not pair.get('remote')]
-        cloud_only = [pair for pair in pairs if pair.get('remote') and not pair.get('local')]
+        cloud_only = [pair for pair in pairs if pair.get('remote') and not pair.get('local')
+                      and not pair.get('held_copy')]
+        moved = [pair for pair in pairs if pair.get('held_copy')]
         if local_only:
             sentences.append(self.tr('{count} photo(s) exist only on this device.').format(count=len(local_only)))
         if cloud_only:
             sentences.append(self.tr('{count} photo(s) exist only on Sporely Cloud.').format(count=len(cloud_only)))
+        if moved:
+            sentences.append(self.tr('{count} photo(s) were moved here in Sporely Cloud.').format(count=len(moved)))
         for pair in pairs:
             count = len(pair.get('measurement_conflicts') or [])
             if count:
@@ -936,6 +886,9 @@ class CloudConflictDialog(QDialog):
             item = layout.takeAt(0)
             widget = item.widget()
             if widget:
+                # Hidden at once: a removed chooser never paints over the
+                # new rows before its deferred deletion runs.
+                widget.hide()
                 widget.deleteLater()
 
     def _choice_widget(
@@ -957,9 +910,44 @@ class CloudConflictDialog(QDialog):
             row.addWidget(button)
         row.addStretch(1)
         group.buttonToggled.connect(lambda _button, checked: self._update_apply_enabled() if checked else None)
+        group.buttonToggled.connect(
+            lambda button, checked, key=key: self._choice_toggled(key, button) if checked else None
+        )
+        # A click (also on the already-selected side) is the user's own
+        # choice of a dependent row: it no longer follows its taxon or point.
+        group.buttonClicked.connect(lambda _button, key=key: self._choice_clicked(key))
         self._choice_groups[key] = group
         self._choice_specs[key] = dict(spec)
         return widget
+
+    def _choice_clicked(self, key: str) -> None:
+        if self._choice_units.get(key) in _DEPENDENT_UNIT_OF.values():
+            self._dependent_overridden.add(key)
+
+    def _choice_toggled(self, key: str, button) -> None:
+        """A taxon or point choice sets its dependent row (assessment,
+        country) to the same side, unless the user chose that row."""
+        unit = self._choice_units.get(key)
+        if unit in _DEPENDENT_UNIT_OF.values() and not self._following_dependency:
+            self._dependent_overridden.add(key)
+            return
+        value = str(button.property('choice_value'))
+        dependent = _DEPENDENT_UNIT_OF.get(unit or '')
+        if self._following_dependency or not unit:
+            return
+        self._following_dependency = True
+        try:
+            # The rows of one unit (genus and species, the identity) are
+            # decided from one side: choosing one sets the others.
+            for other, other_unit in self._choice_units.items():
+                if other != key and other_unit == unit:
+                    self._set_choice(other, value)
+            if dependent is not None:
+                for other, other_unit in self._choice_units.items():
+                    if other_unit == dependent and other not in self._dependent_overridden:
+                        self._set_choice(other, value)
+        finally:
+            self._following_dependency = False
 
     def _selected_choice(self, key: str) -> str | None:
         group = self._choice_groups.get(key)
@@ -986,15 +974,16 @@ class CloudConflictDialog(QDialog):
         self._field_status.setText(self.tr('Observation field differences'))
         for row_index, row in enumerate(rows):
             field = str(row.get('field') or '')
-            label = str(row.get('label') or field.replace('_', ' ').title())
             values = [row.get('baseline'), row.get('local'), row.get('remote')]
             # Column 0 is the field's HUMAN LABEL, not a value — never route it
             # through _format_compare_value, which would coerce e.g. the label
             # 'Draft state' into 'Yes' via the is_draft boolean formatter.
-            self._compare_table.setItem(row_index, 0, QTableWidgetItem(label))
+            self._compare_table.setItem(row_index, 0, QTableWidgetItem(self._row_label(row)))
             for offset, value in enumerate(values):
                 column = offset + 1
-                item = QTableWidgetItem(_format_compare_value(field, value))
+                item = QTableWidgetItem(
+                    self._compare_text(row, 'local') if column == 2 else _format_compare_value(field, value)
+                )
                 if column == 2 and row.get('local_changed'):
                     background, foreground = _changed_cell_colors(self._compare_table, 'local')
                     item.setBackground(background)
@@ -1005,22 +994,33 @@ class CloudConflictDialog(QDialog):
                     item.setForeground(foreground)
                 self._compare_table.setItem(row_index, column, item)
             field = str(row.get('field') or '')
-            local_text = _format_compare_value(field, row.get('local'))
+            local_text = self._compare_text(row, 'local')
             remote_text = _format_compare_value(field, row.get('remote'))
-            if row.get('bundle') == 'location':
-                # Coordinates resolve as one bundle from one side: a single
-                # choice on the latitude row covers both (the executor applies
-                # the chosen side to latitude and longitude together).
-                if field != 'gps_latitude':
+            bundle = row.get('bundle')
+            if bundle:
+                # A bundle (the coordinates, the assessment, the AI
+                # selection) resolves as one unit from one side: a single
+                # choice on its leader row covers every member.
+                if not _is_bundle_leader(row, rows):
                     continue
-                longitude = next(
-                    (other for other in rows if other.get('field') == 'gps_longitude'), {},
+                members = [other for other in rows if other.get('bundle') == bundle]
+                local_text = _join_present(self._compare_text(other, 'local') for other in members)
+                remote_text = _join_present(
+                    _format_compare_value(str(other.get('field') or ''), other.get('remote')) for other in members
                 )
-                local_text = f"{local_text}, {_format_compare_value('gps_longitude', longitude.get('local'))}"
-                remote_text = f"{remote_text}, {_format_compare_value('gps_longitude', longitude.get('remote'))}"
-            chooser = QGroupBox(str(row.get('label') or field), self._field_choices_container)
+            chooser_title = (self.tr('Location (coordinates)') if bundle == 'location'
+                             else self._row_label(row))
+            chooser = QGroupBox(chooser_title, self._field_choices_container)
             chooser_layout = QVBoxLayout(chooser)
-            chooser_layout.addWidget(QLabel(self.tr('Needs your choice'), chooser))
+            if row.get('dependent_of') == 'identity':
+                hint = self.tr('Follows the taxon you choose; you can choose it separately')
+            elif row.get('dependent_of') == 'point':
+                hint = self.tr('Follows the location you choose; you can choose it separately')
+            else:
+                hint = self.tr('Needs your choice')
+            chooser_layout.addWidget(QLabel(hint, chooser))
+            if row.get('unit'):
+                self._choice_units[f'field:{field}'] = str(row['unit'])
             chooser_layout.addWidget(self._choice_widget(
                 f'field:{field}',
                 {'kind': 'field', 'field': field, 'required': True},
@@ -1031,12 +1031,72 @@ class CloudConflictDialog(QDialog):
                 chooser,
             ))
             self._field_choices_layout.addWidget(chooser)
+        self._fit_compare_rows()
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, '_compare_table', None) and event.type() == QEvent.Resize \
+                and self._compare_table.width() != self._compare_table_width:
+            # A new table width re-wraps the cells: fit the rows once the
+            # stretched columns have their final widths.
+            self._compare_table_width = self._compare_table.width()
+            QTimer.singleShot(0, self._fit_compare_rows)
+        return super().eventFilter(watched, event)
+
+    def _fit_compare_rows(self) -> None:
         self._compare_table.resizeRowsToContents()
         content_height = self._compare_table.horizontalHeader().height() + sum(
             self._compare_table.rowHeight(row)
             for row in range(self._compare_table.rowCount())
         ) + self._compare_table.frameWidth() * 2 + 6
         self._compare_table.setFixedHeight(max(58, content_height))
+
+    def _row_label(self, row: dict) -> str:
+        field = str(row.get('field') or '')
+        labels = {
+            'red_list_category': self.tr('Red List category'),
+            'red_list_categories_json': self.tr('Red List categories by country'),
+            'country_code': self.tr('Country'),
+            'citation': self.tr('Citation'),
+            'author': self.tr('Author'),
+            'data_provider': self.tr('Data provider'),
+            'source_type': self.tr('Source type'),
+            'uncertain': self.tr('Uncertain identification'),
+            'unspontaneous': self.tr('Not spontaneous'),
+            'determination_method': self.tr('Determination method'),
+            'interesting_comment': self.tr('Interesting comment'),
+            'spore_data_visibility': self.tr('Spore data visibility'),
+            'auto_threshold': self.tr('Automatic threshold'),
+            'ai_selected_service': self.tr('AI suggestion: service'),
+            'ai_selected_taxon_id': self.tr('AI suggestion: taxon'),
+            'ai_selected_scientific_name': self.tr('AI suggestion: name'),
+            'ai_selected_probability': self.tr('AI suggestion: probability'),
+            'ai_selected_at': self.tr('AI suggestion: time'),
+            'habitat_nin2_path': self.tr('Habitat type (NiN)'),
+            'habitat_nin2_note': self.tr('Habitat type note'),
+            'habitat_substrate_path': self.tr('Substrate'),
+            'habitat_substrate_note': self.tr('Substrate note'),
+            'habitat_grows_on_note': self.tr('Grows on'),
+            'habitat_host_genus': self.tr('Host genus'),
+            'habitat_host_species': self.tr('Host species'),
+            'habitat_host_common_name': self.tr('Host common name'),
+            'artsdata_id': self.tr('Artsobservasjoner ID'),
+            'artportalen_id': self.tr('Artportalen ID'),
+            'inaturalist_id': self.tr('iNaturalist ID'),
+            'mushroomobserver_id': self.tr('Mushroom Observer ID'),
+        }
+        return labels.get(field) or str(row.get('label') or field.replace('_', ' ').title())
+
+    def _compare_text(self, row: dict, side: str) -> str:
+        text = _format_compare_value(str(row.get('field') or ''), row.get(side))
+        if side == 'local' and row.get('cleared_with_dependency'):
+            # This device never changed it: with this device's new taxon or
+            # location it is cleared; with the cloud's it keeps this value.
+            if row.get('dependent_of') == 'point':
+                note = self.tr("(cleared if this device's location is chosen)")
+            else:
+                note = self.tr("(cleared if this device's taxon is chosen)")
+            return f'{text} {note}'
+        return text
 
     def _clear_photo_rows(self) -> None:
         self._thumbnail_cards.clear()
@@ -1072,8 +1132,9 @@ class CloudConflictDialog(QDialog):
             cards = QWidget(group)
             card_layout = QHBoxLayout(cards)
             card_layout.setContentsMargins(0, 0, 0, 0)
-            status = str(pair.get('status') or 'unavailable')
-            local_card = PhotoCard('local', pair.get('local'), status, cards)
+            held_copy = pair.get('held_copy')
+            status = 'moved_in_cloud' if held_copy else str(pair.get('status') or 'unavailable')
+            local_card = PhotoCard('local', pair.get('local') or held_copy, status, cards)
             remote_card = PhotoCard('cloud', pair.get('remote'), status, cards)
             card_layout.addWidget(local_card, 1)
             card_layout.addWidget(remote_card, 1)
@@ -1093,6 +1154,7 @@ class CloudConflictDialog(QDialog):
                 layout.addWidget(warning)
             if pair.get('metadata_diff_details'):
                 layout.addWidget(self._metadata_widget(pair.get('metadata_diff_details') or [], group))
+                layout.addWidget(self._photo_consequences_widget(pair.get('metadata_diff_details') or [], group))
                 identity = str((pair.get('local') or {}).get('local_id') or (pair.get('remote') or {}).get('cloud_id') or '')
                 layout.addWidget(self._choice_widget(
                     f'image_metadata:{identity}',
@@ -1116,7 +1178,7 @@ class CloudConflictDialog(QDialog):
             if local_image and not remote_image:
                 identity = str(local_image.get('local_id') or '')
                 layout.addWidget(self._choice_widget(
-                    f'image:{identity}',
+                    f'image:local:{identity}',
                     {'kind': 'image', 'side': 'local_only', 'identity': identity,
                      'local_id': local_image.get('local_id'), 'cloud_id': local_image.get('cloud_id'),
                      'required': True},
@@ -1126,12 +1188,20 @@ class CloudConflictDialog(QDialog):
                 ))
             elif remote_image and not local_image:
                 identity = str(remote_image.get('cloud_id') or '')
+                if held_copy:
+                    moved = QLabel(self.tr(
+                        'This photo was moved to this observation in Sporely Cloud. '
+                        'On this device it is still in {observation}.'
+                    ).format(observation=self._held_copy_observation(held_copy)), group)
+                    moved.setWordWrap(True)
+                    layout.addWidget(moved)
                 layout.addWidget(self._choice_widget(
-                    f'image:{identity}',
+                    f'image:cloud:{identity}',
                     {'kind': 'image', 'side': 'cloud_only', 'identity': identity,
                      'local_id': remote_image.get('local_id'), 'cloud_id': remote_image.get('cloud_id'),
-                     'required': True},
-                    [('download', self.tr('Download to this device')),
+                     'held_image_id': (held_copy or {}).get('local_id'), 'required': True},
+                    [('move_here', self.tr("Move this device's copy here")) if held_copy
+                     else ('download', self.tr('Download to this device')),
                      ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
                     group,
                 ))
@@ -1146,9 +1216,49 @@ class CloudConflictDialog(QDialog):
             self._queue_thumbnail(generation, local_card)
             self._queue_thumbnail(generation, remote_card)
 
-    def _metadata_widget(self, details: list[dict], parent: QWidget) -> QWidget:
-        box = QGroupBox(self.tr('Photo metadata differences'), parent)
+    def _held_copy_observation(self, held_copy: dict) -> str:
+        """The observation this device's copy is in: its name and date."""
+        name = str(held_copy.get('title') or '').strip() or self.tr('another observation')
+        date = str(held_copy.get('date') or '').strip()[:10]
+        return f'{name} ({date})' if date else name
+
+    def _photo_consequences_widget(self, details: list[dict], parent: QWidget) -> QWidget:
+        """What each whole-photo choice does: the photo is decided whole, so
+        every field shown above moves to the chosen side, including the
+        fields only the other side changed (owner decision 2026-12-18)."""
+        box = QWidget(parent)
+        box.setObjectName('photoChoiceConsequences')
         layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        fields = [str(detail.get('field') or '') for detail in details]
+        origin = {str(detail.get('field') or ''): str(detail.get('change_origin') or '') for detail in details}
+        names = lambda keys: ', '.join(self._photo_field_label(key) for key in keys)  # noqa: E731
+        cloud_changed = [f for f in fields if origin.get(f) in {'cloud', 'both'}]
+        local_changed = [f for f in fields if origin.get(f) in {'local', 'both'}]
+        unknown = any(origin.get(f) not in {'local', 'cloud', 'both'} for f in fields)
+        device = self.tr("Keep this device metadata: Sporely Cloud gets this device's values for {fields}.").format(
+            fields=names(fields))
+        if cloud_changed:
+            device += ' ' + self.tr('This overwrites what was changed in Sporely Cloud: {fields}.').format(
+                fields=names(cloud_changed))
+        cloud = self.tr("Keep Sporely Cloud metadata: this device gets the cloud's values for {fields}.").format(
+            fields=names(fields))
+        if local_changed:
+            cloud += ' ' + self.tr('This replaces what was changed on this device: {fields}.').format(
+                fields=names(local_changed))
+        for text, name in ((device, 'consequenceDevice'), (cloud, 'consequenceCloud')):
+            label = QLabel(text, box)
+            label.setObjectName(name)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        if unknown:
+            note = QLabel(self.tr('No earlier synchronized state: which side changed these fields is unknown.'), box)
+            note.setObjectName('consequenceUnknown')
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        return box
+
+    def _photo_field_label(self, field: str) -> str:
         labels = {
             'sort_order': self.tr('Image order'),
             'image_type': self.tr('Image type'),
@@ -1164,6 +1274,11 @@ class CloudConflictDialog(QDialog):
             'gps_source': self.tr('GPS source'),
             'crop_mode': self.tr('Crop mode'),
         }
+        return labels.get(field, field.replace('_', ' ').title())
+
+    def _metadata_widget(self, details: list[dict], parent: QWidget) -> QWidget:
+        box = QGroupBox(self.tr('Photo metadata differences'), parent)
+        layout = QVBoxLayout(box)
         origins = {
             'local': self.tr('Changed only on this device'),
             'cloud': self.tr('Changed only on Sporely Cloud'),
@@ -1174,7 +1289,7 @@ class CloudConflictDialog(QDialog):
             field = str(detail.get('field') or '')
             line = QLabel(
                 self.tr('• {field}: this device {local} · cloud {remote}\n  {origin}').format(
-                    field=labels.get(field, field.replace('_', ' ').title()),
+                    field=self._photo_field_label(field),
                     local=_format_compare_value(field, detail.get('local')),
                     remote=_format_compare_value(field, detail.get('remote')),
                     origin=origins.get(detail.get('change_origin'), self.tr('Current versions differ')),
@@ -1201,7 +1316,7 @@ class CloudConflictDialog(QDialog):
             ), box)
             identity.setStyleSheet('font-weight: 600;')
             layout.addWidget(identity)
-            status_label = QLabel(_status_display(status, box), box)
+            status_label = QLabel(_status_display(status), box)
             status_label.setStyleSheet('font-weight: 600;')
             layout.addWidget(status_label)
             if comparison.get('identity_conflict_reasons'):
@@ -1219,6 +1334,8 @@ class CloudConflictDialog(QDialog):
                 'added_cloud': self.tr('Added only on Sporely Cloud'),
                 'baseline_unavailable': self.tr('Previous synchronized state is unavailable; current versions differ.'),
             }.get(comparison.get('change_origin'), self.tr('Current versions differ'))
+            if comparison.get('deleted_here'):
+                origin = self.tr('Deleted on this device and changed on Sporely Cloud')
             layout.addWidget(QLabel(origin, box))
             measurement_identity = str(local_id or cloud_id or '')
             if status == 'values_differ':
@@ -1232,7 +1349,7 @@ class CloudConflictDialog(QDialog):
                 ))
             elif status == 'local_only':
                 layout.addWidget(self._choice_widget(
-                    f'measurement:{measurement_identity}',
+                    f'measurement:local:{measurement_identity}',
                     {'kind': 'measurement', 'side': 'local_only', 'identity': measurement_identity,
                      'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
                     [('upload', self.tr('Upload to Sporely Cloud')),
@@ -1241,11 +1358,13 @@ class CloudConflictDialog(QDialog):
                 ))
             elif status == 'cloud_only':
                 layout.addWidget(self._choice_widget(
-                    f'measurement:{measurement_identity}',
+                    f'measurement:cloud:{measurement_identity}',
                     {'kind': 'measurement', 'side': 'cloud_only', 'identity': measurement_identity,
-                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
-                    [('download', self.tr('Download to this device')),
-                     ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
+                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True,
+                     'deleted_here': bool(comparison.get('deleted_here'))},
+                    ([('delete_cloud', self.tr('Delete in Sporely Cloud'))] if comparison.get('deleted_here') else [])
+                    + [('download', self.tr('Download to this device')),
+                       ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
                     box,
                 ))
             for presentation in comparison.get('presentation_differences') or []:
@@ -1417,7 +1536,11 @@ class CloudConflictDialog(QDialog):
             not spec.get('required') or self._selected_choice(key) is not None
             for key, spec in self._choice_specs.items()
         )
-        self._apply_btn.setEnabled(bool(self._choice_specs) and complete and not blocked)
+        # A statistics-only review has no chooser: applying recomputes the
+        # statistics from the measurements (the status line says so).
+        recompute = (self._current_detail.get('derived_statistics') or {}).get('status') \
+            == 'recompute_from_measurements'
+        self._apply_btn.setEnabled((bool(self._choice_specs) or recompute) and complete and not blocked)
 
     def _apply_preset(self, preset: str) -> None:
         for key, spec in self._choice_specs.items():
@@ -1430,19 +1553,19 @@ class CloudConflictDialog(QDialog):
                 elif side == 'local_only':
                     choice = 'upload'
                 elif side == 'cloud_only':
-                    choice = 'keep_cloud'
+                    choice = 'delete_cloud' if spec.get('deleted_here') else 'keep_cloud'
             elif preset == 'cloud':
                 if kind in {'field', 'image_metadata'} or side == 'matched':
                     choice = 'cloud'
                 elif side == 'local_only':
                     choice = 'keep_local'
                 elif side == 'cloud_only':
-                    choice = 'download'
+                    choice = 'move_here' if spec.get('held_image_id') else 'download'
             elif preset == 'safe':
                 if side == 'local_only':
                     choice = 'upload'
                 elif side == 'cloud_only':
-                    choice = 'download'
+                    choice = 'move_here' if spec.get('held_image_id') else 'download'
             if choice is not None:
                 self._set_choice(key, choice)
             elif preset == 'safe':
@@ -1479,9 +1602,8 @@ class CloudConflictDialog(QDialog):
                 'image_order': 'local_desktop',
             },
             'allow_media_deletion': False,
-            # Drift protection: echo the fingerprint the user reviewed back
-            # into the plan.  ``resolve_conflict_plan`` re-reads local+cloud
-            # state before writing and aborts if anything relevant changed.
+            # The comparison the user decided on: Apply rebases onto what it
+            # showed and refuses if the local row or its reviews changed since.
             'baseline': dict((self._current_detail or {}).get('plan_baseline') or {}),
         }
 
@@ -1501,7 +1623,7 @@ class CloudConflictDialog(QDialog):
                 resolved['visibility'] = value
 
         # One-sided changes the plan applies automatically (see
-        # _build_plan_from_automatic_decisions in utils/cloud_sync.py).
+        # the ordinary sync after Apply).
         auto = (detail.get('automatic_decisions') or {}).get('fields') or []
         for entry in auto:
             field = str(entry.get('field') or '')
@@ -1515,10 +1637,11 @@ class CloudConflictDialog(QDialog):
             elif action == 'auto_draft_wins':
                 side = entry.get('chosen_side') or 'local'
                 put(field, entry.get('local') if side == 'local' else entry.get('remote'))
-        for row in detail.get('field_rows') or []:
+        rows = detail.get('field_rows') or []
+        for row in rows:
             field = str(row.get('field') or '')
-            # Bundled coordinates share the latitude row's choice.
-            choice_field = 'gps_latitude' if row.get('bundle') == 'location' else field
+            # A bundle's members share the leader row's choice.
+            choice_field = _bundle_leader_field(row, rows)
             choice = self._selected_choice(f'field:{choice_field}')
             if choice not in {'local', 'cloud'}:
                 continue
@@ -1551,12 +1674,6 @@ class CloudConflictDialog(QDialog):
             resolved.get('spore_data_visibility'),
         ):
             return False
-        # Choosing this device's precision here is an explicit choice that
-        # sync may push (confirmed above when it publishes or widens).
-        if local_id and self._selected_choice('field:location_precision') == 'local':
-            from utils.cloud_sync import record_confirmed_location_precision
-
-            record_confirmed_location_precision(local_id, resolved.get('location_precision'))
         return True
 
     def _apply_selected_changes(self) -> None:
@@ -1582,13 +1699,17 @@ class CloudConflictDialog(QDialog):
             for button in group.buttons():
                 button.setEnabled(False)
         plan = self._build_selected_plan()
+        if self._selected_choice('field:location_precision') == 'local':
+            plan['precision_confirmed'] = self.resolved_observation_state()[1].get('location_precision')
+        # The conflict and plan this Apply is for (the selection may move
+        # while it runs).
+        self._applying = (self._key(conflict), dict(conflict), plan)
         self._show_status(self.tr('Applying selected changes…'), 'info')
         worker = ConflictPlanApplyWorker(
             local_id=int(conflict.get('local_id') or 0),
             cloud_id=str(conflict.get('cloud_id') or '').strip(),
             plan=plan,
             prepare_images_cb=self._prepare_images_cb,
-            prior_result=self._pending_prior_result,
         )
         worker.succeeded.connect(self._on_apply_succeeded)
         worker.failed.connect(self._on_apply_failed)
@@ -1600,33 +1721,24 @@ class CloudConflictDialog(QDialog):
 
     def _on_apply_succeeded(self, result: dict) -> None:
         self._apply_worker = None
-        self._pending_prior_result = None
         self._pending_selection = {}
+        key, conflict, plan = getattr(self, '_applying', None) or (
+            self._key(self._current_conflict() or {}), dict(self._current_conflict() or {}),
+            self._build_selected_plan())
+        self._applying = None
         self.decisions.append({
-            'local_id': int((self._current_conflict() or {}).get('local_id') or 0),
-            'cloud_id': str((self._current_conflict() or {}).get('cloud_id') or '').strip(),
+            'local_id': int(conflict.get('local_id') or 0),
+            'cloud_id': str(conflict.get('cloud_id') or '').strip(),
             'action': 'plan',
-            'plan': self._build_selected_plan(),
+            'plan': plan,
             'result': dict(result or {}),
         })
         self.resolved_any = True
-        # Optional presentation warnings surface as inline status.
-        warnings = list((result or {}).get('presentation_warnings') or [])
-        if warnings:
-            self._show_status(
-                self.tr('Applied. Presentation policy was not fully applied for '
-                        '{count} image(s); other data is correct.').format(count=len(warnings)),
-                'info',
-            )
-        else:
-            self._show_status(self.tr('Applied.'), 'success')
-        self._remove_current_conflict()
+        self._show_status(self.tr('Applied.'), 'success')
+        self._remove_conflict(key)
 
-    def _on_apply_failed(self, message: str, partial_result) -> None:
+    def _on_apply_failed(self, message: str, _unused=None) -> None:
         self._apply_worker = None
-        # Preserve partial_result for a safe retry (skip completed ops).
-        if isinstance(partial_result, dict) and partial_result:
-            self._pending_prior_result = partial_result
         self._show_status(
             self.tr('Apply failed: {message}. Review the plan and try again.').format(
                 message=str(message or '')
@@ -1648,14 +1760,19 @@ class CloudConflictDialog(QDialog):
         self._set_resolution_enabled(True)
         self._update_apply_enabled()
 
-    def _remove_current_conflict(self) -> None:
-        row = self._list.currentRow()
-        if row < 0:
+    def _remove_conflict(self, key) -> None:
+        """Remove the conflict an Apply was for (by its key, not the current
+        selection)."""
+        rows = [index for index, entry in enumerate(self._conflicts) if self._key(entry) == key]
+        if not rows:
             return
+        current = self._list.currentRow()
+        row = rows[0]
         del self._conflicts[row]
         self._reload_list()
         if self._conflicts:
-            self._list.setCurrentRow(min(row, len(self._conflicts) - 1))
+            keep = current - 1 if current > row else current if current != row else row
+            self._list.setCurrentRow(max(0, min(keep, len(self._conflicts) - 1)))
         else:
             self.accept()
 
@@ -1689,7 +1806,6 @@ class CloudConflictDialog(QDialog):
         # Review-later semantics: decisions accumulated by SUCCESSFUL applies
         # remain — they've already been committed to cloud.  Only the pending
         # conflicts (not yet applied) are discarded here.
-        self._pending_prior_result = None
         self._pending_selection = {}
         self._begin_close()
         super().reject()
@@ -1698,7 +1814,6 @@ class CloudConflictDialog(QDialog):
         if self._apply_worker is not None:
             event.ignore()
             return
-        self._pending_prior_result = None
         self._pending_selection = {}
         self._begin_close()
         super().closeEvent(event)

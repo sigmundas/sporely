@@ -29,11 +29,20 @@ from dataclasses import dataclass
 from database.observation_sync_state import mark_child_pending
 from database.schema import get_connection
 
-from utils.cloud_sync_impl.baseline import remember_judged_child_row
+import utils.cloud_sync_impl.child_writer as child_writer
+from utils.cloud_sync_impl.sync_commit import (
+    AUTOMATIC,
+    abandon_child_op,
+    acknowledge_child_op,
+    hold_child_op_uncertain,
+    mark_child_op_sending,
+)
+from utils.cloud_sync_impl.sync_writer import ChildOpHeld, WriteNoAnswerError
 from utils.cloud_sync_impl.errors import (
     ChildAdoptionConflictError,
     ChildParentNotLinkedError,
     CloudSyncError,
+    CloudUploadRefusedError,
     CloudWriteRejectedError,
 )
 from utils.cloud_sync_impl.fault_injection import sync_fault_point
@@ -75,6 +84,12 @@ CHILD_TABLES = {
 }
 
 
+#: The child operation kind of a create, per table (S4b: every child
+#: create is an operation record, ``child_writer.authorize_child``).
+_CREATE_KINDS = {
+    'observation_images': 'photo',
+    'spore_measurements': 'measurement',
+}
 def _spec(table: str) -> ChildTable:
     spec = CHILD_TABLES.get(str(table or ''))
     if spec is None:
@@ -368,7 +383,19 @@ def create_child_row(
     )
     if recovered is not None:
         cloud_id = str(recovered.get('id') or '').strip()
-        remember_judged_child_row(client, spec.cloud_table, recovered)
+        if spec.cloud_table == 'spore_measurements':
+            # Linked here, with its baseline (a photo's link waits for the
+            # image push's link commit, R2b).
+            from utils.cloud_sync_impl.baseline import measurement_snapshot_element
+            from utils.cloud_sync_impl.sync_commit import commit_child_link
+
+            observation_id, _obs_cloud_id, generation = _local_observation_binding(table, local_row)
+            version = recovered.get('row_version')
+            commit_child_link(
+                kind='measurement', local_id=int(local_row['id']), observation_id=observation_id,
+                link_generation=generation, cloud_id=cloud_id, baseline=measurement_snapshot_element(recovered),
+                row_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
+            )
         print(
             f'[cloud_sync] legacy recovery: {spec.label} {local_id} linked to cloud '
             f'{cloud_id} (no cloud write)',
@@ -387,20 +414,42 @@ def create_child_row(
     # a sync_key, which would stop every upload of this run).
     body.pop('desktop_id', None)
     body['sync_key'] = sync_key
+    op = _authorize_create(table, local_row, body, sync_key)
     if spec.cloud_table == 'observation_images':
         mark_child_create_pending(local_row.get('observation_id'))
     sync_fault_point('before_request', table=spec.cloud_table)
+    if not mark_child_op_sending(op):
+        raise ChildOpHeld(f'{op.unit_key}: its create was settled meanwhile', reason='settled',
+                          units=[op.unit_key])
     try:
-        rows = client._post(spec.cloud_table, body)
-    except CloudWriteRejectedError as exc:
-        if not is_sync_key_unique_violation(exc, spec.cloud_table):
+        rows = client._post(spec.cloud_table, body, op=op)
+    except CloudUploadRefusedError:
+        abandon_child_op(op)            # refused before anything ran: nothing was created
+        raise
+    except (CloudWriteRejectedError, WriteNoAnswerError) as exc:
+        if isinstance(exc, WriteNoAnswerError):
+            # Sent once and unanswered (sync_writer): the row's own key
+            # decides. Found: the INSERT landed and is adopted. Not found: it
+            # may not have landed, or landed and was deleted: uncertain,
+            # held and reported, never resent automatically (the user's
+            # "Upload again" ends it, redesign §2 "uncertain outcome").
+            if not read_child_rows(client, table, f'sync_key=eq.{sync_key}', limit=2):
+                hold_child_op_uncertain(op)
+                raise ChildOpHeld(f'{op.unit_key}: its create got no answer and no cloud row carries its '
+                                  f'sync key; uncertain, held', reason='uncertain', units=[op.unit_key]) from exc
+        elif not is_sync_key_unique_violation(exc, spec.cloud_table):
+            abandon_child_op(op)        # a definite refusal: nothing was created
             raise
-        remote = adopt_child_by_sync_key(
-            client, table, local_row, sync_key,
-            parent_cloud_id=parent_cloud_id, content_matches=content_matches,
-        )
+        try:
+            remote = adopt_child_by_sync_key(
+                client, table, local_row, sync_key,
+                parent_cloud_id=parent_cloud_id, content_matches=content_matches,
+            )
+        except Exception:
+            abandon_child_op(op)        # the row exists; its review decides it
+            raise
+        _acknowledge_create(op, spec, remote, local_row)
         cloud_id = str(remote.get('id') or '').strip()
-        remember_judged_child_row(client, spec.cloud_table, remote)
         print(
             f'[cloud_sync] {spec.label} {local_id}: create already landed; adopted '
             f'cloud {cloud_id} by sync key (no PATCH)',
@@ -409,7 +458,6 @@ def create_child_row(
         if count_adoption:
             _increment_sync_summary(summary, f'{spec.summary_prefix}_adopted')
         return cloud_id, remote
-    sync_fault_point('after_insert', table=spec.cloud_table)
     if isinstance(rows, list) and rows:
         cloud_id = str((rows[0] or {}).get('id') or '').strip()
     elif isinstance(rows, dict):
@@ -417,8 +465,88 @@ def create_child_row(
     else:
         cloud_id = ''
     if not cloud_id:
+        # Accepted without a row: its key decides at the next sync.
         raise CloudSyncError(f'{spec.label} {local_id}: create returned no id')
+    sync_fault_point('after_insert', table=spec.cloud_table)
+    returned = dict(rows[0] or {}) if isinstance(rows, list) else dict(rows)
+    _acknowledge_create(op, spec, returned, local_row)
     return cloud_id, None
+
+
+def _acknowledge_create(op, spec: ChildTable, row: dict, local_row: dict) -> None:
+    """A landed (or adopted) create's record ends, and the row's baseline
+    (the returned or judged row, at its version) is written in that same
+    commit. A measurement's link is installed there too (redesign §11.4
+    R2a), so no crash can leave a landed row consumed but unlinked. A
+    photo's link waits for its bytes (the image push's link commit; R2b
+    makes bytes part of the row)."""
+    from utils.cloud_sync_impl.baseline import image_snapshot_element, measurement_snapshot_element
+
+    cloud_id = str((row or {}).get('id') or '').strip()
+    version = (row or {}).get('row_version')
+    measurement = spec.cloud_table == 'spore_measurements'
+    parent_column = 'image_id' if measurement else 'observation_id'
+    acknowledge_child_op(
+        op,
+        # The row as created (or judged) is its first baseline: a later edit
+        # of either side is then a one-sided change, never a no-baseline one.
+        baseline=(measurement_snapshot_element if measurement else image_snapshot_element)(row)
+        if parent_column in (row or {}) else None,
+        row_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
+        cloud_id=cloud_id, local_id=_safe_local_id(local_row),
+        link=measurement,
+    )
+
+
+def _safe_local_id(local_row: dict) -> int | None:
+    try:
+        return int((local_row or {}).get('id') or 0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def _local_observation_binding(table: str, local_row: dict) -> tuple[int, str, int]:
+    """The local observation of a child row, its cloud id and link generation."""
+    spec = _spec(table)
+    connection = get_connection()
+    try:
+        if spec.cloud_table == 'observation_images':
+            row = connection.execute(
+                'SELECT id, cloud_id, sync_link_generation FROM observations WHERE id = ?',
+                (int((local_row or {}).get('observation_id') or 0),),
+            ).fetchone()
+        else:
+            row = connection.execute(
+                'SELECT o.id, o.cloud_id, o.sync_link_generation FROM images i '
+                'JOIN observations o ON o.id = i.observation_id WHERE i.id = ?',
+                (int((local_row or {}).get('image_id') or 0),),
+            ).fetchone()
+        connection.commit()
+    finally:
+        connection.close()
+    if row is None:
+        return 0, '', 0
+    return int(row[0]), str(row[1] or '').strip(), int(row[2] or 0)
+
+
+def _authorize_create(table: str, local_row: dict, body: dict, sync_key: str):
+    """The create's operation record (``child_writer.authorize_child``):
+    the binding, the review lock of the unlinked row and its collective
+    locks, the privacy hold and the outstanding-operation refusal, in one
+    transaction, before anything is sent. Raises :class:`ChildOpHeld`."""
+    spec = _spec(table)
+    kind = _CREATE_KINDS[spec.cloud_table]
+    local_id = _safe_local_id(local_row)
+    observation_id, obs_cloud_id, generation = _local_observation_binding(table, local_row)
+    unit = f'{kind}:local:{local_id}'
+    if not observation_id or not obs_cloud_id or not local_id:
+        raise ChildOpHeld(f'{unit}: its observation is not linked; not created', reason='binding', units=[unit])
+    return child_writer.authorize_child(
+        observation_id=observation_id, cloud_observation_id=obs_cloud_id, link_generation=generation,
+        kind=kind, unit_key=unit, op='create', account=str(body.get('user_id') or ''),
+        authority=AUTOMATIC,
+        expected_row_version=None, sent=dict(body), before={}, sync_key=sync_key, local_id=local_id,
+    )
 
 
 # The image push reserves its row through ``push_image_metadata``, which
@@ -450,120 +578,3 @@ def take_adopted_child(client, table: str, cloud_id: str) -> dict | None:
         return None
     return rows.pop((str(table), str(cloud_id)), None)
 
-
-def link_reviewed_key_pairs(
-    local_observation_id: int,
-    cloud_observation_id: str,
-    *,
-    remote_images: list[dict] | None,
-    remote_measurements: list[dict] | None,
-    pairs: set[tuple[str, int, str]] | None = None,
-) -> dict[str, list[tuple[int, str]]]:
-    """Explicit conflict resolution: link unlinked children to their own keyed rows.
-
-    Conflict review pairs an unlinked local image or measurement with the
-    cloud row carrying its ``sync_key`` (this database's own create, whose
-    answer was lost). Ordinary sync never links such a row when it differs;
-    once the owner resolves the conflict, the reviewed pair is linked locally
-    so either choice runs on the verified ``cloud_id`` path (PATCH by id, or
-    apply the cloud row). Only a row carrying the local key, under the
-    already-linked parent and not deleted, is linked; nothing is written to
-    the cloud. ``pairs`` limits the links to reviewed ``(table, local_id,
-    cloud_id)`` items (``'images'`` / ``'spore_measurements'``); ``None``
-    links every key pair of the observation (a whole-observation choice).
-    """
-    cloud_obs = str(cloud_observation_id or '').strip()
-    linked: dict[str, list[tuple[int, str]]] = {'images': [], 'spore_measurements': []}
-    if not cloud_obs:
-        return linked
-
-    def _active_by_key(rows) -> dict[str, dict]:
-        by_key: dict[str, dict] = {}
-        for row in rows or []:
-            key = local_sync_key(row)
-            if key and not str((row or {}).get('deleted_at') or '').strip():
-                by_key[key] = dict(row)
-        return by_key
-
-    def _wanted(table: str, local_id: int, cloud_id: str) -> bool:
-        return pairs is None or (table, int(local_id), str(cloud_id)) in pairs
-
-    remote_images_by_key = _active_by_key(remote_images)
-    remote_measurements_by_key = _active_by_key(remote_measurements)
-    conn = get_connection()
-    try:
-        if pairs is not None:
-            # A reviewed measurement brings its parent pair along: the parent
-            # image must be linked for the measurement's parent check, even
-            # when the image itself needed no choice.
-            remote_image_of = {
-                str(row.get('id') or '').strip(): str(row.get('image_id') or '').strip()
-                for row in remote_measurements or []
-            }
-            pairs = set(pairs)
-            for table, local_id, cloud_id in list(pairs):
-                if table != 'spore_measurements':
-                    continue
-                parent_row = conn.execute(
-                    'SELECT image_id FROM spore_measurements WHERE id = ?', (int(local_id),),
-                ).fetchone()
-                remote_parent = remote_image_of.get(str(cloud_id), '')
-                if parent_row is not None and parent_row[0] and remote_parent:
-                    pairs.add(('images', int(parent_row[0]), remote_parent))
-        keyed_tables = {
-            table for table in ('images', 'spore_measurements')
-            if 'sync_key' in {str(info[1]) for info in conn.execute(f'PRAGMA table_info({table})')}
-        }
-        if keyed_tables != {'images', 'spore_measurements'}:
-            # A database without keys holds no key pair to link.
-            return linked
-        image_rows = conn.execute(
-            'SELECT id, cloud_id, sync_key FROM images WHERE observation_id = ?',
-            (int(local_observation_id),),
-        ).fetchall()
-        for image_id, image_cloud_id, image_key in image_rows:
-            if str(image_cloud_id or '').strip():
-                continue
-            remote = remote_images_by_key.get(local_sync_key({'sync_key': image_key}))
-            if remote is None or str(remote.get('observation_id') or '').strip() != cloud_obs:
-                continue
-            remote_id = str(remote.get('id') or '').strip()
-            if remote_id and _wanted('images', image_id, remote_id):
-                conn.execute(
-                    'UPDATE images SET cloud_id = ? WHERE id = ? AND cloud_id IS NULL',
-                    (remote_id, int(image_id)),
-                )
-                linked['images'].append((int(image_id), remote_id))
-        measurement_rows = conn.execute(
-            'SELECT measurement.id, measurement.cloud_id, measurement.sync_key, image.cloud_id '
-            'FROM spore_measurements AS measurement '
-            'JOIN images AS image ON image.id = measurement.image_id '
-            'WHERE image.observation_id = ?',
-            (int(local_observation_id),),
-        ).fetchall()
-        for measurement_id, measurement_cloud_id, measurement_key, parent_cloud_id in measurement_rows:
-            if str(measurement_cloud_id or '').strip():
-                continue
-            remote = remote_measurements_by_key.get(local_sync_key({'sync_key': measurement_key}))
-            parent = str(parent_cloud_id or '').strip()
-            if remote is None or not parent or str(remote.get('image_id') or '').strip() != parent:
-                continue
-            remote_id = str(remote.get('id') or '').strip()
-            if remote_id and _wanted('spore_measurements', measurement_id, remote_id):
-                conn.execute(
-                    'UPDATE spore_measurements SET cloud_id = ? WHERE id = ? AND cloud_id IS NULL',
-                    (remote_id, int(measurement_id)),
-                )
-                linked['spore_measurements'].append((int(measurement_id), remote_id))
-        conn.commit()
-    finally:
-        conn.close()
-    for table, rows in linked.items():
-        for local_id, remote_id in rows:
-            print(
-                f'[cloud_sync] conflict resolution: {"image" if table == "images" else "measurement"} '
-                f'{local_id} linked to '
-                f'its keyed cloud row {remote_id} (no cloud write)',
-                flush=True,
-            )
-    return linked
