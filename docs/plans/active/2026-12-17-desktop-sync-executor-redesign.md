@@ -3404,6 +3404,15 @@ decisions §11.7 item 14; schema §10.6.
   Fixed (`_same_taxon`, `_restate_cloud_tuple`); on the isolated stack
   (scenario 11) the cloud row stays unchanged, the row ends `synced`, and a
   full pull keeps both sides. No owner decision is left for them.
+  The Codex review of the fix found two more losses, both fixed: a desktop
+  that holds the same provider id without its original form blanked the
+  cloud's (`NBIC:…`), and the name-only retry after a refused concept took
+  another common name for another taxon and cleared the assessment. Known
+  limits: picking a taxon in the desktop's dialog replaces the red list
+  category with what the installed taxonomy says, also with none (the dialog
+  shows it before Save); a pending concept from an older release, or a
+  different concept under the same scientific name, can keep an assessment
+  the web refreshed for that name.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this

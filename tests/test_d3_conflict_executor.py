@@ -183,6 +183,43 @@ def test_naming_the_concept_of_an_unresolved_cloud_taxon_keeps_its_assessment_an
         assert provider["source_system"] == "sporely"
 
 
+def test_the_same_provider_id_keeps_the_identifier_the_cloud_received():
+    """The desktop holds the same NorTaxa id without its original form: the
+    cloud's ``NBIC:53157`` is restated, never blanked."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "genus": "Inocybe", "species": "geophylla", "sporely_taxon_id": 625075,
+             "taxon_identity_state": "sporely_v2", "taxon_identity_proof": "external_id_resolution",
+             **_NORTAXA, "taxon_identity_raw_external_id": None}
+    remote = {"id": "5", "row_version": 1, "genus": "Inocybe", "species": "geophylla",
+              "selected_sporely_taxon_id": None, "taxon_identity_state": "external_unresolved", **_NORTAXA}
+
+    request, _carried = push.build_save_request(local, remote, {"identity"})
+
+    assert request.identity["provider"]["external_id"] == "53157"
+    assert request.identity["provider"]["raw_external_id"] == "NBIC:53157"
+
+
+@pytest.mark.parametrize(("species", "kept"), [("geophylla", True), ("rimosa", False)])
+def test_a_refused_concept_with_another_common_name_keeps_the_assessment(species, kept):
+    """The retry after a refused concept sends only the name. Another common
+    name is no other taxon, so the cloud's red list category stays."""
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    local = {"id": 1, "genus": "Inocybe", "species": "geophylla", "common_name": "silketrevlesopp",
+             "sporely_taxon_id": 625075, "taxon_identity_state": "sporely_v2",
+             "taxon_identity_proof": "taxonomy_v2_artifact", **_SPORELY}
+    remote = {"id": "5", "row_version": 1, "genus": "Inocybe", "species": species,
+              "common_name": "silky fibrecap", "selected_sporely_taxon_id": None, "taxon_identity_state": None,
+              **_NO_TUPLE, "red_list_category": "VU", "red_list_categories_json": {"NO": "VU"}}
+
+    request, _carried = push.build_save_request(local, remote, {"identity"}, withhold_identity=True)
+
+    assert request.identity["action"] == "clear"
+    assert request.changes["red_list_category"] == ("VU" if kept else None)
+    assert request.changes["red_list_categories_json"] == ({"NO": "VU"} if kept else None)
+
+
 def test_a_same_concept_save_restates_the_cloud_provider_tuple():
     """A web provider edit on the same concept is invisible to the identity
     key: a desktop name edit must not replace the cloud's tuple (Codex 6)."""

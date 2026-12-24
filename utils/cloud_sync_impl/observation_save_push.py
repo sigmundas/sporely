@@ -373,7 +373,9 @@ def _restate_cloud_tuple(operation: dict, remote: dict) -> None:
             operation.pop('fallback', None)
         return
     parts = [_text_or_none(remote_tuple[key]) for key in ('source_system', 'namespace', 'external_id')]
-    if parts == [(operation.get('provider') or {}).get(key) for key in ('source_system', 'namespace', 'external_id')]:
+    if all(parts) and parts == [
+            (operation.get('provider') or {}).get(key) for key in ('source_system', 'namespace', 'external_id')]:
+        operation['provider'] = remote_tuple        # with the id as the cloud received it
         return
     if not all(parts) or parts[0] == SPORELY_SOURCE_SYSTEM or not _same_scientific_name(operation, remote):
         return
@@ -387,9 +389,10 @@ def _restate_cloud_tuple(operation: dict, remote: dict) -> None:
 def _same_taxon(requested: dict, remote: dict) -> bool:
     """Whether a requested identity names the cloud's taxon: the same
     concept, or without one the same provider tuple and the same name up to
-    case and spacing. A concept sent to a row that holds none is the row's
-    taxon under the same scientific name, when the row has no provider
-    tuple or exactly the one sent with it (``_restate_cloud_tuple``)."""
+    case and spacing (the scientific name, where both have one). A concept
+    sent to a row that holds none is the row's taxon under the same
+    scientific name, when the row has no provider tuple or exactly the one
+    sent with it (``_restate_cloud_tuple``)."""
     name = _name_text
     current = _identity_columns_of(remote)
     concept = requested.get('selected_sporely_taxon_id')
@@ -403,7 +406,10 @@ def _same_taxon(requested: dict, remote: dict) -> bool:
         # The same concept is the same taxon, whatever its names or provider
         # tuple (an enrichment or a name edit, D0 §4.2): its assessment holds.
         return _same_identity({'selected_sporely_taxon_id': concept}, remote)
+    same_scientific_name = _same_scientific_name(requested, remote)
     for key, value in requested.items():
+        if key == 'common_name' and same_scientific_name:
+            continue        # another common name is no other taxon
         if key in _NAME_FIELDS:
             if name(value) != name(current.get(key)):
                 return False
