@@ -134,6 +134,55 @@ def test_a_tuple_enrichment_restates_the_cloud_assessment():
                                        "taxon_identity_raw_external_id": None, "species": "velutipes"}, plain)
 
 
+_NORTAXA = {"taxon_identity_source_system": "nortaxa", "taxon_identity_namespace": "nortaxa_taxon_id",
+            "taxon_identity_external_id": "53157", "taxon_identity_raw_external_id": "NBIC:53157"}
+_SPORELY = {"taxon_identity_source_system": "sporely", "taxon_identity_namespace": "sporely_taxon_id",
+            "taxon_identity_external_id": "625075", "taxon_identity_raw_external_id": None}
+_NO_TUPLE = dict.fromkeys(_NORTAXA)
+
+
+@pytest.mark.parametrize(("local_tuple", "cloud_tuple", "resolves", "species", "kept"), [
+    (_NORTAXA, _NORTAXA, True, "geophylla", True),
+    (_SPORELY, _NORTAXA, True, "geophylla", True),
+    (_SPORELY, _NO_TUPLE, True, "geophylla", True),
+    (_SPORELY, _NORTAXA, False, "geophylla", False),
+    (_SPORELY, _NORTAXA, True, "rimosa", False),
+    (_SPORELY, _NO_TUPLE, True, "rimosa", False),
+])
+def test_naming_the_concept_of_an_unresolved_cloud_taxon_keeps_its_assessment_and_tuple(
+    monkeypatch, local_tuple, cloud_tuple, resolves, species, kept,
+):
+    """The owner's 34 observations (2026-12-24): the cloud holds the taxon by
+    its provider id or only its name, the desktop also by its Sporely concept.
+    That is the same taxon: its red list category is restated, and the cloud's
+    provider tuple stays. Another taxon still clears the assessment."""
+    import utils.cloud_sync_impl.installed_taxonomy as installed
+    import utils.cloud_sync_impl.observation_save_push as push
+
+    monkeypatch.setattr(installed, "_installed_release_resolves_tuple", lambda *_args: resolves)
+    local = {"id": 1, "genus": "Inocybe", "species": "geophylla", "sporely_taxon_id": 625075,
+             "taxon_identity_state": "sporely_v2", "red_list_category": "LC", **local_tuple,
+             "taxon_identity_proof": "external_id_resolution" if local_tuple is _NORTAXA
+             else "taxonomy_v2_artifact"}
+    remote = {"id": "5", "row_version": 1, "genus": "Inocybe", "species": species,
+              "selected_sporely_taxon_id": None,
+              "taxon_identity_state": "external_unresolved" if cloud_tuple is _NORTAXA else None, **cloud_tuple,
+              "red_list_category": "LC", "red_list_categories_json": {"NO": "LC"}}
+
+    request, carried = push.build_save_request(local, remote, {"identity"})
+
+    assert "identity" in carried
+    assert (request.identity["action"], request.identity["sporely_taxon_id"]) == ("set_sporely", 625075)
+    assert request.changes["red_list_category"] == ("LC" if kept else None)
+    assert push.dependency_replaces_dependent("identity", local, remote) is not kept
+    provider = request.identity["provider"]
+    if kept and cloud_tuple is _NORTAXA:
+        assert (provider["source_system"], provider["external_id"]) == ("nortaxa", "53157")
+        assert request.identity["fallback"] == "external_unresolved"
+    elif local_tuple is _SPORELY:
+        assert provider["source_system"] == "sporely"
+
+
 def test_a_same_concept_save_restates_the_cloud_provider_tuple():
     """A web provider edit on the same concept is invisible to the identity
     key: a desktop name edit must not replace the cloud's tuple (Codex 6)."""

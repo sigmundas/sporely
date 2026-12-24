@@ -346,15 +346,59 @@ def _remote_provider_tuple(remote: dict) -> dict | None:
     }
 
 
+def _name_text(value) -> str:
+    return ' '.join(str(value or '').split()).casefold()
+
+
+def _same_scientific_name(requested: dict, remote: dict) -> bool:
+    """The same non-blank genus and species, up to case and spacing."""
+    return all(
+        _name_text(requested.get(column)) and _name_text(requested.get(column)) == _name_text(remote.get(column))
+        for column in ('genus', 'species')
+    )
+
+
+def _restate_cloud_tuple(operation: dict, remote: dict) -> None:
+    """Keep the cloud's provider tuple beside the Sporely concept it already
+    names: it is identification provenance (perhaps a web edit the identity
+    key cannot see), restated and never replaced by the desktop's. It names
+    the concept when the cloud holds that concept, or, on a row without one,
+    when the installed release resolves the tuple to it under the same name."""
+    remote_tuple = _remote_provider_tuple(remote)
+    if operation.get('action') != 'set_sporely' or remote_tuple is None:
+        return
+    if remote.get('selected_sporely_taxon_id') is not None:
+        if str(remote.get('selected_sporely_taxon_id')) == str(operation.get('sporely_taxon_id')):
+            operation['provider'] = remote_tuple
+            operation.pop('fallback', None)
+        return
+    parts = [_text_or_none(remote_tuple[key]) for key in ('source_system', 'namespace', 'external_id')]
+    if parts == [(operation.get('provider') or {}).get(key) for key in ('source_system', 'namespace', 'external_id')]:
+        return
+    if not all(parts) or parts[0] == SPORELY_SOURCE_SYSTEM or not _same_scientific_name(operation, remote):
+        return
+    from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
+
+    if _installed_release_resolves_tuple(*parts, int(operation['sporely_taxon_id'])):
+        operation['provider'] = remote_tuple
+        operation['fallback'] = 'external_unresolved'
+
+
 def _same_taxon(requested: dict, remote: dict) -> bool:
     """Whether a requested identity names the cloud's taxon: the same
     concept, or without one the same provider tuple and the same name up to
-    case and spacing."""
-    def name(value) -> str:
-        return ' '.join(str(value or '').split()).casefold()
-
+    case and spacing. A concept sent to a row that holds none is the row's
+    taxon under the same scientific name, when the row has no provider
+    tuple or exactly the one sent with it (``_restate_cloud_tuple``)."""
+    name = _name_text
     current = _identity_columns_of(remote)
     concept = requested.get('selected_sporely_taxon_id')
+    if concept is not None and remote.get('selected_sporely_taxon_id') is None:
+        tuple_columns = ('taxon_identity_source_system', 'taxon_identity_namespace', 'taxon_identity_external_id')
+        return _same_scientific_name(requested, remote) and (
+            _remote_provider_tuple(remote) is None
+            or _same_identity({column: requested.get(column) for column in tuple_columns}, remote)
+        )
     if concept is not None:
         # The same concept is the same taxon, whatever its names or provider
         # tuple (an enrichment or a name edit, D0 §4.2): its assessment holds.
@@ -494,14 +538,7 @@ def build_save_request(
         if name_only:
             identity = {key: identity[key] for key in ('genus', 'species', 'common_name')}
             identity['action'] = 'clear'
-        remote_tuple = _remote_provider_tuple(remote)
-        if identity.get('action') == 'set_sporely' and remote_tuple is not None \
-                and str(remote.get('selected_sporely_taxon_id')) == str(identity.get('sporely_taxon_id')):
-            # The cloud holds this concept with a provider tuple: its tuple is
-            # identification provenance (perhaps a web edit the identity key
-            # cannot see) and is restated, never replaced by the desktop's.
-            identity['provider'] = remote_tuple
-            identity.pop('fallback', None)
+        _restate_cloud_tuple(identity, remote)
         carried.add(BUNDLE_IDENTITY)
         if not _same_identity(_requested_identity_columns(identity), remote):
             # A taxon replacement carries the assessment (D0 §4.4): the
@@ -511,8 +548,9 @@ def build_save_request(
                 if BUNDLE_ASSESSMENT in restate:
                     carried.add(BUNDLE_ASSESSMENT)
                 if BUNDLE_ASSESSMENT in restate or _same_taxon(_requested_identity_columns(identity), remote):
-                    # The same taxon in other letters (case, whitespace): the
-                    # cloud's assessment still describes it and is restated
+                    # The same taxon in other letters (case, whitespace), or
+                    # now with its Sporely concept: the cloud's assessment
+                    # still describes it and is restated
                     # (taken locally as a default, never over a pending
                     # local assessment: ``acknowledge``).
                     changes['red_list_category'] = _json_value(remote.get('red_list_category'))
@@ -1709,6 +1747,7 @@ def dependency_replaces_dependent(dependency: str, local: dict, remote: dict) ->
         operation = build_identity_operation(local)
         if _restates_cloud_concept(operation, remote):
             return False        # the save restates the cloud's own concept
+        _restate_cloud_tuple(operation, remote)
         return not _same_taxon(_requested_identity_columns(operation), remote)
     if dependency == BUNDLE_POINT:
         return (_number(local.get('gps_latitude')), _number(local.get('gps_longitude'))) != (

@@ -1066,7 +1066,11 @@ direct writes and their own baselines until D6.
   as one `p_identity` operation, the point and country as one
   `p_location` operation. `species_guess`, `region_id`, `row_version` and
   server-owned columns are never sent. A taxon replacement carries the
-  assessment (the user's, or an explicit clear). A `clear` that would drop a
+  assessment (the user's, or an explicit clear). Naming the Sporely concept
+  of a taxon the cloud holds only by its provider id or name is no
+  replacement: under the same genus and species the cloud's assessment is
+  restated, and a cloud provider tuple the installed release resolves to
+  that concept is restated instead of the desktop's own. A `clear` that would drop a
   concept the cloud holds is sent only when the baseline proves the
   desktop's own Sporely selection and the name changed since; otherwise the
   identity is not sent. After a `refused` identity the rest is sent at the

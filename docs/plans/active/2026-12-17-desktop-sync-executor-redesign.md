@@ -2200,6 +2200,13 @@ S4c, S5 and S6 are replaced and will not be implemented.
     (`ui/cloud_conflict_dialog.py`): what a choice does stays as it is.
     Layout proposals go to the owner before the implementation.
 
+16. (2026-12-24, from the manual check.) **Removing a measured microscope
+    photo on the web should remove only its picture**: its measurements and
+    its place in the spore mosaic stay. Today the web soft-deletes the photo
+    row, so its measurements leave the web's count and the mosaic. This is the
+    2026-12-01 decision (option b of sporely-web's media-key-retirement plan)
+    applied to the web's delete button; it belongs there, with item 13 (f).
+
 ### 11.8 Stage records
 
 **R1 (2026-12-20, done; commits `d5b8b0c`, `8c1d43a`, `10cf11c`, `727c1c8`,
@@ -3388,6 +3395,15 @@ decisions §11.7 item 14; schema §10.6.
   the removed photo and its measurements, and the statistics text still counts
   them (n = 3), the known limit above. The manual check of release condition 3
   has passed with one desktop and the web; a second desktop was not used.
+- *The 37 changed observations of the owner's profile (2026-12-24).* Their
+  names agree on both sides; the desktop also holds the Sporely concept, which
+  production's active release does not contain, so the server keeps the
+  provider id. Checking what the first sync sends found a defect: naming the
+  concept counted as a new taxon and cleared the red list category (21 of the
+  37, in the cloud and then here), and observation 1523 lost its NorTaxa id.
+  Fixed (`_same_taxon`, `_restate_cloud_tuple`); on the isolated stack
+  (scenario 11) the cloud row stays unchanged, the row ends `synced`, and a
+  full pull keeps both sides. No owner decision is left for them.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
