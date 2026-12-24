@@ -3379,8 +3379,15 @@ decisions §11.7 item 14; schema §10.6.
   three measurements under the right photo, and the mosaic was rebuilt with
   three tiles. A Location edited on the web and on the desktop opened one
   review with exactly that field; the owner chose the cloud's value, and both
-  sides ended with it. Not done yet: the same clash with this device's value
-  chosen; a photo removed on the web followed by a desktop edit and two syncs.
+  sides ended with it.
+- *Manual check, done (2026-12-24, `2cd166d`).* The same clash with this
+  device's value chosen ended with it in the cloud. Then the first microscope
+  photo was removed on the web and Location edited here: no error and no
+  review, the cloud photo stays removed, the other photo and its measurement
+  stay, and the mosaic was rebuilt with one tile. The desktop keeps its copy of
+  the removed photo and its measurements, and the statistics text still counts
+  them (n = 3), the known limit above. The manual check of release condition 3
+  has passed with one desktop and the web; a second desktop was not used.
 - *Behaviour changes.* A measurement deleted here leaves the cloud, and the old
   scale bar when it is set again. A mosaic that shows a removed spore goes even
   while another child is under review. The folder switch and "Import to this
