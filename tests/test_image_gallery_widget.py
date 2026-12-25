@@ -335,6 +335,24 @@ def test_a_preserve_refresh_during_a_reveal_keeps_following_the_right_edge(qapp,
     assert scrollbar.value() == scrollbar.maximum()
 
 
+def test_new_items_drop_a_position_still_being_restored_for_the_previous_ones(qapp, tmp_path):
+    widget = ImageGalleryWidget("Images")
+    widget.resize(500, 140)
+    widget.show()
+    items = _build_gallery_items(tmp_path, count=12)
+    widget.set_items(items)
+    QTest.qWait(100)
+    scrollbar = widget._scroll.horizontalScrollBar()
+    assert scrollbar.maximum() > 0
+    widget._apply_pending_scroll("preserve", scrollbar.maximum() + 500)  # not reachable yet
+    assert widget._scroll_follow_timer.isActive()
+
+    widget.set_items(items)  # another observation opens
+    QTest.qWait(200)
+    assert scrollbar.maximum() > 0
+    assert scrollbar.value() == 0
+
+
 def test_a_center_request_queued_before_the_gallery_is_deleted_does_nothing(qapp, qtbot):
     from PySide6.QtCore import QCoreApplication, QEvent
 
