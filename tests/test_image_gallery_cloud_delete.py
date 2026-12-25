@@ -247,6 +247,7 @@ def test_mark_cloud_delete_pending_unticks_publish_checkbox_and_emits_change(tmp
 
     assert updated == 1
     assert widget._items[0]["publish_selected"] is False
+    assert widget._frames[0].publish_checkbox.isChecked() is False
     # After the auto-uncheck the surviving publish set is empty.
     assert emitted == [set()]
 
@@ -299,7 +300,11 @@ def test_refresh_cloud_states_removes_stale_uploaded_badge_for_synced_tombstone(
         },
     )
 
+    frame = widget._frames[0]
+    assert frame.cloud_badge is not None
     assert widget.refresh_cloud_states() == 1
+    assert widget._frames == [frame]  # updated in place
+    assert frame.cloud_badge is None
     assert widget._items[0]["cloud_state"] == CLOUD_IMAGE_STATE_DELETED
     assert widget._items[0]["cloud_uploaded"] is False
     assert ImageGalleryWidget._cloud_badge_visible(widget._items[0]) is False

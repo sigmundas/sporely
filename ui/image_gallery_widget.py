@@ -1850,35 +1850,48 @@ class ImageGalleryWidget(QGroupBox):
             return
         self._render_next_batch()
 
-    def _redraw_thumbnails(self, keys) -> None:
-        """Replace only these photos' thumbnails (a badge changed).
+    def _update_cloud_badge(self, frame: QFrame, item: dict) -> None:
+        """Show the item's cloud state on its thumbnail, replacing the badge there."""
+        old_badge = getattr(frame, "cloud_badge", None)
+        if old_badge is not None:
+            frame.cloud_badge_layout.removeWidget(old_badge)
+            old_badge.hide()
+            old_badge.deleteLater()
+        frame.cloud_badge = None
+        if not self._cloud_badge_visible(item):
+            return
+        badge = QLabel()
+        badge.setFixedSize(26, 26)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet("QLabel { background-color: transparent; border: none; }")
+        badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        if self._cloud_state_for_item(item) == CLOUD_IMAGE_STATE_DELETE_PENDING:
+            badge.setPixmap(_cloud_delete_pending_icon().pixmap(QSize(24, 24)))
+            badge.setToolTip(
+                self.tr(
+                    "Cloud copy marked for deletion. "
+                    "Sync to apply the change to Cloud."
+                )
+            )
+        else:
+            badge.setPixmap(_cloud_status_icon().pixmap(QSize(24, 24)))
+            badge.setToolTip(self.tr("Uploaded to Sporely Cloud"))
+        frame.cloud_badge_layout.addWidget(badge, 0, 0, alignment=Qt.AlignTop | Qt.AlignHCenter)
+        frame.cloud_badge = badge
 
-        The others stay in place, so the strip neither scrolls nor flickers.
-        A photo a running render has not reached yet is drawn by that render.
-        """
-        wanted = set(keys)
-        for index, old_frame in enumerate(self._frames):
-            item = self._items[index]
-            key = self._item_key(item)
-            if key not in wanted:
+    def _refresh_cloud_badges(self, items: list[dict]) -> None:
+        """Update these photos' badges and checkboxes on the thumbnails already
+        shown, so the strip neither scrolls nor flickers. A photo a running
+        render has not reached yet is drawn by that render."""
+        frames = {getattr(frame, "image_key", None): frame for frame in self._frames}
+        for item in items:
+            frame = frames.get(self._item_key(item))
+            if frame is None:
                 continue
-            old = getattr(old_frame, "_outer_container", old_frame)
-            position = self._grid.indexOf(old)
-            if position < 0:
-                continue
-            new = self._create_thumbnail_widget(item)
-            self._grid.removeWidget(old)
-            old.hide()
-            old.setParent(None)
-            old.deleteLater()
-            self._grid.insertWidget(position, new)
-            # Shown at once in the old one's place: a hidden widget takes no
-            # room, and a strip at its right edge would shrink and scroll.
-            new.setGeometry(old.geometry())
-            new.show()
-            frame = getattr(new, "_thumbnail_frame", new)
-            self._frames[index] = frame
-            self._set_frame_selected_state(frame, key in self._selected_keys)
+            self._update_cloud_badge(frame, item)
+            checkbox = getattr(frame, "publish_checkbox", None)
+            if checkbox is not None:
+                checkbox.setChecked(self._resolve_publish_checked_state(item))
 
     def _render_next_batch(self) -> None:
         generation = self._render_generation
@@ -2117,41 +2130,11 @@ class ImageGalleryWidget(QGroupBox):
             number_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             image_layout.addWidget(number_label, 0, 0, alignment=Qt.AlignTop | Qt.AlignLeft)
 
-        cloud_badge = None
-        cloud_badge_visible = self._cloud_badge_visible(item)
+        frame.cloud_badge_layout = image_layout
+        self._update_cloud_badge(frame, item)
         microscope_tag_text = str(item.get("microscope_tag_text") or "").strip() or None
         microscope_tag_color = item.get("microscope_tag_color")
         gps_tag_text = item.get("gps_tag_text")
-        if cloud_badge_visible:
-            top_center = QWidget()
-            top_center.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            top_center_layout = QVBoxLayout(top_center)
-            top_center_layout.setContentsMargins(0, 0, 0, 0)
-            top_center_layout.setSpacing(2)
-
-            if cloud_badge_visible:
-                item_cloud_state = ImageGalleryWidget._cloud_state_for_item(item)
-                cloud_badge = QLabel()
-                cloud_badge.setFixedSize(26, 26)
-                cloud_badge.setAlignment(Qt.AlignCenter)
-                cloud_badge.setStyleSheet(
-                    "QLabel { background-color: transparent; border: none; }"
-                )
-                cloud_badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-                if item_cloud_state == CLOUD_IMAGE_STATE_DELETE_PENDING:
-                    cloud_badge.setPixmap(_cloud_delete_pending_icon().pixmap(QSize(24, 24)))
-                    cloud_badge.setToolTip(
-                        self.tr(
-                            "Cloud copy marked for deletion. "
-                            "Sync to apply the change to Cloud."
-                        )
-                    )
-                else:
-                    cloud_badge.setPixmap(_cloud_status_icon().pixmap(QSize(24, 24)))
-                    cloud_badge.setToolTip(self.tr("Uploaded to Sporely Cloud"))
-                top_center_layout.addWidget(cloud_badge, 0, Qt.AlignHCenter)
-
-            image_layout.addWidget(top_center, 0, 0, alignment=Qt.AlignTop | Qt.AlignHCenter)
 
         center_badge = str(item.get("center_badge") or "").strip()
         if center_badge:
@@ -2379,7 +2362,6 @@ class ImageGalleryWidget(QGroupBox):
         frame.raw_halo_color = item.get("raw_halo_color")
         frame.thumb_label = thumb_label
         frame.publish_checkbox = publish_checkbox
-        frame.cloud_badge = cloud_badge
         frame._thumbnail_index_text = str(image_num) if image_num is not None else None
         selection_overlay = QWidget(frame)
         selection_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -2531,7 +2513,7 @@ class ImageGalleryWidget(QGroupBox):
         updated = 0
         publish_changed = False
         before = self._publish_state_snapshot()
-        redraw = []
+        updated_items: list[dict] = []
         for item in self._items:
             item_id = item.get("id")
             try:
@@ -2547,8 +2529,8 @@ class ImageGalleryWidget(QGroupBox):
                 self._publish_checked_by_key[key_int] = False
                 publish_changed = True
             updated += 1
-            redraw.append(self._item_key(item))
-        self._redraw_thumbnails(redraw)
+            updated_items.append(item)
+        self._refresh_cloud_badges(updated_items)
         if publish_changed:
             self._emit_publish_change(before)
         return updated
@@ -2572,7 +2554,7 @@ class ImageGalleryWidget(QGroupBox):
             if target is None or image_id in target:
                 item_ids.add(image_id)
         states = ImageDB.get_image_cloud_states(item_ids)
-        changed = []
+        changed: list[dict] = []
         for item in self._items:
             try:
                 image_id = int(item.get("id"))
@@ -2600,8 +2582,8 @@ class ImageGalleryWidget(QGroupBox):
                 item.get("cloud_tombstone_synced"),
             )
             if before != after:
-                changed.append(self._item_key(item))
-        self._redraw_thumbnails(changed)
+                changed.append(item)
+        self._refresh_cloud_badges(changed)
         return len(changed)
 
     def center_on_key(self, key) -> None:

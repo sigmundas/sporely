@@ -146,8 +146,8 @@ def test_height_and_scroll_carry_over(qtbot, window):
 
 
 def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
-    """Unchecking an uploaded photo changes its cloud badge. Only that
-    thumbnail is redrawn: the strip stays where it is on both pages, and a
+    """Unchecking an uploaded photo changes its cloud badge. The
+    thumbnails are not rebuilt: the strip stays where it is on both pages, and a
     quick second click at another spot reaches the photo shown there."""
     images = window.ids_for_test["images"]
     connection = get_connection()
@@ -175,7 +175,7 @@ def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
             bar.setValue(bar.maximum() - from_end)
             position = bar.value()
             assert position > 300
-            others = strip._frames[:-3]
+            frames = list(strip._frames)
             spots = []
             for image_id in clicked:
                 checkbox = strip._frame_for_key(image_id).publish_checkbox
@@ -189,7 +189,7 @@ def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
                 assert _states() == [expected, expected]
                 qtbot.wait(300)  # deferred layout, scroll and centre timers
                 assert bar.value() == position
-                assert strip._frames[:-3] == others  # not rebuilt
+                assert strip._frames == frames
                 assert strip.selected_keys() == {images[-2]}
                 assert strip._frame_for_key(images[-2])._thumbnail_selected
 
