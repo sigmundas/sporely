@@ -10,6 +10,8 @@ atlas is served and it shows only current public inputs
   object first and then its row (its tiles go with it), before anything is
   rendered: what the user removed never waits for a rebuild;
 - an atlas that already matches is accepted by reads alone;
+- an atlas larger than the cloud accepts shows fewer spores, spread evenly
+  (``select_atlas_sources``);
 - otherwise the atlas is rebuilt. A valid one stays served until its
   replacement is stored, also when the upload fails, and for good when its
   spores cannot be rendered here (a source file is missing).
@@ -282,7 +284,7 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
     """Bring the observation's served mosaic in line with ``run`` (module
     docstring); returns a ``MOSAIC_STATUS_*`` code. Errors of a read or a
     deletion propagate: the job stays owed."""
-    from utils.cloud_spore_mosaic import MOSAIC_PIPELINE_VERSION, sources_from_measurement_rows
+    from utils.cloud_spore_mosaic import MOSAIC_PIPELINE_VERSION, select_atlas_sources, sources_from_measurement_rows
 
     inputs = run.inputs
     rows = mosaic_measurements(run.rows) if inputs.spores_public else []
@@ -291,6 +293,13 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
     for measurement_id, reason in skipped:
         print(f'[cloud_sync]   Mosaic source skip m={measurement_id}: {reason}', flush=True)
     renderable = {str(source.cloud_measurement_id).strip() for source in sources}
+    # An atlas too large for the cloud shows fewer spores. ``renderable`` keeps
+    # them all: one left out for room is never one that cannot be rendered.
+    sources = select_atlas_sources(sources) if sources else sources
+    shows = {str(source.cloud_measurement_id).strip() for source in sources}
+    if len(shows) < len(renderable):
+        print(f'[cloud_sync] Mosaic obs {inputs.observation_id}: shows {len(shows)} of {len(renderable)} spores '
+              '(the largest image the cloud accepts)', flush=True)
     # What this desktop last verified: the digest (none while a run changes
     # what is served), the number of tiles and the object (none from an older
     # build).
@@ -299,7 +308,7 @@ def _push_spore_mosaic_for_observation(client, run: JobRun) -> str:
 
     served = _served_mosaics(client, inputs.cloud_id)
     matching = next((mosaic for mosaic in served if mosaic.version == MOSAIC_PIPELINE_VERSION and mosaic.tiles
-                     and signature == inputs.digests['mosaic'] and set(mosaic.tiles) == renderable
+                     and signature == inputs.digests['mosaic'] and set(mosaic.tiles) == shows
                      and len(rows) == len(inputs.mosaic_rows())), None)
     unchanged = matching is not None
     keep = matching or next((mosaic for mosaic in served if _shows_only(
