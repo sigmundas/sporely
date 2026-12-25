@@ -2,6 +2,11 @@
 
 All notable changes to Sporely are documented here.
 
+## Unreleased
+
+### Fixed
+- **The image strip stays where it is when you tick or untick a photo's cloud checkbox.** It used to jump back to the start.
+
 ## 2026-12-24 (desktop 1.1.0)
 
 Requires the server's save operation and photo inventory (sporely-web, D4a and D6; both are live). Against a server without them this version syncs nothing and says so. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
@@ -31,7 +36,6 @@ Requires the server's save operation and photo inventory (sporely-web, D4a and D
 - **Your data folder, sign-ins and keys are readable only by your user account.** At every start, Sporely sets its data folder, settings, databases and sign-in files to owner-only on macOS and Linux. Mushroom Observer keys are stored in the system keychain, and image previews go to a private temporary folder.
 - **Safer connections to other services.** The Artsobservasjoner and Artportalen sign-ins talk only to those services' own secure addresses, AI result links and the update notice open only Artsdatabanken, iNaturalist or Sporely's release page, and profile photos load only from Sporely Cloud. A failed cloud image download no longer replaces a good local file, calibration reference images upload only from Sporely's images folder, and linking an unlinked database to an account requires that the account owns all of its sampled observations.
 - **Thumbnails in the Analysis image strip could be cut in half.** After dragging the divider, or with a layout saved by an older version, the strip now keeps room for whole thumbnails and the plot gives way.
-- **The image strip stays where it is when you tick or untick a photo's cloud checkbox.** It used to jump back to the start.
 - **Some observations stayed "pending" after every sync.** When the desktop had confirmed an observation's species through a Norwegian species identifier the cloud held without a link, sync treated the two as a conflict and never settled. The desktop now sends its confirmed species to the cloud, and those observations stay synced after the next sync.
 
 ## 2026-11-22 (desktop 1.0.1)
