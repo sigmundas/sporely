@@ -559,6 +559,10 @@ def _plan_atlas(neutral_sources: Sequence[SporeMosaicSource], tile_size_px: int,
     )
 
 
+def _atlas_fits(width_px: int, height_px: int) -> bool:
+    return width_px * height_px <= MAX_ATLAS_PIXELS and max(width_px, height_px) <= MAX_ATLAS_EDGE_PX
+
+
 def select_atlas_sources(
     sources: Sequence[SporeCropSource], *, tile_size_px: int = DEFAULT_TILE_SIZE_PX,
 ) -> list[SporeCropSource]:
@@ -567,33 +571,29 @@ def select_atlas_sources(
     given order (so over the observation's photos). The same sources always
     give the same selection."""
     ordered = list(sources)
-    neutral, _cloud_index = _bind_cloud_ids(ordered)
-
-    def _layout(picked: Sequence[SporeMosaicSource]):
-        return _plan_atlas(picked, tile_size_px).layout
-
-    def _fits(layout) -> bool:
-        return (layout.mosaic_width_px * layout.mosaic_height_px <= MAX_ATLAS_PIXELS
-                and max(layout.mosaic_width_px, layout.mosaic_height_px) <= MAX_ATLAS_EDGE_PX)
-
-    layout = _layout(neutral)
-    if layout is None or _fits(layout):
+    layout = _plan_atlas(_bind_cloud_ids(ordered)[0], tile_size_px).layout
+    if layout is None or _atlas_fits(layout.mosaic_width_px, layout.mosaic_height_px):
         return ordered
     # Only spores that get a tile compete for the room.
-    placed = {cell.tile.source.item_id for cell in layout.cells}
-    candidates = [index for index, source in enumerate(neutral) if source.item_id in placed]
-    picked = candidates[:1]
-    fits, too_many = 1, len(candidates)
-    while too_many - fits > 1:
-        count = (fits + too_many) // 2
-        spread = [candidates[position * len(candidates) // count] for position in range(count)]
-        # (Planned again: the tile's shape follows the spores shown.)
-        layout = _layout([neutral[index] for index in spread])
-        if layout is not None and _fits(layout):
-            fits, picked = count, spread
-        else:
-            too_many = count
-    return [ordered[index] for index in picked]
+    by_id = {int(source.measurement_id): source for source in ordered}
+    plans = [(by_id[cell.tile.source.item_id], cell.tile.thumbnail_plan) for cell in layout.cells]
+
+    def _picked_fits(picked) -> bool:
+        # The tile's shape follows the spores shown, so a larger selection can
+        # fit where a smaller one, with a wider spore in it, does not.
+        crop = _plan_common_crop_impl([plan for _source, plan in picked], output_height_px=int(tile_size_px))
+        width, height = crop.output_tile_width, crop.output_tile_height
+        if len(picked) * width * height > MAX_ATLAS_PIXELS:
+            return False
+        cols, rows = select_grid_shape(len(picked), width, height, 1.0)
+        return _atlas_fits(cols * width, rows * height)
+
+    for count in range(len(plans) - 1, 1, -1):
+        picked = [plans[position * len(plans) // count] for position in range(count)]
+        if _picked_fits(picked):
+            return [source for source, _plan in picked]
+    single = next((entry for entry in plans if _picked_fits([entry])), plans[0])
+    return [single[0]]
 
 
 def build_spore_mosaic(
