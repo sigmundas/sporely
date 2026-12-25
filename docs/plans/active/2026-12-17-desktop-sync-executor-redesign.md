@@ -3451,7 +3451,7 @@ decisions §11.7 item 14; schema §10.6.
 **Follow-ups, in the owner's order where one was given:**
 1. Removing the picture of a measured photo keeps its measurements and its
    place in the mosaic: the web's delete button (§11.7 item 16) and the
-   desktop's untick (item 13 (f)). In
+   desktop's untick (item 13 (f)). Plan: sporely-web's `docs/plans/active/`
    `2026-10-20-media-key-retirement-and-cloud-copy-delete.md`.
 2. Update the 44 observations that are linked only through an old Norwegian
    taxon entry to the shared entry (owner decision 2026-12-25: after the
