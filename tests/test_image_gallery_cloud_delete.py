@@ -257,6 +257,23 @@ def test_mark_cloud_delete_pending_unticks_publish_checkbox_and_emits_change(tmp
     assert emitted == [set()]
 
 
+def test_a_refreshed_cloud_badge_stays_between_the_photo_and_the_buttons(tmp_path):
+    _ensure_qapp()
+    widget = ImageGalleryWidget("Images", show_delete=True, show_badges=True)
+    items = _mixed_cloud_items(tmp_path)
+    items[0]["has_measurements"] = True
+    widget.set_items(items)
+    frame = widget._frames[0]
+
+    def _order():
+        stack = [child for child in frame.thumb_label.parentWidget().children() if child.isWidgetType()]
+        return stack.index(frame.thumb_label), stack.index(frame.cloud_badge)
+
+    assert _order() == (0, 1)
+    widget.mark_cloud_delete_pending([1])
+    assert _order() == (0, 1)
+
+
 def test_mark_cloud_delete_pending_no_publish_change_no_signal(tmp_path):
     _ensure_qapp()
     widget = ImageGalleryWidget(

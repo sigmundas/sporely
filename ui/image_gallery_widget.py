@@ -1877,6 +1877,9 @@ class ImageGalleryWidget(QGroupBox):
             badge.setPixmap(_cloud_status_icon().pixmap(QSize(24, 24)))
             badge.setToolTip(self.tr("Uploaded to Sporely Cloud"))
         frame.cloud_badge_layout.addWidget(badge, 0, 0, alignment=Qt.AlignTop | Qt.AlignHCenter)
+        # Just above the photo: on small thumbnails the buttons overlap the badge.
+        badge.lower()
+        frame.cloud_badge_layout.itemAt(0).widget().lower()  # the photo
         frame.cloud_badge = badge
 
     def _refresh_cloud_badges(self, items: list[dict]) -> None:
