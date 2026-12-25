@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from database.models import (
     CLOUD_IMAGE_STATE_DELETE_PENDING,
@@ -145,9 +146,9 @@ def test_height_and_scroll_carry_over(qtbot, window):
 
 
 def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
-    """Unchecking an uploaded photo changes its cloud badge, which redraws the
-    strip. It stays where it is on both pages, also when the next checkbox is
-    clicked while that redraw is still running."""
+    """Unchecking an uploaded photo changes its cloud badge. Only that
+    thumbnail is redrawn: the strip stays where it is on both pages, and a
+    quick second click at another spot reaches the photo shown there."""
     images = window.ids_for_test["images"]
     connection = get_connection()
     connection.executemany("UPDATE images SET cloud_id = ? WHERE id = ?", [(f"cloud-{i}", i) for i in images])
@@ -157,46 +158,40 @@ def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
         cloud_sync.set_image_cloud_selected(image_id, True)
     strip = _strip(window)
     window.observations_tab.refresh_publish_checkbox_state()
-    strip.select_image(images[0])  # a redraw must not go back to the selected photo
+    strip.select_image(images[-2])
     window.resize(900, 900)
     bar = strip._scroll.horizontalScrollBar()
+    viewport = strip._scroll.viewport()
+    clicked = images[-3:-1]  # their checkboxes are in view at both positions
 
-    def _click(image_id):
-        qtbot.mouseClick(strip._frame_for_key(image_id).publish_checkbox, Qt.LeftButton)
+    def _states():
+        return [strip._items[images.index(image_id)]["cloud_state"] for image_id in clicked]
 
-    def _state(image_id):
-        return strip._items[images.index(image_id)]["cloud_state"]
-
-    def _settle():
-        qtbot.waitUntil(lambda: len(strip._frames) == IMAGES, timeout=5000)
-        qtbot.wait(300)  # deferred layout, scroll and centre timers
-
-    moved = []
     for page in ("observations_tab", "measure_tab"):
         _to(qtbot, window, page)
-        _settle()
-        bar.setValue(bar.maximum() - 30)  # near the end, not pinned to it
-        position = bar.value()
-        assert position > 300
-
-        _click(images[-2])
-        _settle()
-        assert _state(images[-2]) == CLOUD_IMAGE_STATE_DELETE_PENDING  # so the strip was redrawn
-        moved.append((page, "uncheck", bar.value() - position))
-
-        bar.setValue(position)
-        _click(images[-2])
-        _settle()
-        assert _state(images[-2]) == CLOUD_IMAGE_STATE_UPLOADED
-        moved.append((page, "check", bar.value() - position))
-
-        bar.setValue(position)
-        _click(images[0])
-        assert len(strip._frames) < IMAGES  # still being redrawn
-        _click(images[1])
-        _settle()
-        moved.append((page, "two quick clicks", bar.value() - position))
-    assert [entry for entry in moved if entry[2]] == []
+        qtbot.waitUntil(lambda: len(strip._frames) == IMAGES, timeout=5000)
+        qtbot.wait(300)
+        for from_end in (0, 30):
+            bar.setValue(bar.maximum() - from_end)
+            position = bar.value()
+            assert position > 300
+            others = strip._frames[:-3]
+            spots = []
+            for image_id in clicked:
+                checkbox = strip._frame_for_key(image_id).publish_checkbox
+                spots.append(checkbox.mapTo(viewport, checkbox.rect().center()))
+            for expected in (CLOUD_IMAGE_STATE_DELETE_PENDING, CLOUD_IMAGE_STATE_UPLOADED):
+                for spot in spots:  # quick clicks at fixed places in the strip
+                    target = viewport.childAt(spot)
+                    qtbot.mouseClick(target, Qt.LeftButton, pos=target.mapFrom(viewport, spot))
+                    QApplication.processEvents()
+                    assert bar.value() == position
+                assert _states() == [expected, expected]
+                qtbot.wait(300)  # deferred layout, scroll and centre timers
+                assert bar.value() == position
+                assert strip._frames[:-3] == others  # not rebuilt
+                assert strip.selected_keys() == {images[-2]}
+                assert strip._frame_for_key(images[-2])._thumbnail_selected
 
 
 def test_view_does_not_write_while_measure_holds_the_strip(qtbot, window):

@@ -1167,18 +1167,20 @@ class ImageGalleryWidget(QGroupBox):
             mode = "off"
         self._pending_scroll_mode = mode if mode != "off" else None
         if mode == "preserve" and self._scroll is not None:
-            self._hold_scroll_position()
+            scrollbar = self._scroll.horizontalScrollBar()
+            self._pending_scroll_restore = int(scrollbar.value()) if scrollbar is not None else None
+            self._pending_scroll_stick_to_end = bool(
+                scrollbar is not None
+                and int(scrollbar.maximum()) - int(scrollbar.value()) <= 2
+            )
         else:
             self._pending_scroll_restore = None
             self._pending_scroll_stick_to_end = False
-            if self._scroll_follow is not None and not self._follows_end(self._scroll_follow):
-                # A position still being restored belongs to the previous items.
-                self._scroll_follow_timer.stop()
-                self._scroll_follow = None
         if self._pending_scroll_mode is not None:
             # Cancel any pending center-request so it doesn't fight our
             # scroll intent once layout settles.
-            self._invalidate_center_requests()
+            self._center_request_generation += 1
+            self._center_request_key = None
         self._observation_load_generation += 1
         self._items = []
         for idx, item in enumerate(items):
@@ -1848,31 +1850,35 @@ class ImageGalleryWidget(QGroupBox):
             return
         self._render_next_batch()
 
-    def _hold_scroll_position(self) -> None:
-        """Make the next render put the strip back where it is now."""
-        scrollbar = self._scroll.horizontalScrollBar()
-        self._pending_scroll_mode = "preserve"
-        self._pending_scroll_restore = int(scrollbar.value()) if scrollbar is not None else None
-        self._pending_scroll_stick_to_end = bool(
-            scrollbar is not None
-            and int(scrollbar.maximum()) - int(scrollbar.value()) <= 2
-        )
+    def _redraw_thumbnails(self, keys) -> None:
+        """Replace only these photos' thumbnails (a badge changed).
 
-    def _redraw_in_place(self) -> None:
-        """Redraw the photos already shown (a badge changed) without moving the strip."""
-        # A render still running keeps its own scroll intent: the scrollbar's
-        # range is incomplete then, so its value is not the user's position.
-        if self._scroll is not None and not self._render_timer.isActive():
-            following = self._scroll_follow if self._scroll_follow_timer.isActive() else None
-            self._hold_scroll_position()
-            if following is not None:  # the last position is still being restored
-                (
-                    self._pending_scroll_mode,
-                    self._pending_scroll_restore,
-                    self._pending_scroll_stick_to_end,
-                ) = following
-            self._invalidate_center_requests()
-        self._render()
+        The others stay in place, so the strip neither scrolls nor flickers.
+        A photo a running render has not reached yet is drawn by that render.
+        """
+        wanted = set(keys)
+        for index, old_frame in enumerate(self._frames):
+            item = self._items[index]
+            key = self._item_key(item)
+            if key not in wanted:
+                continue
+            old = getattr(old_frame, "_outer_container", old_frame)
+            position = self._grid.indexOf(old)
+            if position < 0:
+                continue
+            new = self._create_thumbnail_widget(item)
+            self._grid.removeWidget(old)
+            old.hide()
+            old.setParent(None)
+            old.deleteLater()
+            self._grid.insertWidget(position, new)
+            # Shown at once in the old one's place: a hidden widget takes no
+            # room, and a strip at its right edge would shrink and scroll.
+            new.setGeometry(old.geometry())
+            new.show()
+            frame = getattr(new, "_thumbnail_frame", new)
+            self._frames[index] = frame
+            self._set_frame_selected_state(frame, key in self._selected_keys)
 
     def _render_next_batch(self) -> None:
         generation = self._render_generation
@@ -1955,11 +1961,7 @@ class ImageGalleryWidget(QGroupBox):
         return mode == "new_at_end" or (mode == "preserve" and stick_to_end)
 
     def _apply_scroll_follow(self) -> bool:
-        """Set the scroll position the pending request asks for.
-
-        True while it should be applied again: it follows the right edge, or
-        the layout has not grown far enough yet to reach the saved position.
-        """
+        """Set the scroll position the pending request asks for; True while it follows the end."""
         request = self._scroll_follow
         scrollbar = self._scroll.horizontalScrollBar() if self._scroll is not None else None
         if request is None or scrollbar is None:
@@ -1973,12 +1975,12 @@ class ImageGalleryWidget(QGroupBox):
         else:
             return False
         scrollbar.setValue(max(int(scrollbar.minimum()), min(int(scrollbar.maximum()), target)))
-        return follow_end or target > int(scrollbar.maximum())
+        return follow_end
 
     def _on_scroll_follow_tick(self) -> None:
         if self._apply_scroll_follow() and self._scroll_follow_retries > 0:
             # Thumbnail/layout updates can change the range after an
-            # apparently stable tick. Keep following the target
+            # apparently stable tick. Keep following the right edge
             # briefly instead of stopping at the first stable value.
             self._scroll_follow_retries -= 1
             self._scroll_follow_timer.start(16)
@@ -2529,6 +2531,7 @@ class ImageGalleryWidget(QGroupBox):
         updated = 0
         publish_changed = False
         before = self._publish_state_snapshot()
+        redraw = []
         for item in self._items:
             item_id = item.get("id")
             try:
@@ -2544,8 +2547,8 @@ class ImageGalleryWidget(QGroupBox):
                 self._publish_checked_by_key[key_int] = False
                 publish_changed = True
             updated += 1
-        if updated:
-            self._redraw_in_place()
+            redraw.append(self._item_key(item))
+        self._redraw_thumbnails(redraw)
         if publish_changed:
             self._emit_publish_change(before)
         return updated
@@ -2569,7 +2572,7 @@ class ImageGalleryWidget(QGroupBox):
             if target is None or image_id in target:
                 item_ids.add(image_id)
         states = ImageDB.get_image_cloud_states(item_ids)
-        changed = 0
+        changed = []
         for item in self._items:
             try:
                 image_id = int(item.get("id"))
@@ -2597,10 +2600,9 @@ class ImageGalleryWidget(QGroupBox):
                 item.get("cloud_tombstone_synced"),
             )
             if before != after:
-                changed += 1
-        if changed:
-            self._redraw_in_place()
-        return changed
+                changed.append(self._item_key(item))
+        self._redraw_thumbnails(changed)
+        return len(changed)
 
     def center_on_key(self, key) -> None:
         self._queue_center_on_key(key)
