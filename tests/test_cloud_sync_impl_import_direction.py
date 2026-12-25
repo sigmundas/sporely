@@ -140,11 +140,14 @@ OWNER_LAYERS: dict[str, int] = {
     "utils.cloud_sync_impl.reconcile_child": 8,
     # R4: a resolution as a local rebase decides on the comparison
     # (conflict detail) and builds per-row baselines (reconcile_child).
+    # The queued photo removals: a photo's row (reconcile_child) or only its
+    # picture; the child reconciler takes over the pictures removed elsewhere.
+    "utils.cloud_sync_impl.photo_release": 9,
     "utils.cloud_sync_impl.resolution": 9,
     # R2a part 2: the one per-row child reconciler acts through the photo
     # and measurement writers, the photo byte helpers and the anchors; the
     # mosaic backfill and the measurement repair push through it.
-    "utils.cloud_sync_impl.child_reconcile": 9,
+    "utils.cloud_sync_impl.child_reconcile": 10,
 }
 
 #: Owner modules allowed to import the facade at runtime (transitional; each

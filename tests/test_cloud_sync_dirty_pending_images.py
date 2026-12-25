@@ -119,6 +119,7 @@ def test_push_all_invokes_pending_local_image_dirty_scan(tmp_path, monkeypatch):
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             date TEXT,
@@ -262,6 +263,7 @@ def test_push_all_skips_pending_image_repair_scan_with_fresh_watermark(
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             date TEXT,
@@ -309,6 +311,7 @@ def test_push_all_metadata_only_skips_pending_local_image_scan(tmp_path, monkeyp
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             date TEXT,

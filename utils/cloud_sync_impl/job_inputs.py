@@ -75,7 +75,10 @@ class JobRun:
 def public_measurement_rows(cursor, observation_id: int) -> list[dict]:
     """The measurements both jobs may publish (module docstring), with the
     photo context they read."""
-    not_removed = ("AND NOT EXISTS (SELECT 1 FROM image_tombstones t WHERE t.deleted_cloud_id = i.cloud_id)"
+    # (A photo here whose removal is still queued loses only its picture:
+    # its measurements stay, ``photo_release``.)
+    not_removed = ("AND NOT EXISTS (SELECT 1 FROM image_tombstones t WHERE t.deleted_cloud_id = i.cloud_id "
+                   "AND (t.delete_synced_at IS NOT NULL OR COALESCE(t.intent, '') <> 'local'))"
                    if state._table_exists(cursor, 'image_tombstones') else '')
     result = cursor.execute(
         f"""

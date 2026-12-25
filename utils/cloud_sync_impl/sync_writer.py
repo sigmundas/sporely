@@ -54,6 +54,7 @@ LEGACY_PATHS: dict[str, str] = {
     'observation.reference_use': 'W21: sync_observation_reference_use RPC',
     # Photo rows.
     'photo.storage_keys': 'W17: set a photo row storage_path / original_storage_path',
+    'photo.release': 'release_observation_image_bytes RPC: a photo\'s picture leaves the cloud, its row stays',
     'photo.key_reservation': 'byte pipeline: reserve or release an anchor promotion key',
     # Derived rows and media.
     'mosaic.row': 'W13: spore_measurement_mosaics and tiles rows',
@@ -88,6 +89,7 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'observation.delete': (frozenset({'DELETE'}), r'rest/v1/(observations|observation_images)'),
     'observation.reference_use': (frozenset({'POST'}), r'rest/v1/rpc/sync_observation_reference_use'),
     'photo.storage_keys': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
+    'photo.release': (frozenset({'POST'}), r'rest/v1/rpc/release_observation_image_bytes'),
     'photo.key_reservation': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'mosaic.row': (frozenset({'POST', 'PATCH', 'DELETE'}),
                    r'rest/v1/(spore_measurement_mosaics|spore_measurement_mosaic_tiles)'),

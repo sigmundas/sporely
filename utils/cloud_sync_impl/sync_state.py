@@ -107,6 +107,49 @@ def _set_pending_original_key(observation_id: int | str, image_id: int | str, ke
     SettingsDB.set_setting(f'sporely_cloud_image_original_pending_{observation_id}_{image_id}', key)
 
 
+# The release of a photo's cloud picture (``photo_release``): what was asked
+# for, written before the request, so a lost answer or an unfinished object
+# deletion is asked for again under the same id (the server then replays its
+# stored answer). Kept until the objects are deleted.
+def _image_release_key(observation_id: int | str, image_id: int | str) -> str:
+    return f'sporely_cloud_picture_release_{observation_id}_{image_id}'
+
+
+def _load_image_release(observation_id: int | str, image_id: int | str) -> dict | None:
+    try:
+        value = json.loads(SettingsDB.get_setting(_image_release_key(observation_id, image_id), '') or 'null')
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) and value.get('release_id') else None
+
+
+def _store_image_release(observation_id: int | str, image_id: int | str, release: dict | None, *,
+                         cursor=None) -> None:
+    key, value = _image_release_key(observation_id, image_id), json.dumps(release) if release else ''
+    if cursor is None:
+        SettingsDB.set_setting(key, value)
+    else:
+        cursor.execute('INSERT INTO settings (key, value) VALUES (?, ?) '
+                       'ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value))
+
+
+def _unfinished_image_releases(cursor) -> dict[tuple[int, int], dict]:
+    """Every unfinished release, by local observation and image id."""
+    prefix = 'sporely_cloud_picture_release_'
+    found = {}
+    for key, value in cursor.execute("SELECT key, value FROM settings WHERE substr(key, 1, ?) = ? AND value <> ''",
+                                     (len(prefix), prefix)).fetchall():
+        observation_id, _, image_id = key[len(prefix):].partition('_')
+        found[(int(observation_id), int(image_id))] = json.loads(value)
+    return found
+
+
+def _image_releases(observation_id: int | str) -> dict[int, dict]:
+    """The observation's unfinished releases, by local image id."""
+    return {image_id: release for (owner, image_id), release
+            in _with_state_cursor(False, _unfinished_image_releases).items() if owner == int(observation_id)}
+
+
 def _cloud_metadata_only_image_ids(observation_id: int | str) -> set[int]:
     raw = SettingsDB.get_setting(_cloud_metadata_only_image_ids_key(observation_id), '[]')
     try:

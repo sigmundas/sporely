@@ -474,9 +474,8 @@ def _ensure_metadata_only_microscope_image_for_public_spores(
             if write_purpose is None:
                 raise CloudSyncError(f'image {local_image_id}: its anchor purpose is owed and no row writer was given')
             write_purpose(remote_row, desired_purpose)
-        # (Already linked: validated, never linked again. A photo moved since
-        # the read keeps its cleared link and the removal of its old row.)
-        _cancel_microscope_anchor_tombstones(obs_local_id, local_image_id, remote_cloud_id)
+        # (Already linked: validated, never linked again. A removal still
+        # queued is the removal sender's, ``photo_release.release_picture``.)
         _set_cloud_image_metadata_only_state(
             obs_local_id,
             local_image_id,

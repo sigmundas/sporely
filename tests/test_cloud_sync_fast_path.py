@@ -251,7 +251,7 @@ def test_a_queued_photo_removal_makes_its_synced_observation_part_of_the_push(tm
     monkeypatch.setattr(
         cloud_sync,
         "push_observation_photo_removals",
-        lambda client, obs_id, cloud_id: order.append(("removals", obs_id, cloud_id))
+        lambda client, obs_id, cloud_id, **_k: order.append(("removals", obs_id, cloud_id))
         or ["obs 604: could not sync cloud image tombstone cloud-image-3694"],
     )
 

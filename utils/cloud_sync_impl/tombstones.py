@@ -1,4 +1,4 @@
-"""Local image tombstones and queued measurement deletions (the photos' queue is sent per observation by ``reconcile_child.push_observation_photo_removals``).
+"""Local image tombstones and queued measurement deletions (the photos' queue is sent per observation by ``photo_release.push_observation_photo_removals``).
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S3 of the cloud-sync extraction.

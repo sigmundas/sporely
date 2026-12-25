@@ -504,13 +504,13 @@ def test_delete_cloud_copy_regression_end_to_end(monkeypatch, tmp_path):
             self.soft_delete_calls.append((cloud_image_id, deleted_at))
 
     from tests.sync_state_helpers import route_tombstones_to_fake
-    from utils.cloud_sync_impl import image_policy
+    from utils.cloud_sync_impl import photo_release
 
     route_tombstones_to_fake(monkeypatch)
     # (The retained image is a field photo, no anchor; this fixture's schema
     # predates the columns the anchor check reads.)
-    monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor", lambda _id: False)
-    monkeypatch.setattr(image_policy, "microscope_image_requires_owner_sync_anchor", lambda _id: False)
+    monkeypatch.setattr(photo_release, "microscope_image_requires_public_spore_anchor", lambda _id: False)
+    monkeypatch.setattr(photo_release, "microscope_image_requires_owner_sync_anchor", lambda _id: False)
     client = _FakeCloudClient()
     warnings = send_queued_removals(client)
     assert warnings == []

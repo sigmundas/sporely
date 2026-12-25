@@ -340,6 +340,11 @@ from utils.cloud_sync_impl.sync_state import (  # noqa: F401  (facade re-export)
     _cloud_metadata_only_image_ids,
     _cloud_metadata_only_image_ids_key,
     _explicit_image_restore_source,
+    _image_release_key,
+    _unfinished_image_releases,
+    _image_releases,
+    _load_image_release,
+    _store_image_release,
     _explicit_image_restore_source_key,
     _load_local_cloud_media_signature,
     _load_pending_image_promotion_key,
@@ -1263,6 +1268,19 @@ from utils.cloud_sync_impl.measurement_decision import (  # noqa: F401  (facade 
     classify_measurement,
     measurement_projection,
 )
+from utils.cloud_sync_impl.photo_release import (  # noqa: F401  (facade re-export)
+    TOMBSTONE_RELEASED,
+    _authorize_release,
+    _cloud_measurements_need_row,
+    _deliver_release,
+    _finish_release,
+    _names_another_picture,
+    _untick_photo,
+    adopt_released_pictures,
+    finish_cancelled_releases,
+    push_observation_photo_removals,
+    release_picture,
+)
 from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-export)
     _baseline_children,
     _measurement_observation,
@@ -1286,7 +1304,6 @@ from utils.cloud_sync_impl.reconcile_child import (  # noqa: F401  (facade re-ex
     _in_flight_bound_passed,
     send_measurement_deletion,
     send_photo_tombstone,
-    push_observation_photo_removals,
     TOMBSTONE_SENT,
     TOMBSTONE_NOTHING,
     TOMBSTONE_MOVED,
@@ -6975,7 +6992,9 @@ class SporelyCloudClient(
             digest_source = f'{self.user_id}/{str(obs_cloud_id or "").strip()}/{safe_name}'
             normalized_image_id = hashlib.sha1(digest_source.encode('utf-8')).hexdigest()[:16]
         return _normalize_cloud_media_key(
-            f'{self.user_id}/{str(obs_cloud_id or "").strip()}/originals/{normalized_image_id}/{safe_name}'
+            # (A new key each time: a removed original's key is retired for good.)
+            f'{self.user_id}/{str(obs_cloud_id or "").strip()}/originals/{normalized_image_id}/'
+            f'{uuid.uuid4().hex}/{safe_name}'
         )
 
     def push_image_metadata(
@@ -7191,6 +7210,24 @@ class SporelyCloudClient(
         )
         rows = self._patch(path, {'storage_path': None}, write='photo.key_reservation', returning=True)
         return bool(rows)
+
+    def release_image_bytes(self, cloud_image_id: str, release: dict) -> dict:
+        """Take a microscope photo's picture out of the cloud and keep its
+        row (``release_observation_image_bytes``): one server transaction
+        that clears the row's keys and every key of its measurements and
+        cover naming them, and retires them for good. ``release`` names the
+        attempt and the keys its row was read with; the same attempt asked
+        for again answers the same. Returns the server's answer, with the
+        objects to delete."""
+        answer = self._rpc('release_observation_image_bytes', {
+            'p_release_id': release['release_id'], 'p_image_id': int(cloud_image_id),
+            'p_expected_storage_path': release.get('storage_path'),
+            'p_expected_original': release.get('original_storage_path'),
+            'p_metadata_purpose': release['purpose'],
+        }, write='photo.release')
+        if not isinstance(answer, dict) or not answer.get('status'):
+            raise CloudSyncError('release_observation_image_bytes: unreadable answer')
+        return answer
 
     def _photo_upload_worker(self, observation_id: int | None, image_id: int | None, cloud_image_id: str,
                              recovery_authorized: bool) -> CloudflareMediaWorkerClient:
@@ -8015,6 +8052,15 @@ class SporelyCloudClient(
             mosaic_path = _normalize_cloud_media_key((row or {}).get('storage_key'))
             if mosaic_path:
                 storage_paths.add(mosaic_path)
+        # Pictures taken out of their row whose objects are not deleted yet
+        # (``photo_release``): no row names them any more.
+        for release in _with_state_cursor(False, _unfinished_image_releases).values():
+            if release.get('obs_cloud_id') == cloud_id:
+                full_path = _normalize_cloud_media_key(release.get('storage_path'))
+                original_path = _normalize_cloud_media_key(release.get('original_storage_path'))
+                storage_paths.update(media_variant_key(full_path, variant) if variant else full_path
+                                     for variant in ('', 'thumb', 'small', 'medium') if full_path)
+                storage_paths.update(filter(None, [original_path]))
 
         if storage_paths:
             storage_start = _cloud_sync_perf_counter() if _CLOUD_DEBUG_TIMING else None
@@ -9051,6 +9097,8 @@ def _push_all_once(
         if str(cursor.execute('SELECT cloud_id FROM observations WHERE id = ?', (observation_id,)).fetchone()[0]
                or '').strip() in listed
     ]
+    # (An unfinished picture release of a photo ticked again is settled by it.)
+    owed_ids += [observation_id for observation_id, _image_id in _unfinished_image_releases(cursor)]
     owed_jobs = f" OR id IN ({','.join(str(value) for value in owed_ids)})" if owed_ids else ''
     # A queued photo removal is the observation's own work (R2a): a quiet
     # sync visits it, so an unchecked photo leaves the cloud views even when
@@ -9142,7 +9190,8 @@ def _push_all_once(
                     continue
                 # The observation's queued photo removals, before its children
                 # are read (the read then shows them removed).
-                errors.extend(push_observation_photo_removals(client, int(obs['id']), cloud_id))
+                errors.extend(push_observation_photo_removals(client, int(obs['id']), cloud_id,
+                                                              media=sync_images))
                 # R2a: one coherent read of the children; every child
                 # decision of this push comes from it (a refused read stops
                 # this observation, never a fallback to separate reads).

@@ -311,7 +311,7 @@ class _PromotionSyncClient(cloud_sync.SporelyCloudClient):
         self.delete_calls.append(str(path))
 
 
-def _setup_bare_anchor_case(tmp_path, monkeypatch, *, fail_uploads: int = 0):
+def _setup_bare_anchor_case(tmp_path, monkeypatch, *, fail_uploads: int = 0, ticked: bool = True):
     """One observation with a single linked microscope image whose remote
     row is a bare metadata anchor (storage_path NULL)."""
     db_path = _create_sync_db(tmp_path)
@@ -326,6 +326,11 @@ def _setup_bare_anchor_case(tmp_path, monkeypatch, *, fail_uploads: int = 0):
     )
     _patch_db_connections(monkeypatch, db_path)
     monkeypatch.setattr(cloud_sync, "is_full_resolution_original_sync_enabled", lambda: False)
+    # This desktop knows the row as an anchor without a picture (else its
+    # picture was removed elsewhere, and the photo is unticked).
+    cloud_sync._set_cloud_image_metadata_only_state(465, 1761, True)
+    if ticked:
+        cloud_sync._mark_cloud_image_storage_intent_initialized(465, [1761])
 
     remote_rows = [
         {
@@ -561,8 +566,7 @@ def test_protected_metadata_only_anchor_is_never_promoted(tmp_path, monkeypatch)
     never promoted: the intent initializer defaults it local-only, so its
     bytes are not wanted. (R2b: the observation-wide anchor helper's
     "protected" list is gone; the protection is the photo's byte intent.)"""
-    db_path, _image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch)
-    cloud_sync._set_cloud_image_metadata_only_state(465, 1761, True)
+    db_path, _image_path, client, prepare_cb, obs = _setup_bare_anchor_case(tmp_path, monkeypatch, ticked=False)
 
     assert _push(client, obs, prepare_cb) is True
 

@@ -85,6 +85,13 @@ class _OwnerSyncChainClient(_ChainClient):
             self.remote_images[-1].setdefault("row_version", 1)
         return result
 
+    def _get(self, path):
+        match = _ID_FILTER.search(str(path or ""))
+        if str(path or "").startswith("observation_images?") and match:
+            row = self._row_for_cloud_id(match.group(1))
+            return [dict(row)] if row is not None else []
+        return super()._get(path)
+
     def _patch(self, path, payload, **_write_kw):
         self.patches.append((str(path), dict(payload or {})))
         super()._patch(path, payload)
@@ -369,7 +376,7 @@ def test_public_microscopy_parent_is_never_retired_by_this_path(db, monkeypatch)
     assert harness.client.soft_deleted == []
 
 
-def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_parent(db, monkeypatch):
+def test_explicit_tombstone_keeps_the_parent_owner_measurements_need(db, monkeypatch):
     db_path, tmp_path = db
     _seed_917_image(db_path, tmp_path)
     harness = _harness(monkeypatch, db_path, tmp_path, real_tombstones=True)
@@ -383,9 +390,10 @@ def test_explicit_tombstone_is_cancelled_while_owner_measurements_need_the_paren
         obs_cloud_id = conn.execute("SELECT cloud_id FROM observations WHERE id = 1").fetchone()[0]
     finally:
         conn.close()
-    cloud_sync.push_observation_photo_removals(harness.client, 1, obs_cloud_id)
+    assert cloud_sync.push_observation_photo_removals(harness.client, 1, obs_cloud_id) == []
 
-    assert models.ImageDB.get_image_tombstone_by_deleted_cloud_id(cloud_image_id) is None, "cancelled"
+    # (The row holds no picture: there is nothing to remove.)
+    assert models.ImageDB.get_image_tombstone_by_deleted_cloud_id(cloud_image_id) is None
     assert harness.client.soft_deleted == []
 
 

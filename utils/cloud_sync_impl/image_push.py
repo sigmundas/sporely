@@ -479,8 +479,8 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
             client.push_image_metadata(img, obs_cloud_id, storage_path, remote_row=remote,
                                        **({'attached': True} if uploaded else {}))
         _commit_photo_link(obs_id, local_image_id, img_cloud_id)
-        if storage_path:
-            _set_cloud_image_metadata_only_state(obs_id, local_image_id, False)
+        if storage_path or str(img.get('image_type') or '').strip().lower() == 'microscope':
+            _set_cloud_image_metadata_only_state(obs_id, local_image_id, not storage_path)
         if promotion_key:
             # Cleared last: until this device counts the photo as uploaded,
             # its key names bytes that unchecking it must still remove.

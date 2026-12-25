@@ -36,6 +36,7 @@ from database import schema
 from database.models import ImageDB, MeasurementDB, ObservationDB
 from utils import cloud_sync
 from utils.cloud_sync_impl import fault_injection
+from utils.r2_storage import media_variant_key
 from tests.save_observation_server import SaveObservationServer, bump_row_version
 from tests.test_sync_key_observation_identity import (
     USER_ID,
@@ -213,6 +214,8 @@ class ChildCloud:
                 return _FakeResponse(200, [])
             if table == "rpc" and path == "rpc/get_observation_child_inventory":
                 return self._child_inventory(str(headers.get("x-fake-user") or USER_ID), dict(payload or {}))
+            if table == "rpc" and path == "rpc/release_observation_image_bytes":
+                return self._release_image_bytes(dict(payload or {}))
             if table == "rpc":
                 answered = self.saves.handle(
                     str(headers.get("x-fake-user") or USER_ID), path.split("/", 1)[-1], payload,
@@ -279,6 +282,36 @@ class ChildCloud:
             gone = {str(r["id"]) for r in rows}
             self.derived[_TILES] = [t for t in self.derived[_TILES] if str(t["mosaic_id"]) not in gone]
         return _FakeResponse(204)
+
+    def _release_image_bytes(self, payload: dict) -> _FakeResponse:
+        """``release_observation_image_bytes`` (sporely-web migration
+        20261126120000), as far as one owner's client sees it."""
+        self.releases = getattr(self, "releases", {})
+        release_id, image_id = payload["p_release_id"], payload["p_image_id"]
+        if release_id in self.releases:
+            return _FakeResponse(200, {**self.releases[release_id], "replayed": True})
+        row = next((r for r in self.tables["observation_images"] if r["id"] == image_id), None)
+        keys = [row.get("storage_path"), row.get("original_storage_path")] if row else []
+        status = getattr(self, "release_status", None) or (
+            "not_found" if row is None else "deleted" if row.get("deleted_at") else
+            "row_changed" if keys != [payload["p_expected_storage_path"], payload["p_expected_original"]]
+            or not any(keys) else "released")
+        if status != "released":
+            return _FakeResponse(200, {"status": status, "image_id": image_id})
+        gone = sorted({v for k in keys if k for v in (k, media_variant_key(k, "thumb"))})
+        self.edit_elsewhere("observation_images", image_id, storage_path=None, original_storage_path=None,
+                            metadata_purpose=payload["p_metadata_purpose"])
+        for table in ("spore_measurements", "observations"):
+            for other in self.tables[table]:
+                cleared = {c: None for c in ("image_key", "thumb_key") if other.get(c) in gone}
+                if cleared:
+                    self.edit_elsewhere(table, other["id"], **cleared)
+        self.releases[release_id] = {"status": "released", "image_id": image_id, "delete_keys": gone,
+                                     "purpose": payload["p_metadata_purpose"], "replayed": False}
+        if getattr(self, "lose_release_answer", False):
+            self.lose_release_answer = False
+            raise requests.Timeout("read timed out after the release landed")
+        return _FakeResponse(200, self.releases[release_id])
 
     def _child_inventory(self, user_id: str, payload: dict) -> _FakeResponse:
         """``get_observation_child_inventory`` (D6, one snapshot): NULL for a

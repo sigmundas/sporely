@@ -165,6 +165,7 @@ class _PushAllImageClient(cloud_sync.SporelyCloudClient):
         self.storage_remove_calls: list[list[str]] = []
         self.patch_calls: list[tuple[str, dict]] = []
         self.reserve_calls: list[tuple[str, str]] = []
+        self.image_release_calls: list[str] = []
         self.release_calls: list[tuple[str, str]] = []
 
     def push_observation(self, obs, remote_obs=None, **kwargs):
@@ -318,6 +319,19 @@ class _PushAllImageClient(cloud_sync.SporelyCloudClient):
 
     def _storage_remove(self, paths: list[str], **_write_kw) -> None:
         self.storage_remove_calls.append([str(path) for path in paths])
+
+    def _get(self, path: str, *args, **kwargs):
+        if str(path).startswith("observation_images?id=eq."):
+            cloud_id = str(path).split("observation_images?id=eq.", 1)[1].split("&", 1)[0]
+            return [dict(row) for row in self.remote_images if str(row.get("id") or "") == cloud_id]
+        return super()._get(path, *args, **kwargs)
+
+    def release_image_bytes(self, cloud_image_id: str, release: dict) -> dict:
+        self.image_release_calls.append(str(cloud_image_id))
+        [row] = [row for row in self.remote_images if str(row.get("id") or "") == str(cloud_image_id)]
+        keys = [key for key in (row["storage_path"], row["original_storage_path"]) if key]
+        row.update(storage_path=None, original_storage_path=None)
+        return {"status": "released", "delete_keys": keys}
 
     def _patch(self, path: str, payload: dict, **_write_kw):
         body = dict(payload or {})
@@ -507,6 +521,14 @@ def _setup_push_all_existing_media_case(tmp_path, monkeypatch):
     )
 
 
+def _drop_queued_removal(db_path) -> None:
+    """The photo of ``_setup_push_all_tombstone_cleanup_case`` without its
+    queued removal: only the checkbox says that it is not wanted."""
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM image_tombstones WHERE deleted_cloud_id = 'cloud-image-11'")
+        conn.commit()
+
+
 def _setup_push_all_tombstone_cleanup_case(
     tmp_path,
     monkeypatch,
@@ -646,10 +668,9 @@ def _setup_push_all_tombstone_cleanup_case(
             f"{client.user_id}/cloud-obs-1/"
             f"{int(local_image['sort_order'])}_{legacy_ms}.jpg"
         )
-        original_storage_path = client._build_original_storage_path(
-            "cloud-obs-1",
-            str(local_image["cloud_id"]),
-            str(local_image["filepath"]),
+        original_storage_path = (
+            f"{client.user_id}/cloud-obs-1/originals/{local_image['cloud_id']}/"
+            f"{Path(str(local_image['filepath'])).name}"
         )
         remote_images.append(
             {
@@ -663,7 +684,7 @@ def _setup_push_all_tombstone_cleanup_case(
                 "storage_path": storage_path,
                 "original_storage_path": original_storage_path,
                 "original_filename": Path(str(local_image["filepath"])).name,
-                "deleted_at": "",
+                "deleted_at": None,
             }
         )
 
@@ -1081,7 +1102,7 @@ def _tombstones_to_harness_fakes(monkeypatch):
 def _record_tombstone_sends(monkeypatch, *, fail: Exception | None = None) -> list:
     """The queue drain's per-row sender, recorded (its versioned write is
     tested against the versioned double in ``test_sync_r2a_children``)."""
-    import utils.cloud_sync_impl.reconcile_child as reconcile_child
+    import utils.cloud_sync_impl.photo_release as photo_release
 
     calls = []
 
@@ -1089,9 +1110,9 @@ def _record_tombstone_sends(monkeypatch, *, fail: Exception | None = None) -> li
         if fail is not None:
             raise fail
         calls.append((tombstone["deleted_cloud_id"], tombstone["deleted_at"]))
-        return True
+        return photo_release.TOMBSTONE_NOTHING
 
-    monkeypatch.setattr(reconcile_child, "send_photo_tombstone", _send)
+    monkeypatch.setattr(photo_release, "send_photo_tombstone", _send)
     return calls
 
 
@@ -1972,6 +1993,7 @@ def test_push_all_blocks_privacy_slot_limit_and_continues_to_next_row(tmp_path, 
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             date TEXT,
@@ -2057,6 +2079,7 @@ def test_push_all_marks_image_too_large_as_retryable_and_keeps_next_row_moving(t
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             date TEXT,
@@ -2637,12 +2660,12 @@ def test_push_all_skips_image_prep_for_tombstone_only_cleanup(
     assert "measurements pushed" in output
 
 
-def test_measurement_cleanup_preserves_unchecked_cloud_backed_microscope(
+def test_measurement_cleanup_removes_only_the_picture_of_an_unchecked_microscope_photo(
     tmp_path,
     monkeypatch,
     capsys,
 ):
-    """Publication exclusion preserves existing bytes and measurement links."""
+    """A queued removal of a measured photo takes its picture, not its row."""
     monkeypatch.setenv("SPORELY_DEBUG_CLOUD_SYNC", "1")
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path,
@@ -2679,37 +2702,18 @@ def test_measurement_cleanup_preserves_unchecked_cloud_backed_microscope(
     # ── Measurement anchor is preserved and pushed ────────────────────────
     assert ctx.client.measurement_push_calls == [(21, "cloud-image-11")]
 
-    # ── Tombstone is cancelled (measurement cleanup does NOT re-tombstone) ─
-    assert ctx.client.soft_delete_calls == [], (
-        "measurement cleanup must not soft-delete the anchor row"
-    )
-    assert tombstone_row is None, (
-        "tombstone row must be cleared once the measurement anchor is "
-        "re-established"
-    )
+    # ── Only the picture is removed; its queue entry ends with it ─────────
+    assert ctx.client.soft_delete_calls == [], "the measurements' row must stay"
+    assert tombstone_row is None
+    assert ctx.client.image_release_calls == ["cloud-image-11"]
+    before = next(row for row in ctx.remote_images if row["id"] == "cloud-image-11")
+    assert ctx.client.storage_remove_calls == [[before["storage_path"], before["original_storage_path"]]]
+    anchor = next(row for row in ctx.client.remote_images if row["id"] == "cloud-image-11")
+    assert anchor["storage_path"] is None and anchor["original_storage_path"] is None
+    assert not str(anchor.get("deleted_at") or "").strip()
 
-    # ── Existing cloud bytes remain linked ─────────────────────────────────
-    protected = next(
-        row for row in ctx.client.remote_images
-        if row["id"] == "cloud-image-11"
-    )
-    assert protected["storage_path"] == "user-123/cloud-obs-1/0_1777629600000.jpg"
-    assert protected["original_storage_path"] == (
-        "user-123/cloud-obs-1/originals/cloud-image-11/tombstoned-image.jpg"
-    )
-    assert ctx.client.storage_remove_calls == []
-    # And critically, the row survives — the anchor is preserved, not
-    # deleted — so measurement 21 still has a valid FK target.
-    assert protected["id"] == "cloud-image-11"
-    assert not str(protected.get("deleted_at") or "").strip(), (
-        "metadata-only anchor row must not be marked deleted"
-    )
-
-    # ── Diagnostics confirm measurement sync without a downgrade ──────────
     assert ctx.client.upload_image_calls == []
-    assert "Cancelled tombstone for microscope image 11" in output
     assert "measurements pushed" in output
-    assert "converted local_image=11" not in output
 
 
 # ── Publication exclusion preservation tests ───────────────────────────────
@@ -2725,6 +2729,7 @@ def test_unchecked_protected_anchor_preserves_existing_bytes_without_replacement
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
 
     result = cloud_sync.push_all(
         ctx.client,
@@ -2768,6 +2773,7 @@ def test_unchecked_existing_storage_key_is_preserved_without_byte_upload(
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
 
     cloud_sync.push_all(
         ctx.client,
@@ -2806,6 +2812,7 @@ def test_second_unchanged_sync_performs_no_remove_or_upload_for_unchecked_linked
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
 
     # First run preserves the existing paths.
     cloud_sync.push_all(
@@ -2895,6 +2902,7 @@ def test_checked_microscope_image_remains_eligible_and_uploads_normally(
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
     # The fixture's uncheck-list is `[11]`. Remove it — image 11 is now
     # gallery-checked. Everything else in the fixture is identical.
     with sqlite3.connect(ctx.db_path) as conn:
@@ -2951,6 +2959,9 @@ def test_checked_metadata_only_anchor_is_not_protected_from_byte_promotion(
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
+    # (A known anchor: created without a picture.)
+    cloud_sync._set_cloud_image_metadata_only_state(1, 11, True)
     from utils.cloud_sync_impl import child_reconcile, image_push
 
     with sqlite3.connect(ctx.db_path) as conn:
@@ -2987,6 +2998,9 @@ def test_checked_metadata_only_anchor_uploads_bytes_and_clears_anchor_state(
     ctx = _setup_push_all_tombstone_cleanup_case(
         tmp_path, monkeypatch, include_deleted_measurement=True,
     )
+    _drop_queued_removal(ctx.db_path)
+    # (A known anchor: created without a picture.)
+    cloud_sync._set_cloud_image_metadata_only_state(1, 11, True)
     with sqlite3.connect(ctx.db_path) as conn:
         conn.execute(
             "DELETE FROM settings WHERE key = 'artsobs_publish_excluded_image_ids_1'"

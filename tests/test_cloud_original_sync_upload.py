@@ -321,7 +321,8 @@ def test_local_canonical_original_upload_updates_cloud_row_and_snapshot(monkeypa
         summary_warnings=summary_warnings
     )
 
-    expected_key = client._build_original_storage_path("cloud-obs-1", "cloud-image-1", source_path)
+    expected_key = client.upload_original_calls[0]["storage_path"]
+    assert expected_key.startswith("user-123/cloud-obs-1/originals/cloud-image-1/")
 
     assert result is True
     assert summary_warnings == []

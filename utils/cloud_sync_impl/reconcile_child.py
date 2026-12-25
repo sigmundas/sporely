@@ -53,8 +53,6 @@ from utils.cloud_sync_impl.reconciliation.values import _cloud_image_captured_at
 from utils.cloud_sync_impl.sync_commit import (
     AUTOMATIC,
     abandon_child_op,
-    complete_unsent_removal,
-    drop_moved_removal,
     acknowledge_child_op,
     hold_child_op_uncertain,
     record_child_review,
@@ -807,7 +805,7 @@ def send_photo_tombstone(client, tombstone: dict) -> str:
     another observation (no longer this removal's). A row the cloud changed
     since this desktop last acknowledged it is reviewed, never removed
     unseen. Only the user's own removal (``intent = 'local'``) is ever
-    sent (``push_observation_photo_removals``). Raises :class:`ChildOpHeld` when it waits."""
+    sent (``photo_release.push_observation_photo_removals``). Raises :class:`ChildOpHeld` when it waits."""
     from utils.cloud_sync_impl.observation_delete import pending_observation_delete_ids
 
     cloud_id = str(tombstone.get('deleted_cloud_id') or '').strip()
@@ -908,94 +906,6 @@ def send_measurement_deletion(client, observation_id: int, obs_cloud_id: str, de
     )
     _deliver(client, op, cloud_id=cloud_id, local_id=None, remote_row=remote, baseline_of=measurement_baseline_of)
     return True
-
-
-def push_observation_photo_removals(client, observation_id: int, obs_cloud_id: str) -> list[str]:
-    """Send the queued removals of one observation's photos (the record the
-    local deletion writes, ``image_tombstones``, queued under this
-    observation or its cloud id), one row at a time, as child operations: a
-    PATCH of ``deleted_at`` pinned to the row's ``row_version`` and its
-    parent, under the review lock and privacy hold, recorded before it is
-    sent and settled from that record (redesign §11.4 R2a; R1 review item 2,
-    S4b 2.3). Part of the observation's own push (one photo's timeout stops
-    only this observation); the quiet sync selects an observation with a
-    queued removal. A row already removed in the cloud is acknowledged with
-    no write; one moved to another observation is not this removal's.
-    Returns warnings; held rows stay queued."""
-    from database.models import list_pending_image_tombstones, mark_image_tombstone_synced
-    from utils.cloud_sync_impl.anchors import _cancel_microscope_anchor_tombstones
-    from utils.cloud_sync_impl.capabilities import _owner_sync_parents_supported
-    from utils.cloud_sync_impl.errors import is_cloud_auth_error, is_cloud_temporary_unavailable_error
-    from utils.cloud_sync_impl.image_policy import (
-        microscope_image_requires_owner_sync_anchor,
-        microscope_image_requires_public_spore_anchor,
-    )
-
-    warnings: list[str] = []
-    bound = _bound_account()
-    if bound and bound != str(getattr(client, 'user_id', '') or '').strip():
-        # Another account's client: its reads would not see this database's
-        # photos, which is no evidence that they are gone.
-        return ['photo removals not sent: the signed-in account is not the one this database syncs with']
-    sent = 0
-    for tombstone in list_pending_image_tombstones():
-        cloud_image_id = str(tombstone.get('deleted_cloud_id') or '').strip()
-        if not cloud_image_id or not (
-                _safe_int(tombstone.get('local_observation_id')) == int(observation_id)
-                or str(tombstone.get('deleted_observation_cloud_id') or '').strip() == str(obs_cloud_id or '').strip()):
-            continue
-        if str(tombstone.get('intent') or '') != 'local':
-            # Not the user's removal here (observed, or of unknown origin: an
-            # older build's record): never sent, completed (owner decision
-            # 2026-12-22); only while it is still that record (a removal the
-            # user makes meanwhile is the user's).
-            complete_unsent_removal(cloud_image_id)
-            continue
-        local_image_id = _safe_int(tombstone.get('local_image_id')) or _retained_image_id(cloud_image_id)
-        if local_image_id > 0 and (
-            microscope_image_requires_public_spore_anchor(local_image_id)
-            or (microscope_image_requires_owner_sync_anchor(local_image_id)
-                and _owner_sync_parents_supported(client))
-        ):
-            # A protected microscope anchor: its removal is cancelled.
-            try:
-                _cancel_microscope_anchor_tombstones(observation_id, local_image_id, cloud_image_id)
-            except Exception as exc:
-                warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: could not cancel "
-                                f"protected microscope anchor tombstone {cloud_image_id}: {exc}")
-                continue
-            print(f'[cloud_sync] Cancelled tombstone for microscope image {local_image_id}: '
-                  f'public spore metadata anchor required', flush=True)
-            continue
-        try:
-            outcome = send_photo_tombstone(client, tombstone)
-            if outcome == TOMBSTONE_SENT:
-                sent += 1               # (its queue entry was completed with the acknowledgement)
-            elif outcome == TOMBSTONE_MOVED:
-                # No longer this removal's: the queue entry goes, so the photo
-                # is imported under its new observation, with any review of it
-                # left on this observation that nothing here can decide.
-                drop_moved_removal(observation_id, cloud_image_id)
-            else:
-                mark_image_tombstone_synced(cloud_image_id)
-        except ChildOpHeld as exc:
-            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                            f"photo removal {cloud_image_id} held: {exc}")
-        except WriteNoAnswerError as exc:
-            # Unanswered: its record stays and the next sync settles it. The
-            # observation's other removals wait too; other observations go on.
-            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                            f"photo removal {cloud_image_id} got no answer; settled by the next sync ({exc})")
-            break
-        except Exception as exc:
-            if is_cloud_auth_error(exc) or is_cloud_temporary_unavailable_error(exc):
-                raise
-            warnings.append(f"obs {int(tombstone.get('local_observation_id') or 0)}: "
-                            f"could not sync cloud image tombstone {cloud_image_id}: {exc}")
-    if sent or warnings:
-        print(f'[cloud_sync] Image tombstone push complete: soft_deleted={sent}, failed={len(warnings)}',
-              flush=True)
-    return warnings
 
 
 def _retained_image_id(cloud_id: str) -> int:
