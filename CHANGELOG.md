@@ -2,7 +2,7 @@
 
 All notable changes to Sporely are documented here.
 
-## 2026-12-24 (desktop 1.1.0)
+## 2026-12-25 (desktop 1.1.0)
 
 Requires the server's save operation and photo inventory (sporely-web, D4a and D6; both are live). Against a server without them this version syncs nothing and says so. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
 
