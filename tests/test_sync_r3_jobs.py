@@ -1194,3 +1194,62 @@ def test_a_pulled_measurement_owes_the_jobs(two_desktops, tmp_path):
     _pull(cloud.client())
     assert _row("spore_measurements", first)["length_um"] == 21.0
     assert {"mosaic", "spore_summary"} == _owed(obs_id)
+
+
+# ── An atlas larger than the cloud accepts (owner decision 2026-12-25) ───────
+
+
+def test_an_oversized_mosaic_shows_fewer_spores_and_settles(two_desktops, tmp_path, monkeypatch):
+    from utils import cloud_spore_mosaic
+
+    cloud = VersionedCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud, count=9)
+    [full] = [dict(m) for m in _mosaics(cloud, obs_id)]
+    limit = full["width_px"] * full["height_px"] // 2
+    monkeypatch.setattr(cloud_spore_mosaic, "MAX_ATLAS_PIXELS", limit)
+
+    # A new spore: the atlas is rebuilt within the limit. The spores left out
+    # were shown before, and are not "impossible to render".
+    measurements.append(_measurement(image_id, length=30.0))
+    assert _push(cloud.client())["errors"] == []
+
+    [capped] = _mosaics(cloud, obs_id)
+    shown = _tile_ids(cloud, capped)
+    assert capped["width_px"] * capped["height_px"] <= limit
+    assert 1 < len(shown) < len(measurements) and shown < _measurement_cloud_ids(measurements)
+    assert _owed(obs_id) == set()
+    assert [r["n_spores"] for r in cloud.derived[_SUMMARIES]] == [10], "the summary counts every spore"
+
+    # The same selection is accepted by reads alone.
+    _execute("DELETE FROM observation_sync_job_outputs")
+    _clear(cloud)
+    assert _run_jobs(cloud, obs_id) is not None
+    assert _owed(obs_id) == set()
+    assert not [m for m in _mosaic_media(cloud) if m[0] in {"PUT", "DELETE"}]
+
+
+def test_ticking_then_unticking_a_photo_deleted_in_the_cloud_restores_its_spores_without_its_picture(
+        two_desktops, tmp_path):
+    cloud = VersionedCloud()
+    obs_id, image_id, measurements = _measured(tmp_path, cloud)
+    old_id = str(_row("images", image_id)["cloud_id"])
+    cloud.edit_elsewhere("observation_images", int(old_id), deleted_at="2026-10-20T14:27:16+00:00")
+    remote = next(r for r in cloud.rows("observation_images") if str(r["id"]) == old_id)
+    # What a pull records of a photo removed on the web.
+    from utils.cloud_sync_impl.tombstones import _record_remote_image_tombstones
+    _record_remote_image_tombstones([remote], local_observation_id=obs_id, cloud_observation_id=_cloud_id(obs_id))
+    _push(cloud.client())
+    assert _mosaics(cloud, obs_id) == [], "the mosaic went with the deleted photo"
+
+    assert cloud_sync.set_image_cloud_selected(image_id, True)["action"] == "restore_queued"
+    cloud_sync.set_image_cloud_selected(image_id, False)
+    _clear(cloud)
+    assert _push(cloud.client())["errors"] == []
+
+    new_id = str(_row("images", image_id)["cloud_id"])
+    assert new_id and new_id != old_id
+    restored = next(r for r in cloud.rows("observation_images") if str(r["id"]) == new_id)
+    assert not restored.get("storage_path") and not restored.get("deleted_at")
+    [mosaic] = _mosaics(cloud, obs_id)
+    assert _tile_ids(cloud, mosaic) == _measurement_cloud_ids(measurements)
+    assert [m for m in cloud.media_requests if m[0] == "PUT" and "/spore_mosaic" not in m[1]] == []

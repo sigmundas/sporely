@@ -47,6 +47,7 @@ from typing import Callable, Iterable, Sequence
 
 from PIL import Image
 
+from utils.cloud_media_policy import CLOUD_FULL_MAX_PIXELS, CLOUD_FULL_RESIZE_MAX_EDGE
 from utils.spore_thumbnail_render import (
     SporeThumbnailInputs,
     SporeThumbnailPlan,
@@ -68,6 +69,10 @@ from utils.spore_mosaic_render import (
 
 DEFAULT_TILE_SIZE_PX = 320
 DEFAULT_WEBP_QUALITY = 82
+# The Worker refuses a larger image. An atlas over either limit shows fewer
+# spores (`select_atlas_sources`), never smaller tiles.
+MAX_ATLAS_PIXELS = CLOUD_FULL_MAX_PIXELS
+MAX_ATLAS_EDGE_PX = CLOUD_FULL_RESIZE_MAX_EDGE
 DEFAULT_BACKGROUND_RGB: tuple[int, int, int] = (18, 18, 22)
 CONTENT_DIGEST_HEX_CHARS = 16
 
@@ -542,6 +547,55 @@ def _bind_cloud_ids(sources: Sequence[SporeCropSource]) -> tuple[
     return neutral, cloud_index
 
 
+def _plan_atlas(neutral_sources: Sequence[SporeMosaicSource], tile_size_px: int,
+                background: tuple[int, int, int] = DEFAULT_BACKGROUND_RGB):
+    return plan_mosaic(
+        neutral_sources,
+        orient=True,
+        grid_policy=MosaicGridPolicy.SQUARE_IMAGE,
+        output_tile_height_px=int(tile_size_px),
+        annotation=None,
+        background_rgb=background,
+    )
+
+
+def _atlas_fits(width_px: int, height_px: int) -> bool:
+    return width_px * height_px <= MAX_ATLAS_PIXELS and max(width_px, height_px) <= MAX_ATLAS_EDGE_PX
+
+
+def select_atlas_sources(
+    sources: Sequence[SporeCropSource], *, tile_size_px: int = DEFAULT_TILE_SIZE_PX,
+) -> list[SporeCropSource]:
+    """The spores one atlas shows: all of them, or, when that atlas would be
+    larger than the cloud accepts, as many as fit, spread evenly over the
+    given order (so over the observation's photos). The same sources always
+    give the same selection."""
+    ordered = list(sources)
+    layout = _plan_atlas(_bind_cloud_ids(ordered)[0], tile_size_px).layout
+    if layout is None or _atlas_fits(layout.mosaic_width_px, layout.mosaic_height_px):
+        return ordered
+    # Only spores that get a tile compete for the room.
+    by_id = {int(source.measurement_id): source for source in ordered}
+    plans = [(by_id[cell.tile.source.item_id], cell.tile.thumbnail_plan) for cell in layout.cells]
+
+    def _picked_fits(picked) -> bool:
+        # The tile's shape follows the spores shown, so a larger selection can
+        # fit where a smaller one, with a wider spore in it, does not.
+        crop = _plan_common_crop_impl([plan for _source, plan in picked], output_height_px=int(tile_size_px))
+        width, height = crop.output_tile_width, crop.output_tile_height
+        if len(picked) * width * height > MAX_ATLAS_PIXELS:
+            return False
+        cols, rows = select_grid_shape(len(picked), width, height, 1.0)
+        return _atlas_fits(cols * width, rows * height)
+
+    for count in range(len(plans) - 1, 1, -1):
+        picked = [plans[position * len(plans) // count] for position in range(count)]
+        if _picked_fits(picked):
+            return [source for source, _plan in picked]
+    single = next((entry for entry in plans if _picked_fits([entry])), plans[0])
+    return [single[0]]
+
+
 def build_spore_mosaic(
     sources: Sequence[SporeCropSource],
     *,
@@ -608,14 +662,7 @@ def build_spore_mosaic(
 
     progress.force(MOSAIC_PROGRESS_PLANNING, 0, len(neutral_sources))
     plan_start_ns = time.monotonic_ns()
-    plan_result = plan_mosaic(
-        neutral_sources,
-        orient=True,
-        grid_policy=MosaicGridPolicy.SQUARE_IMAGE,
-        output_tile_height_px=int(tile_size_px),
-        annotation=None,
-        background_rgb=background,
-    )
+    plan_result = _plan_atlas(neutral_sources, tile_size_px, background)
     timings.plan_ns = time.monotonic_ns() - plan_start_ns
     layout = plan_result.layout
     if layout is None:

@@ -1065,3 +1065,73 @@ def test_build_spore_mosaic_slender_spores_produce_near_square_atlas(tmp_path):
         f"SQUARE_IMAGE atlas is not near-square: "
         f"{manifest.width_px}x{manifest.height_px} aspect={aspect:.3f}"
     )
+
+
+def test_select_atlas_sources_keeps_an_atlas_that_fits_and_caps_a_larger_one():
+    from pathlib import Path
+
+    from utils.cloud_spore_mosaic import (
+        MAX_ATLAS_EDGE_PX,
+        MAX_ATLAS_PIXELS,
+        SporeCropSource,
+        _bind_cloud_ids,
+        _plan_atlas,
+        select_atlas_sources,
+    )
+
+    def spores(count):
+        return [SporeCropSource(
+            measurement_id=n, image_id=1, cloud_measurement_id=str(n), cloud_image_id="1", source_path=Path("x.jpg"),
+            source_width=4000, source_height=3000,
+            p1_x=1000.0, p1_y=1000.0, p2_x=1000.0, p2_y=1140.0 + (n % 7),
+            p3_x=965.0, p3_y=1070.0, p4_x=1035.0, p4_y=1070.0,
+            length_um=7.3, width_um=3.7, scale_um_per_px=0.0533,
+        ) for n in range(1, count + 1)]
+
+    few = spores(50)
+    assert select_atlas_sources(few) == few
+
+    many = spores(600)
+    chosen = select_atlas_sources(many)
+    layout = _plan_atlas(_bind_cloud_ids(chosen)[0], 320).layout
+    pixels = layout.mosaic_width_px * layout.mosaic_height_px
+    assert 0.85 * MAX_ATLAS_PIXELS < pixels <= MAX_ATLAS_PIXELS
+    assert max(layout.mosaic_width_px, layout.mosaic_height_px) <= MAX_ATLAS_EDGE_PX
+    ids = [source.measurement_id for source in chosen]
+    assert ids == sorted(set(ids)) and ids[0] == 1 and ids[-1] > 590
+    assert max(b - a for a, b in zip(ids, ids[1:])) <= 4, "spread over all of them"
+    assert select_atlas_sources(many) == chosen
+
+    # One much wider spore: the largest selection that fits, not the first
+    # count a bisection meets.
+    from dataclasses import replace
+
+    wide = [*spores(140), replace(spores(1)[0], measurement_id=9001, p3_x=700.0, p4_x=1300.0, width_um=32.0),
+            *[replace(s, measurement_id=s.measurement_id + 200) for s in spores(140)]]
+
+    def fits(picked):
+        plan = _plan_atlas(_bind_cloud_ids(picked)[0], 320).layout
+        return (plan.mosaic_width_px * plan.mosaic_height_px <= MAX_ATLAS_PIXELS
+                and max(plan.mosaic_width_px, plan.mosaic_height_px) <= MAX_ATLAS_EDGE_PX)
+
+    chosen = select_atlas_sources(wide)
+    assert fits(chosen)
+    for count in range(len(chosen) + 1, len(wide)):
+        assert not fits([wide[position * len(wide) // count] for position in range(count)])
+
+
+def test_select_atlas_sources_never_falls_back_to_a_spore_too_wide_alone(monkeypatch):
+    from pathlib import Path
+
+    from utils import cloud_spore_mosaic as mosaic
+
+    def spore(n, half_width):
+        return mosaic.SporeCropSource(
+            measurement_id=n, image_id=1, cloud_measurement_id=str(n), cloud_image_id="1", source_path=Path("x.jpg"),
+            source_width=4000, source_height=3000,
+            p1_x=1500.0, p1_y=1000.0, p2_x=1500.0, p2_y=1140.0,
+            p3_x=1500.0 - half_width, p3_y=1070.0, p4_x=1500.0 + half_width, p4_y=1070.0,
+            length_um=7.3, width_um=half_width * 0.1, scale_um_per_px=0.0533)
+
+    monkeypatch.setattr(mosaic, "MAX_ATLAS_EDGE_PX", 400)
+    assert [s.measurement_id for s in mosaic.select_atlas_sources([spore(1, 900.0), spore(2, 35.0)])] == [2]
