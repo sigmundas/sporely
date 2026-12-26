@@ -6,6 +6,7 @@ All notable changes to Sporely are documented here.
 
 ### Changed
 - **The sync conflict window is easier to read.** This computer is on the left in green and Sporely Cloud on the right in blue, with the field photos large at the top. Only what differs is marked, down to the word, and you click the version to keep. The long explanations are gone. What each choice does is unchanged.
+- **One shared note for the web and the desktop.** "Open comment" in Edit is now **Notes**, the same note as in the web app: write or change it in one place and it shows in the other after a sync. Others see it on finds they can see. Older open comments stay as they were until you edit the text. The private comment stays on this computer.
 
 ### Fixed
 - **"Decide later" works after you apply one of several conflicts.** The button stayed grey for the rest of the review.

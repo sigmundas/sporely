@@ -37,7 +37,7 @@ def test_latitude_and_longitude_share_a_row_and_comments_sit_side_by_side(qtbot,
                - editor.lon_input.mapTo(editor, editor.lon_input.rect().center()).y()) <= 1
     assert editor.lon_input.mapTo(editor, editor.lon_input.rect().topLeft()).x() > editor.lat_input.mapTo(
         editor, editor.lat_input.rect().topRight()).x()
-    open_top = editor.open_comment_input.mapTo(editor, editor.open_comment_input.rect().topLeft())
+    open_top = editor.note_input.mapTo(editor, editor.note_input.rect().topLeft())
     private_top = editor.private_comment_input.mapTo(editor, editor.private_comment_input.rect().topLeft())
     assert open_top.y() == private_top.y() and private_top.x() > open_top.x()
 

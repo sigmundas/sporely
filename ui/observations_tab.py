@@ -141,6 +141,7 @@ from utils.image_metadata_merge import merge_image_lab_metadata
 from utils.ml_export import export_coco_format, get_export_summary
 from utils.local_image_ingest import RawRenderingUnavailableError, prepare_local_ingest_image
 from utils.artsdatabanken_link import concept_link_from_name_id
+from utils.observation_note import shared_note_text
 from utils.taxon_identity import (
     IDENTITY_COLUMNS,
     TaxonIdentity,
@@ -3468,7 +3469,8 @@ class ObservationsTab(QWidget):
             "habitat_nin2_note": raw.get("habitat_nin2_note"),
             "habitat_substrate_note": raw.get("habitat_substrate_note"),
             "habitat_grows_on_note": raw.get("habitat_grows_on_note"),
-            "open_comment": raw.get("open_comment") or raw.get("notes"),
+            "notes": raw.get("notes"),
+            "open_comment": raw.get("open_comment"),
             "private_comment": raw.get("private_comment"),
             "interesting_comment": bool(raw.get("interesting_comment", False)),
             "gps_latitude": raw.get("gps_latitude"),
@@ -11622,12 +11624,10 @@ class ObservationsTab(QWidget):
                 observation_payload = None
             else:
                 spore_stats = self._publish_spore_stats_text(observation_id, obs)
-                legacy_notes = (obs.get("notes") or "").strip()
-                open_comment = (obs.get("open_comment") or "").strip()
                 private_comment = (obs.get("private_comment") or "").strip()
                 interesting_comment = bool(obs.get("interesting_comment", 0))
                 open_comment_text = compose_publish_notes(
-                    open_comment or legacy_notes,
+                    shared_note_text(obs),
                     spore_stats if include_spore_stats else None,
                     sporely_public_observation_url(obs),
                     uploader_key=uploader.key,
@@ -11992,7 +11992,7 @@ class ObservationsTab(QWidget):
             habitat_nin2_note=data.get('habitat_nin2_note'),
             habitat_substrate_note=data.get('habitat_substrate_note'),
             habitat_grows_on_note=data.get('habitat_grows_on_note'),
-            notes=None,
+            notes=data.get('notes'),
             open_comment=data.get('open_comment'),
             private_comment=data.get('private_comment'),
             interesting_comment=1 if data.get('interesting_comment') else 0,

@@ -115,6 +115,7 @@ from utils.cloud_sync_impl.reconciliation.location_provenance import (
 )
 import utils.ai_image_prep as ai_image_prep
 from utils.artsdatabanken_link import concept_link_from_name_id
+from utils.observation_note import shared_note_text
 from utils.private_temp import private_temp_dir
 from utils.safe_links import safe_ai_link
 from utils.taxon_identity import IDENTITY_COLUMNS, TaxonIdentity, proven_sporely_taxon_id
@@ -1170,20 +1171,25 @@ class ObservationDetailsDialog(QDialog):
         comments_layout.setContentsMargins(0, 0, 0, 0)
         comments_layout.setSpacing(10)
 
-        open_comment_container = QWidget()
-        open_comment_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        open_comment_layout = QVBoxLayout(open_comment_container)
-        open_comment_layout.setContentsMargins(0, 0, 0, 0)
-        open_comment_layout.setSpacing(6)
+        note_container = QWidget()
+        note_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        note_layout = QVBoxLayout(note_container)
+        note_layout.setContentsMargins(0, 0, 0, 0)
+        note_layout.setSpacing(6)
 
-        open_comment_label = QLabel(self.tr("Open comment:"))
-        open_comment_layout.addWidget(open_comment_label)
+        note_label = QLabel(self.tr("Notes (shown on shared finds):"))
+        note_layout.addWidget(note_label)
 
-        self.open_comment_input = QTextEdit()
-        self.open_comment_input.setPlaceholderText(self.tr("Open comment..."))
-        self.open_comment_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        open_comment_layout.addWidget(self.open_comment_input, 1)
-        comments_layout.addWidget(open_comment_container, 1)
+        self.note_input = QTextEdit()
+        self.note_input.setPlaceholderText(self.tr("Notes..."))
+        self.note_input.setToolTip(
+            self.tr("The same note as in the Sporely web app. Others see it when they can see the find.")
+        )
+        # The stored columns and the text they gave the box (see get_data).
+        self._loaded_note: tuple[str | None, str | None, str] = (None, None, "")
+        self.note_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        note_layout.addWidget(self.note_input, 1)
+        comments_layout.addWidget(note_container, 1)
 
         private_comment_container = QWidget()
         private_comment_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -1191,16 +1197,22 @@ class ObservationDetailsDialog(QDialog):
         private_comment_layout.setContentsMargins(0, 0, 0, 0)
         private_comment_layout.setSpacing(6)
 
-        private_comment_label = QLabel(self.tr("Private comment:"))
+        private_comment_label = QLabel(self.tr("Private comment (not synced):"))
         private_comment_layout.addWidget(private_comment_label)
 
         self.private_comment_input = QTextEdit()
         self.private_comment_input.setPlaceholderText(self.tr("Private comment..."))
+        self.private_comment_input.setToolTip(
+            self.tr(
+                "Stays on this computer. Only publishing to Artsobservasjoner or Artportalen "
+                "sends it, as the private comment there."
+            )
+        )
         self.private_comment_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         private_comment_layout.addWidget(self.private_comment_input, 1)
         comments_layout.addWidget(private_comment_container, 1)
         right_layout.addWidget(comments_container, 1)
-        for comment in (self.open_comment_input, self.private_comment_input):
+        for comment in (self.note_input, self.private_comment_input):
             comment.setMinimumHeight(72)
         left_layout.setColumnStretch(1, 1)
 
@@ -4349,6 +4361,12 @@ class ObservationDetailsDialog(QDialog):
             else:
                 habitat_parts.append(f"Grows on: {host_scientific or host_vernacular}")
 
+        # Untouched text keeps its columns: opening, importing or saving another
+        # field never moves an old open comment into the note others can see.
+        notes, open_comment, loaded_text = self._loaded_note
+        note_text = self.note_input.toPlainText().strip()
+        if note_text != loaded_text:
+            notes, open_comment = note_text or None, None
         return {
             'genus': genus,
             'species': species,
@@ -4378,7 +4396,8 @@ class ObservationDetailsDialog(QDialog):
             'habitat_host_genus': host_genus,
             'habitat_host_species': host_species,
             'habitat_host_common_name': host_vernacular or None,
-            'open_comment': self.open_comment_input.toPlainText().strip() or None,
+            'notes': notes,
+            'open_comment': open_comment,
             'private_comment': self.private_comment_input.toPlainText().strip() or None,
             'interesting_comment': False,
             'habitat_nin2_note': (
@@ -7241,8 +7260,8 @@ class ObservationDetailsDialog(QDialog):
             self.determination_method_combo.setCurrentIndex(0)
 
         self.location_input.setText(obs.get("location") or "")
-        legacy_notes = (obs.get("notes") or "").strip()
-        self.open_comment_input.setPlainText((obs.get("open_comment") or legacy_notes).strip())
+        self.note_input.setPlainText(shared_note_text(obs))
+        self._loaded_note = (obs.get("notes"), obs.get("open_comment"), self.note_input.toPlainText().strip())
         self.private_comment_input.setPlainText((obs.get("private_comment") or "").strip())
         if hasattr(self, "host_genus_input"):
             self.host_genus_input.setText((obs.get("habitat_host_genus") or "").strip())
