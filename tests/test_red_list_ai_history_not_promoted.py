@@ -154,7 +154,7 @@ def test_unrelated_save_does_not_persist_another_taxons_red_list(monkeypatch, qa
         ai_state={"selected": {"3": dict(_VEXANS_PREDICTION)}},
     )
     try:
-        dialog.open_comment_input.setPlainText("unrelated edit")
+        dialog.note_input.setPlainText("unrelated edit")
         qapp.processEvents()
         data = dialog.get_data()
         assert data["red_list_category"] is None

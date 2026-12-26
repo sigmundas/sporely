@@ -261,7 +261,7 @@ def test_dialog_restores_and_preserves_a_cloud_selected_identity(monkeypatch, tm
     observation = _observation_917(**_cloud_83668().to_row())
     dialog = _open_dialog(monkeypatch, qapp, tmp_path, observation, ai_state=None)
     try:
-        dialog.open_comment_input.setPlainText("unrelated edit")
+        dialog.note_input.setPlainText("unrelated edit")
         qapp.processEvents()
         data = dialog.get_data()
         assert data["sporely_taxon_id"] == 83668

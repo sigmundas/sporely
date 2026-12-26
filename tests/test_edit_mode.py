@@ -399,7 +399,7 @@ def test_a_click_that_only_opens_something_writes_nothing(qtbot, window, rediger
     assert opened  # the map opened (in a stand-in, not a browser)
     wheel = QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(0, 0), QPoint(0, -120),
                         Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-    QApplication.sendEvent(editor.open_comment_input, wheel)  # scrolling
+    QApplication.sendEvent(editor.note_input, wheel)  # scrolling
     qtbot.wait(1300)
     qtbot.mouseClick(window.mode_bar.view_button, Qt.LeftButton)
     assert ObservationDB.get_observation(first) == before
