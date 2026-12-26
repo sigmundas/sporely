@@ -3487,6 +3487,11 @@ decisions §11.7 item 14; schema §10.6.
    Some field names, such as "Common name" and "Habitat", are still English in
    the other languages, as before.
 4. The size limit of the photo inventory RPC (a server migration).
+   *Done 2026-12-26, applied to production (sigmundas/sporely-web#107).* The RPC was limited in rows but not in
+   bytes; sporely-web's `20261226150000_child_inventory_byte_budget.sql`
+   refuses more than 16 MiB of rows as `too_large`, which the desktop already
+   handles. The largest real observation is 0.23 MB. Rollout note: sporely-web
+   `docs/deployments/2026-12-26-child-inventory-byte-limit.md`.
 5. Small: "Notes" on the web and the desktop's note fields do not correspond
    clearly; the sign-in message about a busy port blames another Sporely
    window; on Windows the tab shortcuts are drawn against the names

@@ -1564,7 +1564,9 @@ approves the production migration after D4a).
   measurement of them, in one SQL statement (one snapshot). NULL for a
   missing or foreign parent and while the account is being erased;
   `complete: false` and no child rows when a child belongs to another user
-  or the observation exceeds 2 000 photos or 20 000 measurements. Several
+  or the observation exceeds 2 000 photos, 20 000 measurements or 16 MiB of
+  rows as JSON text, its own row included (`too_large`; the byte limit is
+  migration `20261226150000_child_inventory_byte_budget.sql`). Several
   REST reads are never a coherent read; the parent `updated_at` bracket is
   not one either (transaction-start `now()`, touch triggers not ENABLE
   ALWAYS). The desktop reads it with
