@@ -24,11 +24,10 @@ from urllib.parse import urlencode
 import requests
 
 from utils.cloud_sync import SUPABASE_URL
-from utils.oauth_loopback import LoopbackCallbackServer, loopback_port_is_free
+from utils.oauth_loopback import LoopbackCallbackServer
 
 CLIENT_ID = "b141fed6-e257-4de1-b784-3a28c777dadf"
 REDIRECT_URI = "http://127.0.0.1:8765/auth/callback"
-_CALLBACK_PORT = 8765
 _AUTH_URL = f"{SUPABASE_URL}/auth/v1/oauth/authorize"
 _TOKEN_URL = f"{SUPABASE_URL}/auth/v1/oauth/token"
 _NETWORK_TIMEOUT = 30  # seconds
@@ -115,50 +114,42 @@ class SporelyDesktopOAuthClient:
     ) -> OAuthTokenResult:
         """Run the full authorization-code + PKCE flow.
 
-        The loopback callback listener is constructed before the browser is
-        opened. State and PKCE verifier are generated fresh for each call.
+        The callback port is taken before the browser is opened and held until
+        the callback. State and PKCE verifier are generated fresh for each call.
 
-        Raises RuntimeError for infrastructure failures (port occupied, no
-        browser) that the UI may want to handle distinctly.
+        Raises CallbackPortInUseError when another program holds the port, and
+        RuntimeError for other infrastructure failures (no browser).
         Raises OAuthError for user-visible OAuth failures (denial, timeout,
         state mismatch, missing code).
         """
         effective_timeout = timeout if timeout is not None else self._timeout
 
-        if not loopback_port_is_free(_CALLBACK_PORT):
-            raise RuntimeError(
-                f"OAuth callback port {_CALLBACK_PORT} is already in use. "
-                "Close any other Sporely window and try again."
-            )
-
         state = secrets.token_urlsafe(32)
         code_verifier, code_challenge = self.generate_pkce_pair()
         url = self.build_authorization_url(state, code_challenge)
 
-        # Construct the server before opening the browser so the port is
-        # validated and ready to bind before any network activity starts.
         callback_server = LoopbackCallbackServer(REDIRECT_URI)
+        with callback_server:  # holds the port from here, before the browser opens
+            if open_browser:
+                try:
+                    opened = webbrowser.open(url, new=2)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Could not open browser ({type(exc).__name__})."
+                    ) from exc
+                if not opened:
+                    raise RuntimeError(
+                        "No browser available (webbrowser.open returned False)."
+                    )
 
-        if open_browser:
             try:
-                opened = webbrowser.open(url, new=2)
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Could not open browser ({type(exc).__name__})."
-                ) from exc
-            if not opened:
-                raise RuntimeError(
-                    "No browser available (webbrowser.open returned False)."
+                payload = callback_server.wait_for_callback(
+                    timeout=effective_timeout, tick_callback=tick_callback
                 )
-
-        try:
-            payload = callback_server.wait_for_callback(
-                timeout=effective_timeout, tick_callback=tick_callback
-            )
-        except TimeoutError as exc:
-            raise OAuthError(
-                "Timed out waiting for browser sign-in. Please try again."
-            ) from exc
+            except TimeoutError as exc:
+                raise OAuthError(
+                    "Timed out waiting for browser sign-in. Please try again."
+                ) from exc
 
         # Validate state before consuming any other payload fields.
         if payload.state != state:

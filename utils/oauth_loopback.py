@@ -9,7 +9,9 @@ state validation, PKCE semantics) remain in the provider client module.
 """
 from __future__ import annotations
 
+import errno
 import socket
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -49,12 +51,47 @@ def _bind_host_for(hostname: str) -> str:
     return "127.0.0.1"
 
 
+class CallbackPortInUseError(RuntimeError):
+    """Another program holds the port the sign-in answer must arrive on."""
+
+    def __init__(self, message: str, port: int) -> None:
+        super().__init__(message)
+        self.port = port
+
+
+class _LoopbackListener(HTTPServer):
+    """Refuses a port that another program is listening on, on every platform.
+
+    ``HTTPServer`` sets ``SO_REUSEADDR``. On macOS and Linux that only skips the
+    wait after a closed connection; on Windows it would let two programs share
+    the port, and the sign-in answer could go to the other one.
+    """
+
+    allow_reuse_address = sys.platform != "win32"
+    # Never share the port with another Sporely window, whatever this Python
+    # version's default is.
+    allow_reuse_port = False
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def _is_port_in_use(exc: OSError) -> bool:
+    # Windows answers "access denied" for a port another program holds.
+    return exc.errno == errno.EADDRINUSE or (sys.platform == "win32" and exc.errno == errno.EACCES)
+
+
 class LoopbackCallbackServer:
     """Single-use loopback HTTP server for OAuth redirect callbacks.
 
     Binds exclusively to a loopback IP address. Rejects requests that do
     not match the registered callback path with a 404. Closes after the
     first matching callback or after the timeout elapses.
+
+    Use it as a context manager and open the browser inside: entering takes
+    the port (or raises), and leaving always gives it back.
 
     State/PKCE validation is the caller's responsibility — this transport
     surfaces the raw payload so that provider-specific semantics remain in
@@ -82,15 +119,45 @@ class LoopbackCallbackServer:
         self.port = int(parsed.port)
         self.callback_path = parsed.path or "/callback"
         self._bind_host = _bind_host_for(host)
+        self._listener: _LoopbackListener | None = None
+
+    def __enter__(self) -> "LoopbackCallbackServer":
+        self.open()
+        return self
+
+    def __exit__(self, *_exc_info) -> None:
+        self.close()
+
+    def open(self) -> None:
+        """Take the port; a callback arriving from now on waits to be read.
+
+        Raises CallbackPortInUseError if another program holds the port, and
+        RuntimeError if it cannot be bound for another reason.
+        """
+        if self._listener is not None:
+            return
+        try:
+            self._listener = _LoopbackListener((self._bind_host, self.port), BaseHTTPRequestHandler)
+        except OSError as exc:
+            message = f"Could not bind callback server to {self._bind_host}:{self.port}: {exc}"
+            if _is_port_in_use(exc):
+                raise CallbackPortInUseError(message, self.port) from exc
+            raise RuntimeError(message) from exc
+
+    def close(self) -> None:
+        """Give the port back. Safe to call twice."""
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.server_close()
 
     def wait_for_callback(
         self, timeout: int = 180, tick_callback=None, expected_state: str | None = None
     ) -> OAuthCallbackPayload:
         """Block until an OAuth callback arrives or *timeout* seconds elapse.
 
-        Starts a temporary HTTP server on loopback:{self.port}. The server
-        is always closed before this method returns, whether or not a
-        callback was received.
+        Takes the port first if :meth:`open` has not. The server is always
+        closed before this method returns, whether or not a callback was
+        received.
 
         *tick_callback* is called after each server poll cycle when provided.
         An InterruptedError raised by tick_callback propagates immediately.
@@ -101,7 +168,7 @@ class LoopbackCallbackServer:
         the first request on the callback path ends the wait (the caller then
         validates the state itself).
 
-        Raises RuntimeError if the port cannot be bound.
+        Raises RuntimeError if the port cannot be bound (see :meth:`open`).
         Raises TimeoutError on timeout.
         """
         payload = OAuthCallbackPayload()
@@ -148,13 +215,9 @@ class LoopbackCallbackServer:
                 else:
                     self._send(200, _HTML_SUCCESS)
 
-        try:
-            server = HTTPServer((self._bind_host, self.port), _Handler)
-        except OSError as exc:
-            raise RuntimeError(
-                f"Could not bind callback server to {self._bind_host}:{self.port}: {exc}"
-            ) from exc
-
+        self.open()
+        server = self._listener
+        server.RequestHandlerClass = _Handler
         try:
             server.timeout = 0.05
             while time.time() < deadline and not callback_event.is_set():
@@ -166,24 +229,8 @@ class LoopbackCallbackServer:
                         if isinstance(exc, InterruptedError):
                             raise
         finally:
-            server.server_close()
+            self.close()
 
         if not callback_event.is_set():
             raise TimeoutError("Timed out waiting for OAuth callback.")
         return payload
-
-
-def loopback_port_is_free(port: int) -> bool:
-    """Return True if loopback port *port* is available for a new server.
-
-    Uses SO_REUSEADDR to match HTTPServer's binding behaviour — a port in
-    TIME_WAIT (from a recently closed connection) is still reported as free
-    because HTTPServer can bind to it successfully.
-    """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False

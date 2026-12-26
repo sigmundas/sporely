@@ -404,6 +404,20 @@ def _thumbnail_label_position(
     return text_x, text_y
 
 
+def _sign_in_error_text(exc: Exception) -> str:
+    """What to tell the user when a sign-in through the browser failed."""
+    from utils.oauth_loopback import CallbackPortInUseError
+
+    if isinstance(exc, CallbackPortInUseError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Sign-in needs port {port} on this computer, and another program is using it. "
+            "If another Sporely sign-in is waiting, finish or cancel it. Otherwise close the "
+            "program that uses the port, or restart the computer, and try again.",
+        ).format(port=exc.port)
+    return str(exc)
+
+
 class _CloudOAuthLoginWorker(QThread):
     ok   = Signal(object)   # OAuthSporelyCloudClient
     fail = Signal(str)      # error message
@@ -417,7 +431,7 @@ class _CloudOAuthLoginWorker(QThread):
         self._stop_requested = True
 
     def run(self) -> None:
-        from utils.sporely_cloud_auth import SporelyDesktopOAuthClient, OAuthError
+        from utils.sporely_cloud_auth import SporelyDesktopOAuthClient
         from utils.cloud_sync import OAuthSporelyCloudClient
 
         def _tick():
@@ -430,10 +444,8 @@ class _CloudOAuthLoginWorker(QThread):
             self.ok.emit(client)
         except InterruptedError:
             self.fail.emit("Sign-in cancelled.")
-        except OAuthError as e:
-            self.fail.emit(str(e))
         except Exception as e:
-            self.fail.emit(str(e))
+            self.fail.emit(_sign_in_error_text(e))
 
 
 class _CloudSignOutRelay(QObject):
@@ -4197,7 +4209,7 @@ class ArtsobservasjonerSettingsDialog(QDialog):
                 return
             except Exception as exc:
                 try:
-                    self._show_notice(self.tr("iNaturalist login failed."), "error", details=str(exc))
+                    self._show_notice(self.tr("iNaturalist login failed."), "error", details=_sign_in_error_text(exc))
                 except RuntimeError:
                     pass  # Preferanser closed while the browser was open
                 return
