@@ -324,10 +324,15 @@ def adopt_released_pictures(observation_id: int, photos: dict[str, dict]) -> Non
     known = _cloud_metadata_only_image_ids(observation_id)
     for img in ImageDB.get_images_for_observation(observation_id):
         image_id = _safe_int(img.get('id'))
-        if str(img.get('cloud_id') or '').strip() not in empty or image_id in known \
+        if str(img.get('cloud_id') or '').strip() not in empty \
                 or _load_image_release(observation_id, image_id) is not None:
             continue
-        if cloud_image_bytes_desired(observation_id, image_id):
+        ticked = cloud_image_bytes_desired(observation_id, image_id)
+        if ticked and image_id in known:
+            continue                # to be uploaded
+        if ticked:
             _untick_photo(observation_id, image_id)
             print(f'[cloud_sync] Photo {image_id}: its picture was removed in the cloud; unticked here', flush=True)
         _set_cloud_image_metadata_only_state(observation_id, image_id, True)
+        # (An upload that was interrupted left no object: its row has no key.)
+        _clear_pending_image_promotion_key(observation_id, image_id)

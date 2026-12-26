@@ -1102,6 +1102,7 @@ def push_observation_measurements(client, observation_id: int) -> ChildPass:
     failed, else ``ChildOpHeld`` naming the rows held or reviewed (every
     other row went)."""
     from utils.cloud_sync_impl.errors import CloudSyncError
+    from utils.cloud_sync_impl.photo_release import adopt_released_pictures
 
     conn = get_connection()
     try:
@@ -1113,6 +1114,7 @@ def push_observation_measurements(client, observation_id: int) -> ChildPass:
     if not obs_cloud_id:
         raise CloudSyncError(f'obs {observation_id}: not linked to the cloud; measurements not pushed')
     ctx = begin_child_pass(client, int(observation_id), obs_cloud_id)
+    adopt_released_pictures(ctx.observation_id, ctx.photos)
     # The anchor rows its measurements need first (each a row decision).
     _reconcile_anchor_rows(client, ctx)
     reconcile_child_measurements(client, ctx, send=True)

@@ -247,6 +247,7 @@ def test_mark_cloud_delete_pending_unticks_publish_checkbox_and_emits_change(tmp
 
     assert updated == 1
     assert widget._items[0]["publish_selected"] is False
+    assert widget._frames[0].publish_checkbox.isChecked() is False
     # After the auto-uncheck the surviving publish set is empty.
     assert emitted == [set()]
 
@@ -254,6 +255,42 @@ def test_mark_cloud_delete_pending_unticks_publish_checkbox_and_emits_change(tmp
     updated = widget.mark_cloud_delete_pending([1])
     assert updated == 1
     assert emitted == [set()]
+
+
+def test_unticking_one_photo_in_code_leaves_the_other_selected_photos_ticked(tmp_path):
+    """Only a click on a checkbox applies to the whole selection."""
+    _ensure_qapp()
+    widget = ImageGalleryWidget("Images", show_delete_cloud_copy=True, show_publish_checkbox=True)
+    widget.set_multi_select(True)
+    items = _mixed_cloud_items(tmp_path)
+    for item in items:
+        item["publish_selected"] = True
+    widget.set_items(items)
+    widget._selected_keys = {item["id"] for item in items}
+    changes: list[dict] = []
+    widget.publishSelectionChanged.connect(lambda _ids: changes.append(dict(widget._last_publish_change)))
+
+    widget.mark_cloud_delete_pending([1])
+
+    assert [item["publish_selected"] for item in widget._items] == [False, True, True]
+    assert changes == [{1: False}]
+
+
+def test_a_refreshed_cloud_badge_stays_between_the_photo_and_the_buttons(tmp_path):
+    _ensure_qapp()
+    widget = ImageGalleryWidget("Images", show_delete=True, show_badges=True)
+    items = _mixed_cloud_items(tmp_path)
+    items[0]["has_measurements"] = True
+    widget.set_items(items)
+    frame = widget._frames[0]
+
+    def _order():
+        stack = [child for child in frame.thumb_label.parentWidget().children() if child.isWidgetType()]
+        return stack.index(frame.thumb_label), stack.index(frame.cloud_badge)
+
+    assert _order() == (0, 1)
+    widget.mark_cloud_delete_pending([1])
+    assert _order() == (0, 1)
 
 
 def test_mark_cloud_delete_pending_no_publish_change_no_signal(tmp_path):
@@ -299,7 +336,11 @@ def test_refresh_cloud_states_removes_stale_uploaded_badge_for_synced_tombstone(
         },
     )
 
+    frame = widget._frames[0]
+    assert frame.cloud_badge is not None
     assert widget.refresh_cloud_states() == 1
+    assert widget._frames == [frame]  # updated in place
+    assert frame.cloud_badge is None
     assert widget._items[0]["cloud_state"] == CLOUD_IMAGE_STATE_DELETED
     assert widget._items[0]["cloud_uploaded"] is False
     assert ImageGalleryWidget._cloud_badge_visible(widget._items[0]) is False

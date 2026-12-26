@@ -450,6 +450,9 @@ def push_photo_bytes(client, obs: dict, obs_cloud_id: str, img: dict, remote: di
                 promotion_key = _reserve_anchor_promotion_key(client, obs_id, local_image_id, img_cloud_id,
                                                               storage_path)
             remote = {**dict(remote or {}), 'storage_path': promotion_key}
+            # The row names a picture from here on: found without one later,
+            # it was removed elsewhere (``adopt_released_pictures``).
+            _set_cloud_image_metadata_only_state(obs_id, local_image_id, False)
         uploaded = False
         if adopted is None or (storage_path and not is_legacy_link(adopted)):
             # (A legacy recovery link, or a row adopted without a key, is
