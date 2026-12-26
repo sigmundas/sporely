@@ -8,7 +8,7 @@ All notable changes to Sporely are documented here.
 - **Unticking a measured microscope photo now removes its picture from Sporely Cloud.** Before, the picture stayed there although the photo was unticked. Its measurements stay in the cloud, in the statistics and in the spore mosaic.
 - **A picture deleted on the web stays deleted.** When the web app removes only the picture of a measured photo, the photo is unticked on this computer instead of being uploaded again. Your file and measurements stay.
 
-## 2026-12-24 (desktop 1.1.0)
+## 2026-12-25 (desktop 1.1.0)
 
 Requires the server's save operation and photo inventory (sporely-web, D4a and D6; both are live). Against a server without them this version syncs nothing and says so. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
 
