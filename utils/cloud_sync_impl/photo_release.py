@@ -73,6 +73,7 @@ from utils.cloud_sync_impl.sync_state import (
     _with_state_cursor,
     mark_observation_media_dirty,
 )
+from utils.cloud_sync_impl.sync_summary import _cloud_sync_current_summary, _increment_sync_summary
 from utils.cloud_sync_impl.sync_writer import ChildOpHeld, WriteNoAnswerError
 
 #: What became of a queued removal whose photo's measurements need its row,
@@ -248,6 +249,7 @@ def _deliver_release(client, observation_id: int, image_id: int, release: dict, 
     answer = client.release_image_bytes(release['cloud_id'], release)
     status = str(answer['status'])
     if status == 'released':
+        _increment_sync_summary(_cloud_sync_current_summary(), 'cloud_writes')
         client._storage_remove(list(answer.get('delete_keys') or []))
         print(f'[cloud_sync] Photo {image_id}: its picture is removed from the cloud; its measurements stay',
               flush=True)

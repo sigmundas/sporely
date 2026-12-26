@@ -1361,11 +1361,20 @@ def child_baseline_row(cursor, observation_id: int, kind: str, cloud_id: str) ->
 
 def job_outputs(cursor, observation_id: int) -> dict[str, dict]:
     """The recorded outputs of the observation's jobs, by job."""
-    return {str(job): {"account": account, "cloud_id": str(cloud_id), "link_generation": int(generation),
-                       "input_digest": str(digest)}
-            for job, account, cloud_id, generation, digest in cursor.execute(
-                "SELECT job, account, cloud_id, link_generation, input_digest "
-                "FROM observation_sync_job_outputs WHERE observation_id = ?", (int(observation_id),)).fetchall()}
+    return all_job_outputs(cursor, int(observation_id)).get(int(observation_id), {})
+
+
+def all_job_outputs(cursor, observation_id: int | None = None) -> dict[int, dict[str, dict]]:
+    """The recorded job outputs by observation, of every one unless named."""
+    where, values = ("", ()) if observation_id is None else (" WHERE observation_id = ?", (int(observation_id),))
+    result: dict[int, dict[str, dict]] = {}
+    for owner, job, account, cloud_id, generation, digest in cursor.execute(
+            "SELECT observation_id, job, account, cloud_id, link_generation, input_digest "
+            "FROM observation_sync_job_outputs" + where, values).fetchall():
+        result.setdefault(int(owner), {})[str(job)] = {
+            "account": account, "cloud_id": str(cloud_id), "link_generation": int(generation),
+            "input_digest": str(digest)}
+    return result
 
 
 def record_job_output(cursor, observation_id: int, job: str, *, account: str, cloud_id: str,

@@ -49,13 +49,11 @@ from PySide6.QtCore import (
     QStandardPaths,
     QT_TRANSLATE_NOOP,
     QCoreApplication,
-    QSysInfo,
     QBuffer,
     QByteArray,
     QIODevice,
 )
 
-_ALT_LABEL = "⌥" if QSysInfo.productType() == "macos" else "Alt"
 
 # Camera import's icon in the mode bar (stage 9a).
 _SVG_CAMERA = b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"
@@ -5177,7 +5175,8 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.observation_header_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         main_layout.addWidget(self.observation_header_label)
 
-        # Main tabbed interface (takes full width)
+        # The pages. The tab bar is hidden (the mode bar names them), so they
+        # carry no text.
         self.tab_widget = QTabWidget()
         self.tab_widget.setTabPosition(QTabWidget.North)
         self.tab_widget.currentChanged.connect(self.on_tab_changed)
@@ -5188,11 +5187,11 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.observations_tab.selection_count_changed.connect(self._on_multi_observation_selected)
         self.observations_tab.image_selected.connect(self.on_image_selected)
         self.observations_tab.observation_deleted.connect(self.on_observation_deleted)
-        self.tab_widget.addTab(self.observations_tab, self.tr("Observations ({alt}O)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.observations_tab, "")
 
         # Measure tab (includes control panel on left and stats panel on right)
         measure_tab = self.create_measure_tab()
-        self.tab_widget.addTab(measure_tab, self.tr("Measure ({alt}M)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(measure_tab, "")
 
         # Analysis tab
         gallery_tab = self.create_gallery_panel()
@@ -5201,7 +5200,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         self._reference_drawer_esc = QShortcut(QKeySequence(Qt.Key_Escape), gallery_tab)
         self._reference_drawer_esc.setContext(Qt.WidgetWithChildrenShortcut)
         self._reference_drawer_esc.activated.connect(self.reference_drawer.close_drawer)
-        self.tab_widget.addTab(gallery_tab, self.tr("Analysis ({alt}A)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(gallery_tab, "")
         self.refresh_gallery_filter_options()
 
         self.live_lab_tab = LiveLabTab(self)
@@ -5215,10 +5214,10 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.files_source_page.newObservationCreated.connect(self._on_new_observation_created)
         self.files_source_page.newShownChanged.connect(self._refresh_new_observation_header)
         self.live_lab_tab.sourceChanged.connect(lambda _source: self._refresh_new_observation_header())
-        self.tab_widget.addTab(self.live_lab_tab, self.tr("Live Lab ({alt}L)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.live_lab_tab, "")
 
         self.ingestion_hub_tab = IngestionHubTab(self)
-        self.tab_widget.addTab(self.ingestion_hub_tab, self.tr("Camera import ({alt}+C)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.ingestion_hub_tab, "")
 
         # Stage 9g2: Rediger in place (appended, so the other pages keep their index).
         self.edit_page = EditObservationPage(self.observations_tab)
@@ -5226,7 +5225,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.edit_page.cloudImported.connect(self._on_cloud_observation_imported)
         self.edit_page.cloudShownChanged.connect(self._refresh_new_observation_header)
         self.edit_page.use_shared_strip(self.observations_tab.gallery_widget)  # stage 9g3c
-        self.tab_widget.addTab(self.edit_page, self.tr("Edit"))
+        self.tab_widget.addTab(self.edit_page, "")
         # A notice for a screen without a bar shows on the next screen with one.
         self.tab_widget.currentChanged.connect(self._show_pending_screen_notice)
         self.live_lab_tab.sourceChanged.connect(self._show_pending_screen_notice)
@@ -5234,7 +5233,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         # Stage 9a: a mode bar replaces the tab bar. The pages stay in
         # tab_widget, which remains the one source of truth for the page shown.
         self.tab_widget.tabBar().hide()
-        self.mode_bar = ModeBar(_ALT_LABEL, central)
+        self.mode_bar = ModeBar(central)
         self.mode_bar.bind_page(self.mode_bar.view_button, 0)
         self.mode_bar.bind_page(self.mode_bar.images_button, 3)
         self.mode_bar.bind_page(self.mode_bar.measure_button, 1)

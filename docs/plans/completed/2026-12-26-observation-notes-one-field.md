@@ -1,12 +1,13 @@
 # Observation notes: one shared text on the web and the desktop (2026-12-26)
 
-**Status: option A, chosen by the owner on 2026-12-26, is implemented on the
-desktop and not yet released.** Old open comments are not moved by a program:
-the user's edit moves them. The web needed no change. Open: the owner's
-approval of moving their eight old comments, and the canary with one
-observation in both directions. As built, two different texts are shown
-together, the shared note first; the conflict window still lists both columns
-when both differ.
+**Status: done (2026-12-26).** Option A, chosen by the owner, is on `main`
+(sporely PR #142, with the contract text in sporely-web PR #109) and goes out
+with the next desktop release. The owner tried one observation in both
+directions on their real account, and approved moving their eight old open
+comments: moved on the desktop through the app's own save, then synced. Other
+users' old comments are not moved by a program: the user's edit moves them. As
+built, two different texts are shown together, the shared note first; the
+conflict window still lists both columns when both differ.
 
 Known limit, accepted: when an old open comment is edited on the desktop while
 the web adds a note, choosing the cloud's note in the conflict window still

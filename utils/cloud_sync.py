@@ -116,7 +116,9 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     WriteTicketError,
     _ISSUED,
     _PATH_RULES,
+    _UNCOUNTED_PATHS,
     _body_digest,
+    _count_change,
     _resource,
     _target,
     _verify,
@@ -241,15 +243,12 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     _CLOUD_SYNC_PROFILE_ENV,
     _CLOUD_SYNC_PROGRESS_TRACE_CONTEXT,
     _CLOUD_SYNC_SLOW_STEP_SECONDS,
-    _CLOUD_SYNC_SUMMARY_CONTEXT,
     _SYNC_PROGRESS_PHASES,
     _SYNC_PROGRESS_PHASE_RANGES,
     _SYNC_PROGRESS_TOTAL_UNITS,
-    _SYNC_SUMMARY_KEYS,
     _SYNC_SUMMARY_OBSERVATION_REFRESH_KEYS,
     _advance_progress,
     _cloud_sync_current_profiler,
-    _cloud_sync_current_summary,
     _cloud_sync_debug_enabled,
     _cloud_sync_perf_counter,
     _cloud_sync_phase_scope,
@@ -257,17 +256,13 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     _cloud_sync_profile_print,
     _cloud_sync_profile_scope,
     _cloud_sync_progress_trace,
-    _cloud_sync_summary_scope,
     _current_progress_phase,
     _emit_progress,
     _extend_progress_total,
-    _increment_sync_summary,
-    _new_sync_summary,
     _progress_done,
     _progress_total,
     _set_progress_phase,
     _sync_progress_percent,
-    _sync_summary_value,
     _trace_progress_gap,
     format_sync_summary,
     _append_identity_bits,
@@ -276,6 +271,15 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     summarize_sync_change_activity,
     summarize_sync_issues,
     sync_result_requires_observation_refresh,
+)
+from utils.cloud_sync_impl.sync_summary import (  # noqa: F401  (facade re-export)
+    _CLOUD_SYNC_SUMMARY_CONTEXT,
+    _SYNC_SUMMARY_KEYS,
+    _cloud_sync_current_summary,
+    _cloud_sync_summary_scope,
+    _increment_sync_summary,
+    _new_sync_summary,
+    _sync_summary_value,
 )
 from utils.cloud_sync_impl.pull_only import (  # noqa: F401  (facade re-export)
     PullOnlyCloudClient,
@@ -1215,6 +1219,8 @@ from utils.cloud_sync_impl.job_inputs import (  # noqa: F401  (facade re-export)
     JobInputs,
     _MOSAIC_GEOMETRY,
     _MOSAIC_TYPES,
+    _job_inputs,
+    _public_rows_by_observation,
     _summary_digest,
     load_job_inputs,
     mosaic_measurements,
@@ -3801,6 +3807,9 @@ def _mark_cloud_observations_dirty_for_image_capture_time_changes() -> int:
     field to the normal snapshot contract cannot revisit observations already
     stamped as synced, so explicit media sync performs this narrow comparison.
     Once a successful sync refreshes the local signature, the scan is a no-op.
+
+    One query for every photo: the scan runs on a worker thread beside a busy
+    UI, where each separate database call may wait for the interpreter.
     """
     conn = get_connection()
     try:
@@ -3812,47 +3821,41 @@ def _mark_cloud_observations_dirty_for_image_capture_time_changes() -> int:
             return 0
         rows = conn.execute(
             """
-            SELECT DISTINCT o.id
-            FROM observations o
-            JOIN images i ON i.observation_id = o.id
+            SELECT i.observation_id, i.captured_at, s.entry
+            FROM images i
+            JOIN observations o ON o.id = i.observation_id
+            LEFT JOIN sync_photo_media_signatures s
+              ON s.image_id = i.id AND s.observation_id = i.observation_id
             WHERE o.cloud_id IS NOT NULL
               AND COALESCE(o.sync_status, '') != 'dirty'
-              AND i.cloud_id IS NOT NULL
               AND i.captured_at IS NOT NULL
               AND TRIM(CAST(i.captured_at AS TEXT)) != ''
+              AND i.observation_id IN (
+                  SELECT linked.observation_id FROM images linked
+                  WHERE linked.cloud_id IS NOT NULL
+                    AND linked.captured_at IS NOT NULL
+                    AND TRIM(CAST(linked.captured_at AS TEXT)) != ''
+              )
+            ORDER BY i.observation_id, i.id
             """
         ).fetchall()
     finally:
         conn.close()
 
-    marked = 0
-    for row in rows:
-        observation_id = _safe_int(row[0])
-        if observation_id <= 0:
+    due: dict[int, None] = {}
+    for observation_id, captured_at, entry in rows:
+        observation_id = _safe_int(observation_id)
+        if observation_id <= 0 or observation_id in due:
             continue
-        stored = _parsed_local_media_signature(
-            _load_local_cloud_media_signature(observation_id)
-        )
-        current = _parsed_local_media_signature(
-            _local_cloud_image_media_signature(observation_id)
-        )
-        stored_by_id = {
-            _safe_int(image.get('id')): dict(image)
-            for image in (stored.get('images') or [])
-            if isinstance(image, dict) and _safe_int(image.get('id')) > 0
-        }
-        needs_sync = any(
-            image.get('captured_at') is not None
-            and image.get('captured_at')
-            != stored_by_id.get(_safe_int(image.get('id')), {}).get('captured_at')
-            for image in (current.get('images') or [])
-            if isinstance(image, dict)
-        )
-        if not needs_sync:
+        current = _normalize_image_captured_at_for_cloud(captured_at, local=True)
+        if current is None:
             continue
+        stored = _parsed_local_media_signature(entry).get('image')
+        if current != (stored.get('captured_at') if isinstance(stored, dict) else None):
+            due[observation_id] = None
+    for observation_id in due:
         mark_observation_dirty(observation_id)
-        marked += 1
-    return marked
+    return len(due)
 
 
 def _load_local_observation_lookup() -> tuple[dict[str, dict], dict[str, dict]]:
@@ -8969,6 +8972,8 @@ def _save_linked_fields(client, guard: SyncGuard, obs: dict, local: dict, remote
     cloud_id = str(guard.cloud_id or '')
     outcome = save_linked_observation(client, guard, local, remote, field_changes, baseline_obs=baseline_obs,
                                       withhold_identity=withhold_identity, may_widen=may_widen)
+    if outcome.status == 'nothing_to_send':
+        _increment_sync_summary(_cloud_sync_current_summary(), 'observations_skipped_noop')
     if outcome.settled:
         return outcome, False
     _report_save_outcome(errors, obs, cloud_id, outcome)

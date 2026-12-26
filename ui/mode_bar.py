@@ -24,17 +24,21 @@ from PySide6.QtWidgets import (
 )
 
 
+def alt_shortcut_text(key: str) -> str:
+    """Alt and ``key`` as the platform writes it: "⌥O" on macOS, "Alt+O" elsewhere."""
+    return QKeySequence(f"Alt+{key}").toString(QKeySequence.NativeText)
+
+
 class ModeBar(QWidget):
     """Mode buttons on the left, Camera import and a corner widget on the right."""
 
     modeRequested = Signal(int)
     editRequested = Signal()
 
-    def __init__(self, alt_label: str, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("modeBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self._alt_label = alt_label
         self._page_by_button: dict[QToolButton, int] = {}
         self._button_by_page: dict[int, QToolButton] = {}
         self._waiting_count = 0
@@ -75,7 +79,7 @@ class ModeBar(QWidget):
         self.camera_import_button.setText(self._camera_full_text)
         self.camera_import_button.setToolTip(
             self.tr("Camera import works across all observations ({shortcut})").format(
-                shortcut=f"{alt_label}C"
+                shortcut=alt_shortcut_text("C")
             )
         )
         self._group.addButton(self.camera_import_button)
@@ -97,7 +101,7 @@ class ModeBar(QWidget):
         button.setCursor(Qt.PointingHandCursor)
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         button.setIconSize(QSize(12, 12))
-        button.setText(f"{name}  {self._alt_label}{key}" if key else name)
+        button.setText(f"{name}  {alt_shortcut_text(key)}" if key else name)
         button.setProperty("baseText", button.text())
         button.setCheckable(checkable)
         button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)

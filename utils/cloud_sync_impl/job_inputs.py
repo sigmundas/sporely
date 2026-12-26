@@ -75,6 +75,12 @@ class JobRun:
 def public_measurement_rows(cursor, observation_id: int) -> list[dict]:
     """The measurements both jobs may publish (module docstring), with the
     photo context they read."""
+    return _public_rows_by_observation(cursor, int(observation_id)).get(int(observation_id), [])
+
+
+def _public_rows_by_observation(cursor, observation_id: int | None = None) -> dict[int, list[dict]]:
+    """The public measurement rows of one observation, or of every one (one
+    query: the push's selection reads all of them)."""
     # (A photo here whose removal is still queued loses only its picture:
     # its measurements stay, ``photo_release``.)
     not_removed = ("AND NOT EXISTS (SELECT 1 FROM image_tombstones t WHERE t.deleted_cloud_id = i.cloud_id "
@@ -82,20 +88,23 @@ def public_measurement_rows(cursor, observation_id: int) -> list[dict]:
                    if state._table_exists(cursor, 'image_tombstones') else '')
     result = cursor.execute(
         f"""
-        SELECT m.id, m.image_id, m.length_um, m.width_um, m.measurement_type, m.measured_at,
+        SELECT i.observation_id, m.id, m.image_id, m.length_um, m.width_um, m.measurement_type, m.measured_at,
                m.p1_x, m.p1_y, m.p2_x, m.p2_y, m.p3_x, m.p3_y, m.p4_x, m.p4_y,
                m.gallery_rotation, m.cloud_id,
                i.cloud_id AS image_cloud_id, i.filepath AS image_filepath,
                i.scale_microns_per_pixel, i.resample_scale_factor,
                i.mount_medium, i.stain, i.sample_type, i.contrast, i.micro_category
         FROM spore_measurements m JOIN images i ON i.id = m.image_id
-        WHERE i.observation_id = ? AND i.image_type = 'microscope'
+        WHERE {'i.observation_id = ? AND' if observation_id is not None else ''} i.image_type = 'microscope'
           AND TRIM(COALESCE(i.cloud_id, '')) <> '' AND TRIM(COALESCE(m.cloud_id, '')) <> ''
           {not_removed}
         ORDER BY m.id
-        """, (int(observation_id),))
-    names = [column[0] for column in result.description]
-    return [dict(zip(names, row)) for row in result.fetchall()]
+        """, () if observation_id is None else (int(observation_id),))
+    names = [column[0] for column in result.description][1:]
+    rows: dict[int, list[dict]] = {}
+    for owner, *values in result.fetchall():
+        rows.setdefault(int(owner or 0), []).append(dict(zip(names, values)))
+    return rows
 
 
 def mosaic_measurements(rows: list[dict]) -> list[dict]:
@@ -119,8 +128,13 @@ def load_job_inputs(cursor, observation_id: int) -> JobInputs | None:
                          'FROM observations WHERE id = ?', (observation_id,)).fetchone()
     if row is None or not str(row[0] or '').strip():
         return None
+    return _job_inputs(observation_id, row, public_measurement_rows(cursor, observation_id),
+                       state.job_outputs(cursor, observation_id))
+
+
+def _job_inputs(observation_id: int, row, rows: list[dict], recorded: dict[str, dict]) -> JobInputs:
+    """``row``: cloud id, link generation, spore data visibility, mosaic signature."""
     public = str(row[2] or 'public').strip().lower() == 'public'
-    rows = public_measurement_rows(cursor, observation_id)
     return JobInputs(
         observation_id=observation_id, cloud_id=str(row[0]).strip(), link_generation=int(row[1] or 0),
         spores_public=public, rows=rows,
@@ -132,7 +146,7 @@ def load_job_inputs(cursor, observation_id: int) -> JobInputs | None:
                 {'spore_data_visibility': 'public' if public else 'private'}),
             'spore_summary': _summary_digest(rows),
         },
-        recorded=state.job_outputs(cursor, observation_id), mosaic_evidence=str(row[3] or '').strip(),
+        recorded=recorded, mosaic_evidence=str(row[3] or '').strip(),
     )
 
 
@@ -144,12 +158,21 @@ def owed_jobs(cursor, observation_id: int) -> list[str]:
 
 
 def owed_observation_ids(cursor) -> list[int]:
-    """Every linked observation that owes a job (a media push visits them)."""
-    candidates = [int(row[0]) for row in cursor.execute(
-        "SELECT o.id FROM observations o WHERE TRIM(COALESCE(o.cloud_id, '')) <> '' AND ("
+    """Every linked observation that owes a job (a media push visits them).
+    Read in a few queries for all of them, never one set per observation: the
+    push runs beside a busy UI, where each database call may wait."""
+    candidates = cursor.execute(
+        "SELECT o.id, o.cloud_id, o.sync_link_generation, o.spore_data_visibility, o.mosaic_signature "
+        "FROM observations o WHERE TRIM(COALESCE(o.cloud_id, '')) <> '' AND ("
         "TRIM(COALESCE(o.mosaic_signature, '')) <> '' "
         "OR EXISTS (SELECT 1 FROM observation_sync_job_outputs j WHERE j.observation_id = o.id) "
-        "OR EXISTS (SELECT 1 FROM images i JOIN spore_measurements m ON m.image_id = i.id "
-        "WHERE i.observation_id = o.id AND i.image_type = 'microscope' "
-        "AND TRIM(COALESCE(m.cloud_id, '')) <> '')) ORDER BY o.id").fetchall()]
-    return [observation_id for observation_id in candidates if owed_jobs(cursor, observation_id)]
+        "OR o.id IN (SELECT i.observation_id FROM images i JOIN spore_measurements m ON m.image_id = i.id "
+        "WHERE i.image_type = 'microscope' "
+        "AND TRIM(COALESCE(m.cloud_id, '')) <> '')) ORDER BY o.id").fetchall()
+    if not candidates:
+        return []
+    rows = _public_rows_by_observation(cursor)
+    recorded = state.all_job_outputs(cursor)
+    return [int(row[0]) for row in candidates
+            if _job_inputs(int(row[0]), tuple(row)[1:], rows.get(int(row[0]), []),
+                           recorded.get(int(row[0]), {})).owed()]

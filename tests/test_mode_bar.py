@@ -221,3 +221,13 @@ def test_camera_import_shortens_its_label_instead_of_the_modes(qtbot, window):
 
     window.resize(1400, 900)
     qtbot.waitUntil(lambda: not bar.camera_import_text_is_short(), timeout=2000)
+
+
+def test_the_mode_names_show_their_keys_as_the_platform_writes_them(window):
+    from PySide6.QtCore import QSysInfo
+
+    alt = "⌥" if QSysInfo.productType() == "macos" else "Alt+"
+    bar = window.mode_bar
+    shown = [bar.view_button, bar.images_button, bar.measure_button, bar.analysis_button]
+    assert [button.text().split("  ")[1] for button in shown] == [f"{alt}{key}" for key in "OLMA"]
+    assert f"({alt}C)" in bar.camera_import_button.toolTip()

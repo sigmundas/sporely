@@ -30,6 +30,8 @@ OWNER_LAYERS: dict[str, int] = {
     # state store.
     "utils.cloud_sync_impl.sync_commit": 1,
     "utils.cloud_sync_impl.remote_reads": 1,
+    # The counters of one sync: a leaf, so the write boundary can count.
+    "utils.cloud_sync_impl.sync_summary": 1,
     "utils.cloud_sync_impl.progress": 2,
     "utils.cloud_sync_impl.pull_only": 2,
     "utils.cloud_sync_impl.transport": 2,
