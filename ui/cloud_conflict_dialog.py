@@ -3,32 +3,28 @@ from __future__ import annotations
 
 import json
 import base64
+import difflib
 from datetime import datetime
+import html
 from pathlib import Path
 import re
 import tempfile
 import time
 
-from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QEvent, QIODevice, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QImageReader, QPalette, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QEvent, QIODevice, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QAction, QImageReader, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QApplication,
+    QButtonGroup,
     QDialog,
     QFrame,
-    QGroupBox,
-    QHeaderView,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QCheckBox,
-    QButtonGroup,
+    QMenu,
     QPushButton,
     QRadioButton,
-    QSplitter,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -41,8 +37,11 @@ from utils.cloud_sync import (
     apply_resolution,
     get_conflict_detail,
 )
-from database.models import ObservationDB
 from database.schema import get_app_settings
+
+
+#: Previews are kept at this size: a large field photo on a high-density screen.
+_PREVIEW_SIZE = QSize(960, 600)
 
 
 class ConflictPlanApplyWorker(QThread):
@@ -90,6 +89,8 @@ def _format_compare_value(field: str, value) -> str:
             return f'{float(value):.7f}'
         except Exception:
             return str(value)
+    if isinstance(value, dict) and value and not any(isinstance(v, (dict, list)) for v in value.values()):
+        return ', '.join(f'{key}: {item}' for key, item in sorted(value.items()))
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False, sort_keys=True)
     return str(value)
@@ -181,59 +182,112 @@ def _conflict_identity(detail: dict) -> dict:
         'time': time_text,
         'location': location_text,
     }
-def _conflict_headline(identity: dict) -> str:
-    """One-line human summary used everywhere the observation is named."""
-    species = str(identity.get('species') or 'Unknown species').strip() or 'Unknown species'
-    date_text = str(identity.get('date') or '').strip()
-    if date_text and date_text != '—':
-        return f'{species} — {date_text}'
-    return species
 
 
-def _conflict_subtitle(identity: dict, detail: dict) -> str:
-    parts: list[str] = []
-    location_text = str(identity.get('location') or '').strip()
-    if location_text and location_text != '—':
-        parts.append(location_text)
-    time_text = str(identity.get('time') or '').strip()
-    if time_text and time_text != '—':
-        parts.append(f'at {time_text}')
-    local_id = int(detail.get('local_id') or 0)
-    cloud_id = str(detail.get('cloud_id') or '').strip()
-    id_bits = []
-    if local_id:
-        id_bits.append(f'local #{local_id}')
-    if cloud_id:
-        id_bits.append(f'cloud {cloud_id}')
-    if id_bits:
-        parts.append('(' + ' · '.join(id_bits) + ')')
-    return ' · '.join(parts)
+def _conflict_subtitle(identity: dict) -> str:
+    """Date, time and place, without the parts that are missing."""
+    parts = (str(identity.get(key) or '').strip() for key in ('date', 'time', 'location'))
+    return ' · '.join(part for part in parts if part and part != '—')
 
 
-def _conflict_list_label(detail: dict) -> str:
-    identity = _conflict_identity(detail)
-    headline = _conflict_headline(identity)
-    subtitle = _conflict_subtitle(identity, detail)
-    return f'{headline}\n{subtitle}' if subtitle else headline
+def _difference_html(text: str, other: str, mark: str) -> str:
+    """``text`` as HTML, with the words that ``other`` does not have marked.
 
+    ``mark`` is the CSS of the marker. Texts with little in common are marked
+    whole: single shared words would only make them harder to read.
+    """
+    def plain(part: str) -> str:
+        return html.escape(part).replace('\n', '<br>')
 
-def _readable_text_color(background: QColor) -> QColor:
-    luminance = (
-        0.2126 * background.redF()
-        + 0.7152 * background.greenF()
-        + 0.0722 * background.blueF()
+    def marked(part: str) -> str:
+        core = part.strip()
+        if not core:
+            return f'<span style="{mark}">{plain(part).replace(" ", "&nbsp;")}</span>'
+        before, after = part.split(core, 1)
+        return f'{plain(before)}<span style="{mark}">{plain(core)}</span>{plain(after)}'
+
+    if text == other:
+        return plain(text)
+    words, other_words = re.findall(r'\s+|\S+', text), re.findall(r'\s+|\S+', other)
+    matcher = difflib.SequenceMatcher(None, words, other_words, autojunk=False)
+    shared = sum(len(''.join(words[b.a:b.a + b.size]).strip()) for b in matcher.get_matching_blocks())
+    if shared * 2 < max(len(text), len(other)) * 0.8:
+        return marked(text)
+    return ''.join(
+        plain(''.join(words[start:end])) if tag == 'equal' else marked(''.join(words[start:end]))
+        for tag, start, end, _other_start, _other_end in matcher.get_opcodes()
+        if end > start
     )
-    return QColor('#111827') if luminance > 0.56 else QColor('#f9fafb')
 
 
-def _changed_cell_colors(widget: QWidget, side: str) -> tuple[QColor, QColor]:
-    window = widget.palette().color(QPalette.Window)
-    dark = window.lightnessF() < 0.5
-    if side == 'local':
-        background = QColor('#b7e4c7') if not dark else QColor('#285943')
-    else:
-        background = QColor('#f4c7ab') if not dark else QColor('#70412f')
-    return background, _readable_text_color(background)
+_SIDE_ICONS = {
+    'local': '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19.5h20"/>',
+    'cloud': '<path d="M7 18.5h10a4 4 0 0 0 .6-8A6 6 0 0 0 6.2 9.8 4.4 4.4 0 0 0 7 18.5z"/>',
+}
+
+
+def _side_icon(side: str) -> QPixmap:
+    """The computer or the cloud, in white for the coloured column heading."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" '
+           f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{_SIDE_ICONS[side]}</svg>')
+    pixmap = QPixmap(40, 40)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
+
+
+def _is_dark(widget: QWidget) -> bool:
+    return widget.palette().color(QPalette.Window).lightnessF() < 0.5
+
+
+def _mark_css(widget: QWidget) -> str:
+    """The marker for text that differs."""
+    if _is_dark(widget):
+        return 'background-color: #6b5614; color: #fff3c4;'
+    return 'background-color: #ffe08a; color: #1e293b;'
+
+
+def _dialog_style(widget: QWidget) -> str:
+    """One colour per side, green for this computer and blue for the cloud."""
+    dark = _is_dark(widget)
+    card, border, dim = ('#262b30', '#46505a', '#98a3ae') if dark else ('#ffffff', '#d5dde5', '#64748b')
+    text = '#f1f5f9' if dark else '#1e293b'
+    local, cloud = ('#5aa597', '#5b9be0') if dark else ('#3f776d', '#2c69b0')
+    local_fill, cloud_fill = ('#1f3a35', '#1d3350') if dark else ('#e4f1ee', '#e5effb')
+    return f"""
+        QLabel#conflictTitle {{ font-size: 18px; font-weight: 700; }}
+        QLabel#dimText, QLabel#consequenceDevice, QLabel#consequenceCloud {{ color: {dim}; }}
+        QLabel#rowLabel {{ font-weight: 600; }}
+        QFrame#sideHeading[side="local"] {{ background-color: #3f776d; border-radius: 8px; }}
+        QFrame#sideHeading[side="cloud"] {{ background-color: #2c69b0; border-radius: 8px; }}
+        QFrame#sideHeading QLabel {{ color: #ffffff; font-size: 15px; font-weight: 700; background: transparent; }}
+        QFrame#sideCard {{ background-color: {card}; border: 2px solid {border}; border-radius: 10px; }}
+        QFrame#sideCard QLabel, QFrame#sideCard QRadioButton {{ background: transparent; }}
+        QFrame#sideCard[chosen="yes"][side="local"] {{ background-color: {local_fill}; border-color: {local}; }}
+        QFrame#sideCard[chosen="yes"][side="cloud"] {{ background-color: {cloud_fill}; border-color: {cloud}; }}
+        QFrame#sideCard[chosen="no"] QLabel#cardText {{ color: {dim}; }}
+        QFrame#sideCard QRadioButton::indicator {{
+            width: 16px; height: 16px; border: 2px solid {dim}; border-radius: 10px; background-color: {card};
+        }}
+        QFrame#sideCard QRadioButton::indicator:checked {{
+            width: 8px; height: 8px; border: 6px solid {local}; border-radius: 10px; background-color: #ffffff;
+        }}
+        QFrame#sideCard[side="cloud"] QRadioButton::indicator:checked {{ border-color: {cloud}; }}
+        QFrame#sideCard[side="local"] QRadioButton::indicator:focus {{ border-color: {local}; }}
+        QFrame#sideCard[side="cloud"] QRadioButton::indicator:focus {{ border-color: {cloud}; }}
+        QFrame#emptySide {{ background: transparent; border: 2px dashed {border}; border-radius: 10px; }}
+        QFrame#emptySide QLabel {{ color: {dim}; }}
+        QPushButton#sideButton, QPushButton#plainButton {{
+            background: {card}; border: 1px solid {border}; color: {text}; border-radius: 8px;
+        }}
+        QPushButton#sideButton[side="local"] {{ color: {local}; border-color: {local}; }}
+        QPushButton#sideButton[side="cloud"] {{ color: {cloud}; border-color: {cloud}; }}
+        QPushButton#sideButton:hover, QPushButton#plainButton:hover {{ background: {border}; }}
+        QPushButton#sideButton:disabled, QPushButton#plainButton:disabled {{ color: {dim}; border-color: {border}; }}
+    """
 
 
 def _read_only_cloud_client() -> SporelyCloudClient | None:
@@ -322,7 +376,7 @@ class ConflictThumbnailWorker(QThread):
                 reader.setAutoTransform(True)
                 source_size = reader.size()
                 if source_size.isValid():
-                    source_size.scale(QSize(480, 300), Qt.KeepAspectRatio)
+                    source_size.scale(_PREVIEW_SIZE, Qt.KeepAspectRatio)
                     reader.setScaledSize(source_size)
                 preview = reader.read()
                 if preview.isNull():
@@ -364,98 +418,150 @@ def _retain_worker(worker: QThread) -> None:
     worker.finished.connect(_release)
 
 
-class PhotoCard(QFrame):
-    def __init__(self, side: str, image: dict | None, status: str, parent=None):
+class PhotoThumb(QLabel):
+    """One photo, cropped to fill its frame."""
+
+    def __init__(self, side: str, image: dict, size: QSize, parent=None):
         super().__init__(parent)
         self.side = side
         self.image = dict(image or {})
-        self.setFrameShape(QFrame.StyledPanel)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        self.thumbnail = QLabel(self.tr('Unavailable'), self)
-        self.thumbnail.setAlignment(Qt.AlignCenter)
-        self.thumbnail.setMinimumSize(180, 120)
-        self.thumbnail.setStyleSheet('background: #25282d; color: #9ca3af; border-radius: 5px;')
-        layout.addWidget(self.thumbnail)
-        if not self.image:
-            self.thumbnail.setText(self.tr('No counterpart'))
-            self.setEnabled(False)
-            return
-        image_type = str(self.image.get('image_type') or 'field').strip().lower()
-        type_text = self.tr('Microscope') if image_type == 'microscope' else self.tr('Field')
-        position = self.image.get('sort_order')
-        layout.addWidget(QLabel(self.tr('{type} image {position}').format(
-            type=type_text, position=position if position is not None else self.tr('unknown')
-        )))
-        id_bits = []
-        if self.image.get('local_id'):
-            id_bits.append(self.tr('local image #{id}').format(id=self.image['local_id']))
-        if self.image.get('cloud_id'):
-            id_bits.append(self.tr('cloud image {id}').format(id=self.image['cloud_id']))
-        diagnostic = QLabel(' · '.join(id_bits), self)
-        diagnostic_palette = diagnostic.palette()
-        diagnostic_palette.setColor(
-            QPalette.WindowText, self.palette().color(QPalette.PlaceholderText)
-        )
-        diagnostic.setPalette(diagnostic_palette)
-        diagnostic.setStyleSheet('font-size: 11px;')
-        diagnostic.setWordWrap(True)
-        layout.addWidget(diagnostic)
-        layout.addWidget(QLabel(self.tr('Measurements: {count}').format(
-            count=int(self.image.get('measurement_count') or 0)
-        )))
-        status_label = QLabel(_status_display(status), self)
-        status_palette = status_label.palette()
-        status_palette.setColor(QPalette.WindowText, self.palette().color(QPalette.Link))
-        status_label.setPalette(status_palette)
-        status_label.setStyleSheet('font-weight: 600;')
-        layout.addWidget(status_label)
-        # Additive one-sided images are now handled automatically by ordinary
-        # sync and never surface here.  The old "Use Sporely Cloud" /
-        # "Use this device" observation-wide actions no longer exist; the
-        # per-item plan replaces them.  Kept as an empty branch so callers
-        # that still ask for a card have a stable widget shape.
+        self._size = size
+        self._photo: QPixmap | None = None
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setStyleSheet('background: #25282d; color: #b6bfca; border-radius: 8px; font-size: 11px;')
+
+    def sizeHint(self) -> QSize:
+        return self._size
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(min(self._size.width(), 60), min(self._size.height(), 60))
+
+    def hasHeightForWidth(self) -> bool:
+        return False
 
     def show_loading(self) -> None:
-        self.thumbnail.setText(self.tr('Loading thumbnail…'))
+        self.setText(self.tr('Loading…'))
 
     def show_error(self, message: str) -> None:
         lowered = str(message or '').lower()
         if 'auth' in lowered or 'login' in lowered:
             text = self.tr('Authentication expired')
-        elif self.side == 'local':
-            text = self.tr('Local file unavailable')
         else:
-            text = self.tr('Cloud thumbnail unavailable')
-        self.thumbnail.setText(text)
-        self.thumbnail.setToolTip(str(message or text))
+            text = self.tr('Photo not available')
+        self.setText(text)
+        self.setToolTip(str(message or text))
 
     def show_image(self, data: QByteArray) -> None:
-        image = QImage.fromData(data)
+        buffer = QBuffer()
+        buffer.setData(data)
+        buffer.open(QIODevice.ReadOnly)
+        reader = QImageReader(buffer)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid() and (size.width() > _PREVIEW_SIZE.width() or size.height() > _PREVIEW_SIZE.height()):
+            size.scale(_PREVIEW_SIZE, Qt.KeepAspectRatio)
+            reader.setScaledSize(size)
+        image = reader.read()
         if image.isNull():
             self.show_error(self.tr('Unsupported image data'))
             return
-        pixmap = QPixmap.fromImage(image).scaled(
-            240, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation
-        )
-        self.thumbnail.setPixmap(pixmap)
-        self.thumbnail.setText('')
+        self._photo = QPixmap.fromImage(image)
+        self.setText('')
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        if self._photo is None:
+            super().paintEvent(event)
+            return
+        frame = QRectF(self.rect())
+        photo = QRectF(self._photo.rect())
+        scale = max(frame.width() / photo.width(), frame.height() / photo.height())
+        shown = QRectF(0, 0, frame.width() / scale, frame.height() / scale)
+        shown.moveCenter(photo.center())
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        outline = QPainterPath()
+        outline.addRoundedRect(frame, 8, 8)
+        painter.setClipPath(outline)
+        painter.drawPixmap(frame, self._photo, shown)
+        painter.end()
 
 
-def _status_display(status: str) -> str:
-    labels = {
-        'same': QCoreApplication.translate('widget', 'Same'),
-        'local_only': QCoreApplication.translate('widget', 'Only on this device'),
-        'cloud_only': QCoreApplication.translate('widget', 'Only on Sporely Cloud'),
-        'moved_in_cloud': QCoreApplication.translate('widget', 'Moved in Sporely Cloud'),
-        'metadata_differs': QCoreApplication.translate('widget', 'Metadata differs'),
-        'measurements_differ': QCoreApplication.translate('widget', 'Measurements differ'),
-        'values_differ': QCoreApplication.translate('widget', 'Values differ'),
-        'possible_match': QCoreApplication.translate('widget', 'Possible match — review required'),
-        'identity_conflict': QCoreApplication.translate('widget', 'Identity conflict — automatic resolution unavailable'),
-        'unavailable': QCoreApplication.translate('widget', 'Unavailable'),
-    }
-    return labels.get(str(status or ''), QCoreApplication.translate('widget', 'Unavailable'))
+class SideCard(QFrame):
+    """What one side has. A click anywhere on it chooses its only radio button;
+    with several, a click on a button's text chooses that one."""
+
+    def __init__(self, side: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName('sideCard')
+        self.setProperty('side', side)
+        self.side = side
+        self.radios: list[QRadioButton] = []
+        self._labels: dict[QLabel, QRadioButton] = {}
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(12, 9, 12, 9)
+        self._row.setSpacing(12)
+        self._text = QVBoxLayout()
+        self._text.setSpacing(3)
+        self._row.addLayout(self._text, 1)
+
+    def add_thumb(self, thumb: PhotoThumb) -> None:
+        thumb.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self._row.insertWidget(self._row.count() - 1, thumb, 0, Qt.AlignVCenter)
+
+    def add_text(self, content: str, *, dim: bool = False, name: str = '') -> QLabel:
+        """``content`` is HTML: escape anything that came from the user."""
+        label = QLabel(content, self)
+        label.setTextFormat(Qt.RichText)
+        label.setObjectName(name or ('dimText' if dim else 'cardText'))
+        label.setWordWrap(True)
+        self._text.addWidget(label)
+        return label
+
+    def add_side_choice(self, name: str) -> QRadioButton:
+        """The radio button that keeps this side."""
+        radio = QRadioButton(self)
+        radio.setAccessibleName(name)
+        self.radios.append(radio)
+        self._row.addWidget(radio, 0, Qt.AlignVCenter)
+        self.setCursor(Qt.PointingHandCursor)
+        return radio
+
+    def add_action_choice(self, text: str) -> QRadioButton:
+        """One of several things to do with what only this side has."""
+        radio = QRadioButton(self)
+        radio.setAccessibleName(text)
+        self.radios.append(radio)
+        # A label of its own: the text of a radio button cannot wrap.
+        label = QLabel(text, self)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        label.setCursor(Qt.PointingHandCursor)
+        self._labels[label] = radio
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        line.addWidget(radio)
+        line.addWidget(label, 1)
+        self._text.addLayout(line)
+        return radio
+
+    def set_chosen(self, chosen: str) -> None:
+        self.setProperty('chosen', chosen)
+        for widget in (self, *self.findChildren(QLabel)):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+
+    def mouseReleaseEvent(self, event) -> None:
+        position = event.position().toPoint()
+        if event.button() == Qt.LeftButton and self.rect().contains(position):
+            radio = self._labels.get(self.childAt(position))
+            if radio is None and len(self.radios) == 1 and not self._labels:
+                radio = self.radios[0]
+            if radio is not None:
+                radio.click()
+        super().mouseReleaseEvent(event)
 
 
 class CloudConflictDialog(QDialog):
@@ -464,13 +570,14 @@ class CloudConflictDialog(QDialog):
         self.setWindowTitle(self.tr('Review cloud sync conflicts'))
         self.setModal(True)
         self.resize(1240, 820)
+        self.setStyleSheet(_dialog_style(self))
         self._prepare_images_cb = prepare_images_cb
         self._conflicts = [dict(row or {}) for row in (conflicts or [])]
         self._detail_cache: dict[str, dict] = {}
         self._detail_workers: set[ConflictDetailWorker] = set()
         self._thumbnail_workers: set[ConflictThumbnailWorker] = set()
         self._thumbnail_cache: dict[str, QByteArray | str] = {}
-        self._thumbnail_cards: dict[str, list[PhotoCard]] = {}
+        self._thumbnail_cards: dict[str, list[PhotoThumb]] = {}
         self._selection_generation = 0
         self._closing = False
         self._current_detail: dict | None = None
@@ -488,215 +595,202 @@ class CloudConflictDialog(QDialog):
         # partial_result so retry can skip already-completed operations.
         self._apply_worker: ConflictPlanApplyWorker | None = None
         self._pending_selection: dict[str, str] = {}
-        self._pending_conflict_row: int | None = None
+        self._pending_conflict_key: str | None = None
+        self._row = -1
 
         root = QVBoxLayout(self)
-        intro = QLabel(self.tr(
-            'Safe automatic changes have already synced. This screen shows only unresolved '
-            'differences. Nothing in this review is changed until you confirm a resolution action.'
-        ), self)
-        intro.setWordWrap(True)
-        root.addWidget(intro)
-        note = QLabel(self.tr(
-            'Review later closes without applying any conflict decision. The observations remain '
-            'pending and will appear again on a later sync.'
-        ), self)
-        note.setWordWrap(True)
-        note_palette = note.palette()
-        note_palette.setColor(QPalette.WindowText, self.palette().color(QPalette.PlaceholderText))
-        note.setPalette(note_palette)
-        root.addWidget(note)
-
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+        root.addLayout(self._build_heading())
         self._status_label = QLabel('', self)
         self._status_label.setWordWrap(True)
         self._status_label.hide()
         root.addWidget(self._status_label)
+        self._side_headings = self._build_side_headings()
+        root.addWidget(self._side_headings)
 
-        splitter = QSplitter(Qt.Horizontal, self)
-        root.addWidget(splitter, 1)
-        left = QWidget(splitter)
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.addWidget(QLabel(self.tr('Conflicted observations'), left))
-        self._list = QListWidget(left)
-        self._list.setWordWrap(True)
-        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._list.currentRowChanged.connect(self._on_selection_changed)
-        left_layout.addWidget(self._list)
-        splitter.addWidget(left)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll.viewport().installEventFilter(self)
+        self._rows = QWidget(self._scroll)
+        rows_outer = QVBoxLayout(self._rows)
+        rows_outer.setContentsMargins(0, 0, 0, 0)
+        self._rows_layout = QVBoxLayout()
+        self._rows_layout.setSpacing(8)
+        rows_outer.addLayout(self._rows_layout)
+        rows_outer.addStretch(1)
+        self._scroll.setWidget(self._rows)
+        root.addWidget(self._scroll, 1)
+        root.addLayout(self._build_actions())
 
-        self._right_scroll = QScrollArea(splitter)
-        self._right_scroll.setWidgetResizable(True)
-        right = QWidget(self._right_scroll)
-        self._right_layout = QVBoxLayout(right)
-        self._title_label = QLabel(self.tr('Select a conflicted observation'), right)
-        self._title_label.setStyleSheet('font-size: 17px; font-weight: 700;')
+        self._set_resolution_enabled(False)
+        if self._conflicts:
+            self._select_row(0)
+        else:
+            self._update_navigation()
+            self._side_headings.hide()
+            self._show_status(self.tr('No unresolved Sporely Cloud conflicts.'), 'success')
+
+    def _build_heading(self) -> QHBoxLayout:
+        heading = QHBoxLayout()
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        self._title_label = QLabel('', self)
+        self._title_label.setObjectName('conflictTitle')
         self._title_label.setWordWrap(True)
-        self._right_layout.addWidget(self._title_label)
-        self._identity_label = QLabel('', right)
-        identity_palette = self._identity_label.palette()
-        identity_palette.setColor(
-            QPalette.WindowText, self.palette().color(QPalette.PlaceholderText)
-        )
-        self._identity_label.setPalette(identity_palette)
+        names.addWidget(self._title_label)
+        self._identity_label = QLabel('', self)
+        self._identity_label.setObjectName('dimText')
         self._identity_label.setWordWrap(True)
-        self._right_layout.addWidget(self._identity_label)
-        self._overview_label = QLabel('', right)
-        self._overview_label.setWordWrap(True)
-        overview_palette = self._overview_label.palette()
-        overview_palette.setColor(QPalette.Window, self.palette().color(QPalette.AlternateBase))
-        overview_palette.setColor(QPalette.WindowText, self.palette().color(QPalette.Text))
-        self._overview_label.setPalette(overview_palette)
-        self._overview_label.setAutoFillBackground(True)
-        self._overview_label.setStyleSheet('border-radius: 6px; padding: 8px;')
-        self._right_layout.addWidget(self._overview_label)
-        self._baseline_label = QLabel('', right)
-        self._baseline_label.setWordWrap(True)
-        baseline_palette = self._baseline_label.palette()
-        baseline_palette.setColor(
-            QPalette.WindowText, self.palette().color(QPalette.PlaceholderText)
-        )
-        self._baseline_label.setPalette(baseline_palette)
-        self._right_layout.addWidget(self._baseline_label)
-        self._field_status = QLabel(self.tr('Loading comparison…'), right)
-        self._field_status.setStyleSheet('font-weight: 600;')
-        self._right_layout.addWidget(self._field_status)
-        self._compare_table = QTableWidget(0, 4, right)
-        self._compare_table.setHorizontalHeaderLabels([
-            self.tr('Field'), self.tr('Last synced'), self.tr('On this device'),
-            self.tr('On Sporely Cloud'),
-        ])
-        self._compare_table.verticalHeader().setVisible(False)
-        self._compare_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._compare_table.setSelectionMode(QTableWidget.NoSelection)
-        self._compare_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        # Row heights follow the final column widths (rows sized while the
-        # columns were still narrow kept the height of wrapped text).
-        self._compare_table.horizontalHeader().sectionResized.connect(lambda *_args: self._fit_compare_rows())
-        self._compare_table_width = -1
-        self._compare_table.installEventFilter(self)
-        self._right_layout.addWidget(self._compare_table)
-        self._field_choices_container = QWidget(right)
-        self._field_choices_layout = QVBoxLayout(self._field_choices_container)
-        self._field_choices_layout.setContentsMargins(0, 0, 0, 0)
-        self._right_layout.addWidget(self._field_choices_container)
-        self._show_matching_check = QCheckBox(
-            self.tr('Show matching photos and measurements'), right
-        )
-        self._show_matching_check.setChecked(False)
-        self._show_matching_check.toggled.connect(self._matching_visibility_changed)
-        self._right_layout.addWidget(self._show_matching_check)
-        self._photos_heading = QLabel(self.tr('Photo and measurement comparison'), right)
-        self._photos_heading.setStyleSheet('font-size: 15px; font-weight: 700;')
-        self._right_layout.addWidget(self._photos_heading)
-        self._photo_headings = QWidget(right)
-        headings_layout = QHBoxLayout(self._photo_headings)
-        headings_layout.setContentsMargins(0, 0, 0, 0)
-        headings_layout.addWidget(QLabel(self.tr('On this device'), self._photo_headings), 1)
-        headings_layout.addWidget(QLabel(self.tr('On Sporely Cloud'), self._photo_headings), 1)
-        self._right_layout.addWidget(self._photo_headings)
-        self._photos_container = QWidget(right)
-        self._photos_layout = QVBoxLayout(self._photos_container)
-        self._photos_layout.setContentsMargins(0, 0, 0, 0)
-        self._right_layout.addWidget(self._photos_container)
-        self._right_layout.addStretch(1)
-        self._right_scroll.setWidget(right)
-        splitter.addWidget(self._right_scroll)
-        splitter.setSizes([310, 930])
+        names.addWidget(self._identity_label)
+        heading.addLayout(names, 1)
+        self._position_label = QLabel('', self)
+        self._position_label.setObjectName('dimText')
+        heading.addWidget(self._position_label)
+        self._previous_btn = self._plain_button('‹')
+        self._previous_btn.setAccessibleName(self.tr('Previous observation'))
+        self._previous_btn.clicked.connect(lambda: self._select_row(self._row - 1))
+        heading.addWidget(self._previous_btn)
+        self._next_btn = self._plain_button('›')
+        self._next_btn.setAccessibleName(self.tr('Next observation'))
+        self._next_btn.clicked.connect(lambda: self._select_row(self._row + 1))
+        heading.addWidget(self._next_btn)
+        return heading
 
-        self._apply_all_check = QCheckBox(self.tr('Apply this choice to all remaining conflicts'), self)
-        root.addWidget(self._apply_all_check)
+    def _build_side_headings(self) -> QWidget:
+        def heading(side: str, text: str) -> QFrame:
+            frame = QFrame(self)
+            frame.setObjectName('sideHeading')
+            frame.setProperty('side', side)
+            frame.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            layout = QHBoxLayout(frame)
+            layout.setContentsMargins(12, 7, 12, 7)
+            icon = QLabel(frame)
+            icon.setPixmap(_side_icon(side))
+            layout.addWidget(icon)
+            layout.addWidget(QLabel(text, frame), 1)
+            return frame
+
+        return self._row_widget(
+            self, '', heading('local', self.tr('This computer')), heading('cloud', self.tr('Sporely Cloud')),
+            hint=self.tr('Click the one to keep'),
+        )
+
+    def _build_actions(self) -> QHBoxLayout:
         actions = QHBoxLayout()
-        self._refresh_btn = QPushButton(self.tr('Refresh comparison'), self)
-        self._refresh_btn.clicked.connect(self._refresh_current_detail)
-        actions.addWidget(self._refresh_btn)
-        actions.addStretch(1)
-        self._keep_local_btn = QPushButton(self.tr('Prefer this device'), self)
+        self._keep_local_btn = QPushButton(self.tr('Use all from this computer'), self)
+        self._keep_local_btn.setProperty('side', 'local')
         self._keep_local_btn.clicked.connect(lambda: self._apply_preset('local'))
-        actions.addWidget(self._keep_local_btn)
-        self._keep_remote_btn = QPushButton(self.tr('Prefer Sporely Cloud'), self)
+        self._keep_remote_btn = QPushButton(self.tr('Use all from the cloud'), self)
+        self._keep_remote_btn.setProperty('side', 'cloud')
         self._keep_remote_btn.clicked.connect(lambda: self._apply_preset('cloud'))
-        actions.addWidget(self._keep_remote_btn)
-        self._merge_btn = QPushButton(self.tr('Keep safe additions'), self)
-        self._merge_btn.clicked.connect(lambda: self._apply_preset('safe'))
-        actions.addWidget(self._merge_btn)
-        self._apply_btn = QPushButton(self.tr('Apply selected changes'), self)
-        self._apply_btn.clicked.connect(self._apply_selected_changes)
-        actions.addWidget(self._apply_btn)
-        self._review_later_btn = QPushButton(self.tr('Review later'), self)
+        for button in (self._keep_local_btn, self._keep_remote_btn):
+            button.setObjectName('sideButton')
+            button.setAutoDefault(False)
+            actions.addWidget(button)
+        more = QMenu(self)
+        self._merge_action = QAction(self.tr('Copy what only one side has, clear the rest'), self)
+        self._merge_action.triggered.connect(lambda: self._apply_preset('safe'))
+        self._show_matching_action = QAction(self.tr('Also show what is the same'), self)
+        self._show_matching_action.setCheckable(True)
+        self._show_matching_action.toggled.connect(self._matching_visibility_changed)
+        self._refresh_action = QAction(self.tr('Compare again'), self)
+        self._refresh_action.triggered.connect(self._refresh_current_detail)
+        more.addActions([self._merge_action, self._show_matching_action, self._refresh_action])
+        self._more_btn = self._plain_button(self.tr('More'))
+        self._more_btn.setMenu(more)
+        actions.addWidget(self._more_btn)
+        actions.addStretch(1)
+        self._left_label = QLabel('', self)
+        self._left_label.setObjectName('dimText')
+        actions.addWidget(self._left_label)
+        self._review_later_btn = self._plain_button(self.tr('Decide later'))
         self._review_later_btn.setToolTip(self.tr(
-            'Close without applying any conflict decision. The observation remains pending and '
-            'will be shown again on a later sync.'
+            'Closes without changing this observation. It is shown again at a later sync.'
         ))
         self._review_later_btn.clicked.connect(self.reject)
         self._review_later_btn.setDefault(True)
         actions.addWidget(self._review_later_btn)
-        root.addLayout(actions)
+        self._apply_btn = QPushButton(self.tr('Apply'), self)
+        self._apply_btn.setAutoDefault(False)
+        self._apply_btn.clicked.connect(self._apply_selected_changes)
+        actions.addWidget(self._apply_btn)
+        return actions
 
-        self._reload_list()
-        self._set_resolution_enabled(False)
-        if self._conflicts:
-            self._list.setCurrentRow(0)
-        else:
-            self._show_status(self.tr('No unresolved Sporely Cloud conflicts.'), 'success')
+    def _plain_button(self, text: str) -> QPushButton:
+        button = QPushButton(text, self)
+        button.setObjectName('plainButton')
+        button.setAutoDefault(False)
+        return button
+
+    def _row_widget(self, parent: QWidget, label: str, left: QWidget, right: QWidget,
+                    *, hint: str = '', tooltip: str = '') -> QWidget:
+        """This computer on the left, the cloud on the right, the name between."""
+        row = QWidget(parent)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        middle = QWidget(row)
+        # The same width in every row, so that the two sides line up.
+        middle.setFixedWidth(self.fontMetrics().averageCharWidth() * 17)
+        middle_layout = QVBoxLayout(middle)
+        middle_layout.setContentsMargins(0, 0, 0, 0)
+        middle_layout.setSpacing(2)
+        middle_layout.addStretch(1)
+        for text, name in ((label, 'rowLabel'), (hint, 'dimText')):
+            if text:
+                widget = QLabel(text, middle)
+                widget.setTextFormat(Qt.PlainText)
+                widget.setObjectName(name)
+                widget.setAlignment(Qt.AlignCenter)
+                widget.setWordWrap(True)
+                middle_layout.addWidget(widget)
+        middle_layout.addStretch(1)
+        middle.setToolTip(tooltip)
+        layout.addWidget(left, 1)
+        layout.addWidget(middle)
+        layout.addWidget(right, 1)
+        return row
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and watched is self._scroll.viewport():
+            # The headings stay above the scrolled rows and line up with them.
+            self._side_headings.layout().setContentsMargins(
+                0, 0, self._scroll.width() - self._scroll.viewport().width(), 0)
+        return super().eventFilter(watched, event)
 
     def _key(self, conflict: dict) -> str:
         return f"{int(conflict.get('local_id') or 0)}::{str(conflict.get('cloud_id') or '').strip()}"
 
-    def _reload_list(self) -> None:
-        current_key = self._key(self._current_conflict()) if self._current_conflict() else ''
-        self._list.blockSignals(True)
-        self._list.clear()
-        selected_row = -1
-        for index, conflict in enumerate(self._conflicts):
-            key = self._key(conflict)
-            detail = self._detail_cache.get(key) or conflict.get('detail')
-            if detail:
-                label = self._list_label(detail)
-            else:
-                local_id = int(conflict.get('local_id') or 0)
-                try:
-                    local_observation = ObservationDB.get_observation(local_id) or {}
-                except Exception:
-                    local_observation = {}
-                if local_observation:
-                    identity_detail = {
-                        'local_id': local_id,
-                        'cloud_id': str(conflict.get('cloud_id') or ''),
-                        'local_observation': local_observation,
-                        'remote_observation': {},
-                    }
-                    label = _conflict_list_label(identity_detail)
-                else:
-                    label = self.tr('Observation local #{local_id} · cloud {cloud_id}').format(
-                        local_id=local_id, cloud_id=str(conflict.get('cloud_id') or '?')
-                    )
-            item = QListWidgetItem(label)
-            item.setToolTip(label)
-            item.setData(Qt.UserRole, dict(conflict))
-            self._list.addItem(item)
-            if key == current_key:
-                selected_row = index
-        self._list.blockSignals(False)
-        if selected_row >= 0:
-            self._list.setCurrentRow(selected_row)
-
-    def _list_label(self, detail: dict) -> str:
-        base = _conflict_list_label(detail)
-        fields = len(detail.get('field_rows') or [])
-        pairs = detail.get('image_pairs') or []
-        local_only = sum(1 for pair in pairs if pair.get('status') in {'local_only', 'possible_match'} and pair.get('local'))
-        cloud_only = sum(1 for pair in pairs if pair.get('status') in {'cloud_only', 'possible_match'} and pair.get('remote'))
-        measurements = len(detail.get('measurement_conflicts') or [])
-        badges = self.tr('{fields} fields · {local} local-only · {cloud} cloud-only · {measurements} measurements').format(
-            fields=fields, local=local_only, cloud=cloud_only, measurements=measurements
-        )
-        return f'{base}\n{badges}'
-
     def _current_conflict(self) -> dict | None:
-        item = self._list.currentItem()
-        data = item.data(Qt.UserRole) if item else None
-        return dict(data) if isinstance(data, dict) else None
+        return dict(self._conflicts[self._row]) if 0 <= self._row < len(self._conflicts) else None
+
+    def _select_row(self, row: int) -> None:
+        if not 0 <= row < len(self._conflicts):
+            return
+        self._row = row
+        self._update_navigation()
+        # Changing the selected conflict discards the choices kept from a
+        # failed Apply of another conflict.
+        if self._key(self._conflicts[row]) != self._pending_conflict_key:
+            self._pending_selection = {}
+            self._pending_conflict_key = None
+        self._selection_generation += 1
+        self._show_loading()
+        self._start_detail_load(row)
+
+    def _update_navigation(self) -> None:
+        count = len(self._conflicts)
+        for widget in (self._position_label, self._previous_btn, self._next_btn):
+            widget.setVisible(count > 1)
+        self._position_label.setText(self.tr('Observation {number} of {count}').format(
+            number=self._row + 1, count=count))
+        # An Apply that is running stays in view until it is done.
+        idle = self._apply_worker is None
+        self._previous_btn.setEnabled(idle and self._row > 0)
+        self._next_btn.setEnabled(idle and self._row < count - 1)
 
     def _start_detail_load(self, row: int, *, force: bool = False) -> None:
         if not 0 <= row < len(self._conflicts):
@@ -704,7 +798,7 @@ class CloudConflictDialog(QDialog):
         conflict = self._conflicts[row]
         key = self._key(conflict)
         if not force and key in self._detail_cache:
-            if row == self._list.currentRow():
+            if row == self._row:
                 self._populate_detail(self._detail_cache[key])
             return
         generation = self._selection_generation
@@ -715,25 +809,6 @@ class CloudConflictDialog(QDialog):
         worker.failed.connect(self._detail_failed)
         worker.finished.connect(lambda worker=worker: self._detail_workers.discard(worker))
         worker.start()
-        if row == self._list.currentRow():
-            self._show_loading()
-
-    def _on_selection_changed(self, row: int) -> None:
-        # Changing the selected conflict discards the choices kept from a
-        # failed Apply of another conflict.
-        if row != self._pending_conflict_row:
-            self._pending_selection = {}
-            self._pending_conflict_row = None
-        self._selection_generation += 1
-        self._current_detail = None
-        self._show_loading()
-        if row < 0:
-            return
-        conflict = self._current_conflict()
-        if conflict and self._key(conflict) in self._detail_cache:
-            self._populate_detail(self._detail_cache[self._key(conflict)])
-        else:
-            self._start_detail_load(row)
 
     def _detail_loaded(self, generation: int, key: str, detail: object) -> None:
         if self._closing or generation != self._selection_generation or not isinstance(detail, dict):
@@ -750,17 +825,12 @@ class CloudConflictDialog(QDialog):
         ):
             self._auto_skip_nonmanual_conflict(key)
             return
-        for conflict in self._conflicts:
-            if self._key(conflict) == key:
-                conflict['detail'] = dict(detail)
-                break
         current = self._current_conflict()
         if current and self._key(current) == key:
             self._populate_detail(detail)
-        self._update_list_item(key, detail)
 
     def _auto_skip_nonmanual_conflict(self, key: str) -> None:
-        """Remove a candidate whose loaded detail is not manual, advance list.
+        """Remove a candidate whose loaded detail is not manual, show the next.
 
         Never opens a dialog, never writes, never adds a decision.  If the
         list becomes empty the dialog accepts silently.
@@ -773,9 +843,8 @@ class CloudConflictDialog(QDialog):
         if idx is None:
             return
         del self._conflicts[idx]
-        self._reload_list()
         if self._conflicts:
-            self._list.setCurrentRow(min(idx, len(self._conflicts) - 1))
+            self._select_row(min(idx, len(self._conflicts) - 1))
         else:
             # No manual conflicts remain — close the dialog without prompting.
             self.accept()
@@ -786,139 +855,127 @@ class CloudConflictDialog(QDialog):
         current = self._current_conflict()
         if not current or self._key(current) != key:
             return
-        self._show_loading()
         lowered = message.lower()
         friendly = self.tr('Authentication expired') if 'auth' in lowered or 'login' in lowered else self.tr('Could not load cloud details')
+        self._title_label.setText(self.tr('This observation could not be compared'))
+        self._refresh_action.setEnabled(True)
         self._show_status(f'{friendly}: {message}', 'error')
-
-    def _update_list_item(self, key: str, detail: dict) -> None:
-        for row in range(self._list.count()):
-            item = self._list.item(row)
-            data = item.data(Qt.UserRole)
-            if isinstance(data, dict) and self._key(data) == key:
-                item.setText(self._list_label(detail))
-                break
 
     def _show_loading(self) -> None:
         self._current_detail = None
         self._title_label.setText(self.tr('Loading comparison…'))
         self._identity_label.clear()
-        self._overview_label.setText(self.tr('Loading comparison…'))
-        self._baseline_label.clear()
-        self._field_status.setText(self.tr('Loading comparison…'))
-        self._compare_table.hide()
-        self._clear_photo_rows()
+        self._clear_rows()
+        self._show_status('', 'info')
         self._set_resolution_enabled(False)
-        self._refresh_btn.setEnabled(False)
+        self._refresh_action.setEnabled(False)
+        self._left_label.clear()
 
     def _populate_detail(self, detail: dict) -> None:
         self._current_detail = dict(detail)
+        self._dependent_overridden.clear()
+        identity = _conflict_identity(detail)
+        self._title_label.setText(str(identity['species']))
+        self._title_label.setToolTip(self.tr('This computer: {local} · Sporely Cloud: {cloud}').format(
+            local=detail.get('local_id') or '—', cloud=detail.get('cloud_id') or '—'))
+        self._identity_label.setText(_conflict_subtitle(identity))
+        self._populate_rows()
+        self._scroll.verticalScrollBar().setValue(0)
+        self._configure_actions(detail)
+        self._refresh_action.setEnabled(True)
+
+    # -- the rows ---------------------------------------------------------
+
+    def _clear_rows(self) -> None:
+        self._thumbnail_cards.clear()
         self._choice_groups.clear()
         self._choice_specs.clear()
         self._choice_units.clear()
-        self._dependent_overridden.clear()
-        identity = _conflict_identity(detail)
-        self._title_label.setText(_conflict_headline(identity))
-        self._identity_label.setText(_conflict_subtitle(identity, detail))
-        self._overview_label.setText(self._overview(detail))
-        if detail.get('baseline_available'):
-            self._baseline_label.setText(self.tr(
-                'Change labels use the stored last-sync snapshot. “Changed on both sides” means '
-                'both current versions differ from that snapshot.'
-            ))
-        else:
-            self._baseline_label.setText(self.tr(
-                'Previous synchronized state is unavailable; current versions differ.'
-            ))
-        self._populate_fields(detail.get('field_rows') or [])
-        self._populate_photos(detail.get('image_pairs') or [])
-        derived = detail.get('derived_statistics') or {}
-        if derived.get('status') == 'recompute_from_measurements':
-            self._show_status(
-                self.tr('Spore statistics will be recomputed automatically from the selected scientific measurements.'),
-                'info',
-            )
-        elif derived.get('status') == 'diagnostic_without_measurements':
-            self._show_status(
-                self.tr('Spore statistics differ, but reconstructable measurements are unavailable. Review later is required.'),
-                'error',
-            )
-        self._configure_actions(detail)
-        self._refresh_btn.setEnabled(True)
-        if not derived:
-            self._show_status('', 'info')
-
-    def _overview(self, detail: dict) -> str:
-        sentences = []
-        fields = len(detail.get('field_rows') or [])
-        if not fields:
-            sentences.append(self.tr('No ordinary observation fields differ.'))
-        else:
-            sentences.append(self.tr('{count} observation field(s) differ.').format(count=fields))
-        pairs = detail.get('image_pairs') or []
-        local_only = [pair for pair in pairs if pair.get('local') and not pair.get('remote')]
-        cloud_only = [pair for pair in pairs if pair.get('remote') and not pair.get('local')
-                      and not pair.get('held_copy')]
-        moved = [pair for pair in pairs if pair.get('held_copy')]
-        if local_only:
-            sentences.append(self.tr('{count} photo(s) exist only on this device.').format(count=len(local_only)))
-        if cloud_only:
-            sentences.append(self.tr('{count} photo(s) exist only on Sporely Cloud.').format(count=len(cloud_only)))
-        if moved:
-            sentences.append(self.tr('{count} photo(s) were moved here in Sporely Cloud.').format(count=len(moved)))
-        for pair in pairs:
-            count = len(pair.get('measurement_conflicts') or [])
-            if count:
-                image = pair.get('local') or pair.get('remote') or {}
-                position = image.get('sort_order') if image.get('sort_order') is not None else self.tr('unknown')
-                sentences.append(self.tr(
-                    '{count} measurement(s) on microscope image {position} differ from the cloud copy.'
-                ).format(count=count, position=position))
-        possible = sum(1 for pair in pairs if pair.get('status') == 'possible_match')
-        if possible:
-            sentences.append(self.tr(
-                'Possible counterparts are shown separately because their identity is not confirmed.'
-            ))
-        return ' '.join(sentences)
-
-    def _clear_layout(self, layout: QVBoxLayout) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
+        while self._rows_layout.count():
+            widget = self._rows_layout.takeAt(0).widget()
             if widget:
-                # Hidden at once: a removed chooser never paints over the
-                # new rows before its deferred deletion runs.
+                # Hidden at once: a removed row never paints over the new
+                # rows before its deferred deletion runs.
                 widget.hide()
                 widget.deleteLater()
 
-    def _choice_widget(
-        self,
-        key: str,
-        spec: dict,
-        options: list[tuple[str, str]],
-        parent: QWidget,
-    ) -> QWidget:
-        widget = QWidget(parent)
-        row = QHBoxLayout(widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        group = QButtonGroup(widget)
+    def _populate_rows(self) -> None:
+        """The photos first, then what is written, then the microscope photos."""
+        self._clear_rows()
+        detail = self._current_detail or {}
+        pairs = detail.get('image_pairs') or []
+        self._add_field_photo_strip(pairs)
+        show_matching = self._show_matching_action.isChecked()
+        shown = [pair for pair in pairs if show_matching or str(pair.get('status') or '') != 'same']
+        for pair in shown:
+            if self._is_field_photo(pair):
+                self._add_photo_pair(pair)
+        self._add_field_rows(detail.get('field_rows') or [])
+        for pair in shown:
+            if not self._is_field_photo(pair):
+                self._add_photo_pair(pair)
+
+    def _matching_visibility_changed(self, _checked: bool) -> None:
+        if self._current_detail is None:
+            return
+        # The rows are built again: what is already chosen stays chosen.
+        chosen = {key: self._selected_choice(key) for key in self._choice_groups}
+        self._populate_rows()
+        self._restore_choices(chosen)
+        self._update_apply_enabled()
+
+    def _restore_choices(self, chosen: dict) -> None:
+        """Set choices as they were, without one row deciding another."""
+        self._following_dependency = True
+        try:
+            for key, value in chosen.items():
+                if value:
+                    self._set_choice(key, value)
+        finally:
+            self._following_dependency = False
+
+    def _add_row(self, label: str, left: QWidget, right: QWidget, *, hint: str = '', tooltip: str = '') -> QWidget:
+        row = self._row_widget(self._rows, label, left, right, hint=hint, tooltip=tooltip)
+        self._rows_layout.addWidget(row)
+        return row
+
+    def _empty_side(self, text: str) -> QFrame:
+        frame = QFrame(self._rows)
+        frame.setObjectName('emptySide')
+        frame.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout = QVBoxLayout(frame)
+        label = QLabel(text, frame)
+        label.setAlignment(Qt.AlignCenter)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        return frame
+
+    def _add_choice(self, key: str, spec: dict, options: list[tuple[str, QRadioButton, SideCard]],
+                    parent: QWidget) -> None:
+        """One decision: its radio buttons, on one card or one on each side."""
+        group = QButtonGroup(parent)
         group.setExclusive(True)
-        for value, label in options:
-            button = QRadioButton(label, widget)
+        for value, button, _card in options:
             button.setProperty('choice_value', value)
             group.addButton(button)
-            row.addWidget(button)
-        row.addStretch(1)
-        group.buttonToggled.connect(lambda _button, checked: self._update_apply_enabled() if checked else None)
-        group.buttonToggled.connect(
-            lambda button, checked, key=key: self._choice_toggled(key, button) if checked else None
-        )
+
+        def show_choice() -> None:
+            checked = group.checkedButton()
+            for card in {id(card): card for _value, _button, card in options}.values():
+                card.set_chosen('' if checked is None else 'yes' if checked in card.radios else 'no')
+
+        def toggled(button, checked: bool) -> None:
+            show_choice()
+            if checked:
+                self._choice_toggled(key, button)
+            self._update_apply_enabled()
+
+        group.buttonToggled.connect(toggled)
         # A click (also on the already-selected side) is the user's own
         # choice of a dependent row: it no longer follows its taxon or point.
-        group.buttonClicked.connect(lambda _button, key=key: self._choice_clicked(key))
+        group.buttonClicked.connect(lambda _button: self._choice_clicked(key))
         self._choice_groups[key] = group
         self._choice_specs[key] = dict(spec)
-        return widget
 
     def _choice_clicked(self, key: str) -> None:
         if self._choice_units.get(key) in _DEPENDENT_UNIT_OF.values():
@@ -963,92 +1020,246 @@ class CloudConflictDialog(QDialog):
                 button.setChecked(True)
                 return
 
-    def _populate_fields(self, rows: list[dict]) -> None:
-        self._clear_layout(self._field_choices_layout)
-        self._compare_table.setRowCount(len(rows))
-        self._compare_table.setVisible(bool(rows))
-        self._field_choices_container.setVisible(bool(rows))
-        if not rows:
-            self._field_status.setText(self.tr('No observation fields differ'))
+    # -- photos -----------------------------------------------------------
+
+    @staticmethod
+    def _is_field_photo(pair: dict) -> bool:
+        image = pair.get('local') or pair.get('remote') or {}
+        return str(image.get('image_type') or 'field').strip().lower() != 'microscope'
+
+    def _thumb(self, side: str, image: dict, size: QSize, parent: QWidget) -> PhotoThumb:
+        thumb = PhotoThumb(side, image, size, parent)
+        self._queue_thumbnail(self._selection_generation, thumb)
+        return thumb
+
+    def _photo_card(self, side: str, image: dict) -> SideCard:
+        card = SideCard(side, self._rows)
+        card.add_thumb(self._thumb(side, image, QSize(112, 76), card))
+        return card
+
+    def _add_field_photo_strip(self, pairs: list[dict]) -> None:
+        """The field photos of each side, large: first those both sides have."""
+        pairs = sorted((pair for pair in pairs if self._is_field_photo(pair)),
+                       key=lambda pair: not (pair.get('local') and pair.get('remote')))
+        # A photo both sides have is drawn from this computer's file on both
+        # sides, so that nothing is downloaded only for decoration.
+        local = [('local', pair['local']) for pair in pairs if pair.get('local')]
+        cloud = [('local', pair['local']) if pair.get('local') else ('cloud', pair['remote'])
+                 for pair in pairs if pair.get('remote')]
+        if not local and not cloud:
             return
-        self._field_status.setText(self.tr('Observation field differences'))
-        for row_index, row in enumerate(rows):
-            field = str(row.get('field') or '')
-            values = [row.get('baseline'), row.get('local'), row.get('remote')]
-            # Column 0 is the field's HUMAN LABEL, not a value — never route it
-            # through _format_compare_value, which would coerce e.g. the label
-            # 'Draft state' into 'Yes' via the is_draft boolean formatter.
-            self._compare_table.setItem(row_index, 0, QTableWidgetItem(self._row_label(row)))
-            for offset, value in enumerate(values):
-                column = offset + 1
-                item = QTableWidgetItem(
-                    self._compare_text(row, 'local') if column == 2 else _format_compare_value(field, value)
-                )
-                if column == 2 and row.get('local_changed'):
-                    background, foreground = _changed_cell_colors(self._compare_table, 'local')
-                    item.setBackground(background)
-                    item.setForeground(foreground)
-                if column == 3 and row.get('remote_changed'):
-                    background, foreground = _changed_cell_colors(self._compare_table, 'cloud')
-                    item.setBackground(background)
-                    item.setForeground(foreground)
-                self._compare_table.setItem(row_index, column, item)
-            field = str(row.get('field') or '')
-            local_text = self._compare_text(row, 'local')
-            remote_text = _format_compare_value(field, row.get('remote'))
-            bundle = row.get('bundle')
-            if bundle:
-                # A bundle (the coordinates, the assessment, the AI
-                # selection) resolves as one unit from one side: a single
-                # choice on its leader row covers every member.
-                if not _is_bundle_leader(row, rows):
-                    continue
-                members = [other for other in rows if other.get('bundle') == bundle]
-                local_text = _join_present(self._compare_text(other, 'local') for other in members)
-                remote_text = _join_present(
-                    _format_compare_value(str(other.get('field') or ''), other.get('remote')) for other in members
-                )
-            chooser_title = (self.tr('Location (coordinates)') if bundle == 'location'
-                             else self._row_label(row))
-            chooser = QGroupBox(chooser_title, self._field_choices_container)
-            chooser_layout = QVBoxLayout(chooser)
-            if row.get('dependent_of') == 'identity':
-                hint = self.tr('Follows the taxon you choose; you can choose it separately')
-            elif row.get('dependent_of') == 'point':
-                hint = self.tr('Follows the location you choose; you can choose it separately')
+
+        def strip(photos: list[tuple[str, dict]]) -> QWidget:
+            if not photos:
+                return self._empty_side(self.tr('No field photos'))
+            widget = QWidget(self._rows)
+            widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            layout = QHBoxLayout(widget)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(8)
+            for index, (side, image) in enumerate(photos[:3]):
+                thumb = self._thumb(side, image, QSize(240, 190), widget)
+                thumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                layout.addWidget(thumb, 1 if index else 2)
+            return widget
+
+        more = max(len(local), len(cloud)) - 3
+        self._add_row(self.tr('Field photos'), strip(local), strip(cloud),
+                      hint=self.tr('{count} more').format(count=more) if more > 0 else '')
+
+    def _add_photo_pair(self, pair: dict) -> None:
+        local, remote, held_copy = pair.get('local'), pair.get('remote'), pair.get('held_copy')
+        label = self.tr('Field photo') if self._is_field_photo(pair) else self.tr('Microscope photo')
+        image = local or remote or {}
+        tooltip = self.tr('This computer: {local} · Sporely Cloud: {cloud}').format(
+            local=image.get('local_id') or '—', cloud=image.get('cloud_id') or '—')
+        hint = ''
+        if pair.get('possible_counterpart'):
+            hint = self.tr('Perhaps the same photo as in another row')
+        elif pair.get('presentation_differences'):
+            hint = self.tr("The photo order differs. This computer's order is used.")
+        details = pair.get('metadata_diff_details') or []
+        reasons = pair.get('identity_conflict_reasons') or []
+        if details and local and remote:
+            self._add_photo_details_row(label, local, remote, details, hint, tooltip)
+        elif local and remote:
+            if reasons or self._show_matching_action.isChecked():
+                cards = (self._photo_card('local', local), self._photo_card('cloud', remote))
+                if pair.get('status') == 'same':
+                    for card in cards:
+                        card.add_text(self.tr('Same on both sides'), dim=True)
+                self._add_row(label, *cards, hint=hint, tooltip=tooltip)
+        elif local:
+            card = self._photo_card('local', local)
+            self._add_one_sided(
+                f"image:local:{local.get('local_id') or ''}",
+                {'kind': 'image', 'side': 'local_only', 'identity': str(local.get('local_id') or ''),
+                 'local_id': local.get('local_id'), 'cloud_id': local.get('cloud_id'), 'required': True},
+                card, [('upload', self.tr('Copy to the cloud')),
+                       ('keep_local', self.tr('Leave it only on this computer'))],
+                label, self._empty_side(self.tr('Not in the cloud')), hint, tooltip)
+        elif remote:
+            card = self._photo_card('cloud', remote)
+            options = [('download', self.tr('Copy to this computer')),
+                       ('keep_cloud', self.tr('Leave it only in the cloud'))]
+            if held_copy:
+                other = self._photo_card('local', held_copy)
+                other.add_text(html.escape(self.tr('On this computer it is in {observation}').format(
+                    observation=self._held_copy_observation(held_copy))))
+                card.add_text(html.escape(self.tr('Moved here in the cloud')))
+                options = [('move_here', self.tr('Move it here on this computer too')),
+                           ('keep_cloud', self.tr('Do not move it on this computer'))]
             else:
-                hint = self.tr('Needs your choice')
-            chooser_layout.addWidget(QLabel(hint, chooser))
+                other = self._empty_side(self.tr('Not on this computer'))
+            self._add_one_sided(
+                f"image:cloud:{remote.get('cloud_id') or ''}",
+                {'kind': 'image', 'side': 'cloud_only', 'identity': str(remote.get('cloud_id') or ''),
+                 'local_id': remote.get('local_id'), 'cloud_id': remote.get('cloud_id'),
+                 'held_image_id': (held_copy or {}).get('local_id'), 'required': True},
+                card, options, label, other, hint, tooltip)
+        if reasons:
+            self._add_reasons(reasons)
+        measurements = pair.get(
+            'measurement_pairs' if self._show_matching_action.isChecked() else 'measurement_conflicts') or []
+        for comparison in measurements:
+            self._add_measurement(comparison, pair, label)
+
+    def _add_one_sided(self, key: str, spec: dict, card: SideCard, options: list[tuple[str, str]],
+                       label: str, other: QWidget, hint: str, tooltip: str) -> None:
+        """Something only ``card``'s side has, with what can be done about it."""
+        choices = [(value, card.add_action_choice(text), card) for value, text in options]
+        sides = (card, other) if card.side == 'local' else (other, card)
+        self._add_choice(key, spec, choices, self._add_row(label, *sides, hint=hint, tooltip=tooltip))
+
+    def _add_two_sided(self, key: str, spec: dict, label: str, cards: tuple[SideCard, SideCard],
+                       hint: str, tooltip: str) -> None:
+        """Something the two sides have differently: one of them is kept."""
+        names = (self.tr('This computer'), self.tr('Sporely Cloud'))
+        choices = [(value, card.add_side_choice(f'{label}: {name}'), card)
+                   for value, card, name in zip(('local', 'cloud'), cards, names)]
+        local, cloud = cards
+        self._add_choice(key, spec, choices, self._add_row(label, local, cloud, hint=hint, tooltip=tooltip))
+
+    def _add_reasons(self, reasons: list) -> None:
+        label = QLabel('\n'.join(str(reason) for reason in reasons), self._rows)
+        label.setTextFormat(Qt.PlainText)
+        label.setObjectName('dimText')
+        label.setWordWrap(True)
+        self._rows_layout.addWidget(label)
+
+    def _difference(self, text: str, other: str) -> str:
+        """A value as HTML, with what the other side does not have marked."""
+        if text in {'', '—'}:
+            empty = self.tr('Empty')
+            return f'<i>{html.escape(empty)}</i>'
+        return _difference_html(text, '' if other == '—' else other, _mark_css(self))
+
+    def _last_synced(self, text: str) -> str:
+        return self.tr('Last synced: {value}').format(value=text)
+
+    def _held_copy_observation(self, held_copy: dict) -> str:
+        """The observation this device's copy is in: its name and date."""
+        name = str(held_copy.get('title') or '').strip() or self.tr('another observation')
+        date = str(held_copy.get('date') or '').strip()[:10]
+        return f'{name} ({date})' if date else name
+
+    def _add_photo_details_row(self, label: str, local: dict, remote: dict, details: list[dict],
+                               hint: str, tooltip: str) -> None:
+        """A photo is decided whole (owner decision 2026-12-18): every line
+        moves to the chosen side, and each card says which changes made on
+        the other side it replaces."""
+        cards = (self._photo_card('local', local), self._photo_card('cloud', remote))
+        replaced: dict[str, list[str]] = {'local': [], 'cloud': []}
+        unknown = False
+        synced = []
+        for detail in details:
+            field = str(detail.get('field') or '')
+            name = self._photo_field_label(field)
+            values = [_format_compare_value(field, detail.get(side)) for side in ('local', 'remote')]
+            cards[0].add_text(f'{html.escape(name)}: {self._difference(values[0], values[1])}')
+            cards[1].add_text(f'{html.escape(name)}: {self._difference(values[1], values[0])}')
+            origin = detail.get('change_origin')
+            unknown = unknown or origin not in {'local', 'cloud', 'both'}
+            if origin in {'cloud', 'both'}:
+                replaced['local'].append(name)
+            if origin in {'local', 'both'}:
+                replaced['cloud'].append(name)
+            if detail.get('baseline') is not None:
+                synced.append(f"{name}: {_format_compare_value(field, detail.get('baseline'))}")
+        if replaced['local']:
+            cards[0].add_text(html.escape(self.tr('Replaces changes made in the cloud: {fields}').format(
+                fields=', '.join(replaced['local']))), dim=True, name='consequenceDevice')
+        if replaced['cloud']:
+            cards[1].add_text(html.escape(self.tr('Replaces changes made on this computer: {fields}').format(
+                fields=', '.join(replaced['cloud']))), dim=True, name='consequenceCloud')
+        if unknown and not hint:
+            hint = self.tr('Not known which side changed')
+        if synced:
+            tooltip = self._last_synced('\n' + '\n'.join(synced)) + '\n\n' + tooltip
+        identity = str(local.get('local_id') or remote.get('cloud_id') or '')
+        self._add_two_sided(
+            f'image_metadata:{identity}',
+            {'kind': 'image_metadata', 'identity': identity, 'local_id': local.get('local_id'),
+             'cloud_id': remote.get('cloud_id'), 'required': True},
+            label, cards, hint, tooltip)
+
+    def _photo_field_label(self, field: str) -> str:
+        labels = {
+            'sort_order': self.tr('Image order'),
+            'image_type': self.tr('Image type'),
+            'micro_category': self.tr('Microscope category'),
+            'objective_name': self.tr('Microscope objective'),
+            'scale_microns_per_pixel': self.tr('Scale'),
+            'mount_medium': self.tr('Mount medium'),
+            'stain': self.tr('Stain'),
+            'sample_type': self.tr('Sample type'),
+            'sample_source': self.tr('Sample source'),
+            'contrast': self.tr('Contrast method'),
+            'notes': self.tr('Notes'),
+            'gps_source': self.tr('GPS source'),
+            'crop_mode': self.tr('Crop mode'),
+        }
+        return labels.get(field, field.replace('_', ' ').title())
+
+    # -- fields -----------------------------------------------------------
+
+    def _add_field_rows(self, rows: list[dict]) -> None:
+        for row in rows:
+            # A bundle (the coordinates, the assessment, the AI selection)
+            # resolves as one unit from one side: a single choice on its
+            # leader row covers every member.
+            if not _is_bundle_leader(row, rows):
+                continue
+            field = str(row.get('field') or '')
+            bundle = row.get('bundle')
+            members = [other for other in rows if other.get('bundle') == bundle] if bundle else [row]
+
+            def text(side: str) -> str:
+                return _join_present(_format_compare_value(str(other.get('field') or ''), other.get(side))
+                                     for other in members)
+
+            label = self.tr('Location (coordinates)') if bundle == 'location' else self._row_label(row)
+            hint = ''
+            if row.get('dependent_of') == 'identity':
+                hint = self.tr('Follows the species, unless you choose')
+            elif row.get('dependent_of') == 'point':
+                hint = self.tr('Follows the location, unless you choose')
             if row.get('unit'):
                 self._choice_units[f'field:{field}'] = str(row['unit'])
-            chooser_layout.addWidget(self._choice_widget(
-                f'field:{field}',
-                {'kind': 'field', 'field': field, 'required': True},
-                [
-                    ('local', self.tr('This device — {value}').format(value=local_text)),
-                    ('cloud', self.tr('Sporely Cloud — {value}').format(value=remote_text)),
-                ],
-                chooser,
-            ))
-            self._field_choices_layout.addWidget(chooser)
-        self._fit_compare_rows()
-
-    def eventFilter(self, watched, event):
-        if watched is getattr(self, '_compare_table', None) and event.type() == QEvent.Resize \
-                and self._compare_table.width() != self._compare_table_width:
-            # A new table width re-wraps the cells: fit the rows once the
-            # stretched columns have their final widths.
-            self._compare_table_width = self._compare_table.width()
-            QTimer.singleShot(0, self._fit_compare_rows)
-        return super().eventFilter(watched, event)
-
-    def _fit_compare_rows(self) -> None:
-        self._compare_table.resizeRowsToContents()
-        content_height = self._compare_table.horizontalHeader().height() + sum(
-            self._compare_table.rowHeight(row)
-            for row in range(self._compare_table.rowCount())
-        ) + self._compare_table.frameWidth() * 2 + 6
-        self._compare_table.setFixedHeight(max(58, content_height))
+            cards = (SideCard('local', self._rows), SideCard('cloud', self._rows))
+            cards[0].add_text(self._difference(text('local'), text('remote')))
+            cards[1].add_text(self._difference(text('remote'), text('local')))
+            if row.get('cleared_with_dependency'):
+                # This computer never changed it: with this computer's new
+                # taxon or location it is cleared; with the cloud's it keeps
+                # this value.
+                note = (self.tr("Cleared if this computer's location is chosen")
+                        if row.get('dependent_of') == 'point'
+                        else self.tr("Cleared if this computer's species is chosen"))
+                cards[0].add_text(html.escape(note), dim=True)
+            self._add_two_sided(
+                f'field:{field}', {'kind': 'field', 'field': field, 'required': True},
+                label, cards, hint, self._last_synced(text('baseline')))
 
     def _row_label(self, row: dict) -> str:
         field = str(row.get('field') or '')
@@ -1086,367 +1297,113 @@ class CloudConflictDialog(QDialog):
         }
         return labels.get(field) or str(row.get('label') or field.replace('_', ' ').title())
 
-    def _compare_text(self, row: dict, side: str) -> str:
-        text = _format_compare_value(str(row.get('field') or ''), row.get(side))
-        if side == 'local' and row.get('cleared_with_dependency'):
-            # This device never changed it: with this device's new taxon or
-            # location it is cleared; with the cloud's it keeps this value.
-            if row.get('dependent_of') == 'point':
-                note = self.tr("(cleared if this device's location is chosen)")
-            else:
-                note = self.tr("(cleared if this device's taxon is chosen)")
-            return f'{text} {note}'
-        return text
+    # -- measurements -----------------------------------------------------
 
-    def _clear_photo_rows(self) -> None:
-        self._thumbnail_cards.clear()
-        while self._photos_layout.count():
-            item = self._photos_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
+    def _add_measurement(self, comparison: dict, pair: dict, photo: str) -> None:
+        status = str(comparison.get('status') or 'values_differ')
+        local_id, cloud_id = comparison.get('local_id'), comparison.get('cloud_id')
+        identity = str(local_id or cloud_id or '')
+        lines = {'local': self._measurement_lines(comparison, 'local'),
+                 'cloud': self._measurement_lines(comparison, 'cloud')}
 
-    def _matching_visibility_changed(self, _checked: bool) -> None:
-        if self._current_detail is not None:
-            self._populate_photos(self._current_detail.get('image_pairs') or [])
+        def card(side: str) -> SideCard:
+            image = pair.get('local' if side == 'local' else 'remote')
+            made = self._photo_card(side, image) if image else SideCard(side, self._rows)
+            for line in lines[side]:
+                made.add_text(line)
+            return made
 
-    def _populate_photos(self, pairs: list[dict]) -> None:
-        self._clear_photo_rows()
-        show_matching = self._show_matching_check.isChecked()
-        visible_pairs = [
-            pair for pair in pairs
-            if show_matching or str(pair.get('status') or '') != 'same'
-        ]
-        has_any_pairs = bool(pairs)
-        has_visible_pairs = bool(visible_pairs)
-        self._show_matching_check.setVisible(has_any_pairs)
-        self._photos_heading.setVisible(has_visible_pairs)
-        self._photo_headings.setVisible(has_visible_pairs)
-        self._photos_container.setVisible(has_visible_pairs)
-        if not visible_pairs:
-            return
-        generation = self._selection_generation
-        for pair in visible_pairs:
-            group = QGroupBox(self._photos_container)
-            layout = QVBoxLayout(group)
-            cards = QWidget(group)
-            card_layout = QHBoxLayout(cards)
-            card_layout.setContentsMargins(0, 0, 0, 0)
-            held_copy = pair.get('held_copy')
-            status = 'moved_in_cloud' if held_copy else str(pair.get('status') or 'unavailable')
-            local_card = PhotoCard('local', pair.get('local') or held_copy, status, cards)
-            remote_card = PhotoCard('cloud', pair.get('remote'), status, cards)
-            card_layout.addWidget(local_card, 1)
-            card_layout.addWidget(remote_card, 1)
-            layout.addWidget(cards)
-            if pair.get('possible_counterpart'):
-                warning = QLabel(self.tr('Possible counterpart — identity is not confirmed'), group)
-                warning.setWordWrap(True)
-                layout.addWidget(warning)
-            if pair.get('identity_conflict_reasons'):
-                warning = QLabel(
-                    self.tr('Identity conflict — automatic resolution unavailable') + '\n' +
-                    '\n'.join(f"• {reason}" for reason in pair.get('identity_conflict_reasons') or []),
-                    group,
-                )
-                warning.setWordWrap(True)
-                warning.setStyleSheet('font-weight: 600;')
-                layout.addWidget(warning)
-            if pair.get('metadata_diff_details'):
-                layout.addWidget(self._metadata_widget(pair.get('metadata_diff_details') or [], group))
-                layout.addWidget(self._photo_consequences_widget(pair.get('metadata_diff_details') or [], group))
-                identity = str((pair.get('local') or {}).get('local_id') or (pair.get('remote') or {}).get('cloud_id') or '')
-                layout.addWidget(self._choice_widget(
-                    f'image_metadata:{identity}',
-                    {'kind': 'image_metadata', 'identity': identity,
-                     'local_id': (pair.get('local') or {}).get('local_id'),
-                     'cloud_id': (pair.get('remote') or {}).get('cloud_id'),
-                     'required': True},
-                    [('local', self.tr('Keep this device metadata')),
-                     ('cloud', self.tr('Keep Sporely Cloud metadata'))],
-                    group,
-                ))
-            if pair.get('presentation_differences'):
-                order = pair.get('presentation_differences')[0]
-                info = QLabel(self.tr(
-                    'Informational only — image order differs. Desktop order {local} will be used automatically; cloud order is {remote}.'
-                ).format(local=order.get('local'), remote=order.get('remote')), group)
-                info.setWordWrap(True)
-                layout.addWidget(info)
-            local_image = pair.get('local')
-            remote_image = pair.get('remote')
-            if local_image and not remote_image:
-                identity = str(local_image.get('local_id') or '')
-                layout.addWidget(self._choice_widget(
-                    f'image:local:{identity}',
-                    {'kind': 'image', 'side': 'local_only', 'identity': identity,
-                     'local_id': local_image.get('local_id'), 'cloud_id': local_image.get('cloud_id'),
-                     'required': True},
-                    [('upload', self.tr('Upload to Sporely Cloud')),
-                     ('keep_local', self.tr('Keep only on this device'))],
-                    group,
-                ))
-            elif remote_image and not local_image:
-                identity = str(remote_image.get('cloud_id') or '')
-                if held_copy:
-                    moved = QLabel(self.tr(
-                        'This photo was moved to this observation in Sporely Cloud. '
-                        'On this device it is still in {observation}.'
-                    ).format(observation=self._held_copy_observation(held_copy)), group)
-                    moved.setWordWrap(True)
-                    layout.addWidget(moved)
-                layout.addWidget(self._choice_widget(
-                    f'image:cloud:{identity}',
-                    {'kind': 'image', 'side': 'cloud_only', 'identity': identity,
-                     'local_id': remote_image.get('local_id'), 'cloud_id': remote_image.get('cloud_id'),
-                     'held_image_id': (held_copy or {}).get('local_id'), 'required': True},
-                    [('move_here', self.tr("Move this device's copy here")) if held_copy
-                     else ('download', self.tr('Download to this device')),
-                     ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
-                    group,
-                ))
-            measurement_pairs = (
-                pair.get('measurement_pairs') or []
-                if show_matching
-                else pair.get('measurement_conflicts') or []
-            )
-            if measurement_pairs:
-                layout.addWidget(self._measurement_widget(measurement_pairs, group))
-            self._photos_layout.addWidget(group)
-            self._queue_thumbnail(generation, local_card)
-            self._queue_thumbnail(generation, remote_card)
+        spec = {'kind': 'measurement', 'identity': identity, 'local_id': local_id, 'cloud_id': cloud_id,
+                'required': True}
+        label = self.tr('Measurement')
+        hint = photo
+        if comparison.get('presentation_differences'):
+            hint = self.tr("The rotation in the gallery differs. This computer's is used.")
+        tooltip = self.tr('This computer: {local} · Sporely Cloud: {cloud}').format(
+            local=local_id or '—', cloud=cloud_id or '—')
+        baseline = comparison.get('baseline_values') or {}
+        if baseline:
+            tooltip = self._last_synced(self._measurement_size(baseline)) + '\n' + tooltip
+        if status == 'values_differ':
+            self._add_two_sided(f'measurement:{identity}', {**spec, 'side': 'matched'},
+                                label, (card('local'), card('cloud')), hint, tooltip)
+        elif status == 'local_only':
+            self._add_one_sided(
+                f'measurement:local:{identity}', {**spec, 'side': 'local_only'}, card('local'),
+                [('upload', self.tr('Copy to the cloud')),
+                 ('keep_local', self.tr('Leave it only on this computer'))],
+                label, self._empty_side(self.tr('Not in the cloud')), hint, tooltip)
+        elif status == 'cloud_only':
+            deleted_here = bool(comparison.get('deleted_here'))
+            self._add_one_sided(
+                f'measurement:cloud:{identity}', {**spec, 'side': 'cloud_only', 'deleted_here': deleted_here},
+                card('cloud'),
+                ([('delete_cloud', self.tr('Delete it in the cloud too'))] if deleted_here else [])
+                + [('download', self.tr('Copy to this computer')),
+                   ('keep_cloud', self.tr('Leave it only in the cloud'))],
+                label,
+                self._empty_side(self.tr('Deleted on this computer') if deleted_here
+                                 else self.tr('Not on this computer')),
+                hint, tooltip)
+        else:
+            self._add_row(label, card('local'), card('cloud'), hint=hint, tooltip=tooltip)
+        if comparison.get('identity_conflict_reasons'):
+            self._add_reasons(comparison['identity_conflict_reasons'])
 
-    def _held_copy_observation(self, held_copy: dict) -> str:
-        """The observation this device's copy is in: its name and date."""
-        name = str(held_copy.get('title') or '').strip() or self.tr('another observation')
-        date = str(held_copy.get('date') or '').strip()[:10]
-        return f'{name} ({date})' if date else name
+    @staticmethod
+    def _measurement_size(values: dict) -> str:
+        sizes = [_format_measurement_value(field, values.get(field)) for field in ('length_um', 'width_um')]
+        return ' × '.join(size for size in sizes if size != '—') or '—'
 
-    def _photo_consequences_widget(self, details: list[dict], parent: QWidget) -> QWidget:
-        """What each whole-photo choice does: the photo is decided whole, so
-        every field shown above moves to the chosen side, including the
-        fields only the other side changed (owner decision 2026-12-18)."""
-        box = QWidget(parent)
-        box.setObjectName('photoChoiceConsequences')
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(0, 0, 0, 0)
-        fields = [str(detail.get('field') or '') for detail in details]
-        origin = {str(detail.get('field') or ''): str(detail.get('change_origin') or '') for detail in details}
-        names = lambda keys: ', '.join(self._photo_field_label(key) for key in keys)  # noqa: E731
-        cloud_changed = [f for f in fields if origin.get(f) in {'cloud', 'both'}]
-        local_changed = [f for f in fields if origin.get(f) in {'local', 'both'}]
-        unknown = any(origin.get(f) not in {'local', 'cloud', 'both'} for f in fields)
-        device = self.tr("Keep this device metadata: Sporely Cloud gets this device's values for {fields}.").format(
-            fields=names(fields))
-        if cloud_changed:
-            device += ' ' + self.tr('This overwrites what was changed in Sporely Cloud: {fields}.').format(
-                fields=names(cloud_changed))
-        cloud = self.tr("Keep Sporely Cloud metadata: this device gets the cloud's values for {fields}.").format(
-            fields=names(fields))
-        if local_changed:
-            cloud += ' ' + self.tr('This replaces what was changed on this device: {fields}.').format(
-                fields=names(local_changed))
-        for text, name in ((device, 'consequenceDevice'), (cloud, 'consequenceCloud')):
-            label = QLabel(text, box)
-            label.setObjectName(name)
-            label.setWordWrap(True)
-            layout.addWidget(label)
-        if unknown:
-            note = QLabel(self.tr('No earlier synchronized state: which side changed these fields is unknown.'), box)
-            note.setObjectName('consequenceUnknown')
-            note.setWordWrap(True)
-            layout.addWidget(note)
-        return box
-
-    def _photo_field_label(self, field: str) -> str:
+    def _measurement_lines(self, comparison: dict, side: str) -> list[str]:
+        """The size, any other field that differs, and how its lines moved."""
+        both = {'local': comparison.get('local_values') or {}, 'cloud': comparison.get('remote_values') or {}}
+        values, other = both[side], both['cloud' if side == 'local' else 'local']
+        if not values:
+            return []
+        if not other:
+            return [html.escape(self._measurement_size(values))]
+        lines = [f'<b>{self._difference(self._measurement_size(values), self._measurement_size(other))}</b>']
         labels = {
-            'sort_order': self.tr('Image order'),
-            'image_type': self.tr('Image type'),
-            'micro_category': self.tr('Microscope category'),
-            'objective_name': self.tr('Microscope objective'),
-            'scale_microns_per_pixel': self.tr('Scale'),
-            'mount_medium': self.tr('Mount medium'),
-            'stain': self.tr('Stain'),
-            'sample_type': self.tr('Sample type'),
-            'sample_source': self.tr('Sample source'),
-            'contrast': self.tr('Contrast method'),
-            'notes': self.tr('Notes'),
-            'gps_source': self.tr('GPS source'),
-            'crop_mode': self.tr('Crop mode'),
+            'gallery_rotation': self.tr('Gallery rotation'),
+            'measurement_type': self.tr('Measurement type'),
+            'measured_at': self.tr('Measured at'),
+            'image_id': self.tr('Photo'),
         }
-        return labels.get(field, field.replace('_', ' ').title())
+        fields = [str(field) for field in comparison.get('fields') or []]
+        for field in fields:
+            if field in {'length_um', 'width_um', 'sync_key'} or re.fullmatch(r'p[1-4]_[xy]', field):
+                continue
+            name = labels.get(field, field.replace('_', ' ').title())
+            lines.append(f'{html.escape(name)}: ' + self._difference(
+                _format_measurement_value(field, values.get(field)),
+                _format_measurement_value(field, other.get(field))))
+        if any(re.fullmatch(r'p[1-4]_[xy]', field) for field in fields):
+            text = self._geometry_text(str(comparison.get(f'geometry_{side}') or ''))
+            if text:
+                lines.append(html.escape(text))
+        return lines
 
-    def _metadata_widget(self, details: list[dict], parent: QWidget) -> QWidget:
-        box = QGroupBox(self.tr('Photo metadata differences'), parent)
-        layout = QVBoxLayout(box)
-        origins = {
-            'local': self.tr('Changed only on this device'),
-            'cloud': self.tr('Changed only on Sporely Cloud'),
-            'both': self.tr('Changed on both sides'),
-            'baseline_unavailable': self.tr('Previous baseline unavailable'),
-        }
-        for detail in details:
-            field = str(detail.get('field') or '')
-            line = QLabel(
-                self.tr('• {field}: this device {local} · cloud {remote}\n  {origin}').format(
-                    field=self._photo_field_label(field),
-                    local=_format_compare_value(field, detail.get('local')),
-                    remote=_format_compare_value(field, detail.get('remote')),
-                    origin=origins.get(detail.get('change_origin'), self.tr('Current versions differ')),
-                ),
-                box,
-            )
-            line.setWordWrap(True)
-            layout.addWidget(line)
-        return box
+    def _geometry_text(self, summary: str) -> str:
+        return {
+            'Unchanged': self.tr('Lines not moved'),
+            'Length axis moved': self.tr('Length line moved'),
+            'Width axis moved': self.tr('Width line moved'),
+            'Length and width axes moved': self.tr('Both lines moved'),
+            'Length axis moved differently': self.tr('Length line moved differently'),
+            'Width axis moved differently': self.tr('Width line moved differently'),
+            'Length and width axes moved differently': self.tr('Both lines moved differently'),
+        }.get(summary, '')
 
-    def _measurement_widget(self, comparisons: list[dict], parent: QWidget) -> QWidget:
-        box = QGroupBox(self.tr('Measurement comparison'), parent)
-        layout = QVBoxLayout(box)
-        geometry_fields = {f'p{point}_{axis}' for point in range(1, 5) for axis in ('x', 'y')}
-        for comparison in comparisons:
-            status = str(comparison.get('status') or 'values_differ')
-            local_id = comparison.get('local_id')
-            cloud_id = comparison.get('cloud_id')
-            identity = QLabel(self.tr(
-                'Measurement · local {local_id} · cloud {cloud_id}'
-            ).format(
-                local_id=f'#{local_id}' if local_id else self.tr('missing'),
-                cloud_id=cloud_id or self.tr('missing'),
-            ), box)
-            identity.setStyleSheet('font-weight: 600;')
-            layout.addWidget(identity)
-            status_label = QLabel(_status_display(status), box)
-            status_label.setStyleSheet('font-weight: 600;')
-            layout.addWidget(status_label)
-            if comparison.get('identity_conflict_reasons'):
-                reasons = QLabel(
-                    '\n'.join(f"• {reason}" for reason in comparison.get('identity_conflict_reasons') or []),
-                    box,
-                )
-                reasons.setWordWrap(True)
-                layout.addWidget(reasons)
-            origin = {
-                'local': self.tr('Changed only on this device'),
-                'cloud': self.tr('Changed only on Sporely Cloud'),
-                'both': self.tr('Changed on both sides'),
-                'added_local': self.tr('Added only on this device'),
-                'added_cloud': self.tr('Added only on Sporely Cloud'),
-                'baseline_unavailable': self.tr('Previous synchronized state is unavailable; current versions differ.'),
-            }.get(comparison.get('change_origin'), self.tr('Current versions differ'))
-            if comparison.get('deleted_here'):
-                origin = self.tr('Deleted on this device and changed on Sporely Cloud')
-            layout.addWidget(QLabel(origin, box))
-            measurement_identity = str(local_id or cloud_id or '')
-            if status == 'values_differ':
-                layout.addWidget(self._choice_widget(
-                    f'measurement:{measurement_identity}',
-                    {'kind': 'measurement', 'side': 'matched', 'identity': measurement_identity,
-                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
-                    [('local', self.tr('Keep this device value')),
-                     ('cloud', self.tr('Keep Sporely Cloud value'))],
-                    box,
-                ))
-            elif status == 'local_only':
-                layout.addWidget(self._choice_widget(
-                    f'measurement:local:{measurement_identity}',
-                    {'kind': 'measurement', 'side': 'local_only', 'identity': measurement_identity,
-                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True},
-                    [('upload', self.tr('Upload to Sporely Cloud')),
-                     ('keep_local', self.tr('Keep only on this device'))],
-                    box,
-                ))
-            elif status == 'cloud_only':
-                layout.addWidget(self._choice_widget(
-                    f'measurement:cloud:{measurement_identity}',
-                    {'kind': 'measurement', 'side': 'cloud_only', 'identity': measurement_identity,
-                     'local_id': local_id, 'cloud_id': cloud_id, 'required': True,
-                     'deleted_here': bool(comparison.get('deleted_here'))},
-                    ([('delete_cloud', self.tr('Delete in Sporely Cloud'))] if comparison.get('deleted_here') else [])
-                    + [('download', self.tr('Download to this device')),
-                       ('keep_cloud', self.tr('Keep only in Sporely Cloud'))],
-                    box,
-                ))
-            for presentation in comparison.get('presentation_differences') or []:
-                layout.addWidget(QLabel(self.tr(
-                    'Informational only — gallery rotation differs. This device value {local}° will be used automatically; cloud value is {remote}°.'
-                ).format(local=presentation.get('local'), remote=presentation.get('remote')), box))
-
-            fields = list(comparison.get('fields') or [])
-            if status in {'local_only', 'cloud_only', 'same', 'identity_conflict'}:
-                fields = ['sync_key', 'length_um', 'width_um', 'measurement_type']
-            display_fields = [field for field in fields if field not in geometry_fields]
-            if (
-                any(field in geometry_fields for field in fields)
-                or status in {'local_only', 'cloud_only', 'same', 'identity_conflict'}
-            ):
-                display_fields.append('__geometry__')
-            table = QTableWidget(len(display_fields), 4, box)
-            table.setHorizontalHeaderLabels([
-                self.tr('Property'), self.tr('Last synced'), self.tr('On this device'),
-                self.tr('On Sporely Cloud')
-            ])
-            table.verticalHeader().setVisible(False)
-            table.setEditTriggers(QTableWidget.NoEditTriggers)
-            table.setSelectionMode(QTableWidget.NoSelection)
-            table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-            local_values = comparison.get('local_values') or {}
-            cloud_values = comparison.get('remote_values') or {}
-            baseline_values = comparison.get('baseline_values') or {}
-            for row_index, field in enumerate(display_fields):
-                raw = ''
-                if field == '__geometry__':
-                    values = [
-                        self.tr('Measurement geometry'),
-                        comparison.get('geometry_baseline'),
-                        comparison.get('geometry_local'),
-                        comparison.get('geometry_cloud'),
-                    ]
-                    raw_fields = sorted(geometry_fields)
-                    raw = (
-                        self.tr('Baseline:') + '\n' +
-                        '\n'.join(f'{name}: {baseline_values.get(name)!r}' for name in raw_fields) +
-                        '\n\n' + self.tr('On this device:') + '\n' +
-                        '\n'.join(f'{name}: {local_values.get(name)!r}' for name in raw_fields) +
-                        '\n\n' + self.tr('On Sporely Cloud:') + '\n' +
-                        '\n'.join(f'{name}: {cloud_values.get(name)!r}' for name in raw_fields)
-                    )
-                else:
-                    labels = {
-                        'length_um': self.tr('Length'), 'width_um': self.tr('Width'),
-                        'gallery_rotation': self.tr('Gallery rotation'),
-                        'measurement_type': self.tr('Measurement type'),
-                        'measured_at': self.tr('Measured at'),
-                        'image_id': self.tr('Owning image'),
-                        'sync_key': self.tr('Measurement identity'),
-                    }
-                    values = [
-                        labels.get(field, field.replace('_', ' ').title()),
-                        baseline_values.get(field),
-                        local_values.get(field),
-                        cloud_values.get(field),
-                    ]
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(_format_measurement_value(field, value))
-                    if raw:
-                        item.setToolTip(raw)
-                    table.setItem(row_index, column, item)
-            table.resizeRowsToContents()
-            content_height = table.horizontalHeader().height() + sum(
-                table.rowHeight(row) for row in range(table.rowCount())
-            ) + table.frameWidth() * 2 + 6
-            table.setFixedHeight(max(58, content_height))
-            layout.addWidget(table)
-        return box
-
-    def _queue_thumbnail(self, generation: int, card: PhotoCard) -> None:
+    def _queue_thumbnail(self, generation: int, card: PhotoThumb) -> None:
         if not card.image:
             return
         side = card.side
         source = str(card.image.get('thumbnail_source') or '')
         identity = card.image.get('local_id') if side == 'local' else card.image.get('cloud_id')
         key = f'{side}:{identity}'
-        self._thumbnail_cards.setdefault(key, []).append(card)
+        waiting = self._thumbnail_cards.setdefault(key, [])
+        waiting.append(card)
         cached = self._thumbnail_cache.get(key)
         if isinstance(cached, QByteArray):
             card.show_image(cached)
@@ -1455,6 +1412,8 @@ class CloudConflictDialog(QDialog):
             card.show_error(cached)
             return
         card.show_loading()
+        if len(waiting) > 1:
+            return  # shown more than once: one load serves them all
         worker = ConflictThumbnailWorker(generation, key, side, source)
         _retain_worker(worker)
         self._thumbnail_workers.add(worker)
@@ -1492,32 +1451,28 @@ class CloudConflictDialog(QDialog):
         presets_enabled = not identity_conflict
         self._keep_local_btn.setEnabled(presets_enabled)
         self._keep_remote_btn.setEnabled(presets_enabled)
-        self._merge_btn.setEnabled(presets_enabled)
-        reason = ''
+        self._merge_action.setEnabled(presets_enabled)
         if identity_conflict:
-            reason = self.tr(
-                'Cannot resolve automatically because image or measurement identities contradict each other. Review later and repair the links first.'
-            )
+            self._show_status(self.tr(
+                'Photos or measurements are linked in ways that contradict each other, so this cannot be '
+                'settled here. Choose “Decide later”.'
+            ), 'error')
         elif unreconstructable_statistics:
-            reason = self.tr(
-                'Statistics differ without reconstructable measurements. Review the source data before applying.'
-            )
-        for button in (self._keep_local_btn, self._keep_remote_btn, self._merge_btn):
-            button.setToolTip(reason)
-        self._apply_all_check.setChecked(False)
-        self._apply_all_check.setEnabled(False)
-        self._apply_all_check.setToolTip(self.tr(
-            'Per-item conflict plans cannot be applied blindly to other observations.'
-        ))
+            self._show_status(self.tr(
+                'The spore statistics differ, but the measurements behind them are missing, so this cannot '
+                'be settled here. Choose “Decide later”.'
+            ), 'error')
+        elif (detail.get('derived_statistics') or {}).get('status') == 'recompute_from_measurements':
+            self._show_status(self.tr('The spore statistics are calculated again when you apply.'), 'info')
+        else:
+            self._show_status('', 'info')
         self._update_apply_enabled()
 
     def _set_resolution_enabled(self, enabled: bool) -> None:
         self._keep_local_btn.setEnabled(enabled)
         self._keep_remote_btn.setEnabled(enabled)
-        self._merge_btn.setEnabled(enabled)
+        self._merge_action.setEnabled(enabled)
         self._apply_btn.setEnabled(False)
-        if not enabled:
-            self._apply_all_check.setEnabled(False)
 
     def _update_apply_enabled(self) -> None:
         if self._current_detail is None:
@@ -1532,15 +1487,19 @@ class CloudConflictDialog(QDialog):
             or (self._current_detail.get('derived_statistics') or {}).get('status')
             == 'diagnostic_without_measurements'
         )
-        complete = all(
-            not spec.get('required') or self._selected_choice(key) is not None
-            for key, spec in self._choice_specs.items()
+        left = sum(
+            1 for key, spec in self._choice_specs.items()
+            if spec.get('required') and self._selected_choice(key) is None
         )
+        self._left_label.setText(
+            '' if blocked or not left
+            else self.tr('1 choice left') if left == 1
+            else self.tr('{count} choices left').format(count=left))
         # A statistics-only review has no chooser: applying recomputes the
         # statistics from the measurements (the status line says so).
         recompute = (self._current_detail.get('derived_statistics') or {}).get('status') \
             == 'recompute_from_measurements'
-        self._apply_btn.setEnabled((bool(self._choice_specs) or recompute) and complete and not blocked)
+        self._apply_btn.setEnabled((bool(self._choice_specs) or recompute) and not left and not blocked)
 
     def _apply_preset(self, preset: str) -> None:
         for key, spec in self._choice_specs.items():
@@ -1688,12 +1647,13 @@ class CloudConflictDialog(QDialog):
         self._pending_selection = {
             key: self._selected_choice(key) or '' for key in self._choice_specs
         }
-        self._pending_conflict_row = self._list.currentRow()
+        self._pending_conflict_key = self._key(conflict)
         # Disable Apply and preset controls immediately.  Review-later remains
         # enabled UNTIL the worker actually starts (we disable it just below).
         self._apply_btn.setEnabled(False)
         self._set_resolution_enabled(False)
-        self._refresh_btn.setEnabled(False)
+        self._refresh_action.setEnabled(False)
+        self._show_matching_action.setEnabled(False)
         self._review_later_btn.setEnabled(False)
         for group in self._choice_groups.values():
             for button in group.buttons():
@@ -1717,6 +1677,7 @@ class CloudConflictDialog(QDialog):
         # existing _retain_worker helper wraps its finished signal too.
         _retain_worker(worker)
         self._apply_worker = worker
+        self._update_navigation()
         worker.start()
 
     def _on_apply_succeeded(self, result: dict) -> None:
@@ -1734,7 +1695,8 @@ class CloudConflictDialog(QDialog):
             'result': dict(result or {}),
         })
         self.resolved_any = True
-        self._show_status(self.tr('Applied.'), 'success')
+        self._show_matching_action.setEnabled(True)
+        self._review_later_btn.setEnabled(True)
         self._remove_conflict(key)
 
     def _on_apply_failed(self, message: str, _unused=None) -> None:
@@ -1749,10 +1711,10 @@ class CloudConflictDialog(QDialog):
         for group in self._choice_groups.values():
             for button in group.buttons():
                 button.setEnabled(True)
-        for key, value in self._pending_selection.items():
-            if value:
-                self._set_choice(key, value)
-        self._refresh_btn.setEnabled(True)
+        self._restore_choices(self._pending_selection)
+        self._refresh_action.setEnabled(True)
+        self._show_matching_action.setEnabled(True)
+        self._update_navigation()
         self._review_later_btn.setEnabled(True)
         # Re-run apply-enabling logic; presets stay disabled during failure to
         # discourage overwriting the still-loaded plan without an explicit
@@ -1766,18 +1728,19 @@ class CloudConflictDialog(QDialog):
         rows = [index for index, entry in enumerate(self._conflicts) if self._key(entry) == key]
         if not rows:
             return
-        current = self._list.currentRow()
         row = rows[0]
         del self._conflicts[row]
-        self._reload_list()
-        if self._conflicts:
-            keep = current - 1 if current > row else current if current != row else row
-            self._list.setCurrentRow(max(0, min(keep, len(self._conflicts) - 1)))
-        else:
+        if not self._conflicts:
             self.accept()
+        elif row == self._row:
+            self._select_row(min(row, len(self._conflicts) - 1))
+        else:
+            # Another observation is in view: it and its choices stay.
+            self._row -= row < self._row
+            self._update_navigation()
 
     def _refresh_current_detail(self) -> None:
-        row = self._list.currentRow()
+        row = self._row
         if row < 0:
             return
         self._detail_cache.pop(self._key(self._conflicts[row]), None)
@@ -1799,7 +1762,7 @@ class CloudConflictDialog(QDialog):
         # If an apply worker is running, do not close mid-write.  The worker's
         # writes are already in flight; interrupting synchronously here could
         # leave partial cloud state without a matching local commit.  The
-        # ``Review later`` button is disabled while a worker runs; this guard
+        # ``Decide later`` button is disabled while a worker runs; this guard
         # protects the programmatic path (Escape, window close).
         if self._apply_worker is not None:
             return

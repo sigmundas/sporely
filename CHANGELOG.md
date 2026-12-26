@@ -2,6 +2,14 @@
 
 All notable changes to Sporely are documented here.
 
+## Unreleased
+
+### Changed
+- **The sync conflict window is easier to read.** This computer is on the left in green and Sporely Cloud on the right in blue, with the field photos large at the top. Only what differs is marked, down to the word, and you click the version to keep. The long explanations are gone. What each choice does is unchanged.
+
+### Fixed
+- **"Decide later" works after you apply one of several conflicts.** The button stayed grey for the rest of the review.
+
 ## 2026-12-26 (desktop 1.1.1)
 
 No server migration is required. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.

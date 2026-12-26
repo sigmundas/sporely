@@ -7,6 +7,9 @@ import json
 
 from unittest.mock import patch
 
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF
+from PySide6.QtGui import QColor, QImage, QPainter
+
 import ui.cloud_conflict_dialog as conflict_ui
 
 from ..context import ReviewContext
@@ -185,6 +188,47 @@ def _default_detail(
     }
 
 
+def _drawn_photo(source: str) -> QByteArray:
+    """A drawn stand-in for a photo: ``drawn/field-<n>`` or ``drawn/micro-<stain>``."""
+    image = QImage(960, 600, QImage.Format_RGB32)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    if "micro" in source:
+        ground, wall, inside = (("#f2dcdc", "#9a3b48", "#d9828c") if "congo" in source
+                                else ("#e9e3cf", "#4d5580", "#8d93b5"))
+        image.fill(QColor(ground))
+        painter.setBrush(QColor(inside))
+        pen = painter.pen()
+        pen.setColor(QColor(wall))
+        pen.setWidth(9)
+        painter.setPen(pen)
+        for x, y in ((210, 190), (460, 150), (720, 230), (320, 430), (580, 400), (810, 470)):
+            painter.drawEllipse(QPointF(x, y), 92, 58)
+    else:
+        number = int(source.rsplit("-", 1)[-1])
+        image.fill(QColor(("#40583f", "#5b6a45", "#38504f")[number % 3]))
+        painter.setPen(QColor("#6b4a33"))
+        painter.fillRect(0, 440, 960, 160, QColor("#6b4a33"))
+        for index in range(number + 1):
+            x = 480 + (index - number / 2) * 190
+            painter.fillRect(int(x) - 14, 250, 28, 210, QColor("#b98579"))
+            painter.setBrush(QColor(("#a5524c", "#8f4541", "#b7625a")[index % 3]))
+            painter.drawPie(int(x) - 85, 130, 170, 260, 0, 180 * 16)
+    painter.end()
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    return data
+
+
+def _start_thumbnail(worker) -> None:
+    if str(worker.source).startswith("drawn/"):
+        worker.loaded.emit(worker.generation, worker.cache_key, _drawn_photo(worker.source))
+    else:
+        worker.failed.emit(worker.generation, worker.cache_key, "unavailable")
+
+
 def _install_fixture(context: ReviewContext) -> None:
     if context.state.get("conflict.fixture-installed"):
         return
@@ -206,9 +250,7 @@ def _install_fixture(context: ReviewContext) -> None:
         patch.object(
             conflict_ui.ConflictThumbnailWorker,
             "start",
-            lambda self: self.failed.emit(
-                self.generation, self.cache_key, "unavailable"
-            ),
+            _start_thumbnail,
         )
     )
     context.state["conflict.fixture-installed"] = True
@@ -310,7 +352,7 @@ def _identity(context: ReviewContext):
 
 def _incomplete(context: ReviewContext):
     dialog = _dialog(context, _default_detail())
-    dialog._merge_btn.click()
+    dialog._merge_action.trigger()
     context.app.processEvents()
     return dialog
 
@@ -356,7 +398,7 @@ def _image_order(context: ReviewContext):
         }
     ]
     dialog = _dialog(context, detail)
-    dialog._show_matching_check.setChecked(True)
+    dialog._show_matching_action.setChecked(True)
     context.app.processEvents()
     return dialog
 
@@ -419,11 +461,56 @@ def _whole_photo_detail() -> dict:
     return detail
 
 
+def _two_sides_detail() -> dict:
+    """Field photos on both sides, one only here and one only in the cloud,
+    two written fields, and a microscope photo with other details."""
+    detail = _whole_photo_detail()
+    micro = copy.deepcopy(detail["image_pairs"][0])
+    micro["local"]["thumbnail_source"] = "drawn/micro-congo"
+    micro["remote"]["thumbnail_source"] = "drawn/micro-melzer"
+    micro["measurement_conflicts"] = micro["measurement_pairs"] = [{
+        **_measurement_conflict(),
+        "local_values": {"length_um": 8.4, "width_um": 5.1}, "remote_values": {"length_um": 8.9, "width_um": 5.1},
+    }]
+
+    def photo(number: int) -> dict:
+        return {"image_type": "field", "sort_order": number, "measurement_count": 0,
+                "thumbnail_source": f"drawn/field-{number}"}
+
+    detail["image_pairs"] = [
+        {"status": "same", "pairing": "authoritative", "measurement_pairs": [],
+         "local": {**photo(2), "local_id": 1, "cloud_id": "field-one"},
+         "remote": {**photo(2), "local_id": 1, "cloud_id": "field-one"}},
+        {"status": "local_only", "pairing": "unpaired", "local": {**photo(3), "local_id": 2}, "remote": None},
+        {"status": "cloud_only", "pairing": "unpaired", "local": None,
+         "remote": {**photo(0), "cloud_id": "field-two"}},
+        micro,
+    ]
+    detail["field_rows"] = [
+        {"field": "common_name", "label": "Common name", "baseline": "", "local": "",
+         "remote": "Bleeding fairy helmet", "local_changed": False, "remote_changed": True},
+        {"field": "habitat", "label": "Habitat", "baseline": "On a stump", "local": "On a birch stump",
+         "remote": "On a mossy birch stump", "local_changed": True, "remote_changed": True},
+    ]
+    return detail
+
+
+def _two_sides(context: ReviewContext):
+    dialog = _dialog(context, _two_sides_detail())
+    for key, value in (("image:local:2", "upload"), ("image:cloud:field-two", "download"),
+                       ("field:common_name", "cloud"), ("image_metadata:8", "local"), ("measurement:31", "local")):
+        if key not in dialog._choice_groups:
+            raise AssertionError(f"two-sides scenario: no choice named {key}")
+        dialog._set_choice(key, value)
+    context.app.processEvents()
+    return dialog
+
+
 def _whole_photo(context: ReviewContext):
     dialog = _dialog(context, _whole_photo_detail())
     # Show the photo's differences, its consequences and its choice.
     context.app.processEvents()
-    bar = dialog._right_scroll.verticalScrollBar()
+    bar = dialog._scroll.verticalScrollBar()
     bar.setValue(bar.maximum())
     context.app.processEvents()
     return dialog
@@ -608,6 +695,23 @@ def register_conflict_scenarios(registry: ScenarioRegistry) -> None:
             ("", "", VIEWPORT, {}),
             ("-nb-dark", " (nb_NO, dark)", VIEWPORT, {"locale": "nb_NO", "theme": "dark"}),
             ("-de-small", " (de_DE, small window)", (900, 700), {"locale": "de_DE"}),
+        )
+    )
+    scenarios += tuple(
+        ReviewScenario(
+            id=f"conflict.two-sides{suffix}",
+            group="conflict",
+            title=f"Two sides with field photos{title}",
+            description="Large field photos, one-sided photos, marked differences and one choice left.",
+            viewport=size,
+            build=_two_sides,
+            **extra,
+        )
+        for suffix, title, size, extra in (
+            ("", "", VIEWPORT, {}),
+            ("-tall-dark", " (dark, tall window)", (1240, 1150), {"theme": "dark"}),
+            ("-nb", " (nb_NO, tall window)", (1240, 1150), {"locale": "nb_NO"}),
+            ("-de-small", " (de_DE, small window)", (900, 640), {"locale": "de_DE"}),
         )
     )
     for scenario in scenarios:
