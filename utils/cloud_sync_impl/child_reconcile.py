@@ -285,6 +285,7 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
     without their file). ``create_anchors``: the file-less anchor rows the
     measured microscope photos need are created first (by default with a
     media push)."""
+    from utils.cloud_sync_impl.photo_release import adopt_released_pictures
     from utils.cloud_sync_impl.tombstones import _local_tombstoned_cloud_image_ids, _record_remote_image_tombstones
 
     if create_anchors is None:
@@ -296,6 +297,8 @@ def reconcile_child_photos(client, ctx: ChildPass, *, send: str = CHILD_SEND_NON
         # wanted (an unseeded ledger makes every row look desired; the
         # 2026-08-19 mass microscope upload).
         _ensure_cloud_image_storage_intent_initialized(ctx.observation_id)
+    # (Before the anchors: they record which rows hold no picture.)
+    adopt_released_pictures(ctx.observation_id, ctx.photos)
     if create_anchors:
         _reconcile_anchor_rows(client, ctx)
     # A removal observed in the cloud is recorded (already synced: never

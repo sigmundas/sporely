@@ -30,6 +30,7 @@ from utils.cloud_sync_impl.sync_state import (
     _cloud_image_storage_excluded_ids_key,
     _cloud_image_storage_intent_ledger_key,
     _cloud_metadata_only_image_ids,
+    _load_image_release,
     _load_pending_image_promotion_key,
     mark_observation_media_dirty,
     remember_explicit_image_restore_source,
@@ -536,6 +537,10 @@ def set_image_cloud_selected(image_id: int, selected: bool) -> dict | None:
         if ImageDB.clear_image_tombstone_by_deleted_cloud_id(cloud_id):
             next_state = CLOUD_IMAGE_STATE_UPLOADED
             action = "delete_cancelled"
+            if _load_image_release(observation_id, image_id):
+                # Its picture may already be gone: the next push finds out,
+                # and uploads it again if it is.
+                mark_observation_media_dirty(observation_id)
     elif selected and previous_state == CLOUD_IMAGE_STATE_DELETED:
         remember_explicit_image_restore_source(image_id, cloud_id)
         if ImageDB.clear_image_cloud_sync_state(image_id):

@@ -497,12 +497,12 @@ def test_keeping_a_cloud_photo_cancels_this_devices_queued_removal(two_desktops,
 def test_a_retained_microscope_anchor_keeps_its_protection(two_desktops, tmp_path, monkeypatch):
     """Round 2 item 8: "delete cloud copy" keeps the local image (its queued
     record names none); the anchor protection resolves it by cloud id."""
-    from utils.cloud_sync_impl import image_policy
+    from utils.cloud_sync_impl import photo_release
 
     cloud = VersionedCloud()
     obs_id, image_id, row = _linked_photo(tmp_path, cloud)
     ImageDB.queue_image_tombstones_for_local_images([image_id])
-    monkeypatch.setattr(image_policy, "microscope_image_requires_public_spore_anchor",
+    monkeypatch.setattr(photo_release, "microscope_image_requires_public_spore_anchor",
                         lambda local_id: int(local_id) == int(image_id))
     cloud.requests.clear()
 

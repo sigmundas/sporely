@@ -177,18 +177,18 @@ def route_tombstones_to_fake(monkeypatch) -> None:
     ``soft_delete_image``: the per-row tombstone sender is routed to it. A
     client without one keeps the real sender (tested against the versioned
     double in ``test_sync_r2a_children``)."""
-    import utils.cloud_sync_impl.reconcile_child as reconcile_child
+    import utils.cloud_sync_impl.photo_release as photo_release
 
-    real = reconcile_child.send_photo_tombstone
+    real = photo_release.send_photo_tombstone
 
     def _send(client, tombstone):
         record = getattr(client, "soft_delete_image", None)
         if record is None:
             return real(client, tombstone)
         record(tombstone["deleted_cloud_id"], tombstone["deleted_at"])
-        return True
+        return photo_release.TOMBSTONE_NOTHING
 
-    monkeypatch.setattr(reconcile_child, "send_photo_tombstone", _send)
+    monkeypatch.setattr(photo_release, "send_photo_tombstone", _send)
 
 
 def inventory_from_reads(client, obs_cloud_id):
