@@ -3493,8 +3493,8 @@ decisions §11.7 item 14; schema §10.6.
    handles. The largest real observation is 0.23 MB. Rollout note: sporely-web
    `docs/deployments/2026-12-26-child-inventory-byte-limit.md`.
 5. Smaller fixes, each with its own plan (2026-12-26), none implemented:
-   - the web's "Notes" and the desktop's comments, including a desktop edit
-     that can erase web notes: `2026-12-26-observation-notes-one-field.md`;
+   - one shared text for the web's "Notes" and the desktop's comments:
+     `2026-12-26-observation-notes-one-field.md`;
    - the sign-in message about a busy port, and the tab shortcuts drawn
      against the names on Windows: `2026-12-26-desktop-small-fixes.md`;
    - refused photo uploads in the web app: sporely-web's
