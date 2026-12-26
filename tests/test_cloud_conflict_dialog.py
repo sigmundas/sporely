@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 import utils.cloud_sync_impl.reconciliation.compare as compare
 from PySide6.QtCore import QByteArray
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import ui.cloud_conflict_dialog as conflict_ui
@@ -129,7 +129,7 @@ def test_review_later_escape_and_close_perform_no_writes_when_idle(dialog, monke
     """
     calls = []
     monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *a, **k: calls.append("plan"))
-    dialog._list.setCurrentRow(1)
+    dialog._select_row(1)
     dialog.reject()
     assert calls == []
     dialog.closeEvent(QCloseEvent())
@@ -140,73 +140,87 @@ def test_resolution_disabled_during_loading_and_empty_fields_hidden(dialog):
     dialog._show_loading()
     assert not dialog._keep_local_btn.isEnabled()
     assert not dialog._keep_remote_btn.isEnabled()
-    assert not dialog._merge_btn.isEnabled()
+    assert not dialog._merge_action.isEnabled()
     assert dialog._review_later_btn.isEnabled()
     dialog._populate_detail(_detail())
-    assert not dialog._compare_table.isVisible()
-    assert dialog._field_status.text() == "No observation fields differ"
+    assert not any(key.startswith("field:") for key in dialog._choice_specs)
 
 
-def test_unpaired_and_authoritatively_paired_photo_cards_render(dialog):
+def _rows(dialog):
+    return [dialog._rows_layout.itemAt(index).widget() for index in range(dialog._rows_layout.count())]
+
+
+def _text(widget):
+    """What the widget shows, without the marks around the differences."""
+    texts = [conflict_ui.html.unescape(conflict_ui.re.sub(r"<[^>]+>", "", label.text()))
+             for label in widget.findChildren(conflict_ui.QLabel)]
+    return " | ".join(texts)
+
+
+def _all_text(dialog):
+    # Row by row: replaced rows stay children of the window until Qt deletes them.
+    return " | ".join(_text(row) for row in _rows(dialog))
+
+
+def _thumbs(dialog):
+    return [thumb for row in _rows(dialog) for thumb in row.findChildren(conflict_ui.PhotoThumb)]
+
+
+def _named(dialog, name):
+    return next((label for row in _rows(dialog) for label in row.findChildren(conflict_ui.QLabel, name)), None)
+
+
+def _cards(dialog, key):
+    """The cards of one decision, by side."""
+    buttons = dialog._choice_groups[key].buttons()
+    return {button.parent().side: button.parent() for button in buttons}
+
+
+def test_one_sided_photos_show_the_photo_on_their_side_and_an_empty_other_side(dialog):
     dialog._populate_detail(_detail())
-    groups = [dialog._photos_layout.itemAt(index).widget() for index in range(dialog._photos_layout.count())]
-    photo_groups = [group for group in groups if len(group.findChildren(conflict_ui.PhotoCard)) == 2]
-    assert len(photo_groups) == 3
-    first_cards = photo_groups[0].findChildren(conflict_ui.PhotoCard)
-    assert first_cards[0].image["local_id"] == 8
-    assert first_cards[1].image["cloud_id"] == "image-cloud-8"
-    assert any(card.image and card.image.get("local_id") == 9 for group in photo_groups for card in group.findChildren(conflict_ui.PhotoCard))
-    assert any(card.image and card.image.get("cloud_id") == "cloud-only" for group in photo_groups for card in group.findChildren(conflict_ui.PhotoCard))
+    local, cloud = _cards(dialog, "image:local:9"), _cards(dialog, "image:cloud:cloud-only")
+    assert list(local) == ["local"] and list(cloud) == ["cloud"]
+    assert local["local"].findChild(conflict_ui.PhotoThumb).image["local_id"] == 9
+    assert cloud["cloud"].findChild(conflict_ui.PhotoThumb).image["cloud_id"] == "cloud-only"
+    assert "Not in the cloud" in _text(local["local"].parent())
+    assert "Not on this computer" in _text(cloud["cloud"].parent())
+    # The cloud's field photo is also shown large; this computer has none.
+    assert "No field photos" in _text(_rows(dialog)[0])
+    assert [thumb.image["cloud_id"] for thumb in _rows(dialog)[0].findChildren(conflict_ui.PhotoThumb)] == ["cloud-only"]
 
 
-def test_measurement_details_include_owner_identities_fields_values_and_geometry(dialog):
+def test_a_measurement_shows_each_sides_size_and_marks_what_differs(dialog):
     dialog._populate_detail(_detail())
-    text = " ".join(label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel))
-    assert "Microscope image 8" in text
-    assert "Measurement · local #31 · cloud measurement-cloud-31" in text
-    assert "Changed only on this device" in text
-    tables = dialog._photos_container.findChildren(conflict_ui.QTableWidget)
-    cell_text = {tables[0].item(row, column).text() for row in range(tables[0].rowCount()) for column in range(4)}
-    assert {"Length", "8.72 µm", "8.46 µm", "Length axis moved", "Unchanged"} <= cell_text
-    assert any("p1_x" in (tables[0].item(row, 0).toolTip() or "") for row in range(tables[0].rowCount()))
+    cards = _cards(dialog, "measurement:31")
+    assert cards["local"].findChild(conflict_ui.PhotoThumb).image["local_id"] == 8
+    assert cards["cloud"].findChild(conflict_ui.PhotoThumb).image["cloud_id"] == "image-cloud-8"
+    assert "8.72 µm" in _text(cards["local"]) and "Length line moved" in _text(cards["local"])
+    assert "8.46 µm" in _text(cards["cloud"]) and "Lines not moved" in _text(cards["cloud"])
+    marked = [label.text() for label in cards["local"].findChildren(conflict_ui.QLabel) if "background-color" in label.text()]
+    assert len(marked) == 1 and "8.72" in marked[0]
 
 
-def test_presets_do_not_write_and_apply_all_is_disabled(dialog, monkeypatch):
+def test_presets_do_not_write(dialog, monkeypatch):
     dialog._populate_detail(_detail())
     writes = []
     monkeypatch.setattr(conflict_ui, "apply_resolution", lambda *a, **k: writes.append((a, k)))
     dialog._keep_local_btn.click()
     assert writes == []
     assert dialog._selected_choice("measurement:31") == "local"
-    assert not dialog._apply_all_check.isEnabled()
-    assert "cannot be applied blindly" in dialog._apply_all_check.toolTip()
 
 
-def test_apply_all_remains_disabled_for_per_item_metadata_plans(dialog):
-    detail = _detail(fields=True, measurement=False)
-    detail["image_pairs"] = [{"status": "same", "local": {"local_id": 1}, "remote": {"cloud_id": "a"}}]
-    dialog._populate_detail(detail)
-    assert not dialog._apply_all_check.isEnabled()
-    assert not dialog._compare_table.isHidden()
-    assert dialog._merge_btn.isEnabled()
-
-
-def test_field_only_conflict_requires_choice_and_sizes_table_to_content(dialog):
+def test_field_only_conflict_requires_a_choice(dialog):
     detail = _detail(fields=True, measurement=False)
     detail["image_pairs"] = []
     dialog._populate_detail(detail)
 
-    assert dialog._compare_table.rowCount() == 1
-    expected_height = dialog._compare_table.horizontalHeader().height() + sum(
-        dialog._compare_table.rowHeight(row)
-        for row in range(dialog._compare_table.rowCount())
-    ) + dialog._compare_table.frameWidth() * 2 + 6
-    assert dialog._compare_table.height() == max(58, expected_height)
+    assert list(dialog._choice_specs) == ["field:notes"]
+    assert dialog._left_label.text() == "1 choice left"
     assert dialog._selected_choice("field:notes") is None
     assert not dialog._apply_btn.isEnabled()
 
     dialog._set_choice("field:notes", "cloud")
-    dialog._update_apply_enabled()
+    assert dialog._left_label.text() == ""
     assert dialog._apply_btn.isEnabled()
     plan_items = dialog._build_selected_plan()["items"]
     assert len(plan_items) == 1
@@ -216,31 +230,24 @@ def test_field_only_conflict_requires_choice_and_sizes_table_to_content(dialog):
 
 
 def test_possible_match_warning_does_not_pair_cards(dialog):
-    detail = _detail(measurement=False, possible=True)
-    dialog._populate_detail(detail)
-    text = " ".join(label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel))
-    assert "Possible counterpart — identity is not confirmed" in text
-    groups = [dialog._photos_layout.itemAt(index).widget() for index in range(dialog._photos_layout.count())]
-    possible_groups = [group for group in groups if "Possible counterpart" in " ".join(
-        label.text() for label in group.findChildren(conflict_ui.QLabel)
-    )]
-    cards = possible_groups[0].findChildren(conflict_ui.PhotoCard)
-    assert bool(cards[0].image) != bool(cards[1].image)
+    dialog._populate_detail(_detail(measurement=False, possible=True))
+    [card] = _cards(dialog, "image:local:9").values()
+    assert "Perhaps the same photo as in another row" in _text(card.parent())
+    assert len(card.parent().findChildren(conflict_ui.PhotoThumb)) == 1
 
 
 def test_missing_thumbnails_do_not_disable_review(dialog):
     dialog._populate_detail(_detail())
-    texts = [card.thumbnail.text() for card in dialog._photos_container.findChildren(conflict_ui.PhotoCard)]
-    assert "Local file unavailable" in texts
-    assert "Cloud thumbnail unavailable" in texts
+    thumbs = _thumbs(dialog)
+    assert thumbs and {thumb.text() for thumb in thumbs} == {"Photo not available"}
     assert dialog._review_later_btn.isEnabled()
 
 
 def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
     dialog._populate_detail(_detail())
-    cards = dialog._photos_container.findChildren(conflict_ui.PhotoCard)
+    cards = _thumbs(dialog)
     called = []
-    monkeypatch.setattr(cards[0], "show_image", lambda data: called.append(data))
+    monkeypatch.setattr(cards[0], "show_photo", lambda data: called.append(data))
     dialog._thumbnail_loaded(dialog._selection_generation - 1, "local:8", QByteArray(b"old"))
     assert called == []
     assert dialog._thumbnail_cache["local:8"] == QByteArray(b"old")
@@ -249,7 +256,7 @@ def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
 @pytest.mark.parametrize("button, photo, measurement", [
     ("_keep_local_btn", "keep_cloud", "delete_cloud"),
     ("_keep_remote_btn", "move_here", "download"),
-    ("_merge_btn", "move_here", "download"),
+    ("_merge_action", "move_here", "download"),
 ])
 def test_presets_for_a_moved_photo_and_a_measurement_deleted_here(dialog, button, photo, measurement):
     from tools.review_ui.scenarios.conflicts import _moved_photo_detail
@@ -259,7 +266,8 @@ def test_presets_for_a_moved_photo_and_a_measurement_deleted_here(dialog, button
               for key, group in dialog._choice_groups.items()}
     assert values["image:cloud:cloud-only"] == ["move_here", "keep_cloud"]
     assert values["measurement:cloud:measurement-cloud-31"] == ["delete_cloud", "download", "keep_cloud"]
-    getattr(dialog, button).click()
+    control = getattr(dialog, button)
+    (control.click if hasattr(control, "click") else control.trigger)()
     choices = {item["kind"]: item for item in dialog._build_selected_plan()["items"]}
     assert choices["image"]["choice"] == photo and choices["image"]["held_image_id"] == 41
     assert choices["measurement"]["choice"] == measurement
@@ -274,7 +282,7 @@ def test_refresh_and_detail_loading_do_not_call_write_apis(dialog, monkeypatch):
 
 def test_safe_additions_preset_leaves_scientific_conflict_unresolved(dialog):
     dialog._populate_detail(_detail())
-    dialog._merge_btn.click()
+    dialog._merge_action.trigger()
     assert dialog._selected_choice("image:local:9") == "upload"
     assert dialog._selected_choice("image:cloud:cloud-only") == "download"
     assert dialog._selected_choice("measurement:31") is None
@@ -327,7 +335,7 @@ def test_apply_is_disabled_and_ignored_when_plan_incomplete(dialog, monkeypatch)
     monkeypatch.setattr(QMessageBox, "information", _fail_on_question)
     monkeypatch.setattr(QMessageBox, "critical", _fail_on_question)
     _patch_inline_apply(monkeypatch)
-    dialog._merge_btn.click()  # safe additions preset leaves scientific conflict unresolved
+    dialog._merge_action.trigger()  # safe additions preset leaves scientific conflict unresolved
     assert not dialog._apply_btn.isEnabled()
     dialog._apply_selected_changes()
     assert dialog.decisions == []
@@ -450,11 +458,10 @@ def test_image_order_only_is_informational_and_nonblocking(dialog):
         "presentation_differences": [{"field": "sort_order", "local": 5, "remote": 3,
                                       "automatic_policy": "local_desktop"}],
     }]
-    dialog._show_matching_check.setChecked(True)
+    dialog._show_matching_action.setChecked(True)
     dialog._populate_detail(detail)
     assert not any(spec["kind"] == "image_metadata" for spec in dialog._choice_specs.values())
-    text = " ".join(label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel))
-    assert "Informational only" in text and "Desktop order 5" in text
+    assert "The photo order differs. This computer's order is used." in _all_text(dialog)
 
 
 def test_spore_statistics_is_derived_and_not_an_independent_field_choice(dialog):
@@ -468,7 +475,7 @@ def test_spore_statistics_is_derived_and_not_an_independent_field_choice(dialog)
     detail["derived_statistics"] = {"status": "recompute_from_measurements", "rows": [{}]}
     dialog._populate_detail(detail)
     assert "field:spore_statistics" not in dialog._choice_specs
-    assert "recomputed automatically" in dialog._status_label.text()
+    assert "calculated again" in dialog._status_label.text()
 
 
 def test_mixed_cloud_field_and_local_measurement_plan_recomputes_statistics(dialog):
@@ -498,17 +505,6 @@ def test_mixed_cloud_field_and_local_measurement_plan_recomputes_statistics(dial
         "gallery_rotation": "local_desktop", "image_order": "local_desktop"
     }
     assert plan["allow_media_deletion"] is False
-
-
-def test_single_property_measurement_table_is_compact(dialog):
-    detail = _detail()
-    comparison = detail["measurement_pairs"][0]
-    comparison["fields"] = ["length_um"]
-    comparison["geometry_summary"] = []
-    dialog._populate_detail(detail)
-    table = dialog._photos_container.findChildren(conflict_ui.QTableWidget)[0]
-    assert table.rowCount() <= 2
-    assert table.maximumHeight() < 180
 
 
 def test_fixed_token_client_cannot_login_refresh_or_persist(monkeypatch):
@@ -647,7 +643,7 @@ def test_duplicate_local_cloud_identity_is_reported_and_disables_actions(monkeyp
     dialog._populate_detail(detail)
     assert not dialog._keep_local_btn.isEnabled()
     assert not dialog._keep_remote_btn.isEnabled()
-    assert not dialog._merge_btn.isEnabled()
+    assert not dialog._merge_action.isEnabled()
     assert dialog._review_later_btn.isEnabled()
 
 
@@ -659,17 +655,14 @@ def test_matching_photos_hidden_by_default_and_revealed_by_toggle(dialog):
          "remote": {"cloud_id": "one", "image_type": "field", "measurement_count": 0},
          "measurement_pairs": []}
     ]
-    dialog._show_matching_check.setChecked(False)
+    dialog._show_matching_action.setChecked(False)
     dialog._populate_detail(detail)
-    assert dialog._photos_layout.count() == 0
-    assert dialog._photos_heading.isHidden()
-    assert dialog._photo_headings.isHidden()
-    dialog._show_matching_check.setChecked(True)
-    assert dialog._photos_layout.count() == 1
-    assert not dialog._photos_heading.isHidden()
-    assert "Same" in " ".join(
-        label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel)
-    )
+    # Only the strip of field photos: nothing to decide, nothing to compare.
+    assert dialog._rows_layout.count() == 1
+    assert "Same on both sides" not in _all_text(dialog)
+    dialog._show_matching_action.setChecked(True)
+    assert dialog._rows_layout.count() == 2
+    assert "Same on both sides" in _text(_rows(dialog)[1])
 
 
 def test_metadata_details_show_exact_user_fields_not_storage_diagnostics(dialog):
@@ -685,65 +678,232 @@ def test_metadata_details_show_exact_user_fields_not_storage_diagnostics(dialog)
             {"field": "sort_order", "local": 5, "remote": 3, "automatic_policy": "local_desktop"}
         ],
     }]
-    dialog._show_matching_check.setChecked(False)
+    dialog._show_matching_action.setChecked(False)
     dialog._populate_detail(detail)
-    text = " ".join(label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel))
-    assert "image order differs" in text
-    assert "Crop mode: this device Fit · cloud Fill" in text
-    assert "Changed only on this device" in text
-    assert "Changed only on Sporely Cloud" in text
+    cards = _cards(dialog, "image_metadata:1")
+    assert "Crop mode: Fit" in _text(cards["local"])
+    assert "Crop mode: Fill" in _text(cards["cloud"])
+    text = _all_text(dialog)
+    assert "photo order differs" in text
     assert "storage" not in text.lower()
-    assert dialog._merge_btn.isEnabled()
+    assert dialog._merge_action.isEnabled()
 
 
-def test_local_and_cloud_only_cards_do_not_show_old_consequence_wording(dialog):
-    """Simplified sync model: additive one-sided images auto-sync and never
-    surface in the dialog.  The old "Use Sporely Cloud" / "Use this device"
-    observation-wide consequence wording is gone.
-    """
-    dialog._populate_detail(_detail(measurement=False))
-    text = " ".join(label.text() for label in dialog._photos_container.findChildren(conflict_ui.QLabel))
-    assert "this photo remains in the local database" not in text
-    assert "Use Sporely Cloud" not in text
-    assert "Use this device" not in text
-
-
-def test_geometry_columns_describe_each_side_separately(dialog):
+def test_a_measurement_moved_on_both_sides_says_so_for_each_side(dialog):
     detail = _detail()
     comparison = detail["measurement_pairs"][0]
     comparison["change_origin"] = "both"
     comparison["geometry_local"] = "Length and width axes moved"
     comparison["geometry_cloud"] = "Length axis moved differently"
     dialog._populate_detail(detail)
-    tables = dialog._photos_container.findChildren(conflict_ui.QTableWidget)
-    values = {
-        table.item(row, column).text()
-        for table in tables
-        for row in range(table.rowCount()) for column in range(4)
-    }
-    assert "Original geometry" in values
-    assert "Length and width axes moved" in values
-    assert "Length axis moved differently" in values
+    cards = _cards(dialog, "measurement:31")
+    assert "Both lines moved" in _text(cards["local"])
+    assert "Length line moved differently" in _text(cards["cloud"])
+
+
+@pytest.mark.parametrize(("text", "other", "marked"), [
+    ("On a mossy birch stump", "On a birch stump", ["mossy"]),
+    ("On a birch stump", "On a mossy birch stump", []),
+    ("8.40 µm × 5.10 µm", "8.90 µm × 5.10 µm", ["8.40"]),
+    ("Congo red", "Melzer's reagent", ["Congo red"]),
+    ("Bleeding fairy helmet", "", ["Bleeding fairy helmet"]),
+    ("a  b", "a b", ["&nbsp;&nbsp;"]),
+    ("<b>x</b> & y", "z", ["&lt;b&gt;x&lt;/b&gt; &amp; y"]),
+])
+def test_only_what_differs_is_marked_and_user_text_is_escaped(text, other, marked):
+    shown = conflict_ui._difference_html(text, other, "M")
+    assert conflict_ui.re.findall(r'<span style="M">(.*?)</span>', shown) == marked
+    plain = conflict_ui.html.unescape(conflict_ui.re.sub(r"<[^>]+>", "", shown)).replace("\xa0", " ")
+    assert plain == text
+
+
+def test_clicking_a_card_chooses_its_side_and_shows_it(qtbot, dialog):
+    detail = _detail(fields=True, measurement=False)
+    detail["image_pairs"] = []
+    dialog._populate_detail(detail)
+    dialog.show()
+    cards = _cards(dialog, "field:notes")
+    text = cards["cloud"].findChild(conflict_ui.QLabel)
+    qtbot.mouseClick(text, conflict_ui.Qt.LeftButton)       # on the text, not on the round button
+    assert dialog._selected_choice("field:notes") == "cloud"
+    assert (cards["local"].property("chosen"), cards["cloud"].property("chosen")) == ("no", "yes")
+    qtbot.mouseClick(cards["local"], conflict_ui.Qt.LeftButton)
+    assert dialog._selected_choice("field:notes") == "local"
+    assert (cards["local"].property("chosen"), cards["cloud"].property("chosen")) == ("yes", "no")
+
+
+def test_a_click_beside_the_actions_of_a_one_sided_photo_chooses_nothing(qtbot, dialog):
+    dialog._populate_detail(_detail(measurement=False))
+    dialog.show()
+    [card] = _cards(dialog, "image:local:9").values()
+    qtbot.mouseClick(card.findChild(conflict_ui.PhotoThumb), conflict_ui.Qt.LeftButton)
+    assert dialog._selected_choice("image:local:9") is None
+    # Its text chooses an action, like its round button.
+    text = next(label for label in card.findChildren(conflict_ui.QLabel) if label.text() == "Leave it only on this computer")
+    qtbot.mouseClick(text, conflict_ui.Qt.LeftButton)
+    assert dialog._selected_choice("image:local:9") == "keep_local"
+
+
+def test_showing_what_is_the_same_keeps_the_choices(dialog):
+    from tools.review_ui.scenarios.conflicts import _dependents_detail
+
+    detail = _dependents_detail()
+    detail["image_pairs"] = _detail()["image_pairs"]
+    dialog._populate_detail(detail)
+    chosen = {"field:genus": "local", "field:red_list_category": "cloud", "measurement:31": "cloud",
+              "image:local:9": "keep_local"}
+    for key, value in chosen.items():
+        dialog._set_choice(key, value)
+    before = dialog._build_selected_plan()
+    dialog._show_matching_action.setChecked(True)
+    assert dialog._build_selected_plan() == before
+    dialog._show_matching_action.setChecked(False)
+    assert {key: dialog._selected_choice(key) for key in chosen} == chosen
+
+
+def test_the_same_photo_shown_twice_is_loaded_once(dialog, monkeypatch):
+    started = []
+    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start", lambda self: started.append(self.cache_key))
+    dialog._thumbnail_cache.clear()
+    dialog._populate_detail(_detail())
+    assert sorted(started) == ["cloud:cloud-only", "cloud:image-cloud-8", "local:8", "local:9"]
+    thumbs = [t for t in _thumbs(dialog) if t.image.get("cloud_id") == "cloud-only"]
+    assert len(thumbs) == 2
+    dialog._thumbnail_failed(dialog._selection_generation, "cloud:cloud-only", "gone")
+    assert {thumb.text() for thumb in thumbs} == {"Photo not available"}
+
+
+def test_each_side_of_the_strip_is_drawn_from_its_own_file(dialog, monkeypatch):
+    started = []
+    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start",
+                        lambda self: started.append((self.cache_key, self.source)))
+    detail = _detail(fields=True, measurement=False)
+    detail["image_pairs"] = [{
+        "status": "same",
+        "local": {"local_id": 1, "cloud_id": "one", "image_type": "field", "thumbnail_source": "here.jpg"},
+        "remote": {"local_id": 1, "cloud_id": "one", "image_type": "field", "thumbnail_source": "cloud/one.webp"}}]
+    dialog._populate_detail(detail)
+    assert started == [("local:1", "here.jpg"), ("cloud:one", "cloud/one.webp")]
+
+
+def _png():
+    from PySide6.QtGui import QImage
+
+    image = QImage(40, 20, QImage.Format_RGB32)
+    image.fill(QColor("#a5524c"))
+    data = QByteArray()
+    buffer = conflict_ui.QBuffer(data)
+    buffer.open(conflict_ui.QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    return data
+
+
+def test_a_photo_with_many_measurements_is_decoded_once(dialog, monkeypatch):
+    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start",
+                        lambda self: self.loaded.emit(self.generation, self.cache_key, _png()))
+    decoded = []
+    decode = conflict_ui._decode_preview
+    monkeypatch.setattr(conflict_ui, "_decode_preview", lambda data: decoded.append(1) or decode(data))
+    dialog._thumbnail_cache.clear()
+    detail = _detail()
+    detail["image_pairs"] = detail["image_pairs"][:1]
+    detail["image_pairs"][0]["measurement_conflicts"] = [
+        {**_measurement_conflict(), "local_id": number, "cloud_id": f"m{number}"} for number in range(1, 21)]
+    dialog._populate_detail(detail)
+    thumbs = _thumbs(dialog)
+    assert len(thumbs) == 40 and all(thumb._photo is not None for thumb in thumbs)
+    assert len(decoded) == 2
+    assert len({thumb._photo.cacheKey() for thumb in thumbs}) == 2
+
+
+def test_two_long_rewritten_notes_are_compared_quickly():
+    text, other = (" ".join(f"{word}{n}" for n in range(3000)) for word in ("a", "b"))
+    started = time.perf_counter()
+    assert conflict_ui._difference_html(text, other, "M") == f'<span style="M">{text}</span>'
+    # One changed word in a long note is still found.
+    assert conflict_ui._difference_html(text, text.replace("a1500 ", "x "), "M").count("<span") == 1
+    assert time.perf_counter() - started < 2
+
+
+def test_a_measurement_on_different_photos_shows_each_sides_own_photo(dialog):
+    detail = _detail()
+    detail["image_pairs"].append({
+        "status": "same", "local": {"local_id": 12, "cloud_id": "image-cloud-12", "image_type": "microscope"},
+        "remote": {"local_id": 12, "cloud_id": "image-cloud-12", "image_type": "microscope"}})
+    detail["measurement_pairs"][0]["cloud_image_id"] = "image-cloud-12"
+    dialog._populate_detail(detail)
+    cards = _cards(dialog, "measurement:31")
+    assert cards["local"].findChild(conflict_ui.PhotoThumb).image["local_id"] == 8
+    assert cards["cloud"].findChild(conflict_ui.PhotoThumb).image["cloud_id"] == "image-cloud-12"
+
+
+def test_lines_that_differ_without_an_earlier_state_show_where_they_are(dialog):
+    detail = _detail()
+    comparison = detail["measurement_pairs"][0]
+    comparison.update(baseline_values=None, geometry_local="Current geometry", geometry_cloud="Current geometry",
+                      fields=["p1_x"])
+    comparison["local_values"] = {"length_um": 8.4, "p1_x": 3, "p1_y": 1}
+    comparison["remote_values"] = {"length_um": 8.4, "p1_x": 5, "p1_y": 1}
+    dialog._populate_detail(detail)
+    cards = _cards(dialog, "measurement:31")
+    assert "The lines are placed differently" in _text(cards["local"])
+    assert "(3, 1)" in _text(cards["local"]) and "(5, 1)" in _text(cards["cloud"])
+
+
+def test_a_one_sided_measurement_says_what_type_it_is(dialog):
+    from tools.review_ui.scenarios.conflicts import _moved_photo_detail
+
+    detail = _moved_photo_detail()
+    detail["measurement_pairs"][0]["remote_values"] = {"length_um": 10.0, "measurement_type": "calibration"}
+    dialog._populate_detail(detail)
+    [card] = _cards(dialog, "measurement:cloud:measurement-cloud-31").values()
+    assert "10.00 µm" in _text(card) and "calibration" in _text(card)
+
+
+def test_the_arrows_step_through_the_observations(dialog):
+    assert dialog._position_label.text() == "Observation 1 of 2"
+    assert not dialog._previous_btn.isEnabled()
+    dialog._next_btn.click()
+    assert dialog._current_conflict()["local_id"] == 671
+    assert dialog._position_label.text() == "Observation 2 of 2"
+    assert not dialog._next_btn.isEnabled()
+    dialog._previous_btn.click()
+    assert dialog._current_conflict()["local_id"] == 593
+
+
+def test_after_an_apply_the_next_observation_can_be_decided_later(dialog, monkeypatch):
+    dialog._populate_detail(_detail())
+    dialog._keep_local_btn.click()
+    _patch_inline_apply(monkeypatch, resolver=lambda *a, **k: {"applied": True})
+    dialog._apply_selected_changes()
+    assert dialog._current_conflict()["local_id"] == 671
+    assert dialog._review_later_btn.isEnabled()
+    assert dialog._position_label.isHidden()        # one left: no arrows
+
+
+def test_an_apply_in_progress_locks_the_choices_and_the_arrows(dialog, monkeypatch):
+    dialog._populate_detail(_detail())
+    dialog._keep_local_btn.click()
+    monkeypatch.setattr(conflict_ui.ConflictPlanApplyWorker, "start", lambda self: None)
+    dialog._apply_selected_changes()
+    assert not dialog._next_btn.isEnabled()
+    assert not dialog._show_matching_action.isEnabled()
+    dialog._on_apply_failed("changed meanwhile")
+    assert dialog._next_btn.isEnabled() and dialog._show_matching_action.isEnabled()
+    assert dialog._selected_choice("measurement:31") == "local"
 
 
 @pytest.mark.parametrize("dark", [False, True])
-def test_changed_cell_colors_have_readable_contrast(app, dialog, dark):
+def test_the_mark_has_readable_contrast(dialog, dark):
     palette = dialog.palette()
-    palette.setColor(conflict_ui.QPalette.Window, conflict_ui.QColor("#202124" if dark else "#f8fafc"))
+    palette.setColor(conflict_ui.QPalette.Window, QColor("#202124" if dark else "#f8fafc"))
     dialog.setPalette(palette)
-    dialog._compare_table.setPalette(palette)
-    dialog._populate_fields([{
-        "field": "notes", "label": "Notes", "baseline": "before",
-        "local": "device", "remote": "cloud", "local_changed": True, "remote_changed": True,
-    }])
-    background, foreground = conflict_ui._changed_cell_colors(dialog, "local")
+    background, foreground = (QColor(value) for value in conflict_ui.re.findall(
+        r"#[0-9a-f]{6}", conflict_ui._mark_css(dialog)))
+
     def luminance(color):
         return 0.2126 * color.redF() + 0.7152 * color.greenF() + 0.0722 * color.blueF()
     assert abs(luminance(background) - luminance(foreground)) > 0.45
-    local_item = dialog._compare_table.item(0, 2)
-    cloud_item = dialog._compare_table.item(0, 3)
-    assert abs(luminance(local_item.background().color()) - luminance(local_item.foreground().color())) > 0.45
-    assert abs(luminance(cloud_item.background().color()) - luminance(cloud_item.foreground().color())) > 0.45
 
 
 def test_every_displayed_coordinate_difference_is_visible():
@@ -785,18 +945,11 @@ def test_a_whole_photo_choice_shows_what_each_side_overwrites(dialog):
         {"field": "mount_medium", "local": "Water", "remote": "KOH", "baseline": "Glycerol", "change_origin": "both"},
     ])]
     dialog._populate_detail(detail)
-    device = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceDevice")
-    cloud = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceCloud")
+    device = _named(dialog, "consequenceDevice")
+    cloud = _named(dialog, "consequenceCloud")
     assert device is not None and cloud is not None
-    assert device.text() == (
-        "Keep this device metadata: Sporely Cloud gets this device's values for Notes, Stain, Mount medium. "
-        "This overwrites what was changed in Sporely Cloud: Stain, Mount medium."
-    )
-    assert cloud.text() == (
-        "Keep Sporely Cloud metadata: this device gets the cloud's values for Notes, Stain, Mount medium. "
-        "This replaces what was changed on this device: Notes, Mount medium."
-    )
-    assert dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceUnknown") is None
+    assert device.text() == "Replaces changes made in the cloud: Stain, Mount medium"
+    assert cloud.text() == "Replaces changes made on this computer: Notes, Mount medium"
     # The choice itself is still one selector for the whole photo.
     buttons = dialog._choice_groups["image_metadata:1"].buttons()
     assert sorted(str(b.property("choice_value")) for b in buttons) == ["cloud", "local"]
@@ -810,6 +963,5 @@ def test_a_photo_without_an_earlier_state_says_the_origin_is_unknown(dialog):
         {"field": "notes", "local": "a", "remote": "b", "baseline": None, "change_origin": "baseline_unavailable"},
     ])]
     dialog._populate_detail(detail)
-    device = dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceDevice")
-    assert device.text() == "Keep this device metadata: Sporely Cloud gets this device's values for Notes."
-    assert dialog._photos_container.findChild(conflict_ui.QLabel, "consequenceUnknown") is not None
+    assert _named(dialog, "consequenceDevice") is None
+    assert "Not known which side changed" in _all_text(dialog)
