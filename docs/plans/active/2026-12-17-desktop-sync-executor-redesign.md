@@ -1,8 +1,8 @@
 # Desktop sync executor redesign (2026-12-17)
 
 **Done: R0–R5 are implemented and in production, and desktop 1.1.0 was
-published on 2026-12-25 (§11.9). Only the follow-ups listed there are
-open.** S0–S3 and S4a were implemented, S4b
+published on 2026-12-25 (§11.9). Desktop 1.1.1 followed on 2026-12-26 with
+the first follow-up. Only the follow-ups listed there are open.** S0–S3 and S4a were implemented, S4b
 partly (stage record, §7); S4b's remainder (S4c), S5 and S6 are replaced. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
 S4c–S6); see §11.7.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
@@ -3453,14 +3453,39 @@ decisions §11.7 item 14; schema §10.6.
    place in the mosaic: the web's delete button (§11.7 item 16) and the
    desktop's untick (item 13 (f)). Plan: sporely-web's `docs/plans/active/`
    `2026-10-20-media-key-retirement-and-cloud-copy-delete.md`.
-   *Status 2026-12-26:* the desktop part is merged (#136) and goes out with
-   1.1.1; the web part (sigmundas/sporely-web#106) merges after that release.
+   *Done 2026-12-26:* the desktop part (#136, #137) is published as
+   `v1.1.1`, built from `8ef312c`. The owner passed the real-account canary and
+   tried the Apple Silicon installer; the Windows, Intel macOS and Linux
+   installers were built but not opened. The web part
+   (sigmundas/sporely-web#106) was merged and deployed the same day, and the
+   owner deleted two measured photos on app.sporely.no: the pictures went, all
+   measurements, the statistics and the mosaic stayed, and the next desktop
+   sync did not upload them again. **Done.** Optional clean-up: seven older
+   photos (local observations 685 and 795) still have a leftover cloud
+   picture; deleting them on the web removes it.
 2. Update the 44 observations that are linked only through an old Norwegian
    taxon entry to the shared entry (owner decision 2026-12-25: after the
    release). Recount first; two need the owner's look; the production write
    needs its own approval.
+   *Done 2026-12-26.* For 42, the links were changed in the desktop database
+   through `ObservationDB.update_observation` and sent by an ordinary sync (no
+   conflicts; names and NorTaxa ids unchanged). The server's
+   `taxon_identity_repair_apply` was not used for them: 29 would have come back
+   as conflicts, because the desktop held the retired entry's id. The owner
+   picked the other two again in the app (cloud 1370 and 1510). The owner then
+   ran the server repair for the seven left, all of another account (repair
+   run 2, 7 promoted, no reference actions). Observations with no shared entry
+   in the release (21) stay as they are.
 3. A friendlier conflict review window (§11.7 item 15): layout proposals to
    the owner first.
+   *Done 2026-12-26 (#139, merged to `main`; not yet in a release).* The owner
+   chose layout A, "two sides": this computer on the left, the cloud on the
+   right, photos first, less text, and the differing words marked. What each
+   choice does, and the plan it produces, did not change. The owner merged on
+   the automated checks and the inspected screenshots, without trying the
+   window; the next release's real-account check should include one conflict.
+   Some field names, such as "Common name" and "Habitat", are still English in
+   the other languages, as before.
 4. The size limit of the photo inventory RPC (a server migration).
 5. Small: "Notes" on the web and the desktop's note fields do not correspond
    clearly; the sign-in message about a busy port blames another Sporely
