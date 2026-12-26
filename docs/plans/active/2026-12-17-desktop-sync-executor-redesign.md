@@ -3492,7 +3492,10 @@ decisions §11.7 item 14; schema §10.6.
    refuses more than 16 MiB of rows as `too_large`, which the desktop already
    handles. The largest real observation is 0.23 MB. Rollout note: sporely-web
    `docs/deployments/2026-12-26-child-inventory-byte-limit.md`.
-5. Small: "Notes" on the web and the desktop's note fields do not correspond
-   clearly; the sign-in message about a busy port blames another Sporely
-   window; on Windows the tab shortcuts are drawn against the names
-   ("View AltO").
+5. Smaller fixes, each with its own plan (2026-12-26), none implemented:
+   - the web's "Notes" and the desktop's comments, including a desktop edit
+     that can erase web notes: `2026-12-26-observation-notes-one-field.md`;
+   - the sign-in message about a busy port, and the tab shortcuts drawn
+     against the names on Windows: `2026-12-26-desktop-small-fixes.md`;
+   - refused photo uploads in the web app: sporely-web's
+     `docs/plans/active/2026-12-26-refused-photo-uploads.md`.
