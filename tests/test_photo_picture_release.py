@@ -374,3 +374,85 @@ def test_the_marker_setting_of_an_older_build_is_not_a_release(two_desktops, tmp
     _untick(image_id)
     assert _push(cloud.client())["errors"] == []
     _removed_only_the_picture(cloud, obs_id, image_id)
+
+
+def test_a_measurement_repair_unticks_a_picture_deleted_on_the_web(two_desktops, tmp_path):
+    cloud, obs_id, image_id, _m, _obs = _linked_full(tmp_path)
+    _delete_on_the_web(cloud)
+
+    cloud_sync.push_observation_measurements(cloud.client(), obs_id)
+    cloud_sync.mark_observation_media_dirty(obs_id)
+    assert _push(cloud.client())["errors"] == []
+
+    _removed_only_the_picture(cloud, obs_id, image_id)
+
+
+def _ticked_again(tmp_path):
+    """A measured photo without a picture in the cloud, ticked for upload."""
+    cloud, obs_id, image_id, _m, _obs = _linked_full(tmp_path)
+    _untick(image_id)
+    assert _push(cloud.client())["errors"] == []
+    cloud_sync.set_image_cloud_selected(image_id, True)
+    return cloud, obs_id, image_id
+
+
+def test_an_upload_that_was_interrupted_does_not_undo_a_later_web_deletion(two_desktops, tmp_path):
+    cloud, obs_id, image_id = _ticked_again(tmp_path)
+    cloud.kill_on_media_put = True
+    with pytest.raises(BaseException):
+        _push(cloud.client())
+    assert _photo(cloud)["storage_path"], "the row names the picture already"
+    _delete_on_the_web(cloud)
+
+    for _ in range(2):
+        assert _push(cloud.client())["errors"] == []
+
+    _removed_only_the_picture(cloud, obs_id, image_id)
+
+
+def test_a_web_deletion_after_an_interrupted_upload_leaves_nothing_that_holds_the_observation(
+        two_desktops, tmp_path, monkeypatch):
+    from utils.cloud_sync_impl import image_push
+    from utils.cloud_sync_impl.disclosure import _unwanted_promotions
+
+    cloud, obs_id, image_id = _ticked_again(tmp_path)
+
+    def die(*_args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(image_push, "_clear_pending_image_promotion_key", die)
+        with pytest.raises(KeyboardInterrupt):
+            _push(cloud.client())
+    _delete_on_the_web(cloud)
+
+    _pull(cloud.client(), full=True)
+
+    _removed_only_the_picture(cloud, obs_id, image_id)
+    connection = get_connection()
+    assert _unwanted_promotions(connection.cursor(), obs_id) == []
+    connection.close()
+
+
+def test_an_upload_the_server_refused_stays_ticked_when_the_answer_of_its_cleanup_is_lost(
+        two_desktops, tmp_path, monkeypatch):
+    cloud, obs_id, image_id = _ticked_again(tmp_path)
+    cloud.fail_media = lambda method, _key: _FakeResponse(400, {"error": "x"}) if method == "PUT" else None
+    real = cloud_sync.SporelyCloudClient.release_image_storage_path_reservation
+
+    def lost(self, *args):
+        real(self, *args)
+        raise requests.ConnectionError("answer lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cloud_sync.SporelyCloudClient, "release_image_storage_path_reservation", lost)
+        _push(cloud.client())
+    assert _photo(cloud)["storage_path"] is None
+    cloud.fail_media = None
+
+    _pull(cloud.client(), full=True)
+    cloud_sync.mark_observation_media_dirty(obs_id)
+    assert _push(cloud.client())["errors"] == []
+
+    assert cloud_sync.cloud_image_bytes_desired(obs_id, image_id)
+    assert _photo(cloud)["storage_path"] in cloud.photo_objects()

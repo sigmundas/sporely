@@ -239,9 +239,9 @@ def test_a_failed_removal_of_unwanted_bytes_is_tried_again(two_desktops, tmp_pat
     monkeypatch.setattr(cloud, "media", media)
     _try_push(cloud)
     monkeypatch.setattr(cloud, "media", real_media)
-    [row] = cloud.rows("observation_images")
-    assert row["storage_path"], "the row keeps naming the object that is still stored"
-    assert _row("observations", obs_id)["sync_status"] != "synced"
+    assert cloud.photo_objects()
+    assert _value("SELECT 1 FROM image_tombstones WHERE local_observation_id = ? AND delete_synced_at IS NULL",
+                  (obs_id,)), "the queued removal keeps the trail to the object that is still stored"
 
     assert _push(cloud.client())["errors"] == []
     assert cloud.photo_objects() == set()
@@ -451,7 +451,7 @@ def test_publishing_waits_for_the_removal_of_an_unchecked_photos_bytes(two_deskt
 
     assert hold() is None, "a wanted photo's unfinished upload holds nothing"
     cloud_sync.set_image_cloud_selected(image_id, False)
-    assert "unchecked photo" in hold()
+    assert "a queued photo removal" in hold()
     assert _push(cloud.client(), images=False)["errors"] == []
     assert hold() is None
 

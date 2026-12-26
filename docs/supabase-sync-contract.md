@@ -2310,10 +2310,12 @@ which stay in the statistics and the spore mosaic.
   release; a phone photo kept here only as a cached copy is not uploaded
   again when it is ticked again.
 - **Removed elsewhere** (`adopt_released_pictures`, at the start of every
-  child pass, push and pull): a ticked microscope photo whose live cloud row
+  child pass: push, pull and measurement repair): a ticked microscope photo whose live cloud row
   names no picture, and which this desktop never recorded as metadata-only,
   had its picture removed elsewhere. It is unticked here; its local file and
-  measurements stay. Otherwise the push would upload the picture again.
+  measurements stay. Otherwise the push would upload the picture again. An
+  upload over a metadata-only row ends that record when the row names its key,
+  before the bytes go, so an interrupted upload does not hide a later removal.
   Desktop 1.1.0 and older lack this rule, so **the web change ships after a
   desktop version that has it**. Ticking the photo again uploads it to a new
   key.

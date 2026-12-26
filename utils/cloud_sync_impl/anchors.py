@@ -125,6 +125,8 @@ def _rollback_anchor_promotion(
             f'{reserved_key}: {exc}; keeping its reservation for the next sync'
         )
         return False
+    # (First: this device empties the row, no removal elsewhere.)
+    _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
     try:
         released = client.release_image_storage_path_reservation(
             cloud_image_id, reserved_key,
@@ -143,8 +145,6 @@ def _rollback_anchor_promotion(
             f'{cloud_image_id} no longer carries the reserved key '
             f'{reserved_key}; leaving remote state untouched'
         )
-    else:
-        _set_cloud_image_metadata_only_state(observation_id, local_image_id, True)
     _clear_pending_image_promotion_key(observation_id, local_image_id)
     return bool(released)
 
