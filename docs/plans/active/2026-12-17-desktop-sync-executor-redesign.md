@@ -3467,6 +3467,15 @@ decisions §11.7 item 14; schema §10.6.
    taxon entry to the shared entry (owner decision 2026-12-25: after the
    release). Recount first; two need the owner's look; the production write
    needs its own approval.
+   *Done 2026-12-26 for 42:* the links were changed in the desktop database
+   through `ObservationDB.update_observation` and sent by an ordinary sync (no
+   conflicts; names and NorTaxa ids unchanged). The server's
+   `taxon_identity_repair_apply` was not used: 29 of them would have come back
+   as conflicts, because the desktop held the retired entry's id. Left for the
+   owner to pick again in the app: *Cystoderma carcharias* (cloud 1370) and
+   "Flammulina velutipe" (cloud 1510). Seven observations of other users have
+   the same kind of link; the server repair would fix those, and also these two
+   if they are still open.
 3. A friendlier conflict review window (§11.7 item 15): layout proposals to
    the owner first.
 4. The size limit of the photo inventory RPC (a server migration).
