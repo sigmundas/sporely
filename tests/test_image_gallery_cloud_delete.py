@@ -257,6 +257,25 @@ def test_mark_cloud_delete_pending_unticks_publish_checkbox_and_emits_change(tmp
     assert emitted == [set()]
 
 
+def test_unticking_one_photo_in_code_leaves_the_other_selected_photos_ticked(tmp_path):
+    """Only a click on a checkbox applies to the whole selection."""
+    _ensure_qapp()
+    widget = ImageGalleryWidget("Images", show_delete_cloud_copy=True, show_publish_checkbox=True)
+    widget.set_multi_select(True)
+    items = _mixed_cloud_items(tmp_path)
+    for item in items:
+        item["publish_selected"] = True
+    widget.set_items(items)
+    widget._selected_keys = {item["id"] for item in items}
+    changes: list[dict] = []
+    widget.publishSelectionChanged.connect(lambda _ids: changes.append(dict(widget._last_publish_change)))
+
+    widget.mark_cloud_delete_pending([1])
+
+    assert [item["publish_selected"] for item in widget._items] == [False, True, True]
+    assert changes == [{1: False}]
+
+
 def test_a_refreshed_cloud_badge_stays_between_the_photo_and_the_buttons(tmp_path):
     _ensure_qapp()
     widget = ImageGalleryWidget("Images", show_delete=True, show_badges=True)
