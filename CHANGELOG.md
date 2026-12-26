@@ -10,6 +10,9 @@ All notable changes to Sporely are documented here.
 
 ### Fixed
 - **"Decide later" works after you apply one of several conflicts.** The button stayed grey for the rest of the review.
+- **A sync that sent something says so.** After sending a note, a photo detail or a spore mosaic, Sporely could still answer "Sporely Cloud already up to date".
+- **The local checks before a sync are faster.** They could take half a minute while Sporely was busy with something else, even with nothing to send.
+- **Shortcuts in the mode bar are written correctly on Windows and Linux,** "Alt+O" instead of "AltO".
 
 ## 2026-12-26 (desktop 1.1.1)
 
