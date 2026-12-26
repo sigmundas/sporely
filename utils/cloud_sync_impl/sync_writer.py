@@ -112,11 +112,15 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
 }
 
 #: Paths whose accepted request is not by itself a change of the user's data
-#: in the cloud. ``save_observation`` answers 200 also for "no change", so its
-#: change is counted from the answer (``observation_save_push.handle_answer``);
-#: a key reservation is undone or followed by the upload it serves; the
-#: account's tables report their own counts or are bookkeeping.
-_UNCOUNTED_PATHS = frozenset({'observation.save', 'observation.settle', 'photo.key_reservation'})
+#: in the cloud. ``save_observation`` and the picture release answer 200 also
+#: when nothing changed, so they are counted from the answer
+#: (``observation_save_push.handle_answer``, ``photo_release``); a key
+#: reservation is undone or followed by the upload it serves; objects are
+#: deleted after the row that named them changed, or as cleanup; the account's
+#: tables report their own counts or are bookkeeping.
+_UNCOUNTED_PATHS = frozenset({
+    'observation.save', 'observation.settle', 'photo.release', 'photo.key_reservation', 'media.delete',
+})
 
 
 def _count_change(ticket: 'WriteTicket', response, status: int) -> None:

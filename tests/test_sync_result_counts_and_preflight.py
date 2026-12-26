@@ -103,6 +103,42 @@ def test_a_sent_photo_detail_is_a_real_change(two_desktops, tmp_path):
     assert activity["any_real_change"] is True
 
 
+def test_a_name_sent_after_an_interrupted_create_is_a_real_change(two_desktops):
+    from tests import test_cloud_sync_create_marker as creates
+
+    cloud = creates.MarkerCloud()
+    local_id = creates._create()
+    creates._make_proven(local_id)
+    cloud.timeout_after_next_insert = True
+    summaries = []
+    for _sync_number in range(3):
+        summary = cloud_sync._new_sync_summary()
+        with cloud_sync._cloud_sync_summary_scope(summary):
+            assert creates._push(cloud.client())["errors"] == []
+        summaries.append(cloud_sync.summarize_sync_change_activity({"sync_summary": summary}))
+        if len(summaries) == 2:
+            assert len(creates._saves(cloud)) == 1, "the second sync sent the name"
+
+    assert [activity["any_real_change"] for activity in summaries[1:]] == [True, False]
+
+
+def test_a_picture_release_counts_only_when_the_server_released_it(two_desktops, tmp_path):
+    from tests import test_photo_picture_release as releases
+
+    cloud, _obs_id, image_id, _m, _obs = releases._linked_full(tmp_path)
+    releases._untick(image_id)
+    counted = []
+    for status in ("row_changed", None):
+        cloud.release_status = status
+        summary = cloud_sync._new_sync_summary()
+        with cloud_sync._cloud_sync_summary_scope(summary):
+            releases._push(cloud.client(), images=False)
+        counted.append(summary["cloud_writes"])
+
+    assert counted[0] == 0
+    assert counted[1] >= 1
+
+
 @pytest.mark.parametrize("path,status,text,counted", [
     ("photo.storage_keys", 200, '[{"id": 1}]', 1),
     ("photo.storage_keys", 204, "", 1),

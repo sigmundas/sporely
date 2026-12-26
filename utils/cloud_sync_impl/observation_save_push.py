@@ -1142,10 +1142,12 @@ def handle_answer(client, observation_id: int, attempt: dict, answer, *, local: 
             return SaveOutcome('pending', 'abandoned', answer)
         if original_status == wire.REFUSED:
             return _handle_refused(client, observation_id, attempt, answer, local=local)
-        if original_status == wire.UPDATED and not attempt.get('create_phase_two'):
+        if original_status == wire.UPDATED:
             # The cloud holds this save (also one whose answer was lost and is
-            # settled now). A create counted itself; its phase 2 is part of it.
-            _increment_sync_summary(_cloud_sync_current_summary(), 'observations_patched')
+            # settled now). A create's phase 2 is a change too, maybe a later
+            # sync's, but not a second observation.
+            _increment_sync_summary(_cloud_sync_current_summary(),
+                                    'cloud_writes' if attempt.get('create_phase_two') else 'observations_patched')
         if attempt.get('settle_first') and answer.status == wire.RECEIPT:
             # A create found holding phase 2's values (D0 §10 point 3): the
             # receipt gives the outcome; the row settle returned must still
