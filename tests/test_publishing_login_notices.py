@@ -116,16 +116,19 @@ def test_an_inaturalist_sign_in_with_a_busy_port_names_its_own_port(publishing, 
     assert notice.details.startswith(f"Sign-in needs port {busy_port} on this computer")
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["held", "denied"])
 @pytest.mark.parametrize("language", ["nb_NO", "sv_SE", "de_DE"])
-def test_the_busy_port_message_is_translated(language, qapp):  # noqa: F811
+def test_the_busy_port_message_is_translated(language, held, qapp):  # noqa: F811
     from utils.oauth_loopback import CallbackPortInUseError
 
-    english = main_window._sign_in_error_text(CallbackPortInUseError("raw", 8765))
+    error = CallbackPortInUseError("raw", 8765, held_by_program=held)
+    english = main_window._sign_in_error_text(error)
+    assert ("another program is using it" in english) is held
     translator = QTranslator()
     assert translator.load(str(REPO / "i18n" / f"Sporely_{language}.qm"))
     QCoreApplication.installTranslator(translator)
     try:
-        translated = main_window._sign_in_error_text(CallbackPortInUseError("raw", 8765))
+        translated = main_window._sign_in_error_text(error)
     finally:
         QCoreApplication.removeTranslator(translator)
     assert translated != english and "8765" in translated and "raw" not in translated

@@ -52,11 +52,16 @@ def _bind_host_for(hostname: str) -> str:
 
 
 class CallbackPortInUseError(RuntimeError):
-    """Another program holds the port the sign-in answer must arrive on."""
+    """The port the sign-in answer must arrive on cannot be taken.
 
-    def __init__(self, message: str, port: int) -> None:
+    ``held_by_program`` is False when the system only denied access: on Windows
+    another program can hold the port, or Windows itself can have reserved it.
+    """
+
+    def __init__(self, message: str, port: int, *, held_by_program: bool = True) -> None:
         super().__init__(message)
         self.port = port
+        self.held_by_program = held_by_program
 
 
 class _LoopbackListener(HTTPServer):
@@ -76,11 +81,6 @@ class _LoopbackListener(HTTPServer):
         if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
-
-
-def _is_port_in_use(exc: OSError) -> bool:
-    # Windows answers "access denied" for a port another program holds.
-    return exc.errno == errno.EADDRINUSE or (sys.platform == "win32" and exc.errno == errno.EACCES)
 
 
 class LoopbackCallbackServer:
@@ -131,7 +131,7 @@ class LoopbackCallbackServer:
     def open(self) -> None:
         """Take the port; a callback arriving from now on waits to be read.
 
-        Raises CallbackPortInUseError if another program holds the port, and
+        Raises CallbackPortInUseError if the port is held or denied, and
         RuntimeError if it cannot be bound for another reason.
         """
         if self._listener is not None:
@@ -140,8 +140,10 @@ class LoopbackCallbackServer:
             self._listener = _LoopbackListener((self._bind_host, self.port), BaseHTTPRequestHandler)
         except OSError as exc:
             message = f"Could not bind callback server to {self._bind_host}:{self.port}: {exc}"
-            if _is_port_in_use(exc):
-                raise CallbackPortInUseError(message, self.port) from exc
+            if exc.errno in (errno.EADDRINUSE, errno.EACCES):
+                raise CallbackPortInUseError(
+                    message, self.port, held_by_program=exc.errno == errno.EADDRINUSE
+                ) from exc
             raise RuntimeError(message) from exc
 
     def close(self) -> None:

@@ -408,6 +408,12 @@ def _sign_in_error_text(exc: Exception) -> str:
     """What to tell the user when a sign-in through the browser failed."""
     from utils.oauth_loopback import CallbackPortInUseError
 
+    if isinstance(exc, CallbackPortInUseError) and not exc.held_by_program:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Sign-in needs port {port} on this computer, but the system does not let Sporely use it. "
+            "Another program may be using it. Restart the computer and try again.",
+        ).format(port=exc.port)
     if isinstance(exc, CallbackPortInUseError):
         return QCoreApplication.translate(
             "MainWindow",

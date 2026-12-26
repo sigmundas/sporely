@@ -5,6 +5,7 @@ also runs this file on Windows, where address reuse means something else.
 """
 from __future__ import annotations
 
+import errno
 import socket
 import threading
 import urllib.parse
@@ -81,6 +82,21 @@ def test_a_port_held_by_another_program_stops_the_sign_in_before_the_browser(sig
         with pytest.raises(CallbackPortInUseError) as caught:
             sign_in(lambda *args, **_kwargs: opened.append(args) or True)
     assert caught.value.port == port
+    assert caught.value.held_by_program
+    assert opened == []
+
+
+def test_a_port_the_system_denies_is_not_blamed_on_a_program(sign_in, port, monkeypatch):
+    """Windows answers like this for a port it has reserved."""
+    opened = []
+
+    def denied(_listener):
+        raise OSError(errno.EACCES, "access denied")
+
+    monkeypatch.setattr("utils.oauth_loopback._LoopbackListener.server_bind", denied)
+    with pytest.raises(CallbackPortInUseError) as caught:
+        sign_in(lambda *args, **_kwargs: opened.append(args) or True)
+    assert not caught.value.held_by_program
     assert opened == []
 
 
@@ -107,6 +123,15 @@ def test_the_port_is_free_after_a_sign_in_and_the_next_one_works(sign_in, port):
         threads: list[threading.Thread] = []
         assert sign_in(_browser_that_signs_in(threads)) == "the-code"
         threads[0].join(timeout=5)
+        _assert_port_is_free(port)
+
+
+def test_the_port_is_free_while_the_browser_still_holds_its_connection(port):
+    server = LoopbackCallbackServer(f"http://127.0.0.1:{port}/callback")
+    server.open()
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as browser:
+        browser.sendall(b"GET /callback?code=c&state=s HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert server.wait_for_callback(timeout=5).code == "c"
         _assert_port_is_free(port)
 
 
