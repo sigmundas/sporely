@@ -456,3 +456,22 @@ def test_an_upload_the_server_refused_stays_ticked_when_the_answer_of_its_cleanu
 
     assert cloud_sync.cloud_image_bytes_desired(obs_id, image_id)
     assert _photo(cloud)["storage_path"] in cloud.photo_objects()
+
+
+def test_a_picture_deleted_on_the_web_during_its_retried_upload_is_not_uploaded_again(two_desktops, tmp_path):
+    cloud, obs_id, image_id = _ticked_again(tmp_path)
+
+    def deleted_first(method, _key):
+        if method == "PUT" and _photo(cloud)["storage_path"]:
+            _delete_on_the_web(cloud)
+        return _FakeResponse(409, {"error": "media_key_released"}) if method == "PUT" else None
+
+    cloud.fail_media = deleted_first
+    _push(cloud.client())
+    cloud.fail_media = None
+
+    cloud_sync.mark_observation_media_dirty(obs_id)
+    for _ in range(2):
+        assert _push(cloud.client())["errors"] == []
+
+    _removed_only_the_picture(cloud, obs_id, image_id)

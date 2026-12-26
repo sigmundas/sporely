@@ -2307,7 +2307,9 @@ which stay in the statistics and the spore mosaic.
   its id or repeats its decision; a picture deleted on the web within the few
   seconds after it was uploaded over an unfinished release is uploaded again;
   a web deletion of the observation leaves the objects of an unfinished
-  release; a phone photo kept here only as a cached copy is not uploaded
+  release; a key reservation that timed out and arrives only after the photo
+  was unticked and downloaded leaves a row naming no object (unticking, syncing
+  ticking the photo uploads it); a phone photo kept here only as a cached copy is not uploaded
   again when it is ticked again.
 - **Removed elsewhere** (`adopt_released_pictures`, at the start of every
   child pass: push, pull and measurement repair): a ticked microscope photo whose live cloud row

@@ -140,6 +140,8 @@ def _rollback_anchor_promotion(
         )
         return False
     if not released:
+        # Emptied elsewhere: a removal (``adopt_released_pictures``).
+        _set_cloud_image_metadata_only_state(observation_id, local_image_id, False)
         print(
             f'[cloud_sync] anchor promotion rollback: cloud image '
             f'{cloud_image_id} no longer carries the reserved key '
