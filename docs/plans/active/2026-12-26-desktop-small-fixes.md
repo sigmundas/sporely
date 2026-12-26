@@ -1,7 +1,7 @@
 # Small desktop fixes: sign-in port and mode bar shortcuts (2026-12-26)
 
-**Status: item 2 is implemented (sporely, with the sync message fix); item 1
-is planned, as its own pull request.** Two independent fixes, one commit each. No owner decision needed. No schema, sync or server change.
+**Status: item 2 is on `main` (sporely PR 143); item 1 is implemented, as its
+own pull request, and waits for the owner's one sign-in.** Two independent fixes, one commit each. No owner decision needed. No schema, sync or server change.
 
 ## 1. The sign-in message about a busy port
 

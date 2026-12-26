@@ -11,6 +11,7 @@ dialogs. Sign-in and session handling is unchanged.
 from __future__ import annotations
 
 import os
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -70,6 +71,67 @@ def test_a_failed_cloud_sign_in_says_so_on_the_profile_page(hub, monkeypatch, qa
         "error", "Sporely Cloud login failed.", "invalid_grant: code expired",
     )
     assert hub._profile_hint_bar.isVisible()
+
+
+@pytest.fixture
+def busy_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as other_program:
+        other_program.bind(("127.0.0.1", 0))
+        other_program.listen(1)
+        yield other_program.getsockname()[1]
+
+
+def _no_browser(*_args, **_kwargs):
+    raise AssertionError("a browser was opened")
+
+
+def test_a_cloud_sign_in_with_a_busy_port_says_which_port_and_what_to_do(hub, monkeypatch, qtbot, busy_port):
+    """The real worker against a port another program holds, through to the notice."""
+    from utils import sporely_cloud_auth
+
+    monkeypatch.setattr(main_window, "update_app_settings", lambda _payload: None)
+    monkeypatch.setattr(sporely_cloud_auth, "REDIRECT_URI", f"http://127.0.0.1:{busy_port}/auth/callback")
+    monkeypatch.setattr(sporely_cloud_auth.webbrowser, "open", _no_browser)
+    hub._artsobs_dialog._open_cloud_login()  # returns when the waiting dialog closes
+    qtbot.waitUntil(lambda: hub._artsobs_dialog._cloud_login_worker is None)
+    notice = _profile_notice(hub)
+    assert (notice.tone, notice.text) == ("error", "Sporely Cloud login failed.")
+    assert notice.details.startswith(f"Sign-in needs port {busy_port} on this computer, and another program is using it.")
+
+
+def test_an_inaturalist_sign_in_with_a_busy_port_names_its_own_port(publishing, monkeypatch, busy_port, tmp_path):
+    from utils import inat_oauth
+
+    client = inat_oauth.INatOAuthClient(
+        client_id="dummy-client-id",
+        redirect_uri=f"http://localhost:{busy_port}/callback",
+        token_file=tmp_path / "tokens.json",
+    )
+    monkeypatch.setattr(inat_oauth.webbrowser, "open", _no_browser)
+    monkeypatch.setattr(publishing, "_selected_uploader", lambda: SimpleNamespace(key="inat"))
+    monkeypatch.setattr(publishing, "_inat_oauth_client", lambda require_credentials=False: client)
+    publishing._open_login()
+    notice = _publishing_notice(publishing)
+    assert (notice.tone, notice.text) == ("error", "iNaturalist login failed.")
+    assert notice.details.startswith(f"Sign-in needs port {busy_port} on this computer")
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "denied"])
+@pytest.mark.parametrize("language", ["nb_NO", "sv_SE", "de_DE"])
+def test_the_busy_port_message_is_translated(language, held, qapp):  # noqa: F811
+    from utils.oauth_loopback import CallbackPortInUseError
+
+    error = CallbackPortInUseError("raw", 8765, held_by_program=held)
+    english = main_window._sign_in_error_text(error)
+    assert ("another program is using it" in english) is held
+    translator = QTranslator()
+    assert translator.load(str(REPO / "i18n" / f"Sporely_{language}.qm"))
+    QCoreApplication.installTranslator(translator)
+    try:
+        translated = main_window._sign_in_error_text(error)
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert translated != english and "8765" in translated and "raw" not in translated
 
 
 def test_a_sign_in_to_another_accounts_database_says_why(hub, monkeypatch):

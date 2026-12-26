@@ -158,17 +158,22 @@ class TestPkce:
 
 
 # ---------------------------------------------------------------------------
-# authorize — ordering: listener constructed before browser opened
+# authorize — ordering: port taken before browser opened
 # ---------------------------------------------------------------------------
 
 class TestAuthorizeOrdering:
-    def test_callback_server_constructed_before_browser_open(self):
-        """LoopbackCallbackServer must be constructed before webbrowser.open."""
+    def test_port_is_taken_before_the_browser_opens_and_released_after(self):
         call_order = []
 
         class TrackingServer:
             def __init__(self, uri):
-                call_order.append("server_constructed")
+                pass
+
+            def __enter__(self):
+                call_order.append("port_taken")
+
+            def __exit__(self, *_exc_info):
+                call_order.append("port_released")
 
             def wait_for_callback(self, *, timeout, tick_callback=None):
                 return OAuthCallbackPayload(code="code123", state=_captured_state[0])
@@ -188,7 +193,6 @@ class TestAuthorizeOrdering:
             return True
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", TrackingServer),
             patch("utils.sporely_cloud_auth.webbrowser.open", tracking_browser),
             patch.object(client, "build_authorization_url", capturing_build),
@@ -196,9 +200,7 @@ class TestAuthorizeOrdering:
         ):
             client.authorize(open_browser=True)
 
-        assert call_order.index("server_constructed") < call_order.index("browser_opened"), (
-            f"Expected server before browser, got: {call_order}"
-        )
+        assert call_order == ["port_taken", "browser_opened", "port_released"]
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +233,6 @@ class TestAuthorizeSuccess:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
             patch.object(client, "build_authorization_url", capturing_build),
@@ -268,7 +269,6 @@ class TestAuthorizeSuccess:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
             patch.object(client, "build_authorization_url", capturing_build),
@@ -301,7 +301,6 @@ class TestAuthorizeDenial:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
             patch.object(client, "build_authorization_url", capturing_build),
@@ -348,7 +347,6 @@ class TestAuthorizeMissingCode:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
             patch.object(client, "build_authorization_url", capturing_build),
@@ -370,7 +368,6 @@ class TestAuthorizeStateMismatch:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
         ):
@@ -385,7 +382,6 @@ class TestAuthorizeStateMismatch:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
         ):
@@ -404,36 +400,11 @@ class TestAuthorizeTimeout:
         mock_server.wait_for_callback.side_effect = TimeoutError("timed out")
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=True),
         ):
             with pytest.raises(OAuthError, match="[Tt]ime"):
                 client.authorize(open_browser=True)
-
-
-# ---------------------------------------------------------------------------
-# authorize — occupied callback port
-# ---------------------------------------------------------------------------
-
-class TestAuthorizePortOccupied:
-    def test_occupied_port_raises_runtime_error(self):
-        client = _make_client()
-
-        with patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=False):
-            with pytest.raises(RuntimeError, match="[Pp]ort"):
-                client.authorize(open_browser=True)
-
-    def test_occupied_port_does_not_open_browser(self):
-        client = _make_client()
-
-        with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=False),
-            patch("utils.sporely_cloud_auth.webbrowser.open") as mock_browser,
-        ):
-            with pytest.raises(RuntimeError):
-                client.authorize(open_browser=True)
-            mock_browser.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +416,6 @@ class TestAuthorizeBrowserFailure:
         client = _make_client()
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer"),
             patch(
                 "utils.sporely_cloud_auth.webbrowser.open",
@@ -459,7 +429,6 @@ class TestAuthorizeBrowserFailure:
         client = _make_client()
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer"),
             patch("utils.sporely_cloud_auth.webbrowser.open", return_value=False),
         ):
@@ -481,7 +450,6 @@ class TestAuthorizeBrowserFailure:
         )
 
         with (
-            patch("utils.sporely_cloud_auth.loopback_port_is_free", return_value=True),
             patch("utils.sporely_cloud_auth.LoopbackCallbackServer", return_value=mock_server),
             patch("utils.sporely_cloud_auth.webbrowser.open") as mock_browser,
             patch.object(client, "build_authorization_url", capturing_build),
