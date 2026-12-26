@@ -3453,6 +3453,8 @@ decisions §11.7 item 14; schema §10.6.
    place in the mosaic: the web's delete button (§11.7 item 16) and the
    desktop's untick (item 13 (f)). Plan: sporely-web's `docs/plans/active/`
    `2026-10-20-media-key-retirement-and-cloud-copy-delete.md`.
+   *Status 2026-12-26:* the desktop part is merged (#136) and goes out with
+   1.1.1; the web part (sigmundas/sporely-web#106) merges after that release.
 2. Update the 44 observations that are linked only through an old Norwegian
    taxon entry to the shared entry (owner decision 2026-12-25: after the
    release). Recount first; two need the owner's look; the production write

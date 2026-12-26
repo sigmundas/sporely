@@ -2,7 +2,9 @@
 
 All notable changes to Sporely are documented here.
 
-## Unreleased
+## 2026-12-26 (desktop 1.1.1)
+
+No server migration is required. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
 
 ### Fixed
 - **Unticking a measured microscope photo now removes its picture from Sporely Cloud.** Before, the picture stayed there although the photo was unticked. Its measurements stay in the cloud, in the statistics and in the spore mosaic.
