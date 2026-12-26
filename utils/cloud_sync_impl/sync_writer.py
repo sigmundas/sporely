@@ -40,6 +40,7 @@ import requests
 from database import observation_sync_state as state
 from database.schema import get_connection
 from utils.cloud_sync_impl.errors import CloudSyncError, CloudTemporarilyUnavailableError
+from utils.cloud_sync_impl.sync_summary import _cloud_sync_current_summary, _increment_sync_summary
 
 #: The reviewed inventory of write paths that hold a legacy ticket. Keys are
 #: the names callers pass; values say what the path writes and which §1.1
@@ -109,6 +110,25 @@ _PATH_RULES: dict[str, tuple[frozenset, str]] = {
     'tool.migrate_images_to_r2': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
     'tool.repair_supabase_storage_media': (frozenset({'PATCH'}), r'rest/v1/observation_images'),
 }
+
+#: Paths whose accepted request is not by itself a change of the user's data
+#: in the cloud. ``save_observation`` answers 200 also for "no change", so its
+#: change is counted from the answer (``observation_save_push.handle_answer``);
+#: a key reservation is undone or followed by the upload it serves; the
+#: account's tables report their own counts or are bookkeeping.
+_UNCOUNTED_PATHS = frozenset({'observation.save', 'observation.settle', 'photo.key_reservation'})
+
+
+def _count_change(ticket: 'WriteTicket', response, status: int) -> None:
+    """Count an accepted write in the sync's summary, so that the result
+    can say whether the cloud changed. A row filter that matched nothing (an
+    empty representation) changed nothing."""
+    if not 200 <= status < 300 or ticket.path in _UNCOUNTED_PATHS or ticket.path.startswith('account.'):
+        return
+    if str(getattr(response, 'text', '') or '').strip() == '[]':
+        return
+    _increment_sync_summary(_cloud_sync_current_summary(), 'cloud_writes')
+
 
 # Tickets minted and not yet delivered, by identity (a copy of a ticket is
 # not issued). A delivery consumes its ticket: it cannot be sent twice.
@@ -267,6 +287,7 @@ def send_once(request, ticket: WriteTicket, method: str, url: str, *, account,
                 continue
         if 300 <= status < 400:
             raise WriteTicketError(f'{method} {_target(url)}: HTTP {status} redirect; not followed')
+        _count_change(ticket, response, status)
         return response
 
 

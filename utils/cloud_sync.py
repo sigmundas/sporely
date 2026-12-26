@@ -116,7 +116,9 @@ from utils.cloud_sync_impl.sync_writer import (  # noqa: F401  (facade re-export
     WriteTicketError,
     _ISSUED,
     _PATH_RULES,
+    _UNCOUNTED_PATHS,
     _body_digest,
+    _count_change,
     _resource,
     _target,
     _verify,
@@ -241,15 +243,12 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     _CLOUD_SYNC_PROFILE_ENV,
     _CLOUD_SYNC_PROGRESS_TRACE_CONTEXT,
     _CLOUD_SYNC_SLOW_STEP_SECONDS,
-    _CLOUD_SYNC_SUMMARY_CONTEXT,
     _SYNC_PROGRESS_PHASES,
     _SYNC_PROGRESS_PHASE_RANGES,
     _SYNC_PROGRESS_TOTAL_UNITS,
-    _SYNC_SUMMARY_KEYS,
     _SYNC_SUMMARY_OBSERVATION_REFRESH_KEYS,
     _advance_progress,
     _cloud_sync_current_profiler,
-    _cloud_sync_current_summary,
     _cloud_sync_debug_enabled,
     _cloud_sync_perf_counter,
     _cloud_sync_phase_scope,
@@ -257,17 +256,13 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     _cloud_sync_profile_print,
     _cloud_sync_profile_scope,
     _cloud_sync_progress_trace,
-    _cloud_sync_summary_scope,
     _current_progress_phase,
     _emit_progress,
     _extend_progress_total,
-    _increment_sync_summary,
-    _new_sync_summary,
     _progress_done,
     _progress_total,
     _set_progress_phase,
     _sync_progress_percent,
-    _sync_summary_value,
     _trace_progress_gap,
     format_sync_summary,
     _append_identity_bits,
@@ -276,6 +271,15 @@ from utils.cloud_sync_impl.progress import (  # noqa: F401  (facade re-export)
     summarize_sync_change_activity,
     summarize_sync_issues,
     sync_result_requires_observation_refresh,
+)
+from utils.cloud_sync_impl.sync_summary import (  # noqa: F401  (facade re-export)
+    _CLOUD_SYNC_SUMMARY_CONTEXT,
+    _SYNC_SUMMARY_KEYS,
+    _cloud_sync_current_summary,
+    _cloud_sync_summary_scope,
+    _increment_sync_summary,
+    _new_sync_summary,
+    _sync_summary_value,
 )
 from utils.cloud_sync_impl.pull_only import (  # noqa: F401  (facade re-export)
     PullOnlyCloudClient,
@@ -8968,6 +8972,8 @@ def _save_linked_fields(client, guard: SyncGuard, obs: dict, local: dict, remote
     cloud_id = str(guard.cloud_id or '')
     outcome = save_linked_observation(client, guard, local, remote, field_changes, baseline_obs=baseline_obs,
                                       withhold_identity=withhold_identity, may_widen=may_widen)
+    if outcome.status == 'nothing_to_send':
+        _increment_sync_summary(_cloud_sync_current_summary(), 'observations_skipped_noop')
     if outcome.settled:
         return outcome, False
     _report_save_outcome(errors, obs, cloud_id, outcome)
