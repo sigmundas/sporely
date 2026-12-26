@@ -7,6 +7,7 @@ All notable changes to Sporely are documented here.
 ### Fixed
 - **Unticking a measured microscope photo now removes its picture from Sporely Cloud.** Before, the picture stayed there although the photo was unticked. Its measurements stay in the cloud, in the statistics and in the spore mosaic.
 - **A picture deleted on the web stays deleted.** When the web app removes only the picture of a measured photo, the photo is unticked on this computer instead of being uploaded again. Your file and measurements stay.
+- **The image strip stays where it is when you tick or untick a photo's cloud checkbox.** It used to jump back to the start.
 
 ## 2026-12-25 (desktop 1.1.0)
 
