@@ -1,7 +1,7 @@
 # Small desktop fixes: sign-in port and mode bar shortcuts (2026-12-26)
 
-**Status: item 2 is on `main` (sporely PR 143); item 1 is implemented, as its
-own pull request, and waits for the owner's one sign-in.** Two independent fixes, one commit each. No owner decision needed. No schema, sync or server change.
+**Status: done. Item 2 is in sporely PR 143 and item 1 in sporely PR 144; the
+owner tried the busy-port message and a sign-in on 2026-12-26.** Two independent fixes, one commit each. No owner decision needed. No schema, sync or server change.
 
 ## 1. The sign-in message about a busy port
 

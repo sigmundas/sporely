@@ -20,7 +20,8 @@ jobs:
   python-tests:
     name: Python tests
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # About 30 minutes; GitHub sometimes gives a machine that needs 45.
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
