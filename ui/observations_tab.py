@@ -12087,6 +12087,8 @@ class ObservationsTab(QWidget):
                 obs_id,
                 **observation_updates,
             )
+            if "notes" in observation_updates:
+                dialog.note_saved()
         self.schedule_metadata_cloud_sync(obs_id)
         return taxonomy_changed
 

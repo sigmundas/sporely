@@ -77,6 +77,22 @@ def test_a_web_note_that_arrives_meanwhile_is_kept(qtbot, window):
     assert _stored(first) == ("Newer on the web", None)
 
 
+def test_typing_an_old_comment_again_after_a_save_keeps_it_shared(qtbot, window):
+    first, page = _rediger_with(qtbot, window, None, "Desk")
+    for text in ("Edited", "Desk"):
+        _type_into(qtbot, page.editor().note_input, text)
+        page.save_now()
+        assert _stored(first) == (text, None)
+
+
+def test_the_edited_text_wins_whole_over_a_web_change_meanwhile(qtbot, window):
+    first, page = _rediger_with(qtbot, window, "Web", "Desk")
+    ObservationDB.update_observation(first, notes="Newer on the web")
+    _type_into(qtbot, page.editor().note_input, "Web")
+    page.save_now()
+    assert _stored(first) == ("Web", None)
+
+
 @pytest.mark.parametrize("notes,comment", [("Web", None), (None, "Desk"), ("Web", "Desk")])
 def test_importing_a_cloud_row_moves_no_text(qtbot, window, cloud_row, notes, comment):  # noqa: F811
     cloud_row["raw"].update(notes=notes, open_comment=comment)

@@ -8,6 +8,10 @@ observation in both directions. As built, two different texts are shown
 together, the shared note first; the conflict window still lists both columns
 when both differ.
 
+Known limit, accepted: when an old open comment is edited on the desktop while
+the web adds a note, choosing the cloud's note in the conflict window still
+empties the old comment. Only observations with an old comment can get there.
+
 ## The problem
 
 An observation has three text columns, and the two apps use different ones.
@@ -67,7 +71,7 @@ through the ordinary edit path and an ordinary sync, never by SQL in the
 cloud. Update `docs/supabase-sync-contract.md` in both repositories.
 
 *Done when* a note written on either side shows on the other and survives an
-edit there; publishing to Artsobservasjoner sends the same text as before; the
+edit there; publishing to Artsobservasjoner sends the text the box shows; the
 owner's canary with one observation passes in both directions.
 
 ## Out of scope

@@ -54,7 +54,7 @@ def _key_groups() -> tuple[tuple[frozenset, frozenset], ...]:
 
     A picked name is a whole identification and a moved point carries its
     country and region, so those save together (the user's choice wins
-    entirely). Any other column saves on its own, so a value changed
+    entirely). The note is one text in two columns. Any other column saves on its own, so a value changed
     elsewhere meanwhile (cloud sync) is kept unless the user changed it too.
     """
     from utils.cloud_sync_impl.reconciliation.location_provenance import LOCATION_PROVENANCE_FIELDS
@@ -67,7 +67,8 @@ def _key_groups() -> tuple[tuple[frozenset, frozenset], ...]:
     taxon = taxon_core | {"common_name", "red_list_category", "red_list_categories_json"}
     point = frozenset({"gps_latitude", "gps_longitude"})
     position = point | {"country_code", "region_id", *LOCATION_PROVENANCE_FIELDS}
-    return (taxon_core, taxon), (point, position)
+    note = frozenset({"notes", "open_comment"})  # one text in the editor
+    return (taxon_core, taxon), (point, position), (note, note)
 
 
 # Bookkeeping that changes without changing what the form shows (a save's

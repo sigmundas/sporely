@@ -4238,6 +4238,13 @@ class ObservationDetailsDialog(QDialog):
         lon = self.lon_input.value() if self.lon_input.value() > self.lon_input.minimum() else None
         return lat, lon
 
+    def note_saved(self) -> None:
+        """An edited note was written: from now on its text is the shared note,
+        also when the user types the opening text again."""
+        text = self.note_input.toPlainText().strip()
+        if text != self._loaded_note[2]:
+            self._loaded_note = (text or None, None, text)
+
     def get_data(self):
         """Return observation data as dict."""
         genus = self.genus_input.text().strip() or None
