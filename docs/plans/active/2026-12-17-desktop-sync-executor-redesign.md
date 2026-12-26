@@ -3453,12 +3453,16 @@ decisions §11.7 item 14; schema §10.6.
    place in the mosaic: the web's delete button (§11.7 item 16) and the
    desktop's untick (item 13 (f)). Plan: sporely-web's `docs/plans/active/`
    `2026-10-20-media-key-retirement-and-cloud-copy-delete.md`.
-   *Status 2026-12-26:* the desktop part (#136, #137) is published as
+   *Done 2026-12-26:* the desktop part (#136, #137) is published as
    `v1.1.1`, built from `8ef312c`. The owner passed the real-account canary and
    tried the Apple Silicon installer; the Windows, Intel macOS and Linux
    installers were built but not opened. The web part
-   (sigmundas/sporely-web#106) may now merge; that deploys the web app and
-   needs the owner's go-ahead.
+   (sigmundas/sporely-web#106) was merged and deployed the same day, and the
+   owner deleted two measured photos on app.sporely.no: the pictures went, all
+   measurements, the statistics and the mosaic stayed, and the next desktop
+   sync did not upload them again. **Done.** Optional clean-up: seven older
+   photos (local observations 685 and 795) still have a leftover cloud
+   picture; deleting them on the web removes it.
 2. Update the 44 observations that are linked only through an old Norwegian
    taxon entry to the shared entry (owner decision 2026-12-25: after the
    release). Recount first; two need the owner's look; the production write
