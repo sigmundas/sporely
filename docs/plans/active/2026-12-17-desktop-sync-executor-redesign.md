@@ -1,8 +1,8 @@
 # Desktop sync executor redesign (2026-12-17)
 
 **Done: R0–R5 are implemented and in production, and desktop 1.1.0 was
-published on 2026-12-25 (§11.9). Only the follow-ups listed there are
-open.** S0–S3 and S4a were implemented, S4b
+published on 2026-12-25 (§11.9). Desktop 1.1.1 followed on 2026-12-26 with
+the first follow-up. Only the follow-ups listed there are open.** S0–S3 and S4a were implemented, S4b
 partly (stage record, §7); S4b's remainder (S4c), S5 and S6 are replaced. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
 S4c–S6); see §11.7.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
@@ -3453,8 +3453,12 @@ decisions §11.7 item 14; schema §10.6.
    place in the mosaic: the web's delete button (§11.7 item 16) and the
    desktop's untick (item 13 (f)). Plan: sporely-web's `docs/plans/active/`
    `2026-10-20-media-key-retirement-and-cloud-copy-delete.md`.
-   *Status 2026-12-26:* the desktop part is merged (#136) and goes out with
-   1.1.1; the web part (sigmundas/sporely-web#106) merges after that release.
+   *Status 2026-12-26:* the desktop part (#136, #137) is published as
+   `v1.1.1`, built from `8ef312c`. The owner passed the real-account canary and
+   tried the Apple Silicon installer; the Windows, Intel macOS and Linux
+   installers were built but not opened. The web part
+   (sigmundas/sporely-web#106) may now merge; that deploys the web app and
+   needs the owner's go-ahead.
 2. Update the 44 observations that are linked only through an old Norwegian
    taxon entry to the shared entry (owner decision 2026-12-25: after the
    release). Recount first; two need the owner's look; the production write
