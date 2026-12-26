@@ -190,6 +190,10 @@ def _conflict_subtitle(identity: dict) -> str:
     return ' · '.join(part for part in parts if part and part != '—')
 
 
+#: Word pairs compared at most for one value, so that the window never stalls.
+_MAX_WORD_COMPARISONS = 160_000
+
+
 def _difference_html(text: str, other: str, mark: str) -> str:
     """``text`` as HTML, with the words that ``other`` does not have marked.
 
@@ -209,15 +213,23 @@ def _difference_html(text: str, other: str, mark: str) -> str:
     if text == other:
         return plain(text)
     words, other_words = re.findall(r'\s+|\S+', text), re.findall(r'\s+|\S+', other)
-    matcher = difflib.SequenceMatcher(None, words, other_words, autojunk=False)
-    shared = sum(len(''.join(words[b.a:b.a + b.size]).strip()) for b in matcher.get_matching_blocks())
+    # The unchanged start and end first: a long note usually differs in one place.
+    limit = min(len(words), len(other_words))
+    start = next((i for i in range(limit) if words[i] != other_words[i]), limit)
+    limit -= start
+    end = next((i for i in range(limit) if words[-1 - i] != other_words[-1 - i]), limit)
+    middle, other_middle = words[start:len(words) - end], other_words[start:len(other_words) - end]
+    parts = [(True, words[:start])]
+    if len(middle) * len(other_middle) > _MAX_WORD_COMPARISONS:
+        parts.append((False, middle))       # two long rewritten texts: too slow to match word by word
+    else:
+        matcher = difflib.SequenceMatcher(None, middle, other_middle, autojunk=False)
+        parts += [(tag == 'equal', middle[a:b]) for tag, a, b, _c, _d in matcher.get_opcodes()]
+    parts.append((True, words[len(words) - end:]))
+    shared = sum(len(''.join(part).strip()) for same, part in parts if same)
     if shared * 2 < max(len(text), len(other)) * 0.8:
         return marked(text)
-    return ''.join(
-        plain(''.join(words[start:end])) if tag == 'equal' else marked(''.join(words[start:end]))
-        for tag, start, end, _other_start, _other_end in matcher.get_opcodes()
-        if end > start
-    )
+    return ''.join((plain if same else marked)(''.join(part)) for same, part in parts if part)
 
 
 _SIDE_ICONS = {
@@ -418,6 +430,20 @@ def _retain_worker(worker: QThread) -> None:
     worker.finished.connect(_release)
 
 
+def _decode_preview(data: QByteArray) -> QPixmap:
+    """The photo the right way up, at preview size (null if unreadable)."""
+    buffer = QBuffer()
+    buffer.setData(data)
+    buffer.open(QIODevice.ReadOnly)
+    reader = QImageReader(buffer)
+    reader.setAutoTransform(True)
+    size = reader.size()
+    if size.isValid() and (size.width() > _PREVIEW_SIZE.width() or size.height() > _PREVIEW_SIZE.height()):
+        size.scale(_PREVIEW_SIZE, Qt.KeepAspectRatio)
+        reader.setScaledSize(size)
+    return QPixmap.fromImage(reader.read())
+
+
 class PhotoThumb(QLabel):
     """One photo, cropped to fill its frame."""
 
@@ -452,21 +478,8 @@ class PhotoThumb(QLabel):
         self.setText(text)
         self.setToolTip(str(message or text))
 
-    def show_image(self, data: QByteArray) -> None:
-        buffer = QBuffer()
-        buffer.setData(data)
-        buffer.open(QIODevice.ReadOnly)
-        reader = QImageReader(buffer)
-        reader.setAutoTransform(True)
-        size = reader.size()
-        if size.isValid() and (size.width() > _PREVIEW_SIZE.width() or size.height() > _PREVIEW_SIZE.height()):
-            size.scale(_PREVIEW_SIZE, Qt.KeepAspectRatio)
-            reader.setScaledSize(size)
-        image = reader.read()
-        if image.isNull():
-            self.show_error(self.tr('Unsupported image data'))
-            return
-        self._photo = QPixmap.fromImage(image)
+    def show_photo(self, photo: QPixmap) -> None:
+        self._photo = photo
         self.setText('')
         self.update()
 
@@ -576,7 +589,8 @@ class CloudConflictDialog(QDialog):
         self._detail_cache: dict[str, dict] = {}
         self._detail_workers: set[ConflictDetailWorker] = set()
         self._thumbnail_workers: set[ConflictThumbnailWorker] = set()
-        self._thumbnail_cache: dict[str, QByteArray | str] = {}
+        # As loaded, then as the one decoded photo every card shares, or an error.
+        self._thumbnail_cache: dict[str, QByteArray | QPixmap | str] = {}
         self._thumbnail_cards: dict[str, list[PhotoThumb]] = {}
         self._selection_generation = 0
         self._closing = False
@@ -1041,11 +1055,9 @@ class CloudConflictDialog(QDialog):
         """The field photos of each side, large: first those both sides have."""
         pairs = sorted((pair for pair in pairs if self._is_field_photo(pair)),
                        key=lambda pair: not (pair.get('local') and pair.get('remote')))
-        # A photo both sides have is drawn from this computer's file on both
-        # sides, so that nothing is downloaded only for decoration.
+        # Each side from its own files: a linked cloud photo can be another file.
         local = [('local', pair['local']) for pair in pairs if pair.get('local')]
-        cloud = [('local', pair['local']) if pair.get('local') else ('cloud', pair['remote'])
-                 for pair in pairs if pair.get('remote')]
+        cloud = [('cloud', pair['remote']) for pair in pairs if pair.get('remote')]
         if not local and not cloud:
             return
 
@@ -1307,10 +1319,11 @@ class CloudConflictDialog(QDialog):
                  'cloud': self._measurement_lines(comparison, 'cloud')}
 
         def card(side: str) -> SideCard:
-            image = pair.get('local' if side == 'local' else 'remote')
+            image = self._measured_photo(comparison, pair, side)
             made = self._photo_card(side, image) if image else SideCard(side, self._rows)
             for line in lines[side]:
                 made.add_text(line)
+            made.setToolTip(self._geometry_points(comparison.get('local_values' if side == 'local' else 'remote_values')))
             return made
 
         spec = {'kind': 'measurement', 'identity': identity, 'local_id': local_id, 'cloud_id': cloud_id,
@@ -1350,6 +1363,27 @@ class CloudConflictDialog(QDialog):
         if comparison.get('identity_conflict_reasons'):
             self._add_reasons(comparison['identity_conflict_reasons'])
 
+    def _measured_photo(self, comparison: dict, pair: dict, side: str) -> dict | None:
+        """The photo this side's measurement is on: the two sides can have it
+        on different photos, and it is listed under only one of them."""
+        image_key, id_key = ('local', 'local_id') if side == 'local' else ('remote', 'cloud_id')
+        owner = str(comparison.get('local_image_id' if side == 'local' else 'cloud_image_id') or '')
+        listed = pair.get(image_key)
+        if not owner or (listed and str(listed.get(id_key) or '') == owner):
+            return listed
+        for other in (self._current_detail or {}).get('image_pairs') or []:
+            image = other.get(image_key)
+            if image and str(image.get(id_key) or '') == owner:
+                return image
+        return None
+
+    @staticmethod
+    def _geometry_points(values: dict | None) -> str:
+        """Where the ends of the lines are, in the photo's pixels."""
+        points = [((values or {}).get(f'p{n}_x'), (values or {}).get(f'p{n}_y')) for n in range(1, 5)]
+        return ' '.join(f'({x if x is not None else "–"}, {y if y is not None else "–"})'
+                        for x, y in points if x is not None or y is not None)
+
     @staticmethod
     def _measurement_size(values: dict) -> str:
         sizes = [_format_measurement_value(field, values.get(field)) for field in ('length_um', 'width_um')]
@@ -1362,7 +1396,9 @@ class CloudConflictDialog(QDialog):
         if not values:
             return []
         if not other:
-            return [html.escape(self._measurement_size(values))]
+            # The type tells a scale bar from a spore of the same length.
+            texts = [self._measurement_size(values), str(values.get('measurement_type') or '')]
+            return [html.escape(text) for text in texts if text]
         lines = [f'<b>{self._difference(self._measurement_size(values), self._measurement_size(other))}</b>']
         labels = {
             'gallery_rotation': self.tr('Gallery rotation'),
@@ -1379,21 +1415,25 @@ class CloudConflictDialog(QDialog):
                 _format_measurement_value(field, values.get(field)),
                 _format_measurement_value(field, other.get(field))))
         if any(re.fullmatch(r'p[1-4]_[xy]', field) for field in fields):
-            text = self._geometry_text(str(comparison.get(f'geometry_{side}') or ''))
-            if text:
-                lines.append(html.escape(text))
+            lines.append(html.escape(self._geometry_text(str(comparison.get(f'geometry_{side}') or ''))))
+            points = [self._geometry_points(both[key]) for key in ('local', 'cloud')]
+            if not comparison.get('baseline_values') and points[0] != points[1]:
+                # No earlier state says who moved them: show where they are.
+                mine, theirs = points if side == 'local' else reversed(points)
+                lines.append(self._difference(mine, theirs))
         return lines
 
     def _geometry_text(self, summary: str) -> str:
         return {
             'Unchanged': self.tr('Lines not moved'),
+            'No geometry': self.tr('No lines'),
             'Length axis moved': self.tr('Length line moved'),
             'Width axis moved': self.tr('Width line moved'),
             'Length and width axes moved': self.tr('Both lines moved'),
             'Length axis moved differently': self.tr('Length line moved differently'),
             'Width axis moved differently': self.tr('Width line moved differently'),
             'Length and width axes moved differently': self.tr('Both lines moved differently'),
-        }.get(summary, '')
+        }.get(summary, self.tr('The lines are placed differently'))
 
     def _queue_thumbnail(self, generation: int, card: PhotoThumb) -> None:
         if not card.image:
@@ -1404,12 +1444,8 @@ class CloudConflictDialog(QDialog):
         key = f'{side}:{identity}'
         waiting = self._thumbnail_cards.setdefault(key, [])
         waiting.append(card)
-        cached = self._thumbnail_cache.get(key)
-        if isinstance(cached, QByteArray):
-            card.show_image(cached)
-            return
-        if isinstance(cached, str):
-            card.show_error(cached)
+        if key in self._thumbnail_cache:
+            self._show_thumbnail(key, [card])
             return
         card.show_loading()
         if len(waiting) > 1:
@@ -1426,8 +1462,19 @@ class CloudConflictDialog(QDialog):
         self._thumbnail_cache[key] = data
         if self._closing or generation != self._selection_generation:
             return
-        for card in self._thumbnail_cards.get(key, []):
-            card.show_image(data)
+        self._show_thumbnail(key, self._thumbnail_cards.get(key, []))
+
+    def _show_thumbnail(self, key: str, cards: list[PhotoThumb]) -> None:
+        cached = self._thumbnail_cache[key]
+        if isinstance(cached, QByteArray):
+            photo = _decode_preview(cached)
+            cached = self.tr('Unsupported image data') if photo.isNull() else photo
+            self._thumbnail_cache[key] = cached
+        for card in cards:
+            if isinstance(cached, QPixmap):
+                card.show_photo(cached)
+            else:
+                card.show_error(cached)
 
     def _thumbnail_failed(self, generation: int, key: str, message: str) -> None:
         self._thumbnail_cache[key] = message

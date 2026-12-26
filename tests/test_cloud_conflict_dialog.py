@@ -247,7 +247,7 @@ def test_stale_thumbnail_result_is_cached_but_not_rendered(dialog, monkeypatch):
     dialog._populate_detail(_detail())
     cards = _thumbs(dialog)
     called = []
-    monkeypatch.setattr(cards[0], "show_image", lambda data: called.append(data))
+    monkeypatch.setattr(cards[0], "show_photo", lambda data: called.append(data))
     dialog._thumbnail_loaded(dialog._selection_generation - 1, "local:8", QByteArray(b"old"))
     assert called == []
     assert dialog._thumbnail_cache["local:8"] == QByteArray(b"old")
@@ -773,16 +773,91 @@ def test_the_same_photo_shown_twice_is_loaded_once(dialog, monkeypatch):
     assert {thumb.text() for thumb in thumbs} == {"Photo not available"}
 
 
-def test_a_field_photo_on_both_sides_is_not_downloaded_for_the_strip(dialog, monkeypatch):
+def test_each_side_of_the_strip_is_drawn_from_its_own_file(dialog, monkeypatch):
     started = []
-    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start", lambda self: started.append(self.cache_key))
+    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start",
+                        lambda self: started.append((self.cache_key, self.source)))
     detail = _detail(fields=True, measurement=False)
     detail["image_pairs"] = [{
-        "status": "same", "local": {"local_id": 1, "cloud_id": "one", "image_type": "field"},
-        "remote": {"local_id": 1, "cloud_id": "one", "image_type": "field"}}]
+        "status": "same",
+        "local": {"local_id": 1, "cloud_id": "one", "image_type": "field", "thumbnail_source": "here.jpg"},
+        "remote": {"local_id": 1, "cloud_id": "one", "image_type": "field", "thumbnail_source": "cloud/one.webp"}}]
     dialog._populate_detail(detail)
-    assert started == ["local:1"]
-    assert len(_thumbs(dialog)) == 2
+    assert started == [("local:1", "here.jpg"), ("cloud:one", "cloud/one.webp")]
+
+
+def _png():
+    from PySide6.QtGui import QImage
+
+    image = QImage(40, 20, QImage.Format_RGB32)
+    image.fill(QColor("#a5524c"))
+    data = QByteArray()
+    buffer = conflict_ui.QBuffer(data)
+    buffer.open(conflict_ui.QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    return data
+
+
+def test_a_photo_with_many_measurements_is_decoded_once(dialog, monkeypatch):
+    monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start",
+                        lambda self: self.loaded.emit(self.generation, self.cache_key, _png()))
+    decoded = []
+    decode = conflict_ui._decode_preview
+    monkeypatch.setattr(conflict_ui, "_decode_preview", lambda data: decoded.append(1) or decode(data))
+    dialog._thumbnail_cache.clear()
+    detail = _detail()
+    detail["image_pairs"] = detail["image_pairs"][:1]
+    detail["image_pairs"][0]["measurement_conflicts"] = [
+        {**_measurement_conflict(), "local_id": number, "cloud_id": f"m{number}"} for number in range(1, 21)]
+    dialog._populate_detail(detail)
+    thumbs = _thumbs(dialog)
+    assert len(thumbs) == 40 and all(thumb._photo is not None for thumb in thumbs)
+    assert len(decoded) == 2
+    assert len({thumb._photo.cacheKey() for thumb in thumbs}) == 2
+
+
+def test_two_long_rewritten_notes_are_compared_quickly():
+    text, other = (" ".join(f"{word}{n}" for n in range(3000)) for word in ("a", "b"))
+    started = time.perf_counter()
+    assert conflict_ui._difference_html(text, other, "M") == f'<span style="M">{text}</span>'
+    # One changed word in a long note is still found.
+    assert conflict_ui._difference_html(text, text.replace("a1500 ", "x "), "M").count("<span") == 1
+    assert time.perf_counter() - started < 2
+
+
+def test_a_measurement_on_different_photos_shows_each_sides_own_photo(dialog):
+    detail = _detail()
+    detail["image_pairs"].append({
+        "status": "same", "local": {"local_id": 12, "cloud_id": "image-cloud-12", "image_type": "microscope"},
+        "remote": {"local_id": 12, "cloud_id": "image-cloud-12", "image_type": "microscope"}})
+    detail["measurement_pairs"][0]["cloud_image_id"] = "image-cloud-12"
+    dialog._populate_detail(detail)
+    cards = _cards(dialog, "measurement:31")
+    assert cards["local"].findChild(conflict_ui.PhotoThumb).image["local_id"] == 8
+    assert cards["cloud"].findChild(conflict_ui.PhotoThumb).image["cloud_id"] == "image-cloud-12"
+
+
+def test_lines_that_differ_without_an_earlier_state_show_where_they_are(dialog):
+    detail = _detail()
+    comparison = detail["measurement_pairs"][0]
+    comparison.update(baseline_values=None, geometry_local="Current geometry", geometry_cloud="Current geometry",
+                      fields=["p1_x"])
+    comparison["local_values"] = {"length_um": 8.4, "p1_x": 3, "p1_y": 1}
+    comparison["remote_values"] = {"length_um": 8.4, "p1_x": 5, "p1_y": 1}
+    dialog._populate_detail(detail)
+    cards = _cards(dialog, "measurement:31")
+    assert "The lines are placed differently" in _text(cards["local"])
+    assert "(3, 1)" in _text(cards["local"]) and "(5, 1)" in _text(cards["cloud"])
+
+
+def test_a_one_sided_measurement_says_what_type_it_is(dialog):
+    from tools.review_ui.scenarios.conflicts import _moved_photo_detail
+
+    detail = _moved_photo_detail()
+    detail["measurement_pairs"][0]["remote_values"] = {"length_um": 10.0, "measurement_type": "calibration"}
+    dialog._populate_detail(detail)
+    [card] = _cards(dialog, "measurement:cloud:measurement-cloud-31").values()
+    assert "10.00 µm" in _text(card) and "calibration" in _text(card)
 
 
 def test_the_arrows_step_through_the_observations(dialog):
