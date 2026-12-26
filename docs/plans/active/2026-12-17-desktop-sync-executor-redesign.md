@@ -3478,6 +3478,14 @@ decisions §11.7 item 14; schema §10.6.
    in the release (21) stay as they are.
 3. A friendlier conflict review window (§11.7 item 15): layout proposals to
    the owner first.
+   *Done 2026-12-26 (#139, merged to `main`; not yet in a release).* The owner
+   chose layout A, "two sides": this computer on the left, the cloud on the
+   right, photos first, less text, and the differing words marked. What each
+   choice does, and the plan it produces, did not change. The owner merged on
+   the automated checks and the inspected screenshots, without trying the
+   window; the next release's real-account check should include one conflict.
+   Some field names, such as "Common name" and "Habitat", are still English in
+   the other languages, as before.
 4. The size limit of the photo inventory RPC (a server migration).
 5. Small: "Notes" on the web and the desktop's note fields do not correspond
    clearly; the sign-in message about a busy port blames another Sporely
