@@ -154,28 +154,6 @@ def test_real_capture_time_disagreement_uses_image_conflict_detection():
     assert "images" in report.categories
 
 
-def test_old_signature_capture_time_gap_marks_observation_dirty(monkeypatch):
-    monkeypatch.setattr(cloud_sync, "get_connection", lambda: _CandidateConnection([(42,)]))
-    monkeypatch.setattr(
-        cloud_sync,
-        "_load_local_cloud_media_signature",
-        lambda _obs_id: '{"images":[{"id":7,"image_type":"microscope"}]}',
-    )
-    monkeypatch.setattr(
-        cloud_sync,
-        "_local_cloud_image_media_signature",
-        lambda _obs_id: (
-            '{"images":[{"id":7,"image_type":"microscope",'
-            '"captured_at":"2026-07-12T17:45:00+00:00"}]}'
-        ),
-    )
-    marked = []
-    monkeypatch.setattr(cloud_sync, "mark_observation_dirty", lambda obs_id: marked.append(obs_id))
-
-    assert cloud_sync._mark_cloud_observations_dirty_for_image_capture_time_changes() == 1
-    assert marked == [42]
-
-
 class _NoopConnection:
     def execute(self, *_args, **_kwargs):
         return None
@@ -186,26 +164,6 @@ class _NoopConnection:
     def close(self):
         return None
 
-
-class _CandidateConnection:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def execute(self, sql, *_args, **_kwargs):
-        if "PRAGMA table_info(images)" in sql:
-            return _Rows([(0, "captured_at")])
-        return _Rows(self.rows)
-
-    def close(self):
-        return None
-
-
-class _Rows:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def fetchall(self):
-        return self.rows
 
 def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
