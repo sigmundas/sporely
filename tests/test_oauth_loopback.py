@@ -12,7 +12,6 @@ import pytest
 from utils.oauth_loopback import (
     LoopbackCallbackServer,
     OAuthCallbackPayload,
-    loopback_port_is_free,
 )
 
 
@@ -26,6 +25,15 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _port_can_be_taken(port: int) -> bool:
+    """True if a new sign-in could take the port now."""
+    try:
+        with LoopbackCallbackServer(f"http://127.0.0.1:{port}/callback"):
+            return True
+    except RuntimeError:
+        return False
 
 
 def _wait_for_port(port: int, timeout: float = 2.0) -> bool:
@@ -230,7 +238,7 @@ def test_server_closes_after_successful_callback():
 
     # Port should be free after server closes
     time.sleep(0.05)
-    assert loopback_port_is_free(port), "Port still occupied after server closed"
+    assert _port_can_be_taken(port), "Port still occupied after server closed"
 
 
 def test_server_closes_after_timeout():
@@ -240,7 +248,7 @@ def test_server_closes_after_timeout():
     t.join(timeout=5)
 
     time.sleep(0.05)
-    assert loopback_port_is_free(port), "Port still occupied after timeout-closed server"
+    assert _port_can_be_taken(port), "Port still occupied after timeout-closed server"
 
 
 # ---------------------------------------------------------------------------
@@ -334,21 +342,3 @@ def test_payload_fields_set():
     assert p.state == "s"
     assert p.error == "e"
     assert p.error_description == "d"
-
-
-# ---------------------------------------------------------------------------
-# loopback_port_is_free helper
-# ---------------------------------------------------------------------------
-
-
-def test_loopback_port_is_free_reports_free_port():
-    port = _free_port()
-    assert loopback_port_is_free(port)
-
-
-def test_loopback_port_is_free_reports_occupied_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.listen(1)
-        assert not loopback_port_is_free(port)
