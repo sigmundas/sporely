@@ -773,6 +773,45 @@ def test_the_same_photo_shown_twice_is_loaded_once(dialog, monkeypatch):
     assert {thumb.text() for thumb in thumbs} == {"Photo not available"}
 
 
+def test_a_conflict_in_a_note_shows_the_photos_and_the_common_name(dialog):
+    detail = _detail(fields=True, measurement=False)
+    detail["image_pairs"] = []
+    detail["photo_pairs"] = [{
+        "status": "metadata_differs", "pairing": "authoritative",
+        "local": {"local_id": 5, "cloud_id": "c5", "image_type": "field"},
+        "remote": {"cloud_id": "c5", "image_type": "field"},
+    }]
+    detail["local_observation"] = {"genus": "Inonotus", "species": "obliquus", "common_name": "kreftkjuke",
+                                   "date": "2026-12-25 11:35", "location": "Aure"}
+    dialog._populate_detail(detail)
+    assert [thumb.side for thumb in _thumbs(dialog)] == ["local", "cloud"]
+    assert dialog._identity_label.text() == "kreftkjuke · 2026-12-25 · 11:35 · Aure"
+    # A single photo is shown whole, not cropped to the wide frame.
+    thumb = _thumbs(dialog)[0]
+    photo = conflict_ui.QPixmap(90, 160)
+    photo.fill(QColor("red"))
+    conflict_ui.QPainter(photo).fillRect(0, 0, 90, 8, QColor("blue"))
+    thumb.resize(500, 260)
+    thumb.show_photo(photo)
+    drawn = thumb.grab().toImage()
+    ratio = drawn.devicePixelRatio()
+    assert drawn.pixelColor(int(250 * ratio), int(3 * ratio)).blue() > 200  # the photo's top edge
+    assert drawn.pixelColor(int(250 * ratio), int(255 * ratio)).red() > 200
+    assert drawn.pixelColor(int(20 * ratio), int(130 * ratio)) != QColor("red")  # beside the photo
+    # The photo is only shown: it asks for no choice.
+    assert all(key.startswith("field:") for key in dialog._choice_groups)
+
+
+def test_the_common_name_is_the_shown_species_own():
+    identity = conflict_ui._conflict_identity({
+        "local_observation": {"genus": "Inonotus", "species": "obliquus", "common_name": ""},
+        "remote_observation": {"genus": "Fomes", "species": "fomentarius", "common_name": "knuskkjuke"},
+    })
+    assert (identity["species"], identity["common_name"]) == ("Inonotus obliquus", "")
+    only_common = conflict_ui._conflict_identity({"local_observation": {"common_name": "kreftkjuke"}})
+    assert (only_common["species"], only_common["common_name"]) == ("kreftkjuke", "")
+
+
 def test_each_side_of_the_strip_is_drawn_from_its_own_file(dialog, monkeypatch):
     started = []
     monkeypatch.setattr(conflict_ui.ConflictThumbnailWorker, "start",

@@ -1397,6 +1397,9 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         _safe_int((pair.get('local') or {}).get('local_id')),
         str((pair.get('remote') or {}).get('cloud_id') or ''),
     ))
+    # Every photo, to recognise the observation by. ``image_pairs`` keeps only
+    # those with something to decide or the same on both sides.
+    photo_pairs = list(image_pairs)
 
     image_mismatches = [
         {
@@ -1592,6 +1595,7 @@ def get_conflict_detail(client: "SporelyCloudClient", local_id: int, cloud_id: s
         'field_rows': field_rows,
         'image_mismatches': image_mismatches,
         'image_pairs': image_pairs,
+        'photo_pairs': photo_pairs,
         'identity_conflicts': [
             pair for pair in image_pairs if pair.get('status') == 'identity_conflict'
         ],
