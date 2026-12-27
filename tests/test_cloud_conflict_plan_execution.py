@@ -588,6 +588,29 @@ def test_local_only_image_uploads_without_conflict(monkeypatch):
                and d['action'] == 'upload_automatic' for d in auto)
 
 
+# 8b. A photo with nothing to decide is still there to recognise the find by.
+
+@pytest.mark.parametrize('cloud_photos', [
+    [{'id': 'c5', 'image_type': 'field', 'storage_path': 'cloud/five.webp', 'notes': 'edited on the web'}],
+    [],
+])
+def test_a_photo_without_a_decision_is_kept_for_display(monkeypatch, cloud_photos):
+    """Changed on one side only, or not uploaded yet: automatic, not a choice."""
+    photo = {'id': 'c5', 'image_type': 'field', 'notes': None}
+    local_images = [{'id': 5, 'cloud_id': 'c5' if cloud_photos else None, 'image_type': 'field',
+                     'filepath': '/tmp/five.jpg'}]
+    client = _make_get_conflict_detail_env(
+        monkeypatch, local_obs={'id': 1, 'cloud_id': 'obs-cloud'}, remote_obs={'id': 'obs-cloud'},
+        local_images=local_images, remote_images=cloud_photos,
+        snapshot=_snapshot_json(observation={'id': 'obs-cloud'}, images=[photo] if cloud_photos else []))
+    detail = cloud_sync.get_conflict_detail(client, 1, 'obs-cloud')
+    assert detail['image_pairs'] == []
+    assert detail['automatic_decisions']['media']
+    (pair,) = detail['photo_pairs']
+    assert pair['local']['thumbnail_source'] == '/tmp/five.jpg'
+    assert (pair['remote'] or {}).get('cloud_id') == ('c5' if cloud_photos else None)
+
+
 # 9. Cloud-only image → auto download (per policy).
 
 def test_cloud_only_image_downloads_automatically(monkeypatch):

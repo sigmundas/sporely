@@ -215,6 +215,8 @@ def _drawn_photo(source: str) -> QByteArray:
             painter.setBrush(QColor(("#a5524c", "#8f4541", "#b7625a")[index % 3]))
             painter.drawPie(int(x) - 85, 130, 170, 260, 0, 180 * 16)
     painter.end()
+    if "upright" in source:
+        image = image.copy(255, 0, 450, 600)
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.WriteOnly)
@@ -302,6 +304,10 @@ def _mixed(context: ReviewContext):
 def _field_only(context: ReviewContext):
     detail = _default_detail(fields=True, measurement=False)
     detail["image_pairs"] = []
+    # The photo needs no choice; it is there to recognise the observation by.
+    photo = {"image_type": "field", "sort_order": 0, "thumbnail_source": "drawn/upright-field-2", "cloud_id": "field-one"}
+    detail["photo_pairs"] = [{"status": "same", "pairing": "authoritative",
+                              "local": {**photo, "local_id": 1}, "remote": photo}]
     return _dialog(context, detail)
 
 

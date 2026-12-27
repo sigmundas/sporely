@@ -163,6 +163,13 @@ def _split_observation_date_time(value) -> tuple[str, str]:
     return date_text, time_text
 
 
+def _observation_common_name(obs: dict, species: str) -> str:
+    """The common name of the identified ``species``. A title taken from the
+    guess or from a common name has none: it can be another taxon's."""
+    identified = f"{str(obs.get('genus') or '').strip()} {str(obs.get('species') or '').strip()}"
+    return str(obs.get('common_name') or '').strip() if identified == species else ''
+
+
 def _conflict_identity(detail: dict) -> dict:
     local_obs = dict(detail.get('local_observation') or {})
     remote_obs = dict(detail.get('remote_observation') or {})
@@ -178,6 +185,8 @@ def _conflict_identity(detail: dict) -> dict:
     location_text = _first_nonempty(local_obs.get('location'), remote_obs.get('location')) or '—'
     return {
         'species': species,
+        'common_name': _first_nonempty(_observation_common_name(local_obs, species),
+                                       _observation_common_name(remote_obs, species)),
         'date': date_text,
         'time': time_text,
         'location': location_text,
@@ -185,8 +194,8 @@ def _conflict_identity(detail: dict) -> dict:
 
 
 def _conflict_subtitle(identity: dict) -> str:
-    """Date, time and place, without the parts that are missing."""
-    parts = (str(identity.get(key) or '').strip() for key in ('date', 'time', 'location'))
+    """Common name, date, time and place, without the parts that are missing."""
+    parts = (str(identity.get(key) or '').strip() for key in ('common_name', 'date', 'time', 'location'))
     return ' · '.join(part for part in parts if part and part != '—')
 
 
@@ -445,13 +454,14 @@ def _decode_preview(data: QByteArray) -> QPixmap:
 
 
 class PhotoThumb(QLabel):
-    """One photo, cropped to fill its frame."""
+    """One photo, cropped to fill its frame, or ``whole`` inside it."""
 
     def __init__(self, side: str, image: dict, size: QSize, parent=None):
         super().__init__(parent)
         self.side = side
         self.image = dict(image or {})
         self._size = size
+        self.whole = False
         self._photo: QPixmap | None = None
         self.setAlignment(Qt.AlignCenter)
         self.setWordWrap(True)
@@ -489,9 +499,15 @@ class PhotoThumb(QLabel):
             return
         frame = QRectF(self.rect())
         photo = QRectF(self._photo.rect())
-        scale = max(frame.width() / photo.width(), frame.height() / photo.height())
-        shown = QRectF(0, 0, frame.width() / scale, frame.height() / scale)
-        shown.moveCenter(photo.center())
+        scales = (frame.width() / photo.width(), frame.height() / photo.height())
+        if self.whole:
+            shown = photo
+            fitted = QRectF(0, 0, photo.width() * min(scales), photo.height() * min(scales))
+            fitted.moveCenter(frame.center())
+            frame = fitted
+        else:
+            shown = QRectF(0, 0, frame.width() / max(scales), frame.height() / max(scales))
+            shown.moveCenter(photo.center())
         painter = QPainter(self)
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         outline = QPainterPath()
@@ -918,7 +934,7 @@ class CloudConflictDialog(QDialog):
         self._clear_rows()
         detail = self._current_detail or {}
         pairs = detail.get('image_pairs') or []
-        self._add_field_photo_strip(pairs)
+        self._add_field_photo_strip(detail.get('photo_pairs', pairs))
         show_matching = self._show_matching_action.isChecked()
         shown = [pair for pair in pairs if show_matching or str(pair.get('status') or '') != 'same']
         for pair in shown:
@@ -1053,13 +1069,18 @@ class CloudConflictDialog(QDialog):
 
     def _add_field_photo_strip(self, pairs: list[dict]) -> None:
         """The field photos of each side, large: first those both sides have."""
-        pairs = sorted((pair for pair in pairs if self._is_field_photo(pair)),
-                       key=lambda pair: not (pair.get('local') and pair.get('remote')))
+        pairs = sorted(pairs, key=lambda pair: not (pair.get('local') and pair.get('remote')))
         # Each side from its own files: a linked cloud photo can be another file.
-        local = [('local', pair['local']) for pair in pairs if pair.get('local')]
-        cloud = [('cloud', pair['remote']) for pair in pairs if pair.get('remote')]
+        # The two sides can also differ in what kind of photo it is.
+        local, cloud = ([(side, pair[key]) for pair in pairs
+                         if pair.get(key) and self._is_field_photo({'local': pair[key]})]
+                        for side, key in (('local', 'local'), ('cloud', 'remote')))
         if not local and not cloud:
             return
+
+        # A single photo has the room to be shown whole, also an upright one.
+        single = max(len(local), len(cloud)) == 1
+        height = 260 if single else 190
 
         def strip(photos: list[tuple[str, dict]]) -> QWidget:
             if not photos:
@@ -1070,7 +1091,8 @@ class CloudConflictDialog(QDialog):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(8)
             for index, (side, image) in enumerate(photos[:3]):
-                thumb = self._thumb(side, image, QSize(240, 190), widget)
+                thumb = self._thumb(side, image, QSize(240, height), widget)
+                thumb.whole = single
                 thumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 layout.addWidget(thumb, 1 if index else 2)
             return widget

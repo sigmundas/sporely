@@ -4,8 +4,12 @@ All notable changes to Sporely are documented here.
 
 ## Unreleased
 
+## 2026-12-27 (desktop 1.2.0)
+
+No server migration is required. The bundled taxonomy is still `tax-2026.10.31-01`, the release active on the server.
+
 ### Changed
-- **The sync conflict window is easier to read.** This computer is on the left in green and Sporely Cloud on the right in blue, with the field photos large at the top. Only what differs is marked, down to the word, and you click the version to keep. The long explanations are gone. What each choice does is unchanged.
+- **The sync conflict window is easier to read.** This computer is on the left in green and Sporely Cloud on the right in blue, with the field photos large at the top and the common name, date and place in the heading. Only what differs is marked, down to the word, and you click the version to keep. The long explanations are gone. What each choice does is unchanged.
 - **One shared note for the web and the desktop.** "Open comment" in Edit is now **Notes**, the same note as in the web app: write or change it in one place and it shows in the other after a sync. Others see it on finds they can see. Older open comments stay as they were until you edit the text. The private comment stays on this computer.
 
 ### Fixed
