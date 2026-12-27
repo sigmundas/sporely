@@ -2,7 +2,7 @@
 
 **Done: R0–R5 are implemented and in production, and desktop 1.1.0 was
 published on 2026-12-25 (§11.9). Desktop 1.1.1 followed on 2026-12-26 with
-the first follow-up. Only the follow-ups listed there are open.** S0–S3 and S4a were implemented, S4b
+the first follow-up, and desktop 1.2.0 on 2026-12-27 with the rest.** S0–S3 and S4a were implemented, S4b
 partly (stage record, §7); S4b's remainder (S4c), S5 and S6 are replaced. **Re-scoped 2026-12-20: the owner approved §11 (R0–R5, replacing
 S4c–S6); see §11.7.** Branch `claude/desktop-sync-redesign`,
 cut from `8609c75` (head of `claude/d4-rc-dependency-fixes`, the D3 desktop
@@ -3478,12 +3478,14 @@ decisions §11.7 item 14; schema §10.6.
    in the release (21) stay as they are.
 3. A friendlier conflict review window (§11.7 item 15): layout proposals to
    the owner first.
-   *Done 2026-12-26 (#139, merged to `main`; not yet in a release).* The owner
+   *Done 2026-12-26 (#139), published in 1.2.0.* The owner
    chose layout A, "two sides": this computer on the left, the cloud on the
    right, photos first, less text, and the differing words marked. What each
    choice does, and the plan it produces, did not change. The owner merged on
    the automated checks and the inspected screenshots, without trying the
-   window; the next release's real-account check should include one conflict.
+   window; the 1.2.0 real-account check included two conflicts, and after the
+   first the owner asked for the field photos and common name to be shown even
+   when they do not differ (#145).
    Some field names, such as "Common name" and "Habitat", are still English in
    the other languages, as before.
 4. The size limit of the photo inventory RPC (a server migration).
@@ -3496,6 +3498,21 @@ decisions §11.7 item 14; schema §10.6.
    - one shared text for the web's "Notes" and the desktop's comments:
      done, `../completed/2026-12-26-observation-notes-one-field.md`;
    - the sign-in message about a busy port, and the tab shortcuts drawn
-     against the names on Windows (done): `2026-12-26-desktop-small-fixes.md`;
-   - refused photo uploads in the web app: sporely-web's
-     `docs/plans/active/2026-12-26-refused-photo-uploads.md`.
+     against the names on Windows: done,
+     `../completed/2026-12-26-desktop-small-fixes.md`;
+   - refused photo uploads in the web app: done and deployed 2026-12-27
+     (sigmundas/sporely-web#110), sporely-web's
+     `docs/plans/completed/2026-12-26-refused-photo-uploads.md`.
+
+**Desktop 1.2.0** was published on 2026-12-27 as `v1.2.0`, built from
+`ad8bb10` (#145). It needs no server migration and keeps taxonomy
+`tax-2026.10.31-01`. The owner passed the real-account check, with two note
+conflicts, and tried the Apple Silicon installer; the Windows, Intel macOS and
+Linux installers were built but not opened.
+
+Open: one CI run of the 1.2.0 candidate stopped printing after 49% of the
+tests, near `tests/test_live_lab_raw_controls.py`, and was cancelled at the
+60-minute limit. The other run and the rerun of the same commit passed, and
+twelve local runs of the tests around that point did not hang. The hanging test
+is not identified; `faulthandler_timeout` in CI would make the next one name
+itself.
