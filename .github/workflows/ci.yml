@@ -50,9 +50,12 @@ jobs:
 
       # tests/test_render_review_screenshots.py renders every review scenario
       # and is too slow for a per-PR check.
+      # A test still running after 10 minutes is stuck (the slowest take under
+      # 3): print where every thread is, which names the test, and stop.
       - name: Run tests
         run: >-
           python -m pytest -q -rfE --tb=short -p no:cacheprovider tests database
+          -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true
           --ignore=tests/test_render_review_screenshots.py
 
   # Windows lets programs share a port unless told not to, so whether sign-in
