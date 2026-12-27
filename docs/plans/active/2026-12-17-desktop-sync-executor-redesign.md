@@ -3514,5 +3514,5 @@ Open: one CI run of the 1.2.0 candidate stopped printing after 49% of the
 tests, near `tests/test_live_lab_raw_controls.py`, and was cancelled at the
 60-minute limit. The other run and the rerun of the same commit passed, and
 twelve local runs of the tests around that point did not hang. The hanging test
-is not identified; `faulthandler_timeout` in CI would make the next one name
-itself.
+is not identified. CI now stops a test after 10 minutes and prints where it was,
+so the next one names itself.
