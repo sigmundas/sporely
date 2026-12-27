@@ -810,6 +810,21 @@ def test_the_common_name_is_the_shown_species_own():
     assert (identity["species"], identity["common_name"]) == ("Inonotus obliquus", "")
     only_common = conflict_ui._conflict_identity({"local_observation": {"common_name": "kreftkjuke"}})
     assert (only_common["species"], only_common["common_name"]) == ("kreftkjuke", "")
+    guess = conflict_ui._conflict_identity({"local_observation": {
+        "genus": "Fomes", "species": "", "common_name": "knuskkjuke", "species_guess": "Inonotus obliquus"}})
+    assert (guess["species"], guess["common_name"]) == ("Inonotus obliquus", "")
+
+
+def test_the_strip_uses_each_sides_own_photo_type(dialog):
+    detail = _detail(fields=True, measurement=False)
+    detail["image_pairs"] = []
+    detail["photo_pairs"] = [{
+        "status": "metadata_differs", "pairing": "authoritative",
+        "local": {"local_id": 5, "cloud_id": "c5", "image_type": "microscope"},
+        "remote": {"cloud_id": "c5", "image_type": "field"},
+    }]
+    dialog._populate_detail(detail)
+    assert [thumb.side for thumb in _thumbs(dialog)] == ["cloud"]
 
 
 def test_each_side_of_the_strip_is_drawn_from_its_own_file(dialog, monkeypatch):

@@ -164,9 +164,10 @@ def _split_observation_date_time(value) -> tuple[str, str]:
 
 
 def _observation_common_name(obs: dict, species: str) -> str:
-    """The common name that belongs to ``species``, unless it is the title already."""
-    name = str(obs.get('common_name') or '').strip()
-    return name if name != species and _observation_species(obs) == species else ''
+    """The common name of the identified ``species``. A title taken from the
+    guess or from a common name has none: it can be another taxon's."""
+    identified = f"{str(obs.get('genus') or '').strip()} {str(obs.get('species') or '').strip()}"
+    return str(obs.get('common_name') or '').strip() if identified == species else ''
 
 
 def _conflict_identity(detail: dict) -> dict:
@@ -1068,11 +1069,12 @@ class CloudConflictDialog(QDialog):
 
     def _add_field_photo_strip(self, pairs: list[dict]) -> None:
         """The field photos of each side, large: first those both sides have."""
-        pairs = sorted((pair for pair in pairs if self._is_field_photo(pair)),
-                       key=lambda pair: not (pair.get('local') and pair.get('remote')))
+        pairs = sorted(pairs, key=lambda pair: not (pair.get('local') and pair.get('remote')))
         # Each side from its own files: a linked cloud photo can be another file.
-        local = [('local', pair['local']) for pair in pairs if pair.get('local')]
-        cloud = [('cloud', pair['remote']) for pair in pairs if pair.get('remote')]
+        # The two sides can also differ in what kind of photo it is.
+        local, cloud = ([(side, pair[key]) for pair in pairs
+                         if pair.get(key) and self._is_field_photo({'local': pair[key]})]
+                        for side, key in (('local', 'local'), ('cloud', 'remote')))
         if not local and not cloud:
             return
 
