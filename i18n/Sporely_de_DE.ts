@@ -100,343 +100,343 @@
 <context>
     <name>ArtsobservasjonerSettingsDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="3042"/>
-        <location filename="../ui/main_window.py" line="3112"/>
+        <location filename="../ui/main_window.py" line="3088"/>
+        <location filename="../ui/main_window.py" line="3158"/>
         <source>Log out</source>
         <translation>Abmelden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3029"/>
-        <location filename="../ui/main_window.py" line="3129"/>
-        <location filename="../ui/main_window.py" line="3714"/>
-        <location filename="../ui/main_window.py" line="3727"/>
-        <location filename="../ui/main_window.py" line="3759"/>
-        <location filename="../ui/main_window.py" line="3871"/>
+        <location filename="../ui/main_window.py" line="3075"/>
+        <location filename="../ui/main_window.py" line="3175"/>
+        <location filename="../ui/main_window.py" line="3760"/>
+        <location filename="../ui/main_window.py" line="3773"/>
+        <location filename="../ui/main_window.py" line="3805"/>
+        <location filename="../ui/main_window.py" line="3917"/>
         <source>Not logged in</source>
         <translation>Nicht angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2771"/>
+        <location filename="../ui/main_window.py" line="2817"/>
         <source>Online publishing</source>
         <translation>Online-Veröffentlichung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2714"/>
+        <location filename="../ui/main_window.py" line="2760"/>
         <source>iNaturalist</source>
         <translation>iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2713"/>
+        <location filename="../ui/main_window.py" line="2759"/>
         <source>Artportalen</source>
         <translation>Artportalen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2715"/>
+        <location filename="../ui/main_window.py" line="2761"/>
         <source>Mushroom Observer</source>
         <translation>Mushroom Observer</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2720"/>
+        <location filename="../ui/main_window.py" line="2766"/>
         <source>Creative Commons 4.0 (CC) BY</source>
         <translation>Creative Commons 4.0 (CC) BY</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2721"/>
+        <location filename="../ui/main_window.py" line="2767"/>
         <source>Others can share, reuse, modify, and use commercially, as long as they give credit.</source>
         <translation>Andere dürfen teilen, wiederverwenden, ändern und kommerziell nutzen, solange sie die Urheberschaft angeben.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2728"/>
+        <location filename="../ui/main_window.py" line="2774"/>
         <source>Creative Commons 4.0 (CC) BY-SA</source>
         <translation>Creative Commons 4.0 (CC) BY-SA</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2729"/>
+        <location filename="../ui/main_window.py" line="2775"/>
         <source>Others can share, reuse, modify, and use commercially, as long as they give credit and keep the same license.</source>
         <translation>Andere dürfen teilen, wiederverwenden, ändern und kommerziell nutzen, solange sie die Urheberschaft angeben und dieselbe Lizenz beibehalten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2736"/>
+        <location filename="../ui/main_window.py" line="2782"/>
         <source>Creative Commons 4.0 (CC) BY-NC-SA</source>
         <translation>Creative Commons 4.0 (CC) BY-NC-SA</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2737"/>
+        <location filename="../ui/main_window.py" line="2783"/>
         <source>Others can share, reuse, and modify, but not commercially, and they must give credit and keep the same license.</source>
         <translation>Andere dürfen teilen, wiederverwenden und ändern, aber nicht kommerziell, und sie müssen die Urheberschaft angeben und dieselbe Lizenz beibehalten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2744"/>
+        <location filename="../ui/main_window.py" line="2790"/>
         <source>None (all rights reserved)</source>
         <translation>Keine (alle Rechte vorbehalten)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2745"/>
+        <location filename="../ui/main_window.py" line="2791"/>
         <source>No reuse or sharing without permission (except legal exceptions).</source>
         <translation>Keine Wiederverwendung oder Weitergabe ohne Erlaubnis (außer gesetzliche Ausnahmen).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2833"/>
-        <location filename="../ui/main_window.py" line="2912"/>
+        <location filename="../ui/main_window.py" line="2879"/>
+        <location filename="../ui/main_window.py" line="2958"/>
         <source>Mushroom Observer login</source>
         <translation>Mushroom-Observer-Anmeldung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2843"/>
+        <location filename="../ui/main_window.py" line="2889"/>
         <source>Enter your Mushroom Observer user API key.</source>
         <translation>Geben Sie Ihren Mushroom-Observer-Benutzer-API-Schlussel ein.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2852"/>
+        <location filename="../ui/main_window.py" line="2898"/>
         <source>App API key</source>
         <translation>App-API-Schlussel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2855"/>
+        <location filename="../ui/main_window.py" line="2901"/>
         <source>App API key:</source>
         <translation>App-API-Schlussel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2858"/>
+        <location filename="../ui/main_window.py" line="2904"/>
         <source>User API key</source>
         <translation>Benutzer-API-Schlussel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2861"/>
+        <location filename="../ui/main_window.py" line="2907"/>
         <source>User API key:</source>
         <translation>Benutzer-API-Schlussel:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2887"/>
+        <location filename="../ui/main_window.py" line="2933"/>
         <source>Please enter the app API key and your user API key.</source>
         <translation>Bitte geben Sie den App-API-Schlussel und Ihren Benutzer-API-Schlussel ein.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2890"/>
+        <location filename="../ui/main_window.py" line="2936"/>
         <source>Please enter your user API key.</source>
         <translation>Bitte geben Sie Ihren Benutzer-API-Schlussel ein.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3005"/>
+        <location filename="../ui/main_window.py" line="3051"/>
         <source>Use</source>
         <translation>Verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3046"/>
+        <location filename="../ui/main_window.py" line="3092"/>
         <source>Remove saved passwords…</source>
         <translation>Gespeicherte Passwörter entfernen…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3050"/>
+        <location filename="../ui/main_window.py" line="3096"/>
         <source>Remove Sporely passwords from the system credential store without ending existing website sessions.</source>
         <translation>Sporely-Passwörter aus dem sicheren Anmeldeinformationsspeicher des Systems entfernen, ohne bestehende Website-Sitzungen zu beenden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3059"/>
+        <location filename="../ui/main_window.py" line="3105"/>
         <source>Sporely Cloud</source>
         <translation>Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3063"/>
+        <location filename="../ui/main_window.py" line="3109"/>
         <source>Private</source>
         <translation>Privat</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3064"/>
+        <location filename="../ui/main_window.py" line="3110"/>
         <source>Friends</source>
         <translation>Freunde</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3065"/>
+        <location filename="../ui/main_window.py" line="3111"/>
         <source>Public</source>
         <translation>Öffentlich</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3073"/>
+        <location filename="../ui/main_window.py" line="3119"/>
         <source>Testing override:</source>
         <translation>Testüberschreibung:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3078"/>
+        <location filename="../ui/main_window.py" line="3124"/>
         <source>Server</source>
         <translation>Server</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3079"/>
-        <location filename="../ui/main_window.py" line="3809"/>
+        <location filename="../ui/main_window.py" line="3125"/>
+        <location filename="../ui/main_window.py" line="3855"/>
         <source>Free</source>
         <translation>Kostenlos</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3080"/>
-        <location filename="../ui/main_window.py" line="3809"/>
+        <location filename="../ui/main_window.py" line="3126"/>
+        <location filename="../ui/main_window.py" line="3855"/>
         <source>Pro</source>
         <translation>Pro</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3092"/>
-        <location filename="../ui/main_window.py" line="3452"/>
+        <location filename="../ui/main_window.py" line="3138"/>
+        <location filename="../ui/main_window.py" line="3498"/>
         <source>Local testing only. Server uses your normal cloud settings.</source>
         <translation>Nur für lokale Tests. Der Server verwendet Ihre normalen Cloud-Einstellungen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3116"/>
+        <location filename="../ui/main_window.py" line="3162"/>
         <source>Change account…</source>
         <translation>Konto wechseln…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3119"/>
+        <location filename="../ui/main_window.py" line="3165"/>
         <source>Reset the cloud account link and sign in with a different account. Local data will remain, but cloud sync state will be cleared.</source>
         <translation>Setze die Verknüpfung mit dem Cloud-Konto zurück und melde dich mit einem anderen Konto an. Lokale Daten bleiben erhalten, der Cloud-Synchronisierungsstatus wird jedoch gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3159"/>
+        <location filename="../ui/main_window.py" line="3205"/>
         <source>Cloud sign-in</source>
         <translation>Cloud-Anmeldung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3215"/>
+        <location filename="../ui/main_window.py" line="3261"/>
         <source>Include plate</source>
         <translation>Platte einbeziehen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3216"/>
+        <location filename="../ui/main_window.py" line="3262"/>
         <source>Uploads the current species plate image.</source>
         <translation>Lädt das aktuelle Artenplattenbild hoch.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3441"/>
+        <location filename="../ui/main_window.py" line="3487"/>
         <source>Testing override shown</source>
         <translation>Testüberschreibung angezeigt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3441"/>
+        <location filename="../ui/main_window.py" line="3487"/>
         <source>Testing override hidden</source>
         <translation>Testüberschreibung verborgen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3454"/>
+        <location filename="../ui/main_window.py" line="3500"/>
         <source>Local testing only. This override currently replaces the normal cloud image-size policy.</source>
         <translation>Nur für lokale Tests. Diese Überschreibung ersetzt derzeit die normale Richtlinie für Cloud-Bildgrößen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3782"/>
-        <location filename="../ui/main_window.py" line="3869"/>
+        <location filename="../ui/main_window.py" line="3828"/>
+        <location filename="../ui/main_window.py" line="3915"/>
         <source>Signed in as: {account}</source>
         <translation>Angemeldet als: {account}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3796"/>
+        <location filename="../ui/main_window.py" line="3842"/>
         <source>Plan: unavailable</source>
         <translation>Plan: nicht verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3799"/>
+        <location filename="../ui/main_window.py" line="3845"/>
         <source>Plan: loading…</source>
         <translation>Plan: Laden…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3809"/>
+        <location filename="../ui/main_window.py" line="3855"/>
         <source>Plan: {plan}</source>
         <translation>Plan: {plan}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3826"/>
+        <location filename="../ui/main_window.py" line="3872"/>
         <source>Private/fuzzed slots: unavailable</source>
         <translation>Private/maskierte Plätze: nicht verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3829"/>
+        <location filename="../ui/main_window.py" line="3875"/>
         <source>Private/fuzzed slots: loading…</source>
         <translation>Private/maskierte Plätze: wird geladen…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3839"/>
+        <location filename="../ui/main_window.py" line="3885"/>
         <source>Private/fuzzed slots: {used} used of {limit} ({available} available)</source>
         <translation>Private/maskierte Plätze: {used} belegt von {limit} ({available} verfügbar)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3853"/>
+        <location filename="../ui/main_window.py" line="3899"/>
         <source>&lt;a href=&quot;https://sporely.no&quot;&gt;Upgrade to Pro at sporely.no&lt;/a&gt;</source>
         <translation>&lt;a href=&quot;https://sporely.no&quot;&gt;Upgrade auf Pro bei sporely.no&lt;/a&gt;</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3878"/>
+        <location filename="../ui/main_window.py" line="3924"/>
         <source>Signing in...</source>
         <translation>Anmeldung läuft...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3947"/>
+        <location filename="../ui/main_window.py" line="3993"/>
         <source>Logged in to Sporely Cloud</source>
         <translation>Bei Sporely Cloud angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4008"/>
+        <location filename="../ui/main_window.py" line="4060"/>
         <source>Sporely Cloud login failed.</source>
         <translation>Die Anmeldung bei Sporely Cloud ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4023"/>
+        <location filename="../ui/main_window.py" line="4075"/>
         <source>Could not sign out of Sporely Cloud.</source>
         <translation>Die Abmeldung von Sporely Cloud ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4033"/>
+        <location filename="../ui/main_window.py" line="4087"/>
         <source>Signed out on this computer, but Sporely Cloud did not confirm that the session was ended.</source>
         <translation>Auf diesem Computer abgemeldet, aber Sporely Cloud hat nicht bestätigt, dass die Sitzung beendet wurde.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4042"/>
+        <location filename="../ui/main_window.py" line="4096"/>
         <source>Signed out on this computer. A browser sign-in cannot be ended from the desktop app; it stays valid at Sporely Cloud until it expires.</source>
         <translation>Auf diesem Computer abgemeldet. Eine Anmeldung über den Browser kann nicht aus der Desktop-App beendet werden; sie bleibt bei Sporely Cloud gültig, bis sie abläuft.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4108"/>
+        <location filename="../ui/main_window.py" line="4162"/>
         <source>Could not reset the cloud account link.</source>
         <translation>Die Verknüpfung mit dem Cloud-Konto konnte nicht zurückgesetzt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4164"/>
+        <location filename="../ui/main_window.py" line="4218"/>
         <source>iNaturalist login failed.</source>
         <translation>Die Anmeldung bei iNaturalist ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4191"/>
+        <location filename="../ui/main_window.py" line="4245"/>
         <source>Could not load the Artportalen login helper.</source>
         <translation>Die Anmeldung für Artportalen konnte nicht geladen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4196"/>
+        <location filename="../ui/main_window.py" line="4250"/>
         <source>Artportalen login failed.</source>
         <translation>Die Anmeldung bei Artportalen ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4206"/>
+        <location filename="../ui/main_window.py" line="4260"/>
         <source>Could not load the login module.</source>
         <translation>Das Anmeldemodul konnte nicht geladen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4215"/>
+        <location filename="../ui/main_window.py" line="4269"/>
         <source>Artsobservasjoner login failed.</source>
         <translation>Die Anmeldung bei Artsobservasjoner ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4283"/>
+        <location filename="../ui/main_window.py" line="4337"/>
         <source>Could not sign out of {service}.</source>
         <translation>Die Abmeldung von {service} ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4321"/>
+        <location filename="../ui/main_window.py" line="4375"/>
         <source>Some saved passwords could not be removed. Remove them in your system&apos;s password or credential manager.</source>
         <translation>Einige gespeicherte Passwörter konnten nicht entfernt werden. Entferne sie in der Passwort- oder Schlüsselbundverwaltung deines Systems.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4089"/>
+        <location filename="../ui/main_window.py" line="4143"/>
         <source>Reset Cloud Account Link?</source>
         <translation>Verknüpfung mit dem Cloud-Konto zurücksetzen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4091"/>
+        <location filename="../ui/main_window.py" line="4145"/>
         <source>This will clear the cloud account link and allow you to sign in with a different account.
 
 Your local data will remain unchanged. Cloud sync status will be reset, and data will need to be synced again after signing into the new account.</source>
@@ -445,27 +445,27 @@ Your local data will remain unchanged. Cloud sync status will be reset, and data
 Deine lokalen Daten bleiben unverändert. Der Cloud-Synchronisierungsstatus wird zurückgesetzt, und die Daten müssen nach der Anmeldung beim neuen Konto erneut synchronisiert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4131"/>
+        <location filename="../ui/main_window.py" line="4185"/>
         <source>Cloud account link has been cleared. You can now sign in with a different account.</source>
         <translation>Die Verknüpfung mit dem Cloud-Konto wurde gelöscht. Du kannst dich jetzt mit einem anderen Konto anmelden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4144"/>
+        <location filename="../ui/main_window.py" line="4198"/>
         <source>Missing iNaturalist Client ID.</source>
         <translation>Fehlende iNaturalist Client-ID.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4147"/>
+        <location filename="../ui/main_window.py" line="4201"/>
         <source>Waiting for browser...</source>
         <translation>Warte auf den Browser...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4291"/>
+        <location filename="../ui/main_window.py" line="4345"/>
         <source>Remove saved passwords?</source>
         <translation>Gespeicherte Passwörter entfernen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4293"/>
+        <location filename="../ui/main_window.py" line="4347"/>
         <source>Remove saved passwords for Sporely Cloud, Artsobservasjoner, and Artportalen from this device&apos;s secure credential store?
 
 Existing session cookies and access tokens will be kept.</source>
@@ -474,191 +474,191 @@ Existing session cookies and access tokens will be kept.</source>
 Bestehende Sitzungscookies und Zugriffstoken bleiben erhalten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4330"/>
+        <location filename="../ui/main_window.py" line="4384"/>
         <source>Saved passwords were removed. Existing session cookies and access tokens were kept.</source>
         <translation>Die gespeicherten Passwörter wurden entfernt. Bestehende Sitzungscookies und Zugriffstoken wurden beibehalten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2872"/>
+        <location filename="../ui/main_window.py" line="2918"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2873"/>
-        <location filename="../ui/main_window.py" line="3909"/>
+        <location filename="../ui/main_window.py" line="2919"/>
+        <location filename="../ui/main_window.py" line="3955"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2990"/>
+        <location filename="../ui/main_window.py" line="3036"/>
         <source>Websites</source>
         <translation>Webseiten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3005"/>
+        <location filename="../ui/main_window.py" line="3051"/>
         <source>Publish target</source>
         <translation>Veröffentlichungsziel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3005"/>
+        <location filename="../ui/main_window.py" line="3051"/>
         <source>Status</source>
         <translation>Status</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3038"/>
-        <location filename="../ui/main_window.py" line="3108"/>
-        <location filename="../ui/main_window.py" line="3878"/>
-        <location filename="../ui/main_window.py" line="3892"/>
-        <location filename="../ui/main_window.py" line="4170"/>
+        <location filename="../ui/main_window.py" line="3084"/>
+        <location filename="../ui/main_window.py" line="3154"/>
+        <location filename="../ui/main_window.py" line="3924"/>
+        <location filename="../ui/main_window.py" line="3938"/>
+        <location filename="../ui/main_window.py" line="4224"/>
         <source>Log in</source>
         <translation>Anmelden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3165"/>
+        <location filename="../ui/main_window.py" line="3211"/>
         <source>Publish content</source>
         <translation>Veröffentlichungsinhalt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3270"/>
+        <location filename="../ui/main_window.py" line="3316"/>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3187"/>
+        <location filename="../ui/main_window.py" line="3233"/>
         <source>Show measures on images</source>
         <translation>Messungen auf Bildern anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3189"/>
+        <location filename="../ui/main_window.py" line="3235"/>
         <source>Include measures on published images
 Note: This will override current View settings for each image</source>
         <translation>Messungen in veröffentlichten Bildern einblenden
 Hinweis: Dies überschreibt die aktuellen Ansichtseinstellungen für jedes Bild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3195"/>
+        <location filename="../ui/main_window.py" line="3241"/>
         <source>Show scale bar on images</source>
         <translation>Maßstabsbalken auf Bildern anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3196"/>
+        <location filename="../ui/main_window.py" line="3242"/>
         <source>Shows a scale bar, defined in the Measure module</source>
         <translation>Zeigt einen Maßstabsbalken an, der im Modul „Messen“ definiert ist</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3200"/>
+        <location filename="../ui/main_window.py" line="3246"/>
         <source>Include spore stats in comment</source>
         <translation>Sporenstatistik im Kommentar einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3201"/>
+        <location filename="../ui/main_window.py" line="3247"/>
         <source>Adds spore stats to your notes.</source>
         <translation>Fügt Ihren Notizen Sporenstatistiken hinzu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3205"/>
+        <location filename="../ui/main_window.py" line="3251"/>
         <source>Include measure plots</source>
         <translation>Messdiagramme einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3206"/>
+        <location filename="../ui/main_window.py" line="3252"/>
         <source>Uploads an image of the plot in the Analysis module.</source>
         <translation>Lädt ein Bild des Diagramms im Analysemodul hoch.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3210"/>
+        <location filename="../ui/main_window.py" line="3256"/>
         <source>Include thumbnail gallery</source>
         <translation>Miniaturbild-Galerie einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3211"/>
+        <location filename="../ui/main_window.py" line="3257"/>
         <source>Adds a mosaic gallery image (Same as Export gallery in Analysis).</source>
         <translation>Fügt ein Mosaik-Galeriebild hinzu (wie „Galerie exportieren“ in Analyse).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3714"/>
+        <location filename="../ui/main_window.py" line="3760"/>
         <source>Logged in</source>
         <translation>Angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3902"/>
+        <location filename="../ui/main_window.py" line="3948"/>
         <source>Sporely Cloud Sign-In</source>
         <translation>Sporely Cloud-Anmeldung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3908"/>
+        <location filename="../ui/main_window.py" line="3954"/>
         <source>Waiting for browser sign-in…</source>
         <translation>Warte auf Browser-Anmeldung…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3960"/>
+        <location filename="../ui/main_window.py" line="4012"/>
         <source>This database belongs to another Sporely Cloud account.</source>
         <translation>Diese Datenbank gehört zu einem anderen Sporely-Cloud-Konto.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3962"/>
+        <location filename="../ui/main_window.py" line="4014"/>
         <source>Could not save the Sporely Cloud login.</source>
         <translation>Die Anmeldung bei Sporely Cloud konnte nicht gespeichert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3967"/>
+        <location filename="../ui/main_window.py" line="4019"/>
         <source>Cloud sync sign-in failed. Please sign in again.</source>
         <translation>Cloud-Synchronisierung fehlgeschlagen. Bitte melde dich erneut an.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4138"/>
+        <location filename="../ui/main_window.py" line="4192"/>
         <source>No upload targets are configured.</source>
         <translation>Es sind keine Upload-Ziele konfiguriert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3176"/>
+        <location filename="../ui/main_window.py" line="3222"/>
         <source>License</source>
         <translation>Lizenz</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2711"/>
-        <location filename="../ui/main_window.py" line="2712"/>
+        <location filename="../ui/main_window.py" line="2757"/>
+        <location filename="../ui/main_window.py" line="2758"/>
         <source>Artsobservasjoner</source>
         <translation>Artsobservasjoner</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2996"/>
+        <location filename="../ui/main_window.py" line="3042"/>
         <source>Norway/Sweden biotope and substrate choices are selected automatically from the observation coordinates.</source>
         <translation>Biotop- und Substratauswahl für Norwegen/Schweden wird automatisch aus den Beobachtungskoordinaten gewählt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3233"/>
+        <location filename="../ui/main_window.py" line="3279"/>
         <source>Image copyright</source>
         <translation>Bildurheberrecht</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3182"/>
+        <location filename="../ui/main_window.py" line="3228"/>
         <source>Adds a visible watermark on published images. The selected license still applies even if watermark is off.</source>
         <translation>Fügt veröffentlichten Bildern ein sichtbares Wasserzeichen hinzu. Die gewählte Lizenz gilt auch dann, wenn das Wasserzeichen deaktiviert ist.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3220"/>
+        <location filename="../ui/main_window.py" line="3266"/>
         <source>Include watermark</source>
         <translation>Wasserzeichen hinzufügen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3472"/>
-        <location filename="../ui/main_window.py" line="3479"/>
+        <location filename="../ui/main_window.py" line="3518"/>
+        <location filename="../ui/main_window.py" line="3525"/>
         <source>Select the image license for watermark/upload.</source>
         <translation>Bildlizenz für Wasserzeichen/Upload auswählen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3719"/>
+        <location filename="../ui/main_window.py" line="3765"/>
         <source>Logged in to {target}</source>
         <translation>Angemeldet bei {target}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="3725"/>
+        <location filename="../ui/main_window.py" line="3771"/>
         <source>Logged in to one or more services</source>
         <translation>Bei einem oder mehreren Diensten angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4183"/>
+        <location filename="../ui/main_window.py" line="4237"/>
         <source>Missing Mushroom Observer app key or user API key.</source>
         <translation>Mushroom Observer App-Schlussel oder Benutzer-API-Schlussel fehlt.</translation>
     </message>
@@ -1819,514 +1819,615 @@ Diese Aktion kann nicht rückgängig gemacht werden.</translation>
 <context>
     <name>CloudConflictDialog</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="661"/>
-        <source>Apply this choice to all remaining conflicts</source>
-        <translation>Diese Auswahl auf alle verbleibenden Konflikte anwenden</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1253"/>
+        <source>Location (coordinates)</source>
+        <translation>Ort (Koordinaten)</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="667"/>
+        <source>Previous observation</source>
+        <translation>Vorherige Beobachtung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="671"/>
+        <source>Next observation</source>
+        <translation>Nächste Beobachtung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="691"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1149"/>
+        <source>This computer</source>
+        <translation>Dieser Computer</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="691"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1149"/>
+        <source>Sporely Cloud</source>
+        <translation>Sporely Cloud</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="692"/>
+        <source>Click the one to keep</source>
+        <translation>Klick an, was bleiben soll</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="697"/>
+        <source>Use all from this computer</source>
+        <translation>Alles von diesem Computer</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="700"/>
+        <source>Use all from the cloud</source>
+        <translation>Alles aus der Cloud</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="708"/>
+        <source>Copy what only one side has, clear the rest</source>
+        <translation>Kopieren, was nur eine Seite hat, Rest zurücksetzen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="710"/>
+        <source>Also show what is the same</source>
+        <translation>Auch Gleiches anzeigen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="713"/>
+        <source>Compare again</source>
+        <translation>Erneut vergleichen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="716"/>
+        <source>More</source>
+        <translation>Mehr</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="723"/>
+        <source>Decide later</source>
+        <translation>Später entscheiden</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="725"/>
-        <source>Observation local #{local_id} · cloud {cloud_id}</source>
-        <translation>Beobachtung lokal #{local_id} · Cloud {cloud_id}</translation>
+        <source>Closes without changing this observation. It is shown again at a later sync.</source>
+        <translation>Schließt, ohne diese Beobachtung zu ändern. Sie wird bei einer späteren Synchronisierung wieder angezeigt.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1023"/>
-        <source>Needs your choice</source>
-        <translation>Deine Auswahl ist erforderlich</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="730"/>
+        <source>Apply</source>
+        <translation>Anwenden</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1028"/>
-        <source>This device — {value}</source>
-        <translation>Dieses Gerät – {value}</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="802"/>
+        <source>Observation {number} of {count}</source>
+        <translation>Beobachtung {number} von {count}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1029"/>
-        <source>Sporely Cloud — {value}</source>
-        <translation>Sporely Cloud — {value}</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="874"/>
+        <source>This observation could not be compared</source>
+        <translation>Diese Beobachtung konnte nicht verglichen werden</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1087"/>
-        <source>Identity conflict — automatic resolution unavailable</source>
-        <translation>Identitätskonflikt – automatische Lösung nicht verfügbar</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="893"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1086"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1335"/>
+        <source>This computer: {local} · Sporely Cloud: {cloud}</source>
+        <translation>Dieser Computer: {local} · Sporely Cloud: {cloud}</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1066"/>
+        <source>No field photos</source>
+        <translation>Keine Feldfotos</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1079"/>
+        <source>Field photos</source>
+        <translation>Feldfotos</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1080"/>
+        <source>{count} more</source>
+        <translation>{count} weitere</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1084"/>
+        <source>Field photo</source>
+        <translation>Feldfoto</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1084"/>
+        <source>Microscope photo</source>
+        <translation>Mikroskopfoto</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1090"/>
+        <source>Perhaps the same photo as in another row</source>
+        <translation>Vielleicht dasselbe Foto wie in einer anderen Zeile</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1092"/>
+        <source>The photo order differs. This computer&apos;s order is used.</source>
+        <translation>Die Fotoreihenfolge ist verschieden. Die dieses Computers gilt.</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1102"/>
+        <source>Same on both sides</source>
+        <translation>Auf beiden Seiten gleich</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="1110"/>
-        <source>Informational only — image order differs. Desktop order {local} will be used automatically; cloud order is {remote}.</source>
-        <translation>Nur zur Information – die Reihenfolge der Bilder ist unterschiedlich. Desktop-Reihenfolge {local} wird automatisch verwendet; Cloud-Reihenfolge ist {remote}.</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1346"/>
+        <source>Copy to the cloud</source>
+        <translation>In die Cloud kopieren</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1111"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1347"/>
+        <source>Leave it only on this computer</source>
+        <translation>Nur auf diesem Computer lassen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1112"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1348"/>
+        <source>Not in the cloud</source>
+        <translation>Nicht in der Cloud</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1115"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1355"/>
+        <source>Copy to this computer</source>
+        <translation>Auf diesen Computer kopieren</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1116"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1356"/>
+        <source>Leave it only in the cloud</source>
+        <translation>Nur in der Cloud lassen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1119"/>
+        <source>On this computer it is in {observation}</source>
+        <translation>Auf diesem Computer ist es in {observation}</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1121"/>
+        <source>Moved here in the cloud</source>
+        <translation>In der Cloud hierher verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1122"/>
+        <source>Move it here on this computer too</source>
+        <translation>Auch auf diesem Computer hierher verschieben</translation>
     </message>
     <message>
         <location filename="../ui/cloud_conflict_dialog.py" line="1123"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1238"/>
-        <source>Upload to Sporely Cloud</source>
-        <translation>Hochladen auf Sporely Cloud</translation>
+        <source>Do not move it on this computer</source>
+        <translation>Auf diesem Computer nicht verschieben</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1124"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1239"/>
-        <source>Keep only on this device</source>
-        <translation>Nur auf diesem Gerät aufbewahren</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1125"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1359"/>
+        <source>Not on this computer</source>
+        <translation>Nicht auf diesem Computer</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1134"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1247"/>
-        <source>Download to this device</source>
-        <translation>Auf dieses Gerät herunterladen</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1165"/>
+        <source>Empty</source>
+        <translation>Leer</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1135"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1248"/>
-        <source>Keep only in Sporely Cloud</source>
-        <translation>Nur in Sporely Cloud aufbewahren</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1170"/>
+        <source>Last synced: {value}</source>
+        <translation>Zuletzt synchronisiert: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1150"/>
-        <source>Photo metadata differences</source>
-        <translation>Unterschiede in den Fotometadaten</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1202"/>
+        <source>Replaces changes made in the cloud: {fields}</source>
+        <translation>Ersetzt Änderungen aus der Cloud: {fields}</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1153"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1205"/>
+        <source>Replaces changes made on this computer: {fields}</source>
+        <translation>Ersetzt Änderungen von diesem Computer: {fields}</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1208"/>
+        <source>Not known which side changed</source>
+        <translation>Unbekannt, welche Seite geändert wurde</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1256"/>
+        <source>Follows the species, unless you choose</source>
+        <translation>Folgt der Art, wenn du nicht selbst wählst</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1258"/>
+        <source>Follows the location, unless you choose</source>
+        <translation>Folgt dem Ort, wenn du nicht selbst wählst</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1268"/>
+        <source>Cleared if this computer&apos;s location is chosen</source>
+        <translation>Wird geleert, wenn der Ort dieses Computers gewählt wird</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1270"/>
+        <source>Cleared if this computer&apos;s species is chosen</source>
+        <translation>Wird geleert, wenn die Art dieses Computers gewählt wird</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1279"/>
+        <source>Red List category</source>
+        <translation>Rote-Liste-Kategorie</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1280"/>
+        <source>Red List categories by country</source>
+        <translation>Rote-Liste-Kategorien nach Land</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1281"/>
+        <source>Country</source>
+        <translation>Land</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1282"/>
+        <source>Citation</source>
+        <translation>Zitat</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1283"/>
+        <source>Author</source>
+        <translation>Autor</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1284"/>
+        <source>Data provider</source>
+        <translation>Datenanbieter</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1285"/>
+        <source>Source type</source>
+        <translation>Quellentyp</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1286"/>
+        <source>Uncertain identification</source>
+        <translation>Unsichere Bestimmung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1287"/>
+        <source>Not spontaneous</source>
+        <translation>Nicht spontan</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1288"/>
+        <source>Determination method</source>
+        <translation>Bestimmungsmethode</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1289"/>
+        <source>Interesting comment</source>
+        <translation>Interessanter Kommentar</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1290"/>
+        <source>Spore data visibility</source>
+        <translation>Sichtbarkeit der Sporendaten</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1291"/>
+        <source>Automatic threshold</source>
+        <translation>Automatischer Schwellenwert</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1292"/>
+        <source>AI suggestion: service</source>
+        <translation>KI-Vorschlag: Dienst</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1293"/>
+        <source>AI suggestion: taxon</source>
+        <translation>KI-Vorschlag: Taxon</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1294"/>
+        <source>AI suggestion: name</source>
+        <translation>KI-Vorschlag: Name</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1295"/>
+        <source>AI suggestion: probability</source>
+        <translation>KI-Vorschlag: Wahrscheinlichkeit</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1296"/>
+        <source>AI suggestion: time</source>
+        <translation>KI-Vorschlag: Zeitpunkt</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1297"/>
+        <source>Habitat type (NiN)</source>
+        <translation>Lebensraumtyp (NiN)</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1298"/>
+        <source>Habitat type note</source>
+        <translation>Notiz zum Lebensraumtyp</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1299"/>
+        <source>Substrate</source>
+        <translation>Substrat</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1300"/>
+        <source>Substrate note</source>
+        <translation>Notiz zum Substrat</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1301"/>
+        <source>Grows on</source>
+        <translation>Wächst auf</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1302"/>
+        <source>Host genus</source>
+        <translation>Wirtsgattung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1303"/>
+        <source>Host species</source>
+        <translation>Wirtsart</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1304"/>
+        <source>Host common name</source>
+        <translation>Deutscher Name des Wirts</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1305"/>
+        <source>Artsobservasjoner ID</source>
+        <translation>Artsobservasjoner-ID</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1306"/>
+        <source>Artportalen ID</source>
+        <translation>Artportalen-ID</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1307"/>
+        <source>iNaturalist ID</source>
+        <translation>iNaturalist-ID</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1308"/>
+        <source>Mushroom Observer ID</source>
+        <translation>Mushroom-Observer-ID</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1331"/>
+        <source>Measurement</source>
+        <translation>Messung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1334"/>
+        <source>The rotation in the gallery differs. This computer&apos;s is used.</source>
+        <translation>Die Drehung in der Galerie ist verschieden. Die dieses Computers gilt.</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1354"/>
+        <source>Delete it in the cloud too</source>
+        <translation>Auch in der Cloud löschen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1358"/>
+        <source>Deleted on this computer</source>
+        <translation>Auf diesem Computer gelöscht</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1407"/>
+        <source>Photo</source>
+        <translation>Foto</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1428"/>
+        <source>Lines not moved</source>
+        <translation>Linien nicht verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1429"/>
+        <source>No lines</source>
+        <translation>Keine Linien</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1430"/>
+        <source>Length line moved</source>
+        <translation>Längenlinie verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1431"/>
+        <source>Width line moved</source>
+        <translation>Breitenlinie verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1432"/>
+        <source>Both lines moved</source>
+        <translation>Beide Linien verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1433"/>
+        <source>Length line moved differently</source>
+        <translation>Längenlinie anders verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1434"/>
+        <source>Width line moved differently</source>
+        <translation>Breitenlinie anders verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1435"/>
+        <source>Both lines moved differently</source>
+        <translation>Beide Linien anders verschoben</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1436"/>
+        <source>The lines are placed differently</source>
+        <translation>Die Linien liegen verschieden</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1471"/>
+        <source>Unsupported image data</source>
+        <translation>Bildformat wird nicht unterstützt</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1504"/>
+        <source>Photos or measurements are linked in ways that contradict each other, so this cannot be settled here. Choose “Decide later”.</source>
+        <translation>Fotos oder Messungen sind widersprüchlich verknüpft, deshalb lässt sich das hier nicht klären. Wähle „Später entscheiden“.</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1509"/>
+        <source>The spore statistics differ, but the measurements behind them are missing, so this cannot be settled here. Choose “Decide later”.</source>
+        <translation>Die Sporenstatistik ist verschieden, aber die Messungen dahinter fehlen, deshalb lässt sich das hier nicht klären. Wähle „Später entscheiden“.</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1513"/>
+        <source>The spore statistics are calculated again when you apply.</source>
+        <translation>Die Sporenstatistik wird beim Anwenden neu berechnet.</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1543"/>
+        <source>1 choice left</source>
+        <translation>Noch 1 Auswahl</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1544"/>
+        <source>{count} choices left</source>
+        <translation>Noch {count} Auswahlen</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1174"/>
+        <source>another observation</source>
+        <translation>einer anderen Beobachtung</translation>
+    </message>
+    <message>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1220"/>
         <source>Image order</source>
         <translation>Bildreihenfolge</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1154"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1221"/>
         <source>Image type</source>
         <translation>Bildtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1155"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1222"/>
         <source>Microscope category</source>
         <translation>Mikroskopkategorie</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1156"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1223"/>
         <source>Microscope objective</source>
         <translation>Mikroskopobjektiv</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1157"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1224"/>
         <source>Scale</source>
         <translation>Maßstab</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1158"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1225"/>
         <source>Mount medium</source>
         <translation>Einbettungsmedium</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1159"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1226"/>
         <source>Stain</source>
         <translation>Färbung</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1160"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1227"/>
         <source>Sample type</source>
         <translation>Probentyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1161"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1228"/>
         <source>Sample source</source>
         <translation>Probenquelle</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1162"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1229"/>
         <source>Contrast method</source>
         <translation>Kontrastmethode</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1163"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1230"/>
         <source>Notes</source>
         <translation>Notizen</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1164"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1231"/>
         <source>GPS source</source>
         <translation>GPS-Quelle</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1165"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1232"/>
         <source>Crop mode</source>
         <translation>Zuschneidemodus</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1171"/>
-        <source>Previous baseline unavailable</source>
-        <translation>Vorherige Baseline nicht verfügbar</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1176"/>
-        <source>• {field}: this device {local} · cloud {remote}
-  {origin}</source>
-        <translation>• {field}: dieses Gerät {local} · Cloud {remote}
-  {origin}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1197"/>
-        <source>Measurement · local {local_id} · cloud {cloud_id}</source>
-        <translation>Messung · lokal {local_id} · Cloud {cloud_id}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1199"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1200"/>
-        <source>missing</source>
-        <translation>fehlt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1218"/>
-        <source>Added only on this device</source>
-        <translation>Nur auf diesem Gerät hinzugefügt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1219"/>
-        <source>Added only on Sporely Cloud</source>
-        <translation>Nur in Sporely Cloud hinzugefügt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1288"/>
-        <source>Baseline:</source>
-        <translation>Grundlinie:</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1290"/>
-        <source>On this device:</source>
-        <translation>Auf diesem Gerät:</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1292"/>
-        <source>On Sporely Cloud:</source>
-        <translation>Auf Sporely Cloud:</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1380"/>
-        <source>Cannot resolve automatically because image or measurement identities contradict each other. Review later and repair the links first.</source>
-        <translation>Kann nicht automatisch aufgelöst werden, da Bild- oder Messungsidentitäten einander widersprechen. Prüfe dies später und repariere zuerst die Verknüpfungen.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1384"/>
-        <source>Statistics differ without reconstructable measurements. Review the source data before applying.</source>
-        <translation>Die Statistiken unterscheiden sich, aber die Messungen lassen sich nicht rekonstruieren. Prüfe vor dem Anwenden die Quelldaten.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1391"/>
-        <source>Per-item conflict plans cannot be applied blindly to other observations.</source>
-        <translation>Konfliktpläne pro Item können nicht blind auf andere Beobachtungen angewendet werden.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1585"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1714"/>
         <source>Applying selected changes…</source>
         <translation>Ausgewählte Änderungen werden übernommen…</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1617"/>
-        <source>Applied. Presentation policy was not fully applied for {count} image(s); other data is correct.</source>
-        <translation>Angewandt. Die Darstellungseinstellungen wurden für {count} Bild(er) nicht vollständig angewendet; die übrigen Daten sind korrekt.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1622"/>
-        <source>Applied.</source>
-        <translation>Angewandt.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1631"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1752"/>
         <source>Apply failed: {message}. Review the plan and try again.</source>
         <translation>Anwenden fehlgeschlagen: {message}. Prüfe den Plan und versuche es erneut.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="680"/>
-        <source>Review later</source>
-        <translation>Später prüfen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="236"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="173"/>
         <source>Observation</source>
+        <extracomment>Previews are kept at this size: a large field photo on a high-density screen. The dependent unit of a taxon or point row (D0 §4.4, §5.3).</extracomment>
         <translation>Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="527"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="583"/>
         <source>Review cloud sync conflicts</source>
         <translation>Cloud-Synchronisierungskonflikte prüfen</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="554"/>
-        <source>Safe automatic changes have already synced. This screen shows only unresolved differences. Nothing in this review is changed until you confirm a resolution action.</source>
-        <translation>Sichere automatische Änderungen wurden bereits synchronisiert. Dieser Bildschirm zeigt nur ungelöste Unterschiede. In dieser Prüfung wird nichts geändert, bis du eine Auflösungsaktion bestätigst.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="560"/>
-        <source>Review later closes without applying any conflict decision. The observations remain pending and will appear again on a later sync.</source>
-        <translation>„Später prüfen“ schließt den Dialog, ohne eine Konfliktentscheidung anzuwenden. Die Beobachtungen bleiben ausstehend und werden bei einer späteren Synchronisierung erneut angezeigt.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="579"/>
-        <source>Conflicted observations</source>
-        <translation>Widersprüchliche Beobachtungen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="591"/>
-        <source>Select a conflicted observation</source>
-        <translation>Wähle eine Beobachtung mit Konflikt aus</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="620"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="860"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="862"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="864"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="880"/>
         <source>Loading comparison…</source>
         <translation>Vergleich wird geladen…</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="625"/>
-        <source>Field</source>
-        <translation>Feld</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="625"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1267"/>
-        <source>Last synced</source>
-        <translation>Zuletzt synchronisiert</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="625"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="649"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1267"/>
-        <source>On this device</source>
-        <translation>Auf diesem Gerät</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="626"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="650"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1268"/>
-        <source>On Sporely Cloud</source>
-        <translation>Auf Sporely Cloud</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="638"/>
-        <source>Show matching photos and measurements</source>
-        <translation>Übereinstimmende Fotos und Messungen anzeigen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="643"/>
-        <source>Photo and measurement comparison</source>
-        <translation>Foto- und Messungsvergleich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="664"/>
-        <source>Refresh comparison</source>
-        <translation>Vergleich aktualisieren</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="668"/>
-        <source>Prefer this device</source>
-        <translation>Dieses Gerät bevorzugen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="671"/>
-        <source>Prefer Sporely Cloud</source>
-        <translation>Sporely Cloud bevorzugen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="674"/>
-        <source>Keep safe additions</source>
-        <translation>Sichere Ergänzungen behalten</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="677"/>
-        <source>Apply selected changes</source>
-        <translation>Ausgewählte Änderungen anwenden</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="682"/>
-        <source>Close without applying any conflict decision. The observation remains pending and will be shown again on a later sync.</source>
-        <translation>Schließen, ohne eine Konfliktentscheidung anzuwenden. Die Beobachtung bleibt ausstehend und wird bei einer späteren Synchronisierung erneut angezeigt.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="695"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="648"/>
         <source>No unresolved Sporely Cloud conflicts.</source>
         <translation>Keine ungelösten Sporely Cloud-Konflikte.</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="745"/>
-        <source>{fields} fields · {local} local-only · {cloud} cloud-only · {measurements} measurements</source>
-        <translation>{fields}-Felder · {local} nur lokal · {cloud} nur Cloud · {measurements}-Messungen</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="847"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="873"/>
         <source>Authentication expired</source>
         <translation>Authentifizierung abgelaufen</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="847"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="873"/>
         <source>Could not load cloud details</source>
         <translation>Cloud-Details konnten nicht geladen werden</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="880"/>
-        <source>Change labels use the stored last-sync snapshot. “Changed on both sides” means both current versions differ from that snapshot.</source>
-        <translation>Änderungsbezeichnungen verwenden den gespeicherten Snapshot der letzten Synchronisierung. „Beidseitig geändert“ bedeutet, dass beide aktuellen Versionen von diesem Schnappschuss abweichen.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="885"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1220"/>
-        <source>Previous synchronized state is unavailable; current versions differ.</source>
-        <translation>Der vorherige Synchronisierungsstatus ist nicht verfügbar. Aktuelle Versionen unterscheiden sich.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="892"/>
-        <source>Spore statistics will be recomputed automatically from the selected scientific measurements.</source>
-        <translation>Die Sporenstatistik wird automatisch aus den ausgewählten wissenschaftlichen Messungen neu berechnet.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="897"/>
-        <source>Spore statistics differ, but reconstructable measurements are unavailable. Review later is required.</source>
-        <translation>Die Sporenstatistiken sind unterschiedlich, rekonstruierbare Messungen sind jedoch nicht verfügbar. Eine spätere Überprüfung ist erforderlich.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="909"/>
-        <source>No ordinary observation fields differ.</source>
-        <translation>Keine gewöhnlichen Beobachtungsfelder unterscheiden sich.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="911"/>
-        <source>{count} observation field(s) differ.</source>
-        <translation>{count} Beobachtungsfelder unterscheiden sich.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="916"/>
-        <source>{count} photo(s) exist only on this device.</source>
-        <translation>{count}-Foto(s) sind nur auf diesem Gerät vorhanden.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="918"/>
-        <source>{count} photo(s) exist only on Sporely Cloud.</source>
-        <translation>{count}-Fotos gibt es nur auf Sporely Cloud.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="923"/>
-        <source>unknown</source>
-        <translation>unbekannt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="925"/>
-        <source>{count} measurement(s) on microscope image {position} differ from the cloud copy.</source>
-        <translation>{count} Messung(en) auf dem Mikroskopbild {position} unterscheiden sich von der Cloud-Kopie.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="930"/>
-        <source>Possible counterparts are shown separately because their identity is not confirmed.</source>
-        <translation>Mögliche Gegenstücke werden gesondert ausgewiesen, da ihre Identität nicht bestätigt ist.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="984"/>
-        <source>No observation fields differ</source>
-        <translation>Keine Beobachtungsfelder unterscheiden sich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="986"/>
-        <source>Observation field differences</source>
-        <translation>Unterschiede im Beobachtungsfeld</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1082"/>
-        <source>Possible counterpart — identity is not confirmed</source>
-        <translation>Mögliches Gegenstück – Identität ist nicht bestätigt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1103"/>
-        <source>Keep this device metadata</source>
-        <translation>Metadaten dieses Geräts behalten</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1104"/>
-        <source>Keep Sporely Cloud metadata</source>
-        <translation>Sporely Cloud-Metadaten behalten</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1189"/>
-        <source>Measurement comparison</source>
-        <translation>Messvergleich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1168"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1215"/>
-        <source>Changed only on this device</source>
-        <translation>Nur auf diesem Gerät geändert</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1169"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1216"/>
-        <source>Changed only on Sporely Cloud</source>
-        <translation>Nur in Sporely Cloud geändert</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1170"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1217"/>
-        <source>Changed on both sides</source>
-        <translation>Auf beiden Seiten verändert</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1180"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1221"/>
-        <source>Current versions differ</source>
-        <translation>Aktuelle Versionen unterscheiden sich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1229"/>
-        <source>Keep this device value</source>
-        <translation>Wert dieses Geräts behalten</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1230"/>
-        <source>Keep Sporely Cloud value</source>
-        <translation>Sporely Cloud-Wert behalten</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1253"/>
-        <source>Informational only — gallery rotation differs. This device value {local}° will be used automatically; cloud value is {remote}°.</source>
-        <translation>Nur zur Information – die Galerierotation ist unterschiedlich. Der Wert dieses Geräts, {local}°, wird automatisch verwendet; der Cloud-Wert ist {remote}°.</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1267"/>
-        <source>Property</source>
-        <translation>Eigenschaft</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1281"/>
-        <source>Measurement geometry</source>
-        <translation>Messgeometrie</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1297"/>
-        <source>Length</source>
-        <translation>Länge</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1297"/>
-        <source>Width</source>
-        <translation>Breite</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1298"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1404"/>
         <source>Gallery rotation</source>
         <translation>Galerierotation</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1299"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1405"/>
         <source>Measurement type</source>
         <translation>Messtyp</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1300"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="1406"/>
         <source>Measured at</source>
         <translation>Gemessen bei</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1301"/>
-        <source>Owning image</source>
-        <translation>Zugehöriges Bild</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="1302"/>
-        <source>Measurement identity</source>
-        <translation>Messidentität</translation>
     </message>
 </context>
 <context>
@@ -2562,62 +2663,62 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
 <context>
     <name>DatabaseBundleOptionsDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="864"/>
+        <location filename="../ui/main_window.py" line="895"/>
         <source>Select what you want to import:</source>
         <translation>Wähle aus, was du importieren möchtest:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="868"/>
+        <location filename="../ui/main_window.py" line="899"/>
         <source>Observations (field and taxonomy metadata)</source>
         <translation>Beobachtungen (Feld- und Taxonomiemetadaten)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="871"/>
+        <location filename="../ui/main_window.py" line="902"/>
         <source>Images of observations</source>
         <translation>Bilder von Beobachtungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="873"/>
+        <location filename="../ui/main_window.py" line="904"/>
         <source>Spore measurements</source>
         <translation>Sporenmessungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="874"/>
+        <location filename="../ui/main_window.py" line="905"/>
         <source>Calibrations</source>
         <translation>Kalibrierungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="875"/>
+        <location filename="../ui/main_window.py" line="906"/>
         <source>Reference values</source>
         <translation>Referenzwerte</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="889"/>
+        <location filename="../ui/main_window.py" line="920"/>
         <source>Thumbnails are not included; they will be regenerated by the app.</source>
         <translation>Vorschaubilder sind nicht enthalten; sie werden von der App neu erstellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="895"/>
+        <location filename="../ui/main_window.py" line="926"/>
         <source>Calibration bundles automatically include calibration images and objective profiles.</source>
         <translation>Kalibrierungspakete enthalten automatisch Kalibrierungsbilder und Objektivprofile.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="902"/>
+        <location filename="../ui/main_window.py" line="933"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="903"/>
+        <location filename="../ui/main_window.py" line="934"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="937"/>
+        <location filename="../ui/main_window.py" line="968"/>
         <source>Nothing Selected</source>
         <translation>Nichts ausgewählt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="937"/>
+        <location filename="../ui/main_window.py" line="968"/>
         <source>Select at least one item.</source>
         <translation>Wähle mindestens ein Element aus.</translation>
     </message>
@@ -2625,188 +2726,204 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
 <context>
     <name>DatabaseSettingsDialog</name>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="49"/>
+        <location filename="../ui/database_settings_dialog.py" line="65"/>
         <source>Contrast methods</source>
         <translation>Kontrastmethoden</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="50"/>
+        <location filename="../ui/database_settings_dialog.py" line="66"/>
         <source>Mount media</source>
         <translation>Einbettungsmedien</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="51"/>
+        <location filename="../ui/database_settings_dialog.py" line="67"/>
         <source>Stains</source>
         <translation>Faerbungen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="52"/>
+        <location filename="../ui/database_settings_dialog.py" line="68"/>
         <source>Sample types</source>
         <translation>Probentypen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="54"/>
+        <location filename="../ui/database_settings_dialog.py" line="70"/>
         <source>Measure categories</source>
         <translation>Messkategorien</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="57"/>
+        <location filename="../ui/database_settings_dialog.py" line="73"/>
         <source>BF - Brightfield</source>
         <translation>BF - Hellfeld</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="58"/>
+        <location filename="../ui/database_settings_dialog.py" line="74"/>
         <source>DF - Darkfield</source>
         <translation>DF - Dunkelfeld</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="59"/>
+        <location filename="../ui/database_settings_dialog.py" line="75"/>
         <source>DIC - Differential interference contrast</source>
         <translation>DIC - Differentialinterferenzkontrast</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="60"/>
+        <location filename="../ui/database_settings_dialog.py" line="76"/>
         <source>Oblique - side illumination / oblique lighting</source>
         <translation>Oblique - side illumination / oblique lighting</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="61"/>
+        <location filename="../ui/database_settings_dialog.py" line="77"/>
         <source>Phase - Phase contrast</source>
         <translation>Phase - Phasenkontrast</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="62"/>
+        <location filename="../ui/database_settings_dialog.py" line="78"/>
         <source>HMC - Hoffman modulation contrast</source>
         <translation>HMC - Hoffman-Modulationskontrast</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="65"/>
+        <location filename="../ui/database_settings_dialog.py" line="81"/>
         <source>Water - neutral reference measurements</source>
         <translation>Wasser - neutrale Referenzmessungen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="66"/>
+        <location filename="../ui/database_settings_dialog.py" line="82"/>
         <source>KOH - clearing tissue, pigment reactions</source>
         <translation>KOH - klaert Gewebe, Pigmentreaktionen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="67"/>
+        <location filename="../ui/database_settings_dialog.py" line="83"/>
         <source>NH₃ - pigment reactions</source>
         <translation>NH₃ - Pigmentreaktionen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="73"/>
+        <location filename="../ui/database_settings_dialog.py" line="89"/>
         <source>Congo Red - wall staining / contrast</source>
         <translation>Kongorot - Wandfaerbung / Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="74"/>
+        <location filename="../ui/database_settings_dialog.py" line="90"/>
         <source>Cotton Blue - chitin staining</source>
         <translation>Baumwollblau - Chitinfaerbung</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="75"/>
+        <location filename="../ui/database_settings_dialog.py" line="91"/>
         <source>Lactofuchsin - strong general fungal stain</source>
         <translation>Lactofuchsin - starke allgemeine Pilzfaerbung</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="68"/>
+        <location filename="../ui/database_settings_dialog.py" line="84"/>
         <source>Glycerine - semi-permanent mounts</source>
         <translation>Glycerin - semipermanente Praeparate</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="53"/>
+        <location filename="../ui/database_settings_dialog.py" line="69"/>
         <source>Sample sources</source>
         <translation>Probenquellen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="69"/>
+        <location filename="../ui/database_settings_dialog.py" line="85"/>
         <source>L4 - alkaline glycerol mount with KOH, NaCl, and glycerol for clearer, slower-drying fungal mounts. Clémençon (1972), Zeitschrift für Pilzkunde 38: 49–53.</source>
         <translation>L4 - alkalisches Glycerinmedium mit KOH, NaCl und Glycerin für klarere Pilzpräparate, die langsamer austrocknen. Clémençon (1972), Zeitschrift für Pilzkunde 38: 49–53.</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="72"/>
+        <location filename="../ui/database_settings_dialog.py" line="88"/>
         <source>Melzer - iodine reagent for amyloid and dextrinoid reactions in spores and other fungal structures.</source>
         <translation>Melzer - Jodreagenz für amyloide und dextrinoide Reaktionen in Sporen und anderen Pilzstrukturen.</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="76"/>
+        <location filename="../ui/database_settings_dialog.py" line="92"/>
         <source>Cresyl Blue - basic oxazine stain that can show metachromatic shifts and improve contrast in walls and cell contents.</source>
         <translation>Cresyl Blue - basischer Oxazinfarbstoff, der metachromatische Verschiebungen zeigen und den Kontrast in Wänden und Zellinhalten verbessern kann.</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="77"/>
+        <location filename="../ui/database_settings_dialog.py" line="93"/>
         <source>Trypan Blue - blue diazo counterstain used to increase contrast in fungal tissues and damaged cells.</source>
         <translation>Trypan Blue - blauer Diazogegenfarbstoff zur Erhöhung des Kontrasts in Pilzgeweben und geschädigten Zellen.</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="78"/>
+        <location filename="../ui/database_settings_dialog.py" line="94"/>
         <source>Chlorazol Black E - dark direct dye with strong affinity for chitin-rich fungal walls, septa, and fine outlines.</source>
         <translation>Chlorazol Black E - dunkler Direktfarbstoff mit starker Affinität zu chitinreichen Pilzwänden, Septen und feinen Konturen.</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="83"/>
+        <location filename="../ui/database_settings_dialog.py" line="99"/>
         <source>Database Settings</source>
         <translation>Datenbankeinstellungen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="90"/>
+        <location filename="../ui/database_settings_dialog.py" line="106"/>
         <source>Predefined tags can be toggled on/off. Add custom tags as you like</source>
         <translation>Vordefinierte Tags können ein-/ausgeschaltet werden. Eigene Tags können nach Bedarf hinzugefügt werden</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="103"/>
-        <location filename="../ui/database_settings_dialog.py" line="113"/>
+        <location filename="../ui/database_settings_dialog.py" line="119"/>
+        <location filename="../ui/database_settings_dialog.py" line="129"/>
         <source>Browse</source>
         <translation>Durchsuchen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="108"/>
+        <location filename="../ui/database_settings_dialog.py" line="124"/>
         <source>Database folder:</source>
         <translation>Datenbankordner:</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="118"/>
+        <location filename="../ui/database_settings_dialog.py" line="134"/>
         <source>Images folder:</source>
         <translation>Bilderordner:</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="122"/>
+        <location filename="../ui/database_settings_dialog.py" line="138"/>
         <source>Microscope tags</source>
         <translation>Mikroskop-Tags</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="134"/>
+        <location filename="../ui/database_settings_dialog.py" line="150"/>
         <source>Add custom tag</source>
         <translation>Benutzerdefiniertes Tag hinzufügen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="136"/>
+        <location filename="../ui/database_settings_dialog.py" line="152"/>
         <source>Remove selected</source>
         <translation>Ausgewähltes entfernen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="151"/>
+        <location filename="../ui/database_settings_dialog.py" line="167"/>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="269"/>
+        <location filename="../ui/database_settings_dialog.py" line="285"/>
         <source>New tag</source>
         <translation>Neues Tag</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="329"/>
+        <location filename="../ui/database_settings_dialog.py" line="345"/>
         <source>Select Database Folder</source>
         <translation>Datenbankordner auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="337"/>
+        <location filename="../ui/database_settings_dialog.py" line="353"/>
         <source>Select Images Folder</source>
         <translation>Bilderordner auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/database_settings_dialog.py" line="412"/>
+        <location filename="../ui/database_settings_dialog.py" line="379"/>
+        <location filename="../ui/database_settings_dialog.py" line="389"/>
+        <source>Database Folder</source>
+        <translation>Datenbankordner</translation>
+    </message>
+    <message>
+        <location filename="../ui/database_settings_dialog.py" line="380"/>
+        <source>Sporely is publishing. Change the folders when it has finished.</source>
+        <translation>Sporely veröffentlicht gerade. Ändere die Ordner, wenn der Vorgang fertig ist.</translation>
+    </message>
+    <message>
+        <location filename="../ui/database_settings_dialog.py" line="390"/>
+        <source>Sporely Cloud is syncing. Change the folders when it has finished.</source>
+        <translation>Sporely Cloud synchronisiert gerade. Ändere die Ordner, wenn der Vorgang fertig ist.</translation>
+    </message>
+    <message>
+        <location filename="../ui/database_settings_dialog.py" line="447"/>
         <source>Database Move Failed</source>
         <translation>Verschieben der Datenbank fehlgeschlagen</translation>
     </message>
@@ -3037,77 +3154,77 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
 <context>
     <name>EditObservationPage</name>
     <message>
-        <location filename="../ui/edit_page.py" line="161"/>
+        <location filename="../ui/edit_page.py" line="163"/>
         <source>Choose an observation to edit it.</source>
         <translation>Wähle eine Beobachtung, um sie zu bearbeiten.</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="248"/>
+        <location filename="../ui/edit_page.py" line="250"/>
         <source>Edit could not save</source>
         <translation>Bearbeiten konnte nicht speichern</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="249"/>
+        <location filename="../ui/edit_page.py" line="251"/>
         <source>Your last change could not be saved: {error}</source>
         <translation>Deine letzte Änderung konnte nicht gespeichert werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="250"/>
+        <location filename="../ui/edit_page.py" line="252"/>
         <source>Try again</source>
         <translation>Erneut versuchen</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="251"/>
+        <location filename="../ui/edit_page.py" line="253"/>
         <source>Discard it</source>
         <translation>Verwerfen</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="306"/>
+        <location filename="../ui/edit_page.py" line="308"/>
         <source>This observation is in Sporely Cloud only. Import it to this computer to edit it here; your changes then sync like any other edit.</source>
         <translation>Diese Beobachtung gibt es nur in Sporely Cloud. Importiere sie auf diesen Computer, um sie hier zu bearbeiten; deine Änderungen werden danach wie jede andere Änderung synchronisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="312"/>
+        <location filename="../ui/edit_page.py" line="314"/>
         <source>Import to this computer</source>
         <translation>Auf diesen Computer importieren</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="357"/>
+        <location filename="../ui/edit_page.py" line="359"/>
         <source>Unidentified</source>
         <translation>Unbestimmt</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="865"/>
+        <location filename="../ui/edit_page.py" line="872"/>
         <source>Saving…</source>
         <translation>Wird gespeichert…</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="1028"/>
+        <location filename="../ui/edit_page.py" line="1035"/>
         <source>Not saved: {error}</source>
         <translation>Nicht gespeichert: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="1030"/>
+        <location filename="../ui/edit_page.py" line="1037"/>
         <source>Unsaved changes…</source>
         <translation>Ungespeicherte Änderungen…</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="1034"/>
+        <location filename="../ui/edit_page.py" line="1041"/>
         <source>Changes save as you go</source>
         <translation>Änderungen werden laufend gespeichert</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="1032"/>
+        <location filename="../ui/edit_page.py" line="1039"/>
         <source>Saved</source>
         <translation>Gespeichert</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="984"/>
+        <location filename="../ui/edit_page.py" line="991"/>
         <source>That service is not available for this observation now.</source>
         <translation>Dieser Dienst ist für diese Beobachtung gerade nicht verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/edit_page.py" line="1037"/>
+        <location filename="../ui/edit_page.py" line="1044"/>
         <source>{status} · “{text}” is not saved: choose a name from the list</source>
         <translation>{status} · „{text}“ ist nicht gespeichert: wähle einen Namen aus der Liste</translation>
     </message>
@@ -3371,7 +3488,7 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
         <translation>Nicht gespeicherte Änderungen</translation>
     </message>
     <message>
-        <location filename="../ui/files_source_page.py" line="653"/>
+        <location filename="../ui/files_source_page.py" line="654"/>
         <source>NEW</source>
         <translation>NEU</translation>
     </message>
@@ -3416,86 +3533,86 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
 <context>
     <name>ImageGalleryWidget</name>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1507"/>
+        <location filename="../ui/image_gallery_widget.py" line="1534"/>
         <source>Edit photo</source>
         <translation>Foto bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1510"/>
+        <location filename="../ui/image_gallery_widget.py" line="1537"/>
         <source>Change microscope settings…</source>
         <translation>Mikroskopeinstellungen ändern…</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1514"/>
+        <location filename="../ui/image_gallery_widget.py" line="1541"/>
         <source>Delete selected photos</source>
         <translation>Ausgewählte Fotos löschen</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1516"/>
+        <location filename="../ui/image_gallery_widget.py" line="1543"/>
         <source>Delete photo</source>
         <translation>Foto löschen</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1520"/>
+        <location filename="../ui/image_gallery_widget.py" line="1547"/>
         <source>Move to observation</source>
         <translation>Zu Beobachtung verschieben</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1528"/>
+        <location filename="../ui/image_gallery_widget.py" line="1555"/>
         <source>Delete {count} cloud copies</source>
         <translation>{count} Cloud-Kopien löschen</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1531"/>
+        <location filename="../ui/image_gallery_widget.py" line="1558"/>
         <source>Delete cloud copy</source>
         <translation>Cloud-Kopie löschen</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1613"/>
         <location filename="../ui/image_gallery_widget.py" line="1640"/>
-        <location filename="../ui/image_gallery_widget.py" line="1643"/>
-        <location filename="../ui/image_gallery_widget.py" line="1649"/>
+        <location filename="../ui/image_gallery_widget.py" line="1667"/>
+        <location filename="../ui/image_gallery_widget.py" line="1670"/>
+        <location filename="../ui/image_gallery_widget.py" line="1676"/>
         <source>Scale bar</source>
         <translation>Maßstabsleiste</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1647"/>
-        <location filename="../ui/image_gallery_widget.py" line="1651"/>
+        <location filename="../ui/image_gallery_widget.py" line="1674"/>
+        <location filename="../ui/image_gallery_widget.py" line="1678"/>
         <source>Micro</source>
         <translation>Mikro</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1658"/>
+        <location filename="../ui/image_gallery_widget.py" line="1685"/>
         <source>(!) needs scale</source>
         <translation>(!) Maßstab fehlt</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1660"/>
+        <location filename="../ui/image_gallery_widget.py" line="1687"/>
         <source>Field</source>
         <translation>Feld</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="1701"/>
+        <location filename="../ui/image_gallery_widget.py" line="1728"/>
         <source>From raw</source>
         <translation>Aus RAW</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="2022"/>
+        <location filename="../ui/image_gallery_widget.py" line="2111"/>
         <source>No preview</source>
         <translation>Keine Vorschau</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="2072"/>
+        <location filename="../ui/image_gallery_widget.py" line="1872"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Cloud-Kopie zum Löschen markiert. Synchronisieren, um die Änderung auf die Cloud anzuwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="2078"/>
+        <location filename="../ui/image_gallery_widget.py" line="1878"/>
         <source>Uploaded to Sporely Cloud</source>
         <translation>In Sporely Cloud hochgeladen</translation>
     </message>
     <message>
-        <location filename="../ui/image_gallery_widget.py" line="2265"/>
+        <location filename="../ui/image_gallery_widget.py" line="2324"/>
         <source>Open in Measure tab</source>
         <translation>Im Tab Messen öffnen</translation>
     </message>
@@ -3503,194 +3620,194 @@ Der Gattungsname muss vollständig ausgeschrieben werden: Die Community-Suche tr
 <context>
     <name>ImageImportDialog</name>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="902"/>
+        <location filename="../ui/image_import_dialog.py" line="909"/>
         <source>Prepare Images</source>
         <translation>Bilder vorbereiten</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1148"/>
+        <location filename="../ui/image_import_dialog.py" line="1155"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1902"/>
+        <location filename="../ui/image_import_dialog.py" line="1911"/>
         <source>Time and GPS</source>
         <translation>Zeit und GPS</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2033"/>
-        <location filename="../ui/image_import_dialog.py" line="3205"/>
+        <location filename="../ui/image_import_dialog.py" line="2042"/>
+        <location filename="../ui/image_import_dialog.py" line="3219"/>
         <source>AI crop</source>
         <translation>KI-Zuschnitt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1283"/>
-        <location filename="../ui/image_import_dialog.py" line="2802"/>
-        <location filename="../ui/image_import_dialog.py" line="2812"/>
-        <location filename="../ui/image_import_dialog.py" line="5516"/>
-        <location filename="../ui/image_import_dialog.py" line="5538"/>
+        <location filename="../ui/image_import_dialog.py" line="1290"/>
+        <location filename="../ui/image_import_dialog.py" line="2811"/>
+        <location filename="../ui/image_import_dialog.py" line="2821"/>
+        <location filename="../ui/image_import_dialog.py" line="5606"/>
+        <location filename="../ui/image_import_dialog.py" line="5628"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1288"/>
+        <location filename="../ui/image_import_dialog.py" line="1295"/>
         <source>Continue</source>
         <translation>Weiter</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1596"/>
+        <location filename="../ui/image_import_dialog.py" line="1605"/>
         <source>Add Images...</source>
         <translation>Bilder hinzufügen...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1612"/>
+        <location filename="../ui/image_import_dialog.py" line="1621"/>
         <source>Scale</source>
         <translation>Maßstab</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1997"/>
-        <location filename="../ui/image_import_dialog.py" line="5881"/>
+        <location filename="../ui/image_import_dialog.py" line="2006"/>
+        <location filename="../ui/image_import_dialog.py" line="5971"/>
         <source>Current pixel dimensions and megapixels for this image.</source>
         <translation>Aktuelle Pixelabmessungen und Megapixel für dieses Bild.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2003"/>
+        <location filename="../ui/image_import_dialog.py" line="2012"/>
         <source>Ideal output resolution from objective scale, NA, and target sampling.</source>
         <translation>Ideale Ausgabeauflösung aus Objektivmaßstab, NA und Zielabtastung.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2020"/>
-        <location filename="../ui/image_import_dialog.py" line="3429"/>
+        <location filename="../ui/image_import_dialog.py" line="2029"/>
+        <location filename="../ui/image_import_dialog.py" line="3475"/>
         <source>Crop (C)</source>
         <translation>Zuschneiden (C)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1800"/>
+        <location filename="../ui/image_import_dialog.py" line="1809"/>
         <source>Multiple images selected</source>
         <translation>Mehrere Bilder ausgewählt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1629"/>
+        <location filename="../ui/image_import_dialog.py" line="1638"/>
         <source>Set from scalebar</source>
         <translation>Von Skala</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1852"/>
+        <location filename="../ui/image_import_dialog.py" line="1861"/>
         <source>Current image</source>
         <translation>Aktuelles Bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1868"/>
+        <location filename="../ui/image_import_dialog.py" line="1877"/>
         <source>Map</source>
         <translation>Karte</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1872"/>
-        <location filename="../ui/image_import_dialog.py" line="1914"/>
+        <location filename="../ui/image_import_dialog.py" line="1881"/>
+        <location filename="../ui/image_import_dialog.py" line="1923"/>
         <source>Date &amp; time:</source>
         <translation>Datum und Uhrzeit:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1873"/>
+        <location filename="../ui/image_import_dialog.py" line="1882"/>
         <source>Camera:</source>
         <translation>Kamera:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1874"/>
+        <location filename="../ui/image_import_dialog.py" line="1883"/>
         <source>ISO:</source>
         <translation>ISO:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1875"/>
+        <location filename="../ui/image_import_dialog.py" line="1884"/>
         <source>Shutter:</source>
         <translation>Verschluss:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1876"/>
+        <location filename="../ui/image_import_dialog.py" line="1885"/>
         <source>F-stop:</source>
         <translation>Blende:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1884"/>
-        <location filename="../ui/image_import_dialog.py" line="1967"/>
+        <location filename="../ui/image_import_dialog.py" line="1893"/>
+        <location filename="../ui/image_import_dialog.py" line="1976"/>
         <source>GPS:</source>
         <translation>GPS:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1921"/>
-        <location filename="../ui/image_import_dialog.py" line="1929"/>
+        <location filename="../ui/image_import_dialog.py" line="1930"/>
+        <location filename="../ui/image_import_dialog.py" line="1938"/>
         <source>Lat:</source>
         <translation>Lat:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1922"/>
-        <location filename="../ui/image_import_dialog.py" line="1947"/>
+        <location filename="../ui/image_import_dialog.py" line="1931"/>
+        <location filename="../ui/image_import_dialog.py" line="1956"/>
         <source>Lon:</source>
         <translation>Lon:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1963"/>
+        <location filename="../ui/image_import_dialog.py" line="1972"/>
         <source>Set from current image</source>
         <translation>Vom aktuellen Bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2061"/>
-        <location filename="../ui/image_import_dialog.py" line="2063"/>
+        <location filename="../ui/image_import_dialog.py" line="2070"/>
+        <location filename="../ui/image_import_dialog.py" line="2072"/>
         <source>Not set</source>
         <translation>Nicht gesetzt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3102"/>
+        <location filename="../ui/image_import_dialog.py" line="3116"/>
         <source>Unknown</source>
         <translation>Unbekannt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3202"/>
+        <location filename="../ui/image_import_dialog.py" line="3216"/>
         <source>Applied selected species.</source>
         <translation>Ausgewählte Art angewendet.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3802"/>
+        <location filename="../ui/image_import_dialog.py" line="3829"/>
         <source>AI guess only works for field photos</source>
         <translation>AI-Vorschlag funktioniert nur bei Feldfotos</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3830"/>
+        <location filename="../ui/image_import_dialog.py" line="3857"/>
         <source>AI guessing...</source>
         <translation>AI schlägt vor...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1977"/>
+        <location filename="../ui/image_import_dialog.py" line="1986"/>
         <source>Resize to optimal sampling (R)</source>
         <translation>Auf optimale Abtastung skalieren (R)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1591"/>
+        <location filename="../ui/image_import_dialog.py" line="1598"/>
         <source>Field Image (F)</source>
         <translation>Feldbild (F)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1592"/>
+        <location filename="../ui/image_import_dialog.py" line="1599"/>
         <source>Microscope Image (M)</source>
         <translation>Mikroskopbild (M)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1694"/>
+        <location filename="../ui/image_import_dialog.py" line="1703"/>
         <source>Slide / prep</source>
         <translation>Objektträger / Präparat</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1723"/>
+        <location filename="../ui/image_import_dialog.py" line="1732"/>
         <source>Condition:</source>
         <translation>Zustand:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1738"/>
+        <location filename="../ui/image_import_dialog.py" line="1747"/>
         <source>Source:</source>
         <translation>Quelle:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1892"/>
+        <location filename="../ui/image_import_dialog.py" line="1901"/>
         <source>Cloud-synced image
 
 Original EXIF data is omitted to save space and protect privacy.</source>
@@ -3699,447 +3816,447 @@ Original EXIF data is omitted to save space and protect privacy.</source>
 Die ursprünglichen EXIF-Daten werden ausgelassen, um Platz zu sparen und die Privatsphäre zu schützen.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1972"/>
+        <location filename="../ui/image_import_dialog.py" line="1981"/>
         <source>Resize and crop</source>
         <translation>Größe ändern und zuschneiden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1982"/>
+        <location filename="../ui/image_import_dialog.py" line="1991"/>
         <source>Enable optimal downsampling for microscope images. Keyboard shortcut R toggles resize.</source>
         <translation>Optimales Herunterskalieren fur Mikroskopbilder aktivieren. Tastenkurzel R schaltet die Skalierung um.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2813"/>
+        <location filename="../ui/image_import_dialog.py" line="2822"/>
         <source>Apply</source>
         <translation>Appearance</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3214"/>
+        <location filename="../ui/image_import_dialog.py" line="3228"/>
         <source>{label}: {w}x{h} px</source>
         <translation>{label}: {w}x{h} px</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3425"/>
+        <location filename="../ui/image_import_dialog.py" line="3471"/>
         <source>Cancel Crop</source>
         <translation>Zuschnitt abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3427"/>
+        <location filename="../ui/image_import_dialog.py" line="3473"/>
         <source>Undo Crop</source>
         <translation>Zuschnitt rückgängig machen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3565"/>
+        <location filename="../ui/image_import_dialog.py" line="3607"/>
         <source>Could not undo crop</source>
         <translation>Zuschnitt konnte nicht rückgängig gemacht werden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3594"/>
+        <location filename="../ui/image_import_dialog.py" line="3639"/>
         <source>Image crop undone</source>
         <translation>Bildzuschnitt rückgängig gemacht</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3856"/>
+        <location filename="../ui/image_import_dialog.py" line="3883"/>
         <source>AI guess</source>
         <translation>AI-Vorschlag</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3942"/>
+        <location filename="../ui/image_import_dialog.py" line="3969"/>
         <source>AI suggestion updated</source>
         <translation>AI-Vorschlag aktualisiert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3944"/>
+        <location filename="../ui/image_import_dialog.py" line="3971"/>
         <source>No AI suggestions found</source>
         <translation>Keine AI-Vorschläge gefunden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3949"/>
+        <location filename="../ui/image_import_dialog.py" line="3976"/>
         <source>AI guess failed: server error (500). Try again later.</source>
         <translation>AI-Vorschlag fehlgeschlagen: Serverfehler (500). Bitte später erneut versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3951"/>
+        <location filename="../ui/image_import_dialog.py" line="3978"/>
         <source>AI guess failed: {message}</source>
         <translation>AI-Vorschlag fehlgeschlagen: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4362"/>
-        <location filename="../ui/image_import_dialog.py" line="4365"/>
+        <location filename="../ui/image_import_dialog.py" line="4442"/>
+        <location filename="../ui/image_import_dialog.py" line="4445"/>
         <source>Failed to rotate image</source>
         <translation>Bild konnte nicht gedreht werden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4401"/>
+        <location filename="../ui/image_import_dialog.py" line="4476"/>
         <source>Scale applied</source>
         <translation>Maßstab angewendet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4402"/>
+        <location filename="../ui/image_import_dialog.py" line="4477"/>
         <source>Contrast changed</source>
         <translation>Kontrast geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4403"/>
+        <location filename="../ui/image_import_dialog.py" line="4478"/>
         <source>Mount changed</source>
         <translation>Montagemedium geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4404"/>
+        <location filename="../ui/image_import_dialog.py" line="4479"/>
         <source>Stain changed</source>
         <translation>Faerbung geaendert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4405"/>
+        <location filename="../ui/image_import_dialog.py" line="4480"/>
         <source>Sample type changed</source>
         <translation>Probentyp geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4407"/>
+        <location filename="../ui/image_import_dialog.py" line="4482"/>
         <source>Image type changed</source>
         <translation>Bildtyp geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4410"/>
+        <location filename="../ui/image_import_dialog.py" line="4485"/>
         <source>Settings applied</source>
         <translation>Einstellungen angewendet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4413"/>
+        <location filename="../ui/image_import_dialog.py" line="4488"/>
         <source>{base} {prep} all images</source>
         <translation>{base} {prep} alle Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4415"/>
+        <location filename="../ui/image_import_dialog.py" line="4490"/>
         <source>{base} {prep} selected images</source>
         <translation>{base} {prep} ausgewählte Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4418"/>
+        <location filename="../ui/image_import_dialog.py" line="4493"/>
         <source>{base} {prep} image {num}</source>
         <translation>{base} {prep} Bild {num}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4439"/>
+        <location filename="../ui/image_import_dialog.py" line="4514"/>
         <source>Select Images</source>
         <translation>Bilder auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4894"/>
+        <location filename="../ui/image_import_dialog.py" line="4974"/>
         <source>Resized to {mp} MP</source>
         <translation>Skaliert auf {mp} MP</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5911"/>
+        <location filename="../ui/image_import_dialog.py" line="6001"/>
         <source>This image is already stored in a resized form.</source>
         <translation>Dieses Bild ist bereits in skalierter Form gespeichert.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5918"/>
+        <location filename="../ui/image_import_dialog.py" line="6008"/>
         <source>Ideal resolution requires both scale and objective NA.</source>
         <translation>Für die ideale Auflösung sind sowohl Maßstab als auch Objektiv-NA erforderlich.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5928"/>
+        <location filename="../ui/image_import_dialog.py" line="6018"/>
         <source>Enable resize to preview ideal output resolution.</source>
         <translation>Aktivieren Sie Skalierung, um die ideale Ausgabeauflösung vorzuschauen.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5937"/>
+        <location filename="../ui/image_import_dialog.py" line="6027"/>
         <source>Ideal resolution from objective scale, NA, and target sampling ({pct:.0f}% Nyquist).</source>
         <translation>Ideale Auflösung aus Objektivmaßstab, NA und Zielabtastung ({pct:.0f}% Nyquist).</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5940"/>
+        <location filename="../ui/image_import_dialog.py" line="6030"/>
         <source>Current (no resize)</source>
         <translation>Aktuell (keine Skalierung)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5943"/>
+        <location filename="../ui/image_import_dialog.py" line="6033"/>
         <source>Ideal area is close to current area (&gt;=90%), so resize is skipped.</source>
         <translation>Die ideale Fläche liegt nahe an der aktuellen Fläche (&gt;=90%), daher wird die Skalierung übersprungen.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6107"/>
+        <location filename="../ui/image_import_dialog.py" line="6197"/>
         <source>Resolution mismatch!</source>
         <translation>Auflösung stimmt nicht überein!</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4904"/>
+        <location filename="../ui/image_import_dialog.py" line="4984"/>
         <source>Original image</source>
         <translation>Originalbild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5511"/>
-        <location filename="../ui/image_import_dialog.py" line="5535"/>
+        <location filename="../ui/image_import_dialog.py" line="5601"/>
+        <location filename="../ui/image_import_dialog.py" line="5625"/>
         <source>Changing image scale</source>
         <translation>Bildskala wird geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5513"/>
-        <location filename="../ui/image_import_dialog.py" line="5536"/>
+        <location filename="../ui/image_import_dialog.py" line="5603"/>
+        <location filename="../ui/image_import_dialog.py" line="5626"/>
         <source>Changing image scale: This will update previous measurements to match the new scale.</source>
         <translation>Änderung der Bildskala: Dadurch werden frühere Messungen an die neue Skala angepasst.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5515"/>
-        <location filename="../ui/image_import_dialog.py" line="5537"/>
+        <location filename="../ui/image_import_dialog.py" line="5605"/>
+        <location filename="../ui/image_import_dialog.py" line="5627"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2010"/>
+        <location filename="../ui/image_import_dialog.py" line="2019"/>
         <source>Ideal sampling (% Nyquist):</source>
         <translation>Ideales Sampling (% Nyquist):</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1996"/>
+        <location filename="../ui/image_import_dialog.py" line="2005"/>
         <source>Current resolution:</source>
         <translation>Aktuelle Auflösung:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1155"/>
+        <location filename="../ui/image_import_dialog.py" line="1162"/>
         <source>Remove from staging</source>
         <translation>Aus Staging entfernen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1156"/>
+        <location filename="../ui/image_import_dialog.py" line="1163"/>
         <source>Remove selected from staging</source>
         <translation>Ausgewählte aus Staging entfernen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1288"/>
+        <location filename="../ui/image_import_dialog.py" line="1295"/>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1291"/>
+        <location filename="../ui/image_import_dialog.py" line="1298"/>
         <source>Save and continue</source>
         <translation>Speichern und fortfahren</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1292"/>
+        <location filename="../ui/image_import_dialog.py" line="1299"/>
         <source>Save changes</source>
         <translation>Änderungen speichern</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1618"/>
+        <location filename="../ui/image_import_dialog.py" line="1627"/>
         <source>Scale:</source>
         <translation>Skala:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1626"/>
+        <location filename="../ui/image_import_dialog.py" line="1635"/>
         <source>Scale bar</source>
         <translation>Maßstabsleiste</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1630"/>
+        <location filename="../ui/image_import_dialog.py" line="1639"/>
         <source>Select start and end on the image</source>
         <translation>Start- und Endpunkt im Bild auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1649"/>
+        <location filename="../ui/image_import_dialog.py" line="1658"/>
         <source>Horizontal</source>
         <translation>Horizontal</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1665"/>
+        <location filename="../ui/image_import_dialog.py" line="1674"/>
         <source>Microscope</source>
         <translation>Mikroskop</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1679"/>
+        <location filename="../ui/image_import_dialog.py" line="1688"/>
         <source>Objective:</source>
         <translation>Objektiv:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1686"/>
+        <location filename="../ui/image_import_dialog.py" line="1695"/>
         <source>Contrast:</source>
         <translation>Kontrast:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1708"/>
+        <location filename="../ui/image_import_dialog.py" line="1717"/>
         <source>Mount:</source>
         <translation>Montagemedium:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1716"/>
+        <location filename="../ui/image_import_dialog.py" line="1725"/>
         <source>Stain:</source>
         <translation>Faerbung:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1743"/>
+        <location filename="../ui/image_import_dialog.py" line="1752"/>
         <source>Image note</source>
         <translation>Bildnotiz</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1749"/>
-        <location filename="../ui/image_import_dialog.py" line="6208"/>
+        <location filename="../ui/image_import_dialog.py" line="1758"/>
+        <location filename="../ui/image_import_dialog.py" line="6298"/>
         <source>Optional note for the selected image</source>
         <translation>Optionale Notiz für das ausgewählte Bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1753"/>
+        <location filename="../ui/image_import_dialog.py" line="1762"/>
         <source>Store a per-image note alongside the selected image.</source>
         <translation>Speichern Sie eine Notiz pro Bild neben dem ausgewählten Bild.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1789"/>
+        <location filename="../ui/image_import_dialog.py" line="1798"/>
         <source>Rotate 90 deg counter-clockwise</source>
         <translation>Um 90° gegen den Uhrzeigersinn drehen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1826"/>
-        <location filename="../ui/image_import_dialog.py" line="7128"/>
+        <location filename="../ui/image_import_dialog.py" line="1835"/>
+        <location filename="../ui/image_import_dialog.py" line="7218"/>
         <source>Apply new raw settings</source>
         <translation>Neue RAW-Einstellungen anwenden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1830"/>
+        <location filename="../ui/image_import_dialog.py" line="1839"/>
         <source>Copy settings</source>
         <translation>Einstellungen kopieren</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="1834"/>
+        <location filename="../ui/image_import_dialog.py" line="1843"/>
         <source>Paste settings</source>
         <translation>Einstellungen einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2002"/>
+        <location filename="../ui/image_import_dialog.py" line="2011"/>
         <source>Ideal resolution:</source>
         <translation>Ideale Auflösung:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2026"/>
+        <location filename="../ui/image_import_dialog.py" line="2035"/>
         <source>Draw an image crop area. Keyboard shortcut C.</source>
         <translation>Draw an image crop area. Keyboard shortcut C.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2039"/>
+        <location filename="../ui/image_import_dialog.py" line="2048"/>
         <source>Draw a crop area for Artsorakelet.</source>
         <translation>Draw a crop area for Artsorakelet.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2247"/>
+        <location filename="../ui/image_import_dialog.py" line="2256"/>
         <source>Click the start point of the scale bar, then the end point</source>
         <translation>Klicken Sie auf den Startpunkt des Maßstabs, dann auf den Endpunkt</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2585"/>
+        <location filename="../ui/image_import_dialog.py" line="2594"/>
         <source>Info</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2588"/>
+        <location filename="../ui/image_import_dialog.py" line="2597"/>
         <source>The photo&apos;s EXIF data</source>
         <translation>EXIF-Daten des Fotos</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2605"/>
+        <location filename="../ui/image_import_dialog.py" line="2614"/>
         <source>Rotate</source>
         <translation>Drehen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2623"/>
+        <location filename="../ui/image_import_dialog.py" line="2632"/>
         <source>Photo info</source>
         <translation>Fotoinfo</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="2802"/>
-        <location filename="../ui/image_import_dialog.py" line="2812"/>
-        <location filename="../ui/image_import_dialog.py" line="2816"/>
+        <location filename="../ui/image_import_dialog.py" line="2811"/>
+        <location filename="../ui/image_import_dialog.py" line="2821"/>
+        <location filename="../ui/image_import_dialog.py" line="2825"/>
         <source>Discard</source>
         <translation>Verwerfen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3205"/>
+        <location filename="../ui/image_import_dialog.py" line="3219"/>
         <source>Image crop</source>
         <translation>Image crop</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3638"/>
+        <location filename="../ui/image_import_dialog.py" line="3683"/>
         <source>Image crop applied</source>
         <translation>Image crop applied</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3825"/>
+        <location filename="../ui/image_import_dialog.py" line="3852"/>
         <source>Sign in to Sporely Cloud to use Artsorakel AI guess.</source>
         <translation>Melde dich bei Sporely Cloud an, um den KI-Vorschlag von Artsorakel zu verwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="3833"/>
+        <location filename="../ui/image_import_dialog.py" line="3860"/>
         <source>Sending {count} image(s) to Artsdatabanken AI...</source>
         <translation>Sende {count} Bild(er) an Artsdatabanken AI...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4395"/>
+        <location filename="../ui/image_import_dialog.py" line="4470"/>
         <source>Image rotated 90 deg counter-clockwise</source>
         <translation>Bild um 90° gegen den Uhrzeigersinn gedreht</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4406"/>
+        <location filename="../ui/image_import_dialog.py" line="4481"/>
         <source>Image note changed</source>
         <translation>Bildnotiz geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4408"/>
+        <location filename="../ui/image_import_dialog.py" line="4483"/>
         <source>Resize setting changed</source>
         <translation>Einstellung zur Größenanpassung geändert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4463"/>
-        <location filename="../ui/image_import_dialog.py" line="4511"/>
+        <location filename="../ui/image_import_dialog.py" line="4538"/>
+        <location filename="../ui/image_import_dialog.py" line="4586"/>
         <source>Loading images... ({current}/{total})</source>
         <translation>Bilder werden geladen... ({current}/{total})</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4502"/>
-        <location filename="../ui/image_import_dialog.py" line="5087"/>
+        <location filename="../ui/image_import_dialog.py" line="4577"/>
+        <location filename="../ui/image_import_dialog.py" line="5168"/>
         <source>image preparation failed</source>
         <translation>Die Bildvorbereitung ist fehlgeschlagen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4542"/>
+        <location filename="../ui/image_import_dialog.py" line="4617"/>
         <source>Loaded {success} images; {failed} failed to prepare.</source>
         <translation>{success} Bilder geladen; {failed} konnte sich nicht vorbereiten.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4544"/>
+        <location filename="../ui/image_import_dialog.py" line="4619"/>
         <source>No images were prepared; {failed} failed to prepare.</source>
         <translation>Es wurden keine Bilder vorbereitet; {failed} konnte sich nicht vorbereiten.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4549"/>
+        <location filename="../ui/image_import_dialog.py" line="4624"/>
         <source>; ...and {count} more</source>
         <translation>; ...und {count} mehr</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4695"/>
+        <location filename="../ui/image_import_dialog.py" line="4775"/>
         <source>Selected images will be edited</source>
         <translation>Ausgewählte Bilder werden bearbeitet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5090"/>
+        <location filename="../ui/image_import_dialog.py" line="5171"/>
         <source>Import failed for {name}: {reason}</source>
         <translation>Import fehlgeschlagen für {name}: {reason}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5092"/>
+        <location filename="../ui/image_import_dialog.py" line="5173"/>
         <source>Import failed: {reason}</source>
         <translation>Import fehlgeschlagen: {reason}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5662"/>
+        <location filename="../ui/image_import_dialog.py" line="5752"/>
         <source>Observation date and GPS set based on current image</source>
         <translation>Beobachtungsdatum und GPS vom aktuellen Bild übernommen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5671"/>
+        <location filename="../ui/image_import_dialog.py" line="5761"/>
         <source>No images added.</source>
         <translation>Keine Bilder hinzugefügt.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5680"/>
+        <location filename="../ui/image_import_dialog.py" line="5770"/>
         <source>Images: {total}
 Microscope: {micro}
 Missing scale: {missing}</source>
@@ -4148,159 +4265,159 @@ Mikro: {micro}
 Maßstab fehlt: {missing}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5686"/>
+        <location filename="../ui/image_import_dialog.py" line="5776"/>
         <source>Failed: {count}</source>
         <translation>Fehlgeschlagen: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5707"/>
+        <location filename="../ui/image_import_dialog.py" line="5797"/>
         <source>Some image files are missing or were moved. EXIF data could not be read.</source>
         <translation>Einige Bilddateien fehlen oder wurden verschoben. EXIF-Daten konnten nicht gelesen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5712"/>
+        <location filename="../ui/image_import_dialog.py" line="5802"/>
         <source>Missing files:</source>
         <translation>Fehlende Dateien:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5710"/>
+        <location filename="../ui/image_import_dialog.py" line="5800"/>
         <source>Please relink or remove the missing images.</source>
         <translation>Verknüpfe die fehlenden Bilder neu oder entferne sie.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="5904"/>
+        <location filename="../ui/image_import_dialog.py" line="5994"/>
         <source>Ideal Nyquist-based resize is available only for microscope objectives.</source>
         <translation>Ideale Nyquist-basierte Größenänderung nur für Mikroskopobjektive verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6212"/>
+        <location filename="../ui/image_import_dialog.py" line="6302"/>
         <source>(Multiple notes)</source>
         <translation>(Mehrere Notizen)</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6428"/>
+        <location filename="../ui/image_import_dialog.py" line="6518"/>
         <source>UNSAVED RAW</source>
         <translation>UNGESPEICHERTES RAW</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6430"/>
+        <location filename="../ui/image_import_dialog.py" line="6520"/>
         <source>UNSAVED</source>
         <translation>UNGESPEICHERT</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6652"/>
+        <location filename="../ui/image_import_dialog.py" line="6742"/>
         <source>Saving RAW {current} of {total}: {name}</source>
         <translation>RAW {current} von {total} wird gespeichert: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6665"/>
+        <location filename="../ui/image_import_dialog.py" line="6755"/>
         <source>Saving RAW images complete.</source>
         <translation>Speichern der RAW-Bilder abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7035"/>
+        <location filename="../ui/image_import_dialog.py" line="7125"/>
         <source>Updating RAW preview...</source>
         <translation>RAW-Vorschau wird aktualisiert...</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7061"/>
+        <location filename="../ui/image_import_dialog.py" line="7151"/>
         <source>RAW processing</source>
         <translation>RAW-Verarbeitung</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7151"/>
-        <location filename="../ui/image_import_dialog.py" line="7172"/>
+        <location filename="../ui/image_import_dialog.py" line="7241"/>
+        <location filename="../ui/image_import_dialog.py" line="7262"/>
         <source>the selected image</source>
         <translation>das ausgewählte Bild</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7153"/>
+        <location filename="../ui/image_import_dialog.py" line="7243"/>
         <source>Copied RAW settings from {name}.</source>
         <translation>RAW-Einstellungen von {name} kopiert.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7174"/>
+        <location filename="../ui/image_import_dialog.py" line="7264"/>
         <source>Pasted RAW settings to {name}.</source>
         <translation>RAW-Einstellungen in {name} eingefügt.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7701"/>
+        <location filename="../ui/image_import_dialog.py" line="7791"/>
         <source>RAW settings applied to JPEG derivative</source>
         <translation>RAW-Einstellungen auf JPEG-Derivat angewendet</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7445"/>
+        <location filename="../ui/image_import_dialog.py" line="7535"/>
         <source>Click the image background to sample white balance</source>
         <translation>Klicken Sie auf den Bildhintergrund, um den Weißabgleich zu testen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7535"/>
+        <location filename="../ui/image_import_dialog.py" line="7625"/>
         <source>RAW preview failed: {err}</source>
         <translation>RAW-Vorschau fehlgeschlagen: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7687"/>
+        <location filename="../ui/image_import_dialog.py" line="7777"/>
         <source>RAW WB pick failed: {err}</source>
         <translation>RAW-WB-Auswahl fehlgeschlagen: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7718"/>
+        <location filename="../ui/image_import_dialog.py" line="7808"/>
         <source>RAW source not found</source>
         <translation>RAW-Quelle nicht gefunden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="7728"/>
+        <location filename="../ui/image_import_dialog.py" line="7818"/>
         <source>RAW conversion failed: {err}</source>
         <translation>RAW-Konvertierung fehlgeschlagen: {err}</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="4902"/>
-        <location filename="../ui/image_import_dialog.py" line="5908"/>
+        <location filename="../ui/image_import_dialog.py" line="4982"/>
+        <location filename="../ui/image_import_dialog.py" line="5998"/>
         <source>Already resized</source>
         <translation>Bereits skaliert</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6099"/>
+        <location filename="../ui/image_import_dialog.py" line="6189"/>
         <source>Calibration image: {cal}MP. This image: {img}MP. This is ok if you are working on a cropped image.</source>
         <translation>Kalibrierungsbild: {cal}MP. Dieses Bild: {img}MP. Das ist ok, wenn Sie mit einem zugeschnittenen Bild arbeiten.</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6392"/>
+        <location filename="../ui/image_import_dialog.py" line="6482"/>
         <source>Failed</source>
         <translation>Fehlgeschlagen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6394"/>
+        <location filename="../ui/image_import_dialog.py" line="6484"/>
         <source>Skipped</source>
         <translation>Übersprungen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6396"/>
+        <location filename="../ui/image_import_dialog.py" line="6486"/>
         <source>Fallback</source>
         <translation>Fallback</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6400"/>
+        <location filename="../ui/image_import_dialog.py" line="6490"/>
         <source>GPS</source>
         <translation>GPS</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6544"/>
+        <location filename="../ui/image_import_dialog.py" line="6634"/>
         <source>Image {num} deleted</source>
         <translation>Bild {num} gelöscht</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6546"/>
+        <location filename="../ui/image_import_dialog.py" line="6636"/>
         <source>Deleted {count} images</source>
         <translation>{count} Bilder gelöscht</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6811"/>
+        <location filename="../ui/image_import_dialog.py" line="6901"/>
         <source>Adjust length and click again to re-apply scale</source>
         <translation>Länge anpassen und erneut klicken, um den Maßstab erneut anzuwenden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="6818"/>
+        <location filename="../ui/image_import_dialog.py" line="6908"/>
         <source>Now click the end point of the scale bar</source>
         <translation>Klicken Sie jetzt auf den Endpunkt des Maßstabs</translation>
     </message>
@@ -6164,1349 +6281,1345 @@ sitzung starten</translation>
 <context>
     <name>MainWindow</name>
     <message>
-        <location filename="../ui/main_window.py" line="5355"/>
+        <location filename="../ui/main_window.py" line="5413"/>
         <source>File</source>
         <translation>Datei</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5397"/>
+        <location filename="../ui/main_window.py" line="5455"/>
         <source>Exit</source>
         <translation>Beenden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5384"/>
+        <location filename="../ui/main_window.py" line="5442"/>
         <source>Export ML</source>
         <translation>ML exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5389"/>
+        <location filename="../ui/main_window.py" line="5447"/>
         <source>Export Unavailable</source>
         <translation>Export nicht verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5390"/>
+        <location filename="../ui/main_window.py" line="5448"/>
         <source>Export ML is not available.</source>
         <translation>ML-Export ist nicht verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5407"/>
+        <location filename="../ui/main_window.py" line="5465"/>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5420"/>
+        <location filename="../ui/main_window.py" line="5478"/>
         <source>Help</source>
         <translation>Hilfe</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5421"/>
+        <location filename="../ui/main_window.py" line="5479"/>
         <source>Version: {version}</source>
         <translation>Version: {version}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5428"/>
+        <location filename="../ui/main_window.py" line="5486"/>
         <source>Open latest release</source>
         <translation>Neueste Version öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5415"/>
+        <location filename="../ui/main_window.py" line="5473"/>
         <source>Calibration</source>
         <translation>Kalibrierung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17286"/>
+        <location filename="../ui/main_window.py" line="17548"/>
         <source>Spores</source>
         <translation>Sporen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15795"/>
-        <location filename="../ui/main_window.py" line="17393"/>
+        <location filename="../ui/main_window.py" line="16057"/>
+        <location filename="../ui/main_window.py" line="17655"/>
         <source>No measurements</source>
         <translation>Keine Messungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6330"/>
+        <location filename="../ui/main_window.py" line="6387"/>
         <source>Rectangle</source>
         <translation>Rechteck</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6372"/>
+        <location filename="../ui/main_window.py" line="6429"/>
         <source>Reset</source>
         <translation>Zurücksetzen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6378"/>
+        <location filename="../ui/main_window.py" line="6435"/>
         <source>Export image</source>
         <translation>Bild exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5150"/>
-        <source>Observations ({alt}O)</source>
-        <translation>Beobachtungen ({alt}O)</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5154"/>
-        <source>Measure ({alt}M)</source>
-        <translation>Messen ({alt}M)</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5163"/>
-        <source>Analysis ({alt}A)</source>
-        <translation>Analyse ({alt}A)</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5422"/>
-        <location filename="../ui/main_window.py" line="6239"/>
+        <location filename="../ui/main_window.py" line="5480"/>
+        <location filename="../ui/main_window.py" line="6296"/>
         <source>Unknown</source>
         <translation>Unbekannt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6246"/>
+        <location filename="../ui/main_window.py" line="6303"/>
         <source>Open download page</source>
         <translation>Download-Seite öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6274"/>
+        <location filename="../ui/main_window.py" line="6331"/>
         <source>Set from scalebar</source>
         <translation>Vom Maßstab setzen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6288"/>
+        <location filename="../ui/main_window.py" line="6345"/>
         <source>Horizontal</source>
         <translation>Horizontal</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6294"/>
-        <location filename="../ui/main_window.py" line="10752"/>
-        <location filename="../ui/main_window.py" line="10775"/>
+        <location filename="../ui/main_window.py" line="6351"/>
+        <location filename="../ui/main_window.py" line="10845"/>
+        <location filename="../ui/main_window.py" line="10868"/>
         <source>Calibration: --</source>
         <translation>Kalibrierung: --</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7266"/>
+        <location filename="../ui/main_window.py" line="7346"/>
         <source>Axis equal</source>
         <translation>Achsen gleich skalieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7267"/>
+        <location filename="../ui/main_window.py" line="7347"/>
         <source>Use the same scale on X and Y axes</source>
         <translation>Für X- und Y-Achse dieselbe Skalierung verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7384"/>
+        <location filename="../ui/main_window.py" line="7464"/>
         <source>Export statistics</source>
         <translation>Statistik exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7388"/>
+        <location filename="../ui/main_window.py" line="7468"/>
         <source>Save statistics</source>
         <translation>Statistik speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7429"/>
+        <location filename="../ui/main_window.py" line="7509"/>
         <source>Include details</source>
         <translation>Details einbeziehen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7717"/>
-        <location filename="../ui/main_window.py" line="7721"/>
+        <location filename="../ui/main_window.py" line="7797"/>
+        <location filename="../ui/main_window.py" line="7801"/>
         <source>Click to filter image gallery</source>
         <translation>Klicken zum Filtern der Bildergalerie</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9918"/>
+        <location filename="../ui/main_window.py" line="10011"/>
         <source>The active observation changed while this dialog was open. No normalized library entry was created. Reopen the observation and try again.</source>
         <translation>Die aktive Beobachtung wurde geändert, während dieses Dialogfeld geöffnet war. Es wurde kein normalisierter Bibliothekseintrag erstellt. Öffne die Beobachtung erneut und versuche es noch einmal.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9948"/>
+        <location filename="../ui/main_window.py" line="10041"/>
         <source>The observation&apos;s taxon changed while this dialog was open. No normalized library entry was created. Reopen the observation and try again.</source>
         <translation>Das Taxon der Beobachtung wurde geändert, während dieses Dialogfeld geöffnet war. Es wurde kein normalisierter Bibliothekseintrag erstellt. Öffne die Beobachtung erneut und versuche es noch einmal.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10047"/>
+        <location filename="../ui/main_window.py" line="10140"/>
         <source>The species entered in the panel ({panel}) differs from the observation&apos;s taxon record ({observation}). If you want to record the published name as a synonym or historical name, click Yes. If this is an accidental edit, click No — the normalized library will remain unchanged.</source>
         <translation>Die im Bedienfeld eingegebene Art ({panel}) unterscheidet sich vom Taxoneintrag der Beobachtung ({observation}). Wenn du den veröffentlichten Namen als Synonym oder historischen Namen erfassen möchtest, klicke auf Ja. Wenn dies eine unbeabsichtigte Änderung ist, klicke auf Nein — die normalisierte Bibliothek bleibt unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8650"/>
+        <location filename="../ui/main_window.py" line="8743"/>
         <source>Edit selected reference data</source>
         <translation>Ausgewahlte Referenzdaten bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10568"/>
+        <location filename="../ui/main_window.py" line="10661"/>
         <source>Not set</source>
         <translation>Nicht gesetzt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10772"/>
+        <location filename="../ui/main_window.py" line="10865"/>
         <source>Calibration: &lt;a href=&quot;calibration&quot;&gt;{date}&lt;/a&gt;</source>
         <translation>Kalibrierung: &lt;a href=&quot;calibration&quot;&gt;{date}&lt;/a&gt;</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10785"/>
+        <location filename="../ui/main_window.py" line="10878"/>
         <source>Scale: {scale:.1f} nm/px</source>
         <translation>Skala: {scale:.1f} nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10787"/>
+        <location filename="../ui/main_window.py" line="10880"/>
         <source>Scale: -- nm/px</source>
         <translation>Skala: -- nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6329"/>
+        <location filename="../ui/main_window.py" line="6386"/>
         <source>Line</source>
         <translation>Linie</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7320"/>
+        <location filename="../ui/main_window.py" line="7400"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7015"/>
+        <location filename="../ui/main_window.py" line="7095"/>
         <source>Category:</source>
         <translation>Kategorie:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7060"/>
+        <location filename="../ui/main_window.py" line="7140"/>
         <source>Histogram</source>
         <translation>Histogramm</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7064"/>
+        <location filename="../ui/main_window.py" line="7144"/>
         <source>Bins:</source>
         <translation>Klassen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7297"/>
+        <location filename="../ui/main_window.py" line="7377"/>
         <source>Plot settings</source>
         <translation>Diagramm-Einstellungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7298"/>
+        <location filename="../ui/main_window.py" line="7378"/>
         <source>Reference values</source>
         <translation>Referenzwerte</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7361"/>
+        <location filename="../ui/main_window.py" line="7441"/>
         <source>Export Plot</source>
         <translation>Diagramm exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7310"/>
+        <location filename="../ui/main_window.py" line="7390"/>
         <source>Orient</source>
         <translation>Ausrichten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12539"/>
+        <location filename="../ui/main_window.py" line="12791"/>
         <source>Stopped - Start measuring</source>
         <translation>Angehalten - Messung starten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15861"/>
-        <location filename="../ui/main_window.py" line="16968"/>
+        <location filename="../ui/main_window.py" line="16123"/>
+        <location filename="../ui/main_window.py" line="17230"/>
         <source>Length (μm)</source>
         <translation>Länge (µm)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15862"/>
-        <location filename="../ui/main_window.py" line="16970"/>
+        <location filename="../ui/main_window.py" line="16124"/>
+        <location filename="../ui/main_window.py" line="17232"/>
         <source>Width (μm)</source>
         <translation>Breite (µm)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7322"/>
-        <location filename="../ui/main_window.py" line="17248"/>
+        <location filename="../ui/main_window.py" line="7402"/>
+        <location filename="../ui/main_window.py" line="17510"/>
         <source>Length</source>
         <translation>Länge</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7321"/>
-        <location filename="../ui/main_window.py" line="17248"/>
+        <location filename="../ui/main_window.py" line="7401"/>
+        <location filename="../ui/main_window.py" line="17510"/>
         <source>Width</source>
         <translation>Breite</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7249"/>
+        <location filename="../ui/main_window.py" line="7329"/>
         <source>Plot Avg Q</source>
         <translation>Durchschnitt Q plotten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7260"/>
+        <location filename="../ui/main_window.py" line="7340"/>
         <source>Plot Q min/max</source>
         <translation>Q Min/Max plotten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6261"/>
+        <location filename="../ui/main_window.py" line="6318"/>
         <source>Scale</source>
         <translation>Maßstab</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6353"/>
-        <location filename="../ui/main_window.py" line="6868"/>
+        <location filename="../ui/main_window.py" line="6410"/>
+        <location filename="../ui/main_window.py" line="6930"/>
         <source>View</source>
         <translation>Ansicht</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6354"/>
-        <location filename="../ui/main_window.py" line="6587"/>
-        <location filename="../ui/main_window.py" line="6869"/>
+        <location filename="../ui/main_window.py" line="6411"/>
+        <location filename="../ui/main_window.py" line="6644"/>
+        <location filename="../ui/main_window.py" line="6931"/>
         <source>Info</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11300"/>
-        <location filename="../ui/main_window.py" line="11302"/>
+        <location filename="../ui/main_window.py" line="11393"/>
+        <location filename="../ui/main_window.py" line="11395"/>
         <source>Field photo - no scale set</source>
         <translation>Feldfoto – keine Skala gesetzt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12636"/>
+        <location filename="../ui/main_window.py" line="12891"/>
         <source>Aborted - Start measuring</source>
         <translation>Abgebrochen – Messung starten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12646"/>
+        <location filename="../ui/main_window.py" line="12901"/>
         <source>Start measuring to begin</source>
         <translation>Zum Starten Messung beginnen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12650"/>
+        <location filename="../ui/main_window.py" line="12905"/>
         <source>Rectangle: Click point 1</source>
         <translation>Rechteck: Punkt 1 anklicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12932"/>
+        <location filename="../ui/main_window.py" line="13187"/>
         <source>Rectangle: Click point 2</source>
         <translation>Rechteck: Punkt 2 anklicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12955"/>
+        <location filename="../ui/main_window.py" line="13210"/>
         <source>Rectangle: Set width, click point 3</source>
         <translation>Rechteck: Breite festlegen, Punkt 3 anklicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12980"/>
+        <location filename="../ui/main_window.py" line="13235"/>
         <source>Rectangle: Adjust start line, click point 4</source>
         <translation>Rechteck: Startlinie anpassen, Punkt 4 anklicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12803"/>
-        <location filename="../ui/main_window.py" line="12906"/>
-        <location filename="../ui/main_window.py" line="13941"/>
+        <location filename="../ui/main_window.py" line="13058"/>
+        <location filename="../ui/main_window.py" line="13161"/>
+        <location filename="../ui/main_window.py" line="14196"/>
         <source>Click to measure next</source>
         <translation>Klicken, um die nächste Messung zu machen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7367"/>
+        <location filename="../ui/main_window.py" line="7447"/>
         <source>Export gallery</source>
         <translation>Galerie exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17472"/>
+        <location filename="../ui/main_window.py" line="17734"/>
         <source>Save stats</source>
         <translation>Statistik speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7420"/>
+        <location filename="../ui/main_window.py" line="7500"/>
         <source>Clear filter</source>
         <translation>Filter löschen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7359"/>
+        <location filename="../ui/main_window.py" line="7439"/>
         <source>Plot</source>
         <translation>Plot</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10851"/>
-        <location filename="../ui/main_window.py" line="10980"/>
-        <location filename="../ui/main_window.py" line="11004"/>
+        <location filename="../ui/main_window.py" line="10944"/>
+        <location filename="../ui/main_window.py" line="11073"/>
+        <location filename="../ui/main_window.py" line="11097"/>
         <source>Warning: Older calibration standard used.</source>
         <translation>Warnung: älterer Kalibrierungsstandard verwendet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12184"/>
+        <location filename="../ui/main_window.py" line="12428"/>
         <source>Delete image?</source>
         <translation>Bild löschen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12184"/>
+        <location filename="../ui/main_window.py" line="12428"/>
         <source>Confirm Delete</source>
         <translation>Löschen bestätigen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5667"/>
-        <location filename="../ui/main_window.py" line="9722"/>
-        <location filename="../ui/main_window.py" line="9725"/>
-        <location filename="../ui/main_window.py" line="9737"/>
-        <location filename="../ui/main_window.py" line="17369"/>
+        <location filename="../ui/main_window.py" line="5710"/>
+        <location filename="../ui/main_window.py" line="9815"/>
+        <location filename="../ui/main_window.py" line="9818"/>
+        <location filename="../ui/main_window.py" line="9830"/>
+        <location filename="../ui/main_window.py" line="17631"/>
         <source>Observation</source>
         <translation>Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8174"/>
-        <location filename="../ui/main_window.py" line="8189"/>
-        <location filename="../ui/main_window.py" line="9045"/>
+        <location filename="../ui/main_window.py" line="8267"/>
+        <location filename="../ui/main_window.py" line="8282"/>
+        <location filename="../ui/main_window.py" line="9138"/>
         <source>Reference</source>
         <translation>Referenz</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5180"/>
-        <source>Camera import ({alt}+C)</source>
-        <translation>Kameraimport ({alt}+C)</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5283"/>
-        <location filename="../ui/main_window.py" line="5461"/>
+        <location filename="../ui/main_window.py" line="5341"/>
+        <location filename="../ui/main_window.py" line="5519"/>
         <source>Sporely Cloud Profile</source>
         <translation>Sporely Cloud-Profil</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6241"/>
+        <location filename="../ui/main_window.py" line="6298"/>
         <source>Sporely {latest} is available (you have {current}).</source>
         <translation>Sporely {latest} ist verfügbar (du hast {current}).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6339"/>
-        <location filename="../ui/main_window.py" line="12553"/>
+        <location filename="../ui/main_window.py" line="6396"/>
+        <location filename="../ui/main_window.py" line="12805"/>
         <source>Start measuring (M)</source>
         <translation>Messung starten (M)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6392"/>
+        <location filename="../ui/main_window.py" line="6449"/>
         <source>Color:</source>
         <translation>Farbe:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6500"/>
+        <location filename="../ui/main_window.py" line="6557"/>
         <source>Length reference</source>
         <translation>Referenzlänge</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6508"/>
-        <location filename="../ui/main_window.py" line="11473"/>
+        <location filename="../ui/main_window.py" line="6565"/>
+        <location filename="../ui/main_window.py" line="11566"/>
         <source>Length of the displayed scale bar in micrometers.</source>
         <translation>Länge des angezeigten Skalabalkens in Mikrometern.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6517"/>
+        <location filename="../ui/main_window.py" line="6574"/>
         <source>Settings for the &apos;Show scale bar&apos; option.</source>
         <translation>Einstellungen für die Option &apos;Skalabalken anzeigen&apos;.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6528"/>
-        <location filename="../ui/main_window.py" line="13369"/>
+        <location filename="../ui/main_window.py" line="6585"/>
+        <location filename="../ui/main_window.py" line="13624"/>
         <source>No image loaded</source>
         <translation>Kein Bild geladen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7016"/>
+        <location filename="../ui/main_window.py" line="7096"/>
         <source>Select the measurement category you want to plot</source>
         <translation>Waehlen Sie die Messkategorie, die Sie plotten moechten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7078"/>
+        <location filename="../ui/main_window.py" line="7158"/>
         <source>Plot:</source>
         <translation>Plot:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7081"/>
-        <location filename="../ui/main_window.py" line="7283"/>
+        <location filename="../ui/main_window.py" line="7161"/>
+        <location filename="../ui/main_window.py" line="7363"/>
         <source>Ellipse</source>
         <translation>Ellipse</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7082"/>
+        <location filename="../ui/main_window.py" line="7162"/>
         <source>Kernel density</source>
         <translation>Kernel density</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7083"/>
+        <location filename="../ui/main_window.py" line="7163"/>
         <source>Mean range</source>
         <translation>Mean range</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7105"/>
+        <location filename="../ui/main_window.py" line="7185"/>
         <source>Show data ellipses for the current specimen and any spore-point reference sets. Coverage is set by the slider below.</source>
         <translation>Show data ellipses for the current specimen and any spore-point reference sets. Coverage is set by the slider below.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7109"/>
+        <location filename="../ui/main_window.py" line="7189"/>
         <source>Kernel density estimate (Gaussian KDE) of the spore cloud. Filled bands and contour labels show enclosed probability mass.</source>
         <translation>Kernel density estimate (Gaussian KDE) of the spore cloud. Filled bands and contour labels show enclosed probability mass.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7113"/>
+        <location filename="../ui/main_window.py" line="7193"/>
         <source>Parmasto-style mean comparison: show the mean point, mean Q line, and the expected mean range instead of the full spore cloud outline.</source>
         <translation>Parmasto-style mean comparison: show the mean point, mean Q line, and the expected mean range instead of the full spore cloud outline.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7121"/>
         <location filename="../ui/main_window.py" line="7201"/>
+        <location filename="../ui/main_window.py" line="7281"/>
         <source>Coverage:</source>
         <translation>Coverage:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7141"/>
-        <location filename="../ui/main_window.py" line="7145"/>
+        <location filename="../ui/main_window.py" line="7221"/>
+        <location filename="../ui/main_window.py" line="7225"/>
         <source>Coverage of the data ellipse in percent. The same percentage is written on the ellipse itself.</source>
         <translation>Coverage of the data ellipse in percent. The same percentage is written on the ellipse itself.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7153"/>
+        <location filename="../ui/main_window.py" line="7233"/>
         <source>Bandwidth:</source>
         <translation>Bandwidth:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7178"/>
+        <location filename="../ui/main_window.py" line="7258"/>
         <source>Contours:</source>
         <translation>Contours:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7221"/>
-        <location filename="../ui/main_window.py" line="7225"/>
+        <location filename="../ui/main_window.py" line="7301"/>
+        <location filename="../ui/main_window.py" line="7305"/>
         <source>Bandwidth controls KDE smoothing. Lower values follow local bumps more closely; higher values smooth the density into broader regions.</source>
         <translation>Bandwidth controls KDE smoothing. Lower values follow local bumps more closely; higher values smooth the density into broader regions.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7229"/>
-        <location filename="../ui/main_window.py" line="7233"/>
+        <location filename="../ui/main_window.py" line="7309"/>
+        <location filename="../ui/main_window.py" line="7313"/>
         <source>Number of KDE contour rings. The rings are evenly spaced enclosed-mass levels up to the selected coverage.</source>
         <translation>Number of KDE contour rings. The rings are evenly spaced enclosed-mass levels up to the selected coverage.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7237"/>
-        <location filename="../ui/main_window.py" line="7241"/>
+        <location filename="../ui/main_window.py" line="7317"/>
+        <location filename="../ui/main_window.py" line="7321"/>
         <source>Coverage of the outer KDE contour in percent. Contour labels show the enclosed density mass for each ring.</source>
         <translation>Coverage of the outer KDE contour in percent. Contour labels show the enclosed density mass for each ring.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7244"/>
+        <location filename="../ui/main_window.py" line="7324"/>
         <source>Image color</source>
         <translation>Bildfarbe</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7254"/>
+        <location filename="../ui/main_window.py" line="7334"/>
         <source>Plot Q inner range</source>
         <translation>Inneren Q-Bereich anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7255"/>
+        <location filename="../ui/main_window.py" line="7335"/>
         <source>Show the measured 5th–95th percentile interval and each reference&apos;s published inner Q interval</source>
         <translation>Zeige das gemessene Intervall vom 5. bis zum 95. Perzentil und den veröffentlichten inneren Q-Bereich jeder Referenz</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7261"/>
+        <location filename="../ui/main_window.py" line="7341"/>
         <source>Show Q lines for the true minimum and maximum values</source>
         <translation>Show Q lines for the true minimum and maximum values</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7312"/>
+        <location filename="../ui/main_window.py" line="7392"/>
         <source>Rotate thumbnails so length axis is vertical</source>
         <translation>Miniaturbilder drehen, sodass die Längenachse vertikal ist</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7317"/>
+        <location filename="../ui/main_window.py" line="7397"/>
         <source>Sort:</source>
         <translation>Sortieren:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7319"/>
+        <location filename="../ui/main_window.py" line="7399"/>
         <source></source>
         <translation></translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7323"/>
+        <location filename="../ui/main_window.py" line="7403"/>
         <source>Q</source>
         <translation>Q</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7324"/>
+        <location filename="../ui/main_window.py" line="7404"/>
         <source>Sort thumbnails from smallest to largest</source>
         <translation>Sort thumbnails from smallest to largest</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7364"/>
+        <location filename="../ui/main_window.py" line="7444"/>
         <source>Export the width vs length plot</source>
         <translation>Breite-gegen-Laenge-Diagramm exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7370"/>
+        <location filename="../ui/main_window.py" line="7450"/>
         <source>Export the thumbnail gallery as a mosaic</source>
         <translation>Miniaturbild-Galerie als Mosaik exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7385"/>
+        <location filename="../ui/main_window.py" line="7465"/>
         <source>Copy spore statistics and individual measurements to the clipboard</source>
         <translation>Sporenstatistik und Einzelmessungen in die Zwischenablage kopieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7389"/>
+        <location filename="../ui/main_window.py" line="7469"/>
         <source>Save spore statistics and individual measurements to a text file</source>
         <translation>Sporenstatistik und Einzelmessungen in einer Textdatei speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7424"/>
+        <location filename="../ui/main_window.py" line="7504"/>
         <source>Reset plot</source>
         <translation>Plot zurücksetzen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7463"/>
+        <location filename="../ui/main_window.py" line="7543"/>
         <source>No observation selected</source>
         <translation>Keine Beobachtung ausgewaehlt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7290"/>
+        <location filename="../ui/main_window.py" line="7370"/>
         <source>Min/Max</source>
         <translation>Min/Max</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5177"/>
-        <source>Live Lab ({alt}L)</source>
-        <translation>Live Lab ({alt}L)</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5270"/>
-        <location filename="../ui/main_window.py" line="5956"/>
-        <location filename="../ui/main_window.py" line="6029"/>
+        <location filename="../ui/main_window.py" line="5328"/>
+        <location filename="../ui/main_window.py" line="6013"/>
+        <location filename="../ui/main_window.py" line="6086"/>
         <source>Working</source>
         <translation>In Arbeit</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5291"/>
+        <location filename="../ui/main_window.py" line="5349"/>
         <source>Calibration (Ctrl+K)</source>
         <translation>Kalibrierung (Strg+K)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5299"/>
+        <location filename="../ui/main_window.py" line="5357"/>
         <source>Settings (Ctrl+,)</source>
         <translation>Einstellungen (Strg+,)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5402"/>
+        <location filename="../ui/main_window.py" line="5460"/>
         <source>Quit now</source>
         <translation>Hör jetzt auf</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5408"/>
+        <location filename="../ui/main_window.py" line="5466"/>
         <source>Preferences</source>
         <translation>Einstellungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5496"/>
+        <location filename="../ui/main_window.py" line="5554"/>
         <source>Sporely Cloud: Not logged in</source>
         <translation>Sporely Cloud: Nicht angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5567"/>
+        <location filename="../ui/main_window.py" line="5625"/>
         <source>{label} × {count}</source>
         <translation>{label} × {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5778"/>
+        <location filename="../ui/main_window.py" line="5821"/>
         <source>Status: {status}</source>
         <translation>Status: {status}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5780"/>
+        <location filename="../ui/main_window.py" line="5823"/>
         <source>Summary: {summary}</source>
         <translation>Zusammenfassung: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5782"/>
+        <location filename="../ui/main_window.py" line="5825"/>
         <source>Last sync: {timestamp}</source>
         <translation>Letzte Synchronisierung: {timestamp}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5793"/>
+        <location filename="../ui/main_window.py" line="5836"/>
         <source>Raw sync errors:</source>
         <translation>Raw-Synchronisierungsfehler:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5799"/>
+        <location filename="../ui/main_window.py" line="5842"/>
         <source>Pending observations:</source>
         <translation>Ausstehende Bemerkungen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5801"/>
+        <location filename="../ui/main_window.py" line="5844"/>
         <source>Observation IDs {ids}</source>
         <translation>Beobachtungs-IDs {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5809"/>
+        <location filename="../ui/main_window.py" line="5852"/>
         <source>Blocked observations:</source>
         <translation>Gesperrte Beobachtungen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5813"/>
+        <location filename="../ui/main_window.py" line="5856"/>
         <source>No cloud sync details are available yet.</source>
         <translation>Es sind noch keine Details zur Cloud-Synchronisierung verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5943"/>
+        <location filename="../ui/main_window.py" line="6000"/>
         <source>Syncing...</source>
         <translation>Synchronisierung...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5944"/>
+        <location filename="../ui/main_window.py" line="6001"/>
         <source>Cloud sync running.</source>
         <translation>Cloud-Synchronisierung läuft.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5952"/>
-        <location filename="../ui/main_window.py" line="5961"/>
+        <location filename="../ui/main_window.py" line="6009"/>
+        <location filename="../ui/main_window.py" line="6018"/>
         <source>Background work running:
 {details}</source>
         <translation>Hintergrundarbeit läuft:
 {details}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5958"/>
+        <location filename="../ui/main_window.py" line="6015"/>
         <source>Working ({count})</source>
         <translation>Arbeiten ({count})</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5964"/>
+        <location filename="../ui/main_window.py" line="6021"/>
         <source>Background work running.</source>
         <translation>Hintergrundarbeit läuft.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5966"/>
-        <location filename="../ui/main_window.py" line="5968"/>
+        <location filename="../ui/main_window.py" line="6023"/>
+        <location filename="../ui/main_window.py" line="6025"/>
         <source>Sync blocked</source>
         <translation>Synchronisierung blockiert</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5980"/>
+        <location filename="../ui/main_window.py" line="6037"/>
         <source>Sync pending</source>
         <translation>Synchronisierung steht aus</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5984"/>
-        <location filename="../ui/main_window.py" line="6003"/>
+        <location filename="../ui/main_window.py" line="6041"/>
+        <location filename="../ui/main_window.py" line="6060"/>
         <source>observation ID {ids}</source>
         <translation>Beobachtungs-ID {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5986"/>
-        <location filename="../ui/main_window.py" line="6005"/>
+        <location filename="../ui/main_window.py" line="6043"/>
+        <location filename="../ui/main_window.py" line="6062"/>
         <source>observation IDs {ids}</source>
         <translation>Beobachtungs-IDs {ids}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5989"/>
+        <location filename="../ui/main_window.py" line="6046"/>
         <source>Cloud sync pending for {ids}.</source>
         <translation>Cloud-Synchronisierung steht für {ids} aus.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5996"/>
+        <location filename="../ui/main_window.py" line="6053"/>
         <source>Sign in, then click Sync now to retry uploads.</source>
         <translation>Melden Sie sich an und klicken Sie dann auf „Jetzt synchronisieren“, um den Upload erneut zu versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5999"/>
+        <location filename="../ui/main_window.py" line="6056"/>
         <source>Sign in to upload them to Sporely Cloud.</source>
         <translation>Melden Sie sich an, um sie in die Sporely Cloud hochzuladen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6008"/>
+        <location filename="../ui/main_window.py" line="6065"/>
         <source>Cloud sync blocked for {ids}.</source>
         <translation>Cloud-Synchronisierung für {ids} blockiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5976"/>
-        <location filename="../ui/main_window.py" line="6010"/>
+        <location filename="../ui/main_window.py" line="6033"/>
+        <location filename="../ui/main_window.py" line="6067"/>
         <source>Click Sync blocked to review the error details.</source>
         <translation>Klicken Sie auf „Synchronisierung blockiert“, um die Fehlerdetails zu überprüfen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5357"/>
+        <location filename="../ui/main_window.py" line="5415"/>
         <source>Back Up Sporely…</source>
         <translation>Sporely sichern…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5361"/>
+        <location filename="../ui/main_window.py" line="5419"/>
         <source>Restore Sporely Backup…</source>
         <translation>Sporely-Sicherung wiederherstellen…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5368"/>
+        <location filename="../ui/main_window.py" line="5426"/>
         <source>Export Selected Observations…</source>
         <translation>Ausgewählte Beobachtungen exportieren…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5377"/>
+        <location filename="../ui/main_window.py" line="5435"/>
         <source>Import Observations…</source>
         <translation>Beobachtungen importieren…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5785"/>
+        <location filename="../ui/main_window.py" line="5828"/>
         <source>Errors: {count}</source>
         <translation>Fehler: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="957"/>
+        <location filename="../ui/main_window.py" line="990"/>
         <source>Sync log</source>
         <translation>Synchronisierungsprotokoll</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5849"/>
+        <location filename="../ui/main_window.py" line="5906"/>
         <source>Ready.</source>
         <translation>Bereit.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5969"/>
+        <location filename="../ui/main_window.py" line="6026"/>
         <source>Cloud sync failed.</source>
         <translation>Die Cloud-Synchronisierung ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5972"/>
-        <location filename="../ui/main_window.py" line="5994"/>
+        <location filename="../ui/main_window.py" line="6029"/>
+        <location filename="../ui/main_window.py" line="6051"/>
         <source>Logged in, click Sync now to sync.</source>
         <translation>Wenn Sie angemeldet sind, klicken Sie zum Synchronisieren auf Jetzt synchronisieren.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5974"/>
+        <location filename="../ui/main_window.py" line="6031"/>
         <source>Sign in again, then click Sync now to retry uploads.</source>
         <translation>Melden Sie sich erneut an und klicken Sie dann auf „Jetzt synchronisieren“, um den Upload erneut zu versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6331"/>
+        <location filename="../ui/main_window.py" line="6388"/>
         <source>Multi-line</source>
         <translation>Mehrfachlinie</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6404"/>
+        <location filename="../ui/main_window.py" line="6461"/>
         <source>Show:</source>
         <translation>Anzeigen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6413"/>
+        <location filename="../ui/main_window.py" line="6470"/>
         <source>Measures</source>
         <translation>Messungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6419"/>
+        <location filename="../ui/main_window.py" line="6476"/>
         <source>Rectangles</source>
         <translation>Rechtecke</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6425"/>
+        <location filename="../ui/main_window.py" line="6482"/>
         <source>Scale bar</source>
         <translation>Skalabalken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6431"/>
+        <location filename="../ui/main_window.py" line="6488"/>
         <source>Copyright</source>
         <translation>Urheberrecht</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6453"/>
+        <location filename="../ui/main_window.py" line="6510"/>
         <source>Style:</source>
         <translation>Stil:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6467"/>
+        <location filename="../ui/main_window.py" line="6524"/>
         <source>Thickness:</source>
         <translation>Dicke:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6470"/>
+        <location filename="../ui/main_window.py" line="6527"/>
         <source>Thin</source>
         <translation>Dünn</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6475"/>
+        <location filename="../ui/main_window.py" line="6532"/>
         <source>Thick</source>
         <translation>Dick</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6536"/>
+        <location filename="../ui/main_window.py" line="6593"/>
         <source>Per-image note...</source>
         <translation>Notiz pro Bild...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7303"/>
+        <location filename="../ui/main_window.py" line="7383"/>
         <source>Gallery</source>
         <translation>Galerie</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7284"/>
+        <location filename="../ui/main_window.py" line="7364"/>
         <source>Square</source>
         <translation>Quadrat</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8068"/>
+        <location filename="../ui/main_window.py" line="8161"/>
         <source>Manage reference library…</source>
         <translation>Referenzbibliothek verwalten…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8072"/>
+        <location filename="../ui/main_window.py" line="8165"/>
         <source>Browse and edit reference works, treatments, and measurement sets</source>
         <translation>Referenzwerke, Behandlungen und Messsätze durchsuchen und bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8271"/>
+        <location filename="../ui/main_window.py" line="8364"/>
         <source>A</source>
         <translation>A</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8275"/>
+        <location filename="../ui/main_window.py" line="8368"/>
         <source>Auto ({color})</source>
         <translation>Auto ({color})</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8313"/>
+        <location filename="../ui/main_window.py" line="8406"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8323"/>
-        <location filename="../ui/main_window.py" line="8366"/>
+        <location filename="../ui/main_window.py" line="8416"/>
+        <location filename="../ui/main_window.py" line="8459"/>
         <source>Darker</source>
         <translation>Darker</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8324"/>
-        <location filename="../ui/main_window.py" line="8367"/>
+        <location filename="../ui/main_window.py" line="8417"/>
+        <location filename="../ui/main_window.py" line="8460"/>
         <source>Medium</source>
         <translation>Medium</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8325"/>
-        <location filename="../ui/main_window.py" line="8368"/>
+        <location filename="../ui/main_window.py" line="8418"/>
+        <location filename="../ui/main_window.py" line="8461"/>
         <source>Lighter</source>
         <translation>Lighter</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8580"/>
-        <location filename="../ui/main_window.py" line="8586"/>
-        <location filename="../ui/main_window.py" line="9235"/>
+        <location filename="../ui/main_window.py" line="8673"/>
+        <location filename="../ui/main_window.py" line="8679"/>
+        <location filename="../ui/main_window.py" line="9328"/>
         <source>Could not detach library reference: {error}</source>
         <translation>Die Bibliotheksreferenz konnte nicht gelöst werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8796"/>
+        <location filename="../ui/main_window.py" line="8889"/>
         <source>This attachment&apos;s persisted snapshot cannot be plotted. Detach it to remove the row.</source>
         <translation>Der gespeicherte Snapshot dieses Anhangs kann nicht dargestellt werden. Trenne ihn, um die Zeile zu entfernen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8802"/>
+        <location filename="../ui/main_window.py" line="8895"/>
         <source>Raw: {raw}</source>
         <translation>Roh: {raw}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8805"/>
+        <location filename="../ui/main_window.py" line="8898"/>
         <source>Role: {role}</source>
         <translation>Rolle: {role}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8813"/>
+        <location filename="../ui/main_window.py" line="8906"/>
         <source>Revision: {revision}</source>
         <translation>Revision: {revision}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8817"/>
+        <location filename="../ui/main_window.py" line="8910"/>
         <source>Library update available</source>
         <translation>Bibliotheksaktualisierung verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8821"/>
+        <location filename="../ui/main_window.py" line="8914"/>
         <source>Library source unavailable; the saved historical snapshot is still in use.</source>
         <translation>Die Bibliotheksquelle ist nicht verfügbar; der gespeicherte historische Schnappschuss wird weiterhin verwendet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8917"/>
-        <location filename="../ui/main_window.py" line="8977"/>
+        <location filename="../ui/main_window.py" line="9010"/>
+        <location filename="../ui/main_window.py" line="9070"/>
         <source>The active observation changed. Reopen the reference and try again.</source>
         <translation>Die aktive Beobachtung hat sich geändert. Öffne die Referenz erneut und versuche es noch einmal.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8827"/>
+        <location filename="../ui/main_window.py" line="8920"/>
         <source>A newer successor measurement set is available.</source>
         <translation>Ein neuerer nachfolgender Messdatensatz ist verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8831"/>
+        <location filename="../ui/main_window.py" line="8924"/>
         <source>Multiple successor measurement sets exist; none can be selected automatically.</source>
         <translation>Es gibt mehrere nachfolgende Messdatensätze; keiner kann automatisch ausgewählt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8838"/>
+        <location filename="../ui/main_window.py" line="8931"/>
         <source>The successor chain is cyclic; the historical attachment is unchanged.</source>
         <translation>Die Nachfolgerkette ist zyklisch; die historische Verknüpfung bleibt unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8845"/>
+        <location filename="../ui/main_window.py" line="8938"/>
         <source>The successor source is incomplete; the historical attachment is unchanged.</source>
         <translation>Die Nachfolgerquelle ist unvollständig; die historische Verknüpfung bleibt unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8852"/>
+        <location filename="../ui/main_window.py" line="8945"/>
         <source>The successor cannot be plotted safely; the historical attachment is unchanged.</source>
         <translation>Der Nachfolger kann nicht sicher dargestellt werden; die historische Verknüpfung bleibt unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8891"/>
+        <location filename="../ui/main_window.py" line="8984"/>
         <source>Review successor measurement set</source>
         <translation>Nachfolgenden Messdatensatz prüfen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8894"/>
+        <location filename="../ui/main_window.py" line="8987"/>
         <source>Adopting the successor replaces this observation&apos;s frozen reference snapshot.</source>
         <translation>Wenn du den Nachfolger übernimmst, wird der eingefrorene Referenz-Schnappschuss dieser Beobachtung ersetzt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8882"/>
+        <location filename="../ui/main_window.py" line="8975"/>
         <source>Currently attached:</source>
         <translation>Derzeit verknüpft:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8884"/>
+        <location filename="../ui/main_window.py" line="8977"/>
         <source>Proposed successor:</source>
         <translation>Vorgeschlagener Nachfolger:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8900"/>
+        <location filename="../ui/main_window.py" line="8993"/>
         <source>Adopt successor</source>
         <translation>Nachfolger übernehmen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8934"/>
+        <location filename="../ui/main_window.py" line="9027"/>
         <source>This successor is no longer available. The historical attachment was not changed.</source>
         <translation>Dieser Nachfolger ist nicht mehr verfügbar. Die historische Verknüpfung wurde nicht geändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8964"/>
+        <location filename="../ui/main_window.py" line="9057"/>
         <source>Successor measurement set adopted.</source>
         <translation>Der nachfolgende Messdatensatz wurde übernommen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8998"/>
+        <location filename="../ui/main_window.py" line="9091"/>
         <source>Reference snapshot updated from the library.</source>
         <translation>Der Referenz-Schnappschuss wurde aus der Bibliothek aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9046"/>
+        <location filename="../ui/main_window.py" line="9139"/>
         <source>[!] Unplottable snapshot: {label}</source>
         <translation>[!] Nicht plottbarer Schnappschuss: {label}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9070"/>
+        <location filename="../ui/main_window.py" line="9163"/>
         <source>Could not load library references: {error}</source>
         <translation>Bibliotheksreferenzen konnten nicht geladen werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9111"/>
+        <location filename="../ui/main_window.py" line="9204"/>
         <source>Skipped {count} malformed reference attachment(s).</source>
         <translation>{count} fehlerhafte Referenzanhänge übersprungen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9584"/>
+        <location filename="../ui/main_window.py" line="9677"/>
         <source>Select an observation first before attaching a reference.</source>
         <translation>Wähle zuerst eine Beobachtung aus, bevor du eine Referenz anhängst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9559"/>
+        <location filename="../ui/main_window.py" line="9652"/>
         <source>The active observation changed while the reference library was open, so the attachment was cancelled. Re-open the library from the intended observation to try again.</source>
         <translation>Die aktive Beobachtung hat sich geändert, während die Referenzbibliothek geöffnet war; der Anhang wurde daher abgebrochen. Öffne die Bibliothek erneut von der gewünschten Beobachtung aus.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9207"/>
+        <location filename="../ui/main_window.py" line="9300"/>
         <source>Could not attach reference: {error}</source>
         <translation>Die Referenz konnte nicht angehängt werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9669"/>
+        <location filename="../ui/main_window.py" line="9762"/>
         <source>The attachment snapshot could not be translated for the plot.</source>
         <translation>Der Referenz-Snapshot konnte nicht in das Diagramm übertragen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9683"/>
+        <location filename="../ui/main_window.py" line="9776"/>
         <source>This reference is already attached but its stored snapshot cannot be plotted. It is shown as a warning row so you can detach it.</source>
         <translation>Diese Referenz ist bereits angehängt, ihr gespeicherter Snapshot kann jedoch nicht dargestellt werden. Sie wird als Warnzeile angezeigt, damit du sie trennen kannst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10045"/>
+        <location filename="../ui/main_window.py" line="10138"/>
         <source>Reference library</source>
         <translation>Referenzbibliothek</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10160"/>
+        <location filename="../ui/main_window.py" line="10253"/>
         <source>This publication already has more than one treatment matching the observation&apos;s taxon. Open the reference library manager to pick one and attach it manually.</source>
         <translation>Diese Veröffentlichung enthält mehrere Behandlungen, die zum Taxon der Beobachtung passen. Öffne die Referenzbibliothek, wähle eine aus und hänge sie manuell an.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10137"/>
+        <location filename="../ui/main_window.py" line="10230"/>
         <source>Unspecified taxon</source>
         <translation>Nicht spezifiziertes Taxon</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8055"/>
+        <location filename="../ui/main_window.py" line="8148"/>
         <source>Add reference…</source>
         <translation>Referenz hinzufügen…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8063"/>
+        <location filename="../ui/main_window.py" line="8156"/>
         <source>Search the reference library, community data, or your own observations for a reference to plot</source>
         <translation>Durchsuche die Referenzbibliothek, Community-Daten oder deine eigenen Beobachtungen nach einer Referenz für das Diagramm</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8526"/>
+        <location filename="../ui/main_window.py" line="8619"/>
         <source>This observation</source>
         <translation>Diese Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7486"/>
+        <location filename="../ui/main_window.py" line="7566"/>
         <source>Add reference</source>
         <translation>Referenz hinzufügen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9371"/>
+        <location filename="../ui/main_window.py" line="9464"/>
         <source>Select an observation first before adding a reference.</source>
         <translation>Wähle zuerst eine Beobachtung aus, bevor du eine Referenz hinzufügst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9386"/>
+        <location filename="../ui/main_window.py" line="9479"/>
         <source>The active observation changed while the picker was open. Reopen the observation and try again — no reference was attached.</source>
         <translation>Die aktive Beobachtung hat sich geändert, während die Auswahl geöffnet war. Öffne die Beobachtung erneut und versuche es noch einmal – es wurde keine Referenz angehängt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9492"/>
+        <location filename="../ui/main_window.py" line="9585"/>
         <source>This observation has no usable spore measurements.</source>
         <translation>Diese Beobachtung hat keine brauchbaren Sporenmessungen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5005"/>
+        <location filename="../ui/main_window.py" line="5059"/>
         <source>Edit could not save</source>
         <translation>Bearbeiten konnte nicht speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4781"/>
+        <location filename="../ui/main_window.py" line="412"/>
+        <source>Sign-in needs port {port} on this computer, but the system does not let Sporely use it. Another program may be using it. Restart the computer and try again.</source>
+        <translation>Die Anmeldung braucht Port {port} auf diesem Computer, aber das System lässt Sporely ihn nicht benutzen. Vielleicht benutzt ihn ein anderes Programm. Starte den Computer neu und versuche es noch einmal.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="418"/>
+        <source>Sign-in needs port {port} on this computer, and another program is using it. If another Sporely sign-in is waiting, finish or cancel it. Otherwise close the program that uses the port, or restart the computer, and try again.</source>
+        <translation>Die Anmeldung braucht Port {port} auf diesem Computer, aber ein anderes Programm benutzt ihn. Wenn eine andere Sporely-Anmeldung wartet, schließe sie ab oder brich sie ab. Beende sonst das Programm, das den Port benutzt, oder starte den Computer neu, und versuche es noch einmal.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="4835"/>
         <source>Move this image from the {old} calibration to the active {new} calibration?</source>
         <translation>Dieses Bild von der Kalibrierung vom {old} auf die aktive Kalibrierung vom {new} umstellen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4785"/>
+        <location filename="../ui/main_window.py" line="4839"/>
         <source>Move this image to the active {new} calibration?</source>
         <translation>Dieses Bild auf die aktive Kalibrierung vom {new} umstellen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4790"/>
+        <location filename="../ui/main_window.py" line="4844"/>
         <source>Use active calibration</source>
         <translation>Aktive Kalibrierung verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4792"/>
+        <location filename="../ui/main_window.py" line="4846"/>
         <source>Move</source>
         <translation>Umstellen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5006"/>
+        <location filename="../ui/main_window.py" line="5060"/>
         <source>Your last change in Edit could not be saved. Quit anyway and lose it?</source>
         <translation>Deine letzte Änderung in Bearbeiten konnte nicht gespeichert werden. Trotzdem beenden und sie verlieren?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5188"/>
-        <source>Edit</source>
-        <translation>Bearbeiten</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.py" line="5235"/>
+        <location filename="../ui/main_window.py" line="5293"/>
         <source>OBSERVATIONS</source>
         <translation>BEOBACHTUNGEN</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5236"/>
-        <location filename="../ui/main_window.py" line="5237"/>
+        <location filename="../ui/main_window.py" line="5294"/>
+        <location filename="../ui/main_window.py" line="5295"/>
         <source>Show the observation list</source>
         <translation>Beobachtungsliste anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5255"/>
+        <location filename="../ui/main_window.py" line="5313"/>
         <source>Observations</source>
         <translation>Beobachtungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="5666"/>
+        <location filename="../ui/main_window.py" line="5709"/>
         <source>Observation {id}</source>
         <translation>Beobachtung {id}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="6588"/>
+        <location filename="../ui/main_window.py" line="5865"/>
+        <location filename="../ui/main_window.py" line="5874"/>
+        <source>Upload again</source>
+        <translation>Erneut hochladen</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="6645"/>
         <source>This image has a note.</source>
         <translation>Dieses Bild hat eine Notiz.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7289"/>
+        <location filename="../ui/main_window.py" line="7369"/>
         <source>Reference shape:</source>
         <translation>Referenzform:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8692"/>
-        <location filename="../ui/main_window.py" line="10418"/>
+        <location filename="../ui/main_window.py" line="8785"/>
+        <location filename="../ui/main_window.py" line="10511"/>
         <source>The reference was saved, but adding it to the reference library failed.</source>
         <translation>Die Referenz wurde gespeichert, konnte aber nicht zur Referenzbibliothek hinzugefügt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8928"/>
+        <location filename="../ui/main_window.py" line="9021"/>
         <source>Could not review the successor.</source>
         <translation>Der Nachfolger konnte nicht geprüft werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8952"/>
+        <location filename="../ui/main_window.py" line="9045"/>
         <source>Could not adopt the successor.</source>
         <translation>Der Nachfolger konnte nicht übernommen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="8989"/>
+        <location filename="../ui/main_window.py" line="9082"/>
         <source>Could not update from the library.</source>
         <translation>Die Aktualisierung aus der Bibliothek ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9136"/>
+        <location filename="../ui/main_window.py" line="9229"/>
         <source>The active observation changed. Nothing was changed; the list now shows the current observation.</source>
         <translation>Die aktive Beobachtung hat sich geändert. Es wurde nichts geändert; die Liste zeigt jetzt die aktuelle Beobachtung.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9237"/>
+        <location filename="../ui/main_window.py" line="9330"/>
         <source>The reference could not be detached.</source>
         <translation>Die Referenz konnte nicht gelöst werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9246"/>
+        <location filename="../ui/main_window.py" line="9339"/>
         <source>The role could not be changed.</source>
         <translation>Die Rolle konnte nicht geändert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9251"/>
+        <location filename="../ui/main_window.py" line="9344"/>
         <source>The role could not be changed: {error}</source>
         <translation>Die Rolle konnte nicht geändert werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9398"/>
+        <location filename="../ui/main_window.py" line="9491"/>
         <source>The observation&apos;s taxon changed while the dialog was open. Close it and try again — no reference was saved.</source>
         <translation>Das Taxon der Beobachtung wurde geändert, während der Dialog offen war. Schließe ihn und versuche es erneut – es wurde keine Referenz gespeichert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9644"/>
+        <location filename="../ui/main_window.py" line="9737"/>
         <source>Could not attach the reference.</source>
         <translation>Die Referenz konnte nicht hinzugefügt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9660"/>
+        <location filename="../ui/main_window.py" line="9753"/>
         <source>The attachment could not be plotted, and removing it again failed. It may still be listed; detach it by hand.</source>
         <translation>Die Referenz konnte nicht im Diagramm gezeichnet werden, und das Entfernen ist fehlgeschlagen. Sie steht womöglich noch in der Liste; entferne sie von Hand.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="9985"/>
+        <location filename="../ui/main_window.py" line="10078"/>
         <source>Could not build the normalized measurement set.</source>
         <translation>Der normalisierte Messsatz konnte nicht erstellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10000"/>
+        <location filename="../ui/main_window.py" line="10093"/>
         <source>This entry has no measurement range and no individual spore measurements, so there is nothing for the reference library to store. Nothing was saved.</source>
         <translation>Dieser Eintrag hat weder einen Messbereich noch einzelne Sporenmessungen, also gibt es für die Referenzbibliothek nichts zu speichern. Es wurde nichts gespeichert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10110"/>
-        <location filename="../ui/main_window.py" line="10403"/>
+        <location filename="../ui/main_window.py" line="10203"/>
+        <location filename="../ui/main_window.py" line="10496"/>
         <source>Could not add the library reference.</source>
         <translation>Die Bibliotheksreferenz konnte nicht hinzugefügt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10142"/>
+        <location filename="../ui/main_window.py" line="10235"/>
         <source>Could not read the publication&apos;s treatments.</source>
         <translation>Die Behandlungen der Publikation konnten nicht gelesen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10181"/>
+        <location filename="../ui/main_window.py" line="10274"/>
         <source>Could not create the treatment.</source>
         <translation>Die Behandlung konnte nicht erstellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10211"/>
+        <location filename="../ui/main_window.py" line="10304"/>
         <source>Could not create the measurement set, and the treatment made for it could not be removed. Review it in the reference library manager.</source>
         <translation>Der Messsatz konnte nicht erstellt werden, und die dafür angelegte Behandlung ließ sich nicht entfernen. Prüfe sie in der Referenzbibliothek.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10220"/>
+        <location filename="../ui/main_window.py" line="10313"/>
         <source>Could not create the measurement set.</source>
         <translation>Der Messsatz konnte nicht erstellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10263"/>
+        <location filename="../ui/main_window.py" line="10356"/>
         <source>The reference could not be attached, and what was created for it could not all be removed. Review the rows under Details in the reference library manager.</source>
         <translation>Die Referenz konnte nicht hinzugefügt werden, und nicht alles, was dafür angelegt wurde, ließ sich entfernen. Prüfe die Zeilen unter Details in der Referenzbibliothek.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10447"/>
+        <location filename="../ui/main_window.py" line="10540"/>
         <source>Measurement Fine tune</source>
         <translation>Messungs-Feinabstimmung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10466"/>
+        <location filename="../ui/main_window.py" line="10559"/>
         <source>Measurements</source>
         <translation>Messungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="10569"/>
+        <location filename="../ui/main_window.py" line="10662"/>
         <source>From scalebar</source>
         <translation>Vom Maßstab</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11060"/>
+        <location filename="../ui/main_window.py" line="11153"/>
         <source>No stain</source>
         <translation>Keine Färbung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11077"/>
+        <location filename="../ui/main_window.py" line="11170"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11083"/>
+        <location filename="../ui/main_window.py" line="11176"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11244"/>
+        <location filename="../ui/main_window.py" line="11337"/>
         <source>Warning: Image resolution mismatch!</source>
         <translation>Warnung: Bildauflösung stimmt nicht überein!</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11247"/>
+        <location filename="../ui/main_window.py" line="11340"/>
         <source>Calibration image: {cal}MP. This image: {img}MP. This is ok if you are working on a cropped image.</source>
         <translation>Kalibrierungsbild: {cal}MP. Dieses Bild: {img}MP. Das ist ok, wenn Sie mit einem zugeschnittenen Bild arbeiten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11325"/>
+        <location filename="../ui/main_window.py" line="11418"/>
         <source>Scale: {scale:.3f} mm/px</source>
         <translation>Skala: {scale:.3f} mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11327"/>
+        <location filename="../ui/main_window.py" line="11420"/>
         <source>Scale: -- mm/px</source>
         <translation>Skala: -- mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11465"/>
+        <location filename="../ui/main_window.py" line="11558"/>
         <source>Length of the displayed scale bar in millimeters.</source>
         <translation>Länge des angezeigten Maßstabs in Millimetern.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11575"/>
+        <location filename="../ui/main_window.py" line="11670"/>
         <source>Could not open {name}.</source>
         <translation>{name} konnte nicht geöffnet werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12127"/>
+        <location filename="../ui/main_window.py" line="7048"/>
+        <source>This photo is not saved. Save it to the observation to measure it.</source>
+        <translation>Dieses Bild ist nicht gespeichert. Speichere es in der Beobachtung, um darauf zu messen.</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="7052"/>
+        <source>Show in Images</source>
+        <translation>In Bilder anzeigen</translation>
+    </message>
+    <message>
+        <location filename="../ui/main_window.py" line="12371"/>
         <source>Selected images will be edited</source>
         <translation>Ausgewählte Bilder werden bearbeitet</translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/main_window.py" line="12151"/>
+        <location filename="../ui/main_window.py" line="12395"/>
         <source>Changed %n image(s).</source>
         <translation>
             <numerusform>%n Bild geändert.</numerusform>
@@ -7514,7 +7627,7 @@ sitzung starten</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/main_window.py" line="12153"/>
+        <location filename="../ui/main_window.py" line="12397"/>
         <source>%n measurement(s) recalculated.</source>
         <translation>
             <numerusform>%n Messung neu berechnet.</numerusform>
@@ -7522,567 +7635,567 @@ sitzung starten</translation>
         </translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12299"/>
+        <location filename="../ui/main_window.py" line="12550"/>
         <source>New observation</source>
         <translation>Neue Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12304"/>
+        <location filename="../ui/main_window.py" line="12555"/>
         <source>{name} · Sporely Cloud</source>
         <translation>{name} · Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12336"/>
+        <location filename="../ui/main_window.py" line="12587"/>
         <source>{n} observations selected</source>
         <translation>{n} Beobachtungen ausgewählt</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12548"/>
+        <location filename="../ui/main_window.py" line="12800"/>
         <source>Stop measuring (M)</source>
         <translation>Messung stoppen (M)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12583"/>
+        <location filename="../ui/main_window.py" line="12837"/>
         <source>Set scale first using &apos;Set from scalebar&apos;.</source>
         <translation>Setzen Sie zuerst den Maßstab über &apos;Vom Maßstab setzen&apos;.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12587"/>
+        <location filename="../ui/main_window.py" line="12841"/>
         <source>Set scale first (objective or &apos;Set from scalebar&apos;).</source>
         <translation>Setzen Sie zuerst den Maßstab (Objektiv oder &apos;Vom Maßstab setzen&apos;).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12653"/>
+        <location filename="../ui/main_window.py" line="12908"/>
         <source>Multi-line: Click start point</source>
         <translation>Mehrfachlinie: Startpunkt klicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12656"/>
-        <location filename="../ui/main_window.py" line="12722"/>
+        <location filename="../ui/main_window.py" line="12911"/>
+        <location filename="../ui/main_window.py" line="12977"/>
         <source>Line: Click start point</source>
         <translation>Linie: Startpunkt klicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12708"/>
+        <location filename="../ui/main_window.py" line="12963"/>
         <source>Multi-line: Click next point, Right-click to finish</source>
         <translation>Mehrfachlinie: Nächsten Punkt klicken, Rechtsklick zum Abschließen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12732"/>
+        <location filename="../ui/main_window.py" line="12987"/>
         <source>Line: Click end point</source>
         <translation>Linie: Endpunkt klicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13533"/>
-        <location filename="../ui/main_window.py" line="13538"/>
+        <location filename="../ui/main_window.py" line="13788"/>
+        <location filename="../ui/main_window.py" line="13793"/>
         <source>Open an image to export it.</source>
         <translation>Öffne ein Bild, um es zu exportieren.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13991"/>
+        <location filename="../ui/main_window.py" line="14246"/>
         <source>Changing calibration</source>
         <translation>Kalibrierung ändern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13993"/>
+        <location filename="../ui/main_window.py" line="14248"/>
         <source>You changed the calibration measurement. Do you want to rescale all other measurements for this image to match the new scale?</source>
         <translation>Sie haben die Kalibriermessung geändert. Möchten Sie alle anderen Messungen dieses Bildes neu skalieren, damit sie zur neuen Skala passen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13996"/>
+        <location filename="../ui/main_window.py" line="14251"/>
         <source>Rescale</source>
         <translation>Neu skalieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="13997"/>
+        <location filename="../ui/main_window.py" line="14252"/>
         <source>Keep as-is</source>
         <translation>Unverändert lassen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14189"/>
-        <location filename="../ui/main_window.py" line="14217"/>
+        <location filename="../ui/main_window.py" line="14444"/>
+        <location filename="../ui/main_window.py" line="14472"/>
         <source>All except spores</source>
         <translation>Alle außer Sporen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14334"/>
+        <location filename="../ui/main_window.py" line="14589"/>
         <source>Unsaved images</source>
         <translation>Nicht gespeicherte Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14335"/>
+        <location filename="../ui/main_window.py" line="14590"/>
         <source>Images › Files and SD card has images that are not saved. Quit and discard them?</source>
         <translation>Bilder › Dateien und SD-Karte enthält nicht gespeicherte Bilder. Beenden und verwerfen?</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14512"/>
+        <location filename="../ui/main_window.py" line="14768"/>
         <source>Images shows the Live session&apos;s observation while the session runs. End the session to edit this photo.</source>
         <translation>Bilder zeigt die Beobachtung der Live-Sitzung, solange die Sitzung läuft. Beende die Sitzung, um dieses Foto zu bearbeiten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14848"/>
-        <location filename="../ui/main_window.py" line="18656"/>
+        <location filename="../ui/main_window.py" line="15110"/>
+        <location filename="../ui/main_window.py" line="18928"/>
         <source>Refreshing spore plot and gallery...</source>
         <translation>Sporenplot und Galerie werden aktualisiert...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="14986"/>
+        <location filename="../ui/main_window.py" line="15248"/>
         <source>Rendering spore thumbnails {done}/{total}...</source>
         <translation>Sporen-Miniaturbilder werden gerendert {done}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="15371"/>
+        <location filename="../ui/main_window.py" line="15633"/>
         <source>Rotate 180</source>
         <translation>Um 180 drehen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="7551"/>
-        <location filename="../ui/main_window.py" line="17452"/>
-        <location filename="../ui/main_window.py" line="17460"/>
+        <location filename="../ui/main_window.py" line="7631"/>
+        <location filename="../ui/main_window.py" line="17714"/>
+        <location filename="../ui/main_window.py" line="17722"/>
         <source>Select an observation first.</source>
         <translation>Bitte zuerst eine Beobachtung auswählen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4787"/>
+        <location filename="../ui/main_window.py" line="4841"/>
         <source>The image scale changes by {change}.</source>
         <translation>Die Bildskala ändert sich um {change}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17541"/>
+        <location filename="../ui/main_window.py" line="17803"/>
         <source>Edit photo</source>
         <translation>Foto bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17896"/>
+        <location filename="../ui/main_window.py" line="18158"/>
         <source>Parmasto specimen: Lm={lm}, Wm={wm}, Qm={qm}</source>
         <translation>Parmasto specimen: Lm={lm}, Wm={wm}, Qm={qm}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17903"/>
+        <location filename="../ui/main_window.py" line="18165"/>
         <source>Parmasto variation: VindL={vindl}%, VindW={vindw}%, VindE={vinde}%</source>
         <translation>Parmasto variation: VindL={vindl}%, VindW={vindw}%, VindE={vinde}%</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17925"/>
+        <location filename="../ui/main_window.py" line="18187"/>
         <source>Outlier</source>
         <translation>Outlier</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17938"/>
+        <location filename="../ui/main_window.py" line="18200"/>
         <source>Parmasto warning: specimen spore shape is more variable than typical (VindE {specimen}% &gt; reference {reference}%).</source>
         <translation>Parmasto warning: specimen spore shape is more variable than typical (VindE {specimen}% &gt; reference {reference}%).</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18658"/>
+        <location filename="../ui/main_window.py" line="18930"/>
         <source>Resorting spore thumbnails...</source>
         <translation>Sporen-Miniaturbilder werden neu sortiert...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18660"/>
+        <location filename="../ui/main_window.py" line="18932"/>
         <source>Rotating spore thumbnails...</source>
         <translation>Sporen-Miniaturbilder werden gedreht...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18662"/>
+        <location filename="../ui/main_window.py" line="18934"/>
         <source>Filtering measurements and refreshing gallery...</source>
         <translation>Messungen werden gefiltert und die Galerie wird aktualisiert...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18669"/>
-        <location filename="../ui/main_window.py" line="19172"/>
+        <location filename="../ui/main_window.py" line="18941"/>
+        <location filename="../ui/main_window.py" line="19444"/>
         <source>Updating spore plot...</source>
         <translation>Sporenplot wird aktualisiert...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="18703"/>
+        <location filename="../ui/main_window.py" line="18975"/>
         <source>Updating reference overlays...</source>
         <translation>Referenz-Overlays werden aktualisiert...</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19191"/>
+        <location filename="../ui/main_window.py" line="19463"/>
         <source>A Sporely backup is already running.</source>
         <translation>Eine Sporely-Sicherung wird bereits erstellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19198"/>
+        <location filename="../ui/main_window.py" line="19470"/>
         <source>Back Up Sporely</source>
         <translation>Sporely sichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19200"/>
-        <location filename="../ui/main_window.py" line="19514"/>
+        <location filename="../ui/main_window.py" line="19472"/>
+        <location filename="../ui/main_window.py" line="19786"/>
         <source>Sporely Backups (*.sporely)</source>
         <translation>Sporely-Sicherungen (*.sporely)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19208"/>
-        <location filename="../ui/main_window.py" line="19236"/>
+        <location filename="../ui/main_window.py" line="19480"/>
+        <location filename="../ui/main_window.py" line="19508"/>
         <source>Creating Sporely backup…</source>
         <translation>Sporely-Sicherung wird erstellt…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19223"/>
+        <location filename="../ui/main_window.py" line="19495"/>
         <source>Preparing backup…</source>
         <translation>Sicherung wird vorbereitet…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19224"/>
+        <location filename="../ui/main_window.py" line="19496"/>
         <source>Checking backup size and free space…</source>
         <translation>Größe der Sicherung und freier Speicherplatz werden geprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19225"/>
+        <location filename="../ui/main_window.py" line="19497"/>
         <source>Checking backup files…</source>
         <translation>Sicherungsdateien werden geprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19226"/>
+        <location filename="../ui/main_window.py" line="19498"/>
         <source>Writing backup…</source>
         <translation>Sicherung wird geschrieben…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19227"/>
+        <location filename="../ui/main_window.py" line="19499"/>
         <source>Verifying backup…</source>
         <translation>Sicherung wird überprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19228"/>
+        <location filename="../ui/main_window.py" line="19500"/>
         <source>Backup complete.</source>
         <translation>Sicherung abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19252"/>
+        <location filename="../ui/main_window.py" line="19524"/>
         <source>Backup created: {name}. {count} referenced files were missing.</source>
         <translation>Sicherung erstellt: {name}. {count} referenzierte Dateien fehlten.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19256"/>
+        <location filename="../ui/main_window.py" line="19528"/>
         <source>Backup created: {name}.</source>
         <translation>Sicherung erstellt: {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19263"/>
+        <location filename="../ui/main_window.py" line="19535"/>
         <source>Backup failed: {error}</source>
         <translation>Sicherung fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19285"/>
+        <location filename="../ui/main_window.py" line="19557"/>
         <source>An observation export is already running.</source>
         <translation>Ein Beobachtungsexport wird bereits ausgeführt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19291"/>
+        <location filename="../ui/main_window.py" line="19563"/>
         <source>Export Selected Observations</source>
         <translation>Ausgewählte Beobachtungen exportieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19293"/>
+        <location filename="../ui/main_window.py" line="19565"/>
         <source>Sporely Archives (*.sporely)</source>
         <translation>Sporely-Archive (*.sporely)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19301"/>
-        <location filename="../ui/main_window.py" line="19329"/>
+        <location filename="../ui/main_window.py" line="19573"/>
+        <location filename="../ui/main_window.py" line="19601"/>
         <source>Exporting selected observations…</source>
         <translation>Ausgewählte Beobachtungen werden exportiert…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19316"/>
+        <location filename="../ui/main_window.py" line="19588"/>
         <source>Preparing observation export…</source>
         <translation>Beobachtungsexport wird vorbereitet…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19317"/>
+        <location filename="../ui/main_window.py" line="19589"/>
         <source>Checking export size and free space…</source>
         <translation>Exportgröße und freier Speicherplatz werden geprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19318"/>
+        <location filename="../ui/main_window.py" line="19590"/>
         <source>Checking export files…</source>
         <translation>Exportdateien werden geprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19319"/>
+        <location filename="../ui/main_window.py" line="19591"/>
         <source>Writing observation export…</source>
         <translation>Beobachtungsexport wird geschrieben…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19320"/>
+        <location filename="../ui/main_window.py" line="19592"/>
         <source>Verifying observation export…</source>
         <translation>Beobachtungsexport wird überprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19321"/>
+        <location filename="../ui/main_window.py" line="19593"/>
         <source>Observation export complete.</source>
         <translation>Beobachtungsexport abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19342"/>
+        <location filename="../ui/main_window.py" line="19614"/>
         <source>Observation export created: {name}.</source>
         <translation>Beobachtungsexport erstellt: {name}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19351"/>
+        <location filename="../ui/main_window.py" line="19623"/>
         <source>Observation export failed: {error}</source>
         <translation>Beobachtungsexport fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19368"/>
-        <location filename="../ui/main_window.py" line="19380"/>
-        <location filename="../ui/main_window.py" line="19391"/>
-        <location filename="../ui/main_window.py" line="19444"/>
-        <location filename="../ui/main_window.py" line="19476"/>
+        <location filename="../ui/main_window.py" line="19640"/>
+        <location filename="../ui/main_window.py" line="19652"/>
+        <location filename="../ui/main_window.py" line="19663"/>
+        <location filename="../ui/main_window.py" line="19716"/>
+        <location filename="../ui/main_window.py" line="19748"/>
         <source>Import Observations</source>
         <translation>Beobachtungen importieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19371"/>
+        <location filename="../ui/main_window.py" line="19643"/>
         <source>Sporely Archives (*.sporely);;Legacy Sporely Data Packages (*.zip)</source>
         <translation>Sporely-Archive (*.sporely);;Ältere Sporely-Datenpakete (*.zip)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19394"/>
+        <location filename="../ui/main_window.py" line="19666"/>
         <source>File › Restore Sporely Backup… brings it back, and replaces everything in Sporely.</source>
         <translation>Datei › Sporely-Sicherung wiederherstellen… holt sie zurück und ersetzt alles in Sporely.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19402"/>
+        <location filename="../ui/main_window.py" line="19674"/>
         <source>Validating observation archive…</source>
         <translation>Beobachtungsarchiv wird validiert…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19427"/>
+        <location filename="../ui/main_window.py" line="19699"/>
         <source>Importing observations…</source>
         <translation>Beobachtungen werden importiert…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19465"/>
+        <location filename="../ui/main_window.py" line="19737"/>
         <source>Observation import complete: {imported} new, {reused} already imported.</source>
         <translation>Beobachtungsimport abgeschlossen: {imported} neu, {reused} bereits importiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="12201"/>
+        <location filename="../ui/main_window.py" line="12446"/>
         <source>Could not delete the image.</source>
         <translation>Das Bild konnte nicht gelöscht werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17107"/>
+        <location filename="../ui/main_window.py" line="17369"/>
         <source>Plot exported to {name}.</source>
         <translation>Diagramm nach {name} exportiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17110"/>
+        <location filename="../ui/main_window.py" line="17372"/>
         <source>Could not export the plot.</source>
         <translation>Das Diagramm konnte nicht exportiert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17484"/>
+        <location filename="../ui/main_window.py" line="17746"/>
         <source>Could not save the statistics.</source>
         <translation>Die Statistik konnte nicht gespeichert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19338"/>
+        <location filename="../ui/main_window.py" line="19610"/>
         <source>Observation export created: {name}. Missing referenced source files: {count}.</source>
         <translation>Beobachtungsexport erstellt: {name}. Fehlende referenzierte Quelldateien: {count}.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19381"/>
+        <location filename="../ui/main_window.py" line="19653"/>
         <source>Sporely cannot read this file as an archive.</source>
         <translation>Sporely kann diese Datei nicht als Archiv lesen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19382"/>
+        <location filename="../ui/main_window.py" line="19654"/>
         <source>Choose a .sporely file exported from Sporely.</source>
         <translation>Wähle eine .sporely-Datei, die aus Sporely exportiert wurde.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19392"/>
+        <location filename="../ui/main_window.py" line="19664"/>
         <source>This file is a full Sporely backup, not an observation archive.</source>
         <translation>Diese Datei ist eine vollständige Sporely-Sicherung, kein Beobachtungsarchiv.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19445"/>
+        <location filename="../ui/main_window.py" line="19717"/>
         <source>Sporely could not check this archive, so nothing was imported.</source>
         <translation>Sporely konnte dieses Archiv nicht prüfen, daher wurde nichts importiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19446"/>
+        <location filename="../ui/main_window.py" line="19718"/>
         <source>The file may be damaged, or made by a newer version of Sporely.</source>
         <translation>Die Datei ist vielleicht beschädigt oder stammt von einer neueren Sporely-Version.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19498"/>
-        <location filename="../ui/main_window.py" line="19505"/>
-        <location filename="../ui/main_window.py" line="19512"/>
-        <location filename="../ui/main_window.py" line="19522"/>
-        <location filename="../ui/main_window.py" line="19535"/>
-        <location filename="../ui/main_window.py" line="19542"/>
-        <location filename="../ui/main_window.py" line="19679"/>
-        <location filename="../ui/main_window.py" line="19800"/>
-        <location filename="../ui/main_window.py" line="19833"/>
-        <location filename="../ui/main_window.py" line="19861"/>
+        <location filename="../ui/main_window.py" line="19770"/>
+        <location filename="../ui/main_window.py" line="19777"/>
+        <location filename="../ui/main_window.py" line="19784"/>
+        <location filename="../ui/main_window.py" line="19794"/>
+        <location filename="../ui/main_window.py" line="19807"/>
+        <location filename="../ui/main_window.py" line="19814"/>
+        <location filename="../ui/main_window.py" line="19951"/>
+        <location filename="../ui/main_window.py" line="20072"/>
+        <location filename="../ui/main_window.py" line="20105"/>
+        <location filename="../ui/main_window.py" line="20133"/>
         <source>Restore Sporely Backup</source>
         <translation>Sporely-Sicherung wiederherstellen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19524"/>
+        <location filename="../ui/main_window.py" line="19796"/>
         <source>Choose a .sporely file that File › Back Up Sporely… made.</source>
         <translation>Wähle eine .sporely-Datei, die Datei › Sporely sichern… erstellt hat.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19536"/>
+        <location filename="../ui/main_window.py" line="19808"/>
         <source>File › Import Observations… adds its observations instead.</source>
         <translation>Datei › Beobachtungen importieren… fügt stattdessen ihre Beobachtungen hinzu.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19551"/>
+        <location filename="../ui/main_window.py" line="19823"/>
         <source>Preparing and validating Sporely backup…</source>
         <translation>Sporely-Sicherung wird vorbereitet und geprüft…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19754"/>
+        <location filename="../ui/main_window.py" line="20026"/>
         <source>Restore preparation failed.</source>
         <translation>Die Vorbereitung der Wiederherstellung ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19831"/>
+        <location filename="../ui/main_window.py" line="20103"/>
         <source>Sporely backup restored.</source>
         <translation>Sporely-Sicherung wurde wiederhergestellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19850"/>
+        <location filename="../ui/main_window.py" line="20122"/>
         <source>Nothing in Sporely was changed.</source>
         <translation>In Sporely wurde nichts geändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19853"/>
+        <location filename="../ui/main_window.py" line="20125"/>
         <source>Your previous data was put back.</source>
         <translation>Deine bisherigen Daten sind wieder da.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19855"/>
+        <location filename="../ui/main_window.py" line="20127"/>
         <source>The restore did not complete.</source>
         <translation>Die Wiederherstellung wurde nicht abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19857"/>
+        <location filename="../ui/main_window.py" line="20129"/>
         <source>Your data may be the previous data or partly restored. Check your observations before you go on.</source>
         <translation>Deine Daten können die bisherigen oder teilweise wiederhergestellt sein. Prüfe deine Beobachtungen, bevor du weitermachst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19864"/>
+        <location filename="../ui/main_window.py" line="20136"/>
         <source>Restore failed.</source>
         <translation>Wiederherstellung fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19907"/>
+        <location filename="../ui/main_window.py" line="20179"/>
         <source>Updated DB.</source>
         <translation>Datenbank aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19914"/>
+        <location filename="../ui/main_window.py" line="20186"/>
         <source>; and {count} more</source>
         <translation>; und {count} weitere</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19915"/>
+        <location filename="../ui/main_window.py" line="20187"/>
         <source>Warnings: {text}</source>
         <translation>Warnungen: {text}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19933"/>
+        <location filename="../ui/main_window.py" line="20205"/>
         <source>Import failed: {error}</source>
         <translation>Import fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19985"/>
+        <location filename="../ui/main_window.py" line="20257"/>
         <source>Measurement deleted</source>
         <translation>Messung gelöscht</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20150"/>
+        <location filename="../ui/main_window.py" line="20420"/>
         <source>Changing image scale</source>
         <translation>Bildskala wird geändert</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20151"/>
+        <location filename="../ui/main_window.py" line="20421"/>
         <source>Changing image scale: This will update previous measurements to match the new scale.</source>
         <translation>Änderung der Bildskala: Dadurch werden frühere Messungen an die neue Skala angepasst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20392"/>
+        <location filename="../ui/main_window.py" line="20662"/>
         <source>Calibration failed: zero-length line. Try again.</source>
         <translation>Kalibrierung fehlgeschlagen: Linie mit Nulllänge. Bitte erneut versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20437"/>
+        <location filename="../ui/main_window.py" line="20707"/>
         <source>Scale set: {scale:.4f} mm/px</source>
         <translation>Maßstab gesetzt: {scale:.4f} mm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20439"/>
+        <location filename="../ui/main_window.py" line="20709"/>
         <source>Scale set: {scale:.2f} nm/px</source>
         <translation>Maßstab gesetzt: {scale:.2f} nm/px</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="17925"/>
-        <location filename="../ui/main_window.py" line="20152"/>
+        <location filename="../ui/main_window.py" line="18187"/>
+        <location filename="../ui/main_window.py" line="20422"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19477"/>
+        <location filename="../ui/main_window.py" line="19749"/>
         <source>The import did not finish.</source>
         <translation>Der Import wurde nicht abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19479"/>
+        <location filename="../ui/main_window.py" line="19751"/>
         <source>Some observations may already have been imported. Check the observation list before you try again.</source>
         <translation>Einige Beobachtungen wurden vielleicht schon importiert. Prüfe die Beobachtungsliste, bevor du es erneut versuchst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19499"/>
+        <location filename="../ui/main_window.py" line="19771"/>
         <source>Sporely is making a backup.</source>
         <translation>Sporely erstellt gerade eine Sicherung.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19500"/>
-        <location filename="../ui/main_window.py" line="19544"/>
+        <location filename="../ui/main_window.py" line="19772"/>
+        <location filename="../ui/main_window.py" line="19816"/>
         <source>Restore when it has finished.</source>
         <translation>Stelle wieder her, wenn sie fertig ist.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19506"/>
+        <location filename="../ui/main_window.py" line="19778"/>
         <source>A backup is already being checked for restoring.</source>
         <translation>Eine Sicherung wird bereits für die Wiederherstellung geprüft.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19507"/>
+        <location filename="../ui/main_window.py" line="19779"/>
         <source>Wait until Sporely asks you to confirm it.</source>
         <translation>Warte, bis Sporely dich um Bestätigung bittet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19523"/>
+        <location filename="../ui/main_window.py" line="19795"/>
         <source>Sporely cannot read this file as a backup.</source>
         <translation>Sporely kann diese Datei nicht als Sicherung lesen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19530"/>
+        <location filename="../ui/main_window.py" line="19802"/>
         <source>This file is an older Sporely data package, not a full backup.</source>
         <translation>Diese Datei ist ein älteres Sporely-Datenpaket, keine vollständige Sicherung.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19532"/>
+        <location filename="../ui/main_window.py" line="19804"/>
         <source>This file is an observation archive, not a full backup.</source>
         <translation>Diese Datei ist ein Beobachtungsarchiv, keine vollständige Sicherung.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19543"/>
+        <location filename="../ui/main_window.py" line="19815"/>
         <source>Sporely is still working in the background.</source>
         <translation>Sporely arbeitet noch im Hintergrund.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19668"/>
+        <location filename="../ui/main_window.py" line="19940"/>
         <source>Replace everything in Sporely with this backup?
 
 Made {created} with Sporely {version}: {observations} observations, {images} images.
@@ -8095,50 +8208,50 @@ Erstellt {created} mit Sporely {version}: {observations} Beobachtungen, {images}
 Sporely sichert zuerst, was du jetzt hast.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19681"/>
+        <location filename="../ui/main_window.py" line="19953"/>
         <source>Restore</source>
         <translation>Wiederherstellen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4793"/>
-        <location filename="../ui/main_window.py" line="19682"/>
-        <location filename="../ui/main_window.py" line="20153"/>
+        <location filename="../ui/main_window.py" line="4847"/>
+        <location filename="../ui/main_window.py" line="19954"/>
+        <location filename="../ui/main_window.py" line="20423"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="11498"/>
-        <location filename="../ui/main_window.py" line="20346"/>
+        <location filename="../ui/main_window.py" line="11591"/>
+        <location filename="../ui/main_window.py" line="20616"/>
         <source>Load an image first to calibrate</source>
         <translation>Zum Kalibrieren zuerst ein Bild laden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19687"/>
+        <location filename="../ui/main_window.py" line="19959"/>
         <source>Creating safety backup and restoring Sporely…</source>
         <translation>Sicherheitskopie wird erstellt und Sporely wird wiederhergestellt…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19764"/>
+        <location filename="../ui/main_window.py" line="20036"/>
         <source>Restore rollback completed.</source>
         <translation>Das Zurücksetzen der Wiederherstellung ist abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19801"/>
+        <location filename="../ui/main_window.py" line="20073"/>
         <source>The restore failed and could not be undone safely.</source>
         <translation>Die Wiederherstellung ist fehlgeschlagen und konnte nicht sicher rückgängig gemacht werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19803"/>
+        <location filename="../ui/main_window.py" line="20075"/>
         <source>Sporely will close. Recovery copies of your data were kept. Start Sporely again before doing anything else.</source>
         <translation>Sporely wird geschlossen. Wiederherstellungskopien deiner Daten wurden aufbewahrt. Starte Sporely neu, bevor du etwas anderes tust.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19834"/>
+        <location filename="../ui/main_window.py" line="20106"/>
         <source>The backup was restored.</source>
         <translation>Die Sicherung wurde wiederhergestellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19836"/>
+        <location filename="../ui/main_window.py" line="20108"/>
         <source>Sporely will close. Start it again to use the restored data.
 
 The safety backup of your previous data is here:
@@ -8149,29 +8262,29 @@ Die Sicherung deiner bisherigen Daten liegt hier:
 {path}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19849"/>
-        <location filename="../ui/main_window.py" line="19852"/>
+        <location filename="../ui/main_window.py" line="20121"/>
+        <location filename="../ui/main_window.py" line="20124"/>
         <source>The backup was not restored.</source>
         <translation>Die Sicherung wurde nicht wiederhergestellt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19871"/>
-        <location filename="../ui/main_window.py" line="19879"/>
+        <location filename="../ui/main_window.py" line="20143"/>
+        <location filename="../ui/main_window.py" line="20151"/>
         <source>Import Legacy Sporely Data Package</source>
         <translation>Älteres Sporely-Datenpaket importieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="19873"/>
+        <location filename="../ui/main_window.py" line="20145"/>
         <source>Legacy Sporely Data Packages (*.zip)</source>
         <translation>Ältere Sporely-Datenpakete (*.zip)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20359"/>
+        <location filename="../ui/main_window.py" line="20629"/>
         <source>CALIBRATION: Click first point on scale bar</source>
         <translation>KALIBRIERUNG: Ersten Punkt auf dem Maßstabsbalken anklicken</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="20373"/>
+        <location filename="../ui/main_window.py" line="20643"/>
         <source>CALIBRATION: Click second point on scale bar</source>
         <translation>KALIBRIERUNG: Zweiten Punkt auf dem Maßstabsbalken anklicken</translation>
     </message>
@@ -8465,52 +8578,52 @@ Die Sicherung deiner bisherigen Daten liegt hier:
 <context>
     <name>ModeBar</name>
     <message>
-        <location filename="../ui/mode_bar.py" line="51"/>
+        <location filename="../ui/mode_bar.py" line="55"/>
         <source>View</source>
         <translation>Ansicht</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="52"/>
+        <location filename="../ui/mode_bar.py" line="56"/>
         <source>Edit</source>
         <translation>Bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="54"/>
+        <location filename="../ui/mode_bar.py" line="58"/>
         <source>Edit the selected observation ({shortcut})</source>
         <translation>Ausgewählte Beobachtung bearbeiten ({shortcut})</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="59"/>
+        <location filename="../ui/mode_bar.py" line="63"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="60"/>
+        <location filename="../ui/mode_bar.py" line="64"/>
         <source>Measure</source>
         <translation>Messen</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="61"/>
+        <location filename="../ui/mode_bar.py" line="65"/>
         <source>Analysis</source>
         <translation>Analyse</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="73"/>
+        <location filename="../ui/mode_bar.py" line="77"/>
         <source>Camera import · all observations</source>
         <translation>Kameraimport · alle Beobachtungen</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="74"/>
+        <location filename="../ui/mode_bar.py" line="78"/>
         <source>Camera import</source>
         <translation>Kameraimport</translation>
     </message>
     <message>
-        <location filename="../ui/mode_bar.py" line="77"/>
+        <location filename="../ui/mode_bar.py" line="81"/>
         <source>Camera import works across all observations ({shortcut})</source>
         <translation>Der Kameraimport gilt für alle Beobachtungen ({shortcut})</translation>
     </message>
     <message numerus="yes">
-        <location filename="../ui/mode_bar.py" line="166"/>
+        <location filename="../ui/mode_bar.py" line="170"/>
         <source>%n matched photo(s) from the last scan are waiting to be imported</source>
         <translation>
             <numerusform>%n zugeordnetes Foto aus dem letzten Scan wartet auf den Import</numerusform>
@@ -8709,779 +8822,789 @@ Die Sicherung deiner bisherigen Daten liegt hier:
 <context>
     <name>ObservationDetailsDialog</name>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1061"/>
+        <location filename="../ui/observation_details_dialog.py" line="1226"/>
         <source>Observation Details</source>
         <translation>Beobachtungsdetails</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="781"/>
+        <location filename="../ui/observation_details_dialog.py" line="935"/>
         <source>Date &amp; time:</source>
         <translation>Datum und Uhrzeit:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="844"/>
+        <location filename="../ui/observation_details_dialog.py" line="998"/>
         <source>Paste OpenStreetMap link</source>
         <translation>OpenStreetMap-Link einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="847"/>
+        <location filename="../ui/observation_details_dialog.py" line="1001"/>
         <source>Get map link</source>
         <translation>Kartenlink abrufen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="849"/>
+        <location filename="../ui/observation_details_dialog.py" line="1003"/>
         <source>Paste link:</source>
         <translation>Link einfügen:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="800"/>
+        <location filename="../ui/observation_details_dialog.py" line="954"/>
         <source>Location:</source>
         <translation>Ort:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="810"/>
+        <location filename="../ui/observation_details_dialog.py" line="964"/>
         <source>Latitude:</source>
         <translation>Breitengrad:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="763"/>
+        <location filename="../ui/observation_details_dialog.py" line="917"/>
         <source>Draft / WIP</source>
         <translation>Entwurf / WIP</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="764"/>
+        <location filename="../ui/observation_details_dialog.py" line="918"/>
         <source>Draft observations are visible as work in progress until you mark them finished.</source>
         <translation>Entwurfsbeobachtungen sind als laufende Arbeit sichtbar, bis Sie sie als fertig markieren.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="820"/>
+        <location filename="../ui/observation_details_dialog.py" line="974"/>
         <source>Longitude:</source>
         <translation>Längengrad:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="925"/>
+        <location filename="../ui/observation_details_dialog.py" line="1079"/>
         <source>Sporely Cloud</source>
         <translation>Sporely Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="943"/>
+        <location filename="../ui/observation_details_dialog.py" line="1097"/>
         <source>Public</source>
         <translation>Öffentlich</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="956"/>
+        <location filename="../ui/observation_details_dialog.py" line="1110"/>
         <source>Exact</source>
         <translation>Genau</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="963"/>
+        <location filename="../ui/observation_details_dialog.py" line="1117"/>
         <source>Fuzzed locations are rounded in public and follow feeds.</source>
         <translation>Verschleierte Standorte werden in öffentlichen Ansichten und in Feeds gerundet.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="979"/>
+        <location filename="../ui/observation_details_dialog.py" line="1133"/>
         <source>Location precision:</source>
         <translation>Standort verbergen:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1026"/>
-        <source>Open comment:</source>
-        <translation>Offener Kommentar:</translation>
-    </message>
-    <message>
-        <location filename="../ui/observation_details_dialog.py" line="1030"/>
-        <source>Open comment...</source>
-        <translation>Offener Kommentar...</translation>
-    </message>
-    <message>
-        <location filename="../ui/observation_details_dialog.py" line="1041"/>
-        <source>Private comment:</source>
-        <translation>Privater Kommentar:</translation>
-    </message>
-    <message>
-        <location filename="../ui/observation_details_dialog.py" line="1045"/>
+        <location filename="../ui/observation_details_dialog.py" line="1204"/>
         <source>Private comment...</source>
         <translation>Privater Kommentar...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1073"/>
+        <location filename="../ui/observation_details_dialog.py" line="1238"/>
         <source>Taxonomy</source>
         <translation>Taxonomie</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1199"/>
+        <location filename="../ui/observation_details_dialog.py" line="1360"/>
         <source>Determination:</source>
         <translation>Bestimmung:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1205"/>
+        <location filename="../ui/observation_details_dialog.py" line="1365"/>
         <source>Microscopy</source>
         <translation>Mikroskopie</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1206"/>
+        <location filename="../ui/observation_details_dialog.py" line="1366"/>
         <source>Sequencing</source>
         <translation>Sequenzierung</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1207"/>
+        <location filename="../ui/observation_details_dialog.py" line="1367"/>
         <source>eDNA</source>
         <translation>eDNA</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1208"/>
+        <location filename="../ui/observation_details_dialog.py" line="1368"/>
         <source>Optional method used for determination.</source>
         <translation>Optionale Methode fur die Bestimmung.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1238"/>
+        <location filename="../ui/observation_details_dialog.py" line="1395"/>
         <source>Uncertain</source>
         <translation>Unsicher</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1242"/>
+        <location filename="../ui/observation_details_dialog.py" line="1399"/>
         <source>Alien or cultivated</source>
         <translation>Eingefuhrt oder kultiviert</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1259"/>
-        <location filename="../ui/observation_details_dialog.py" line="4584"/>
+        <location filename="../ui/observation_details_dialog.py" line="1405"/>
+        <location filename="../ui/observation_details_dialog.py" line="4729"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1556"/>
+        <location filename="../ui/observation_details_dialog.py" line="1687"/>
         <source>Place name for the observation. Click the field to choose from lookup suggestions.</source>
         <translation>Ortsname für die Beobachtung. Klicken Sie auf das Feld, um aus den Suchvorschlägen zu wählen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1613"/>
-        <location filename="../ui/observation_details_dialog.py" line="1615"/>
-        <location filename="../ui/observation_details_dialog.py" line="1632"/>
+        <location filename="../ui/observation_details_dialog.py" line="1744"/>
+        <location filename="../ui/observation_details_dialog.py" line="1746"/>
+        <location filename="../ui/observation_details_dialog.py" line="1763"/>
         <source>Select a field image to use AI recognition</source>
         <translation>Ein Feldbild auswählen, um die KI-Erkennung zu verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1630"/>
+        <location filename="../ui/observation_details_dialog.py" line="1761"/>
         <source>Select the Species tab or the Grows-on tab to use AI recognition</source>
         <translation>Den Reiter Art oder Wächst auf auswählen, um die KI-Erkennung zu verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1634"/>
+        <location filename="../ui/observation_details_dialog.py" line="1765"/>
         <source>Select an AI suggestion to copy</source>
         <translation>Einen KI-Vorschlag zum Kopieren auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2107"/>
+        <location filename="../ui/observation_details_dialog.py" line="2238"/>
         <source>Unknown</source>
         <translation>Unbekannt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1273"/>
-        <location filename="../ui/observation_details_dialog.py" line="4414"/>
-        <location filename="../ui/observation_details_dialog.py" line="4497"/>
+        <location filename="../ui/observation_details_dialog.py" line="1415"/>
+        <location filename="../ui/observation_details_dialog.py" line="4559"/>
+        <location filename="../ui/observation_details_dialog.py" line="4642"/>
         <source>NIN2 biotope</source>
         <translation>NIN2-Biotop</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1284"/>
+        <location filename="../ui/observation_details_dialog.py" line="1426"/>
         <source>Biotope note...</source>
         <translation>Biotop-Notiz...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1286"/>
+        <location filename="../ui/observation_details_dialog.py" line="1428"/>
         <source>Biotope note:</source>
         <translation>Biotop-Notiz:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1302"/>
-        <location filename="../ui/observation_details_dialog.py" line="1317"/>
-        <location filename="../ui/observation_details_dialog.py" line="4416"/>
-        <location filename="../ui/observation_details_dialog.py" line="4501"/>
+        <location filename="../ui/observation_details_dialog.py" line="1439"/>
+        <location filename="../ui/observation_details_dialog.py" line="1453"/>
+        <location filename="../ui/observation_details_dialog.py" line="4561"/>
+        <location filename="../ui/observation_details_dialog.py" line="4646"/>
         <source>Substrate</source>
         <translation>Substrat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1312"/>
+        <location filename="../ui/observation_details_dialog.py" line="1449"/>
         <source>Substrate note...</source>
         <translation>Substrat-Notiz...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1314"/>
+        <location filename="../ui/observation_details_dialog.py" line="1451"/>
         <source>Substrate note:</source>
         <translation>Substrat-Notiz:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1357"/>
+        <location filename="../ui/observation_details_dialog.py" line="1489"/>
         <source>Genus:</source>
         <translation>Gattung:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="791"/>
+        <location filename="../ui/observation_details_dialog.py" line="945"/>
         <source>e.g., Bymarka, Trondheim</source>
         <translation>z. B. Bymarka, Trondheim</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1138"/>
-        <location filename="../ui/observation_details_dialog.py" line="1358"/>
+        <location filename="../ui/observation_details_dialog.py" line="1302"/>
+        <location filename="../ui/observation_details_dialog.py" line="1490"/>
         <source>Species:</source>
         <translation>Art:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1182"/>
+        <location filename="../ui/observation_details_dialog.py" line="1332"/>
         <source>Red list:</source>
         <translation>Rote Liste:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1221"/>
+        <location filename="../ui/observation_details_dialog.py" line="1380"/>
         <source>Artsobservasjoner (Norway)</source>
         <translation>Artsobservasjoner (Norwegen)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1222"/>
+        <location filename="../ui/observation_details_dialog.py" line="1381"/>
         <source>Artportalen (Sweden)</source>
         <translation>Artportalen (Schweden)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1289"/>
-        <location filename="../ui/observation_details_dialog.py" line="4414"/>
-        <location filename="../ui/observation_details_dialog.py" line="4498"/>
+        <location filename="../ui/observation_details_dialog.py" line="1430"/>
+        <location filename="../ui/observation_details_dialog.py" line="4559"/>
+        <location filename="../ui/observation_details_dialog.py" line="4643"/>
         <source>Biotope</source>
         <translation>Biotop</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1335"/>
+        <location filename="../ui/observation_details_dialog.py" line="1467"/>
         <source>e.g., Betula</source>
         <translation>z. B. Betula</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1339"/>
+        <location filename="../ui/observation_details_dialog.py" line="1471"/>
         <source>e.g., pendula</source>
         <translation>z. B. pendula</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1362"/>
+        <location filename="../ui/observation_details_dialog.py" line="1494"/>
         <source>Grows-on note...</source>
         <translation>Wächst-auf-Notiz...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1364"/>
+        <location filename="../ui/observation_details_dialog.py" line="1496"/>
         <source>Grows-on note:</source>
         <translation>Wächst-auf-Notiz:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1439"/>
-        <location filename="../ui/observation_details_dialog.py" line="4723"/>
+        <location filename="../ui/observation_details_dialog.py" line="1570"/>
+        <location filename="../ui/observation_details_dialog.py" line="4868"/>
         <source>Download media</source>
         <translation>Medien herunterladen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1450"/>
+        <location filename="../ui/observation_details_dialog.py" line="1581"/>
         <source>Edit images ({key})</source>
         <translation>Bilder bearbeiten ({key})</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1545"/>
+        <location filename="../ui/observation_details_dialog.py" line="1676"/>
         <source>Coordinates in WGS84 decimal degrees.</source>
         <translation>Koordinaten im WGS84-Dezimalformat.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1546"/>
+        <location filename="../ui/observation_details_dialog.py" line="1677"/>
         <source>Get map link first then paste the link in the text field.</source>
         <translation>Rufen Sie zuerst den Kartenlink ab und fügen Sie ihn dann in das Textfeld ein.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1562"/>
+        <location filename="../ui/observation_details_dialog.py" line="1693"/>
         <source>Enter coordinates to enable the map</source>
         <translation>Koordinaten eingeben, um die Karte zu aktivieren</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1570"/>
+        <location filename="../ui/observation_details_dialog.py" line="1701"/>
         <source>Uncertain identification</source>
         <translation>Unsichere Bestimmung</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1574"/>
+        <location filename="../ui/observation_details_dialog.py" line="1705"/>
         <source>Introduced species, escaped from cultivation, not native (ikke spontant).</source>
         <translation>Open location in Google Maps</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1578"/>
+        <location filename="../ui/observation_details_dialog.py" line="1709"/>
         <source>Choose common-name language (applies to the whole app).</source>
         <translation>Sprache für Trivialnamen wählen (gilt für die gesamte App).</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1594"/>
+        <location filename="../ui/observation_details_dialog.py" line="1725"/>
         <source>Add or remove images for this observation (E)</source>
         <translation>Bilder fuer diese Beobachtung hinzufuegen oder entfernen (E)</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1599"/>
+        <location filename="../ui/observation_details_dialog.py" line="1730"/>
         <source>Download cloud images and measurements for this observation.</source>
         <translation>Cloud-Bilder und Messungen für diese Beobachtung herunterladen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1609"/>
+        <location filename="../ui/observation_details_dialog.py" line="1740"/>
         <source>Guess species using AI - select one or more thumbnails (shift/ctrl + click)</source>
         <translation>Choose common-name language (applies to the whole app).</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1624"/>
+        <location filename="../ui/observation_details_dialog.py" line="1755"/>
         <source>Transfer selected species to grows-on</source>
         <translation>Ausgewählte Art nach &quot;Wächst auf&quot; übertragen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1626"/>
+        <location filename="../ui/observation_details_dialog.py" line="1757"/>
         <source>Transfer selected species to taxonomy</source>
         <translation>Transfer selected species to taxonomy</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1653"/>
+        <location filename="../ui/observation_details_dialog.py" line="1784"/>
         <source>AI suggestions</source>
         <translation>AI-Vorschläge</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1678"/>
+        <location filename="../ui/observation_details_dialog.py" line="1809"/>
         <source>Artsorakel</source>
         <translation>Artsorakel</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1679"/>
+        <location filename="../ui/observation_details_dialog.py" line="1810"/>
         <source>Red List</source>
         <translation>Rote Liste</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1683"/>
+        <location filename="../ui/observation_details_dialog.py" line="1814"/>
         <source>iNaturalist</source>
         <translation>iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1701"/>
-        <location filename="../ui/observation_details_dialog.py" line="2946"/>
-        <location filename="../ui/observation_details_dialog.py" line="2952"/>
+        <location filename="../ui/observation_details_dialog.py" line="1832"/>
+        <location filename="../ui/observation_details_dialog.py" line="3077"/>
+        <location filename="../ui/observation_details_dialog.py" line="3083"/>
         <source>Guess</source>
         <translation>Vorschlag</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1703"/>
+        <location filename="../ui/observation_details_dialog.py" line="1834"/>
         <source>Copy</source>
         <translation>Kopieren</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1679"/>
-        <location filename="../ui/observation_details_dialog.py" line="1684"/>
+        <location filename="../ui/observation_details_dialog.py" line="1810"/>
+        <location filename="../ui/observation_details_dialog.py" line="1815"/>
         <source>Suggested species</source>
         <translation>Vorgeschlagene Art</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="318"/>
-        <location filename="../ui/observation_details_dialog.py" line="346"/>
+        <location filename="../ui/observation_details_dialog.py" line="472"/>
+        <location filename="../ui/observation_details_dialog.py" line="500"/>
         <source>Private slot availability: unavailable</source>
         <translation>Verfügbarkeit privater Slots: nicht verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="321"/>
-        <location filename="../ui/observation_details_dialog.py" line="349"/>
+        <location filename="../ui/observation_details_dialog.py" line="475"/>
+        <location filename="../ui/observation_details_dialog.py" line="503"/>
         <source>Private slot availability: loading…</source>
         <translation>Verfügbarkeit privater Slots: wird geladen…</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="324"/>
-        <location filename="../ui/observation_details_dialog.py" line="995"/>
+        <location filename="../ui/observation_details_dialog.py" line="478"/>
+        <location filename="../ui/observation_details_dialog.py" line="1149"/>
         <source>Sign in to Sporely Cloud to see private slot availability.</source>
         <translation>Melden Sie sich bei Sporely Cloud an, um die Verfügbarkeit privater Slots zu sehen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="354"/>
+        <location filename="../ui/observation_details_dialog.py" line="508"/>
         <source>Available private slots: {available} of {limit}</source>
         <translation>Verfügbare private Slots: {available} von {limit}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="389"/>
+        <location filename="../ui/observation_details_dialog.py" line="543"/>
         <source>taxon {taxon_id}</source>
         <translation>Taxon {taxon_id}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="398"/>
+        <location filename="../ui/observation_details_dialog.py" line="552"/>
         <source>Selected AI: {summary}</source>
         <translation>Ausgewählte KI: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="812"/>
-        <location filename="../ui/observation_details_dialog.py" line="813"/>
+        <location filename="../ui/observation_details_dialog.py" line="966"/>
+        <location filename="../ui/observation_details_dialog.py" line="967"/>
         <source>Latitude</source>
         <translation>Breitengrad</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="822"/>
-        <location filename="../ui/observation_details_dialog.py" line="823"/>
+        <location filename="../ui/observation_details_dialog.py" line="976"/>
+        <location filename="../ui/observation_details_dialog.py" line="977"/>
         <source>Longitude</source>
         <translation>Längengrad</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="831"/>
+        <location filename="../ui/observation_details_dialog.py" line="985"/>
         <source>Position:</source>
         <translation>Position:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="837"/>
+        <location filename="../ui/observation_details_dialog.py" line="991"/>
         <source>Open map</source>
         <translation>Karte öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="870"/>
+        <location filename="../ui/observation_details_dialog.py" line="1024"/>
         <source>Paste map link</source>
         <translation>Kartenlink einfügen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="871"/>
+        <location filename="../ui/observation_details_dialog.py" line="1025"/>
         <source>Set the position from a map link on the clipboard</source>
         <translation>Position aus einem Kartenlink in der Zwischenablage setzen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="932"/>
+        <location filename="../ui/observation_details_dialog.py" line="1086"/>
         <source>Private</source>
         <translation>Privat</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="935"/>
+        <location filename="../ui/observation_details_dialog.py" line="1089"/>
         <source>Private observations are visible only to you.</source>
         <translation>Private Beobachtungen sind nur für Sie sichtbar.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="938"/>
+        <location filename="../ui/observation_details_dialog.py" line="1092"/>
         <source>Friends</source>
         <translation>Freunde</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="940"/>
+        <location filename="../ui/observation_details_dialog.py" line="1094"/>
         <source>Friends-only observations consume one privacy slot.</source>
         <translation>Beobachtungen nur für Freunde verbrauchen einen Privatsphäre-Slot.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="945"/>
+        <location filename="../ui/observation_details_dialog.py" line="1099"/>
         <source>Public observations do not use a privacy slot.</source>
         <translation>Öffentliche Beobachtungen nutzen keinen Privatsphäre-Slot.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="961"/>
+        <location filename="../ui/observation_details_dialog.py" line="1115"/>
         <source>Fuzzed</source>
         <translation>Maskiert</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="978"/>
+        <location filename="../ui/observation_details_dialog.py" line="1132"/>
         <source>Share with..</source>
         <translation>Teilen mit..</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1002"/>
+        <location filename="../ui/observation_details_dialog.py" line="1156"/>
         <source>Status and publishing</source>
         <translation>Status und Veröffentlichung</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1235"/>
+        <location filename="../ui/observation_details_dialog.py" line="1180"/>
+        <source>Notes (shown on shared finds):</source>
+        <translation>Notizen (bei geteilten Funden sichtbar):</translation>
+    </message>
+    <message>
+        <location filename="../ui/observation_details_dialog.py" line="1184"/>
+        <source>Notes...</source>
+        <translation>Notizen...</translation>
+    </message>
+    <message>
+        <location filename="../ui/observation_details_dialog.py" line="1186"/>
+        <source>The same note as in the Sporely web app. Others see it when they can see the find.</source>
+        <translation>Dieselbe Notiz wie in der Sporely-Web-App. Andere sehen sie, wenn sie den Fund sehen können.</translation>
+    </message>
+    <message>
+        <location filename="../ui/observation_details_dialog.py" line="1200"/>
+        <source>Private comment (not synced):</source>
+        <translation>Privater Kommentar (nicht synchronisiert):</translation>
+    </message>
+    <message>
+        <location filename="../ui/observation_details_dialog.py" line="1207"/>
+        <source>Stays on this computer. Only publishing to Artsobservasjoner or Artportalen sends it, as the private comment there.</source>
+        <translation>Bleibt auf diesem Computer. Nur beim Veröffentlichen auf Artsobservasjoner oder Artportalen wird er gesendet, dort als privater Kommentar.</translation>
+    </message>
+    <message>
+        <location filename="../ui/observation_details_dialog.py" line="1392"/>
         <source>Unidentified</source>
         <translation>Unbestimmt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1405"/>
+        <location filename="../ui/observation_details_dialog.py" line="1536"/>
         <source>Double-click to open</source>
         <translation>Doppelklicken zum Öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1560"/>
+        <location filename="../ui/observation_details_dialog.py" line="1691"/>
         <source>Open the position in a map service</source>
         <translation>Die Position in einem Kartendienst öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1566"/>
+        <location filename="../ui/observation_details_dialog.py" line="1697"/>
         <source>Clear the current identification while keeping AI candidates.</source>
         <translation>Aktuelle Bestimmung entfernen, aber KI-Kandidaten behalten.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1611"/>
+        <location filename="../ui/observation_details_dialog.py" line="1742"/>
         <source>Guess species using AI - all field images are used when nothing is selected</source>
         <translation>Art per KI erraten - alle Feldbilder werden verwendet, wenn nichts ausgewählt ist</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2060"/>
+        <location filename="../ui/observation_details_dialog.py" line="2191"/>
         <source>Chosen</source>
         <translation>Gewählt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2060"/>
+        <location filename="../ui/observation_details_dialog.py" line="2191"/>
         <source>Use</source>
         <translation>Verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2067"/>
+        <location filename="../ui/observation_details_dialog.py" line="2198"/>
         <source>Use this suggestion as the observation&apos;s name</source>
         <translation>Diesen Vorschlag als Namen der Beobachtung verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2172"/>
+        <location filename="../ui/observation_details_dialog.py" line="2303"/>
         <source>Not set</source>
         <translation>Nicht gesetzt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2291"/>
+        <location filename="../ui/observation_details_dialog.py" line="2422"/>
         <source>Open link</source>
         <translation>Link öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2621"/>
+        <location filename="../ui/observation_details_dialog.py" line="2752"/>
         <source>Could not parse genus/species from AI suggestion.</source>
         <translation>Gattung/Art konnten aus dem KI-Vorschlag nicht gelesen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2642"/>
+        <location filename="../ui/observation_details_dialog.py" line="2773"/>
         <source>Copied to grows-on species.</source>
         <translation>Zu Wächst-auf-Art kopiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2708"/>
+        <location filename="../ui/observation_details_dialog.py" line="2839"/>
         <source>Copied to taxonomy.</source>
         <translation>In Taxonomie kopiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2823"/>
-        <location filename="../ui/observation_details_dialog.py" line="2825"/>
+        <location filename="../ui/observation_details_dialog.py" line="2954"/>
+        <location filename="../ui/observation_details_dialog.py" line="2956"/>
         <source>AI guess only works for field photos</source>
         <translation>AI-Vorschlag funktioniert nur bei Feldfotos</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2855"/>
+        <location filename="../ui/observation_details_dialog.py" line="2986"/>
         <source>Sign in to Sporely Cloud to use Artsorakel AI guess.</source>
         <translation>Melde dich bei Sporely Cloud an, um den KI-Vorschlag von Artsorakel zu verwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2863"/>
-        <location filename="../ui/observation_details_dialog.py" line="2904"/>
+        <location filename="../ui/observation_details_dialog.py" line="2994"/>
+        <location filename="../ui/observation_details_dialog.py" line="3035"/>
         <source>AI guessing...</source>
         <translation>AI schlägt vor...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2865"/>
+        <location filename="../ui/observation_details_dialog.py" line="2996"/>
         <source>Sending {count} image(s) to Artsdatabanken AI...</source>
         <translation>Sende {count} Bild(er) an Artsdatabanken AI...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2896"/>
+        <location filename="../ui/observation_details_dialog.py" line="3027"/>
         <source>Not logged in to iNaturalist. Log in via Settings -&gt; Online publishing.</source>
         <translation>Nicht bei iNaturalist angemeldet. Melden Sie sich über Einstellungen -&gt; Online-Veröffentlichung an.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2909"/>
+        <location filename="../ui/observation_details_dialog.py" line="3040"/>
         <source>Sending {count} image(s) to iNaturalist AI...</source>
         <translation>Sende {count} Bild(er) an iNaturalist AI...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="2935"/>
-        <location filename="../ui/observation_details_dialog.py" line="3493"/>
-        <location filename="../ui/observation_details_dialog.py" line="3525"/>
+        <location filename="../ui/observation_details_dialog.py" line="3066"/>
+        <location filename="../ui/observation_details_dialog.py" line="3624"/>
+        <location filename="../ui/observation_details_dialog.py" line="3656"/>
         <source>AI guess failed: {message}</source>
         <translation>AI-Vorschlag fehlgeschlagen: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3185"/>
+        <location filename="../ui/observation_details_dialog.py" line="3316"/>
         <source>Finished clears the draft mark. Visibility changes only here, never automatically.</source>
         <translation>Fertig entfernt die Entwurfsmarkierung. Die Sichtbarkeit ändert sich nur hier, nie automatisch.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3213"/>
+        <location filename="../ui/observation_details_dialog.py" line="3344"/>
         <source>Choose the service</source>
         <translation>Dienst wählen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3298"/>
+        <location filename="../ui/observation_details_dialog.py" line="3429"/>
         <source>Published to {services}</source>
         <translation>Veröffentlicht bei {services}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3299"/>
+        <location filename="../ui/observation_details_dialog.py" line="3430"/>
         <source>Published to a service</source>
         <translation>Bei einem Dienst veröffentlicht</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3303"/>
+        <location filename="../ui/observation_details_dialog.py" line="3434"/>
         <source>now</source>
         <translation>jetzt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3331"/>
+        <location filename="../ui/observation_details_dialog.py" line="3462"/>
         <source>No publishing service enabled</source>
         <translation>Kein Veröffentlichungsdienst aktiviert</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3333"/>
+        <location filename="../ui/observation_details_dialog.py" line="3464"/>
         <source>Choose services under Settings › Online publishing.</source>
         <translation>Wähle Dienste unter Einstellungen › Online-Veröffentlichung.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3336"/>
+        <location filename="../ui/observation_details_dialog.py" line="3467"/>
         <source>Finished and publish to {service}</source>
         <translation>Fertig und bei {service} veröffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3337"/>
+        <location filename="../ui/observation_details_dialog.py" line="3468"/>
         <source>Publish to {service}</source>
         <translation>Bei {service} veröffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3342"/>
+        <location filename="../ui/observation_details_dialog.py" line="3473"/>
         <source>Already published to {service}. Choose another service with ▾.</source>
         <translation>Bereits bei {service} veröffentlicht. Wähle mit ▾ einen anderen Dienst.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3480"/>
-        <location filename="../ui/observation_details_dialog.py" line="3518"/>
+        <location filename="../ui/observation_details_dialog.py" line="3611"/>
+        <location filename="../ui/observation_details_dialog.py" line="3649"/>
         <source>AI suggestion updated</source>
         <translation>AI-Vorschlag aktualisiert</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3482"/>
-        <location filename="../ui/observation_details_dialog.py" line="3520"/>
+        <location filename="../ui/observation_details_dialog.py" line="3613"/>
+        <location filename="../ui/observation_details_dialog.py" line="3651"/>
         <source>No AI suggestions found</source>
         <translation>Keine AI-Vorschläge gefunden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3491"/>
+        <location filename="../ui/observation_details_dialog.py" line="3622"/>
         <source>AI guess failed: server error (500). Try again later.</source>
         <translation>AI-Vorschlag fehlgeschlagen: Serverfehler (500). Bitte später erneut versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3558"/>
+        <location filename="../ui/observation_details_dialog.py" line="3689"/>
         <source>From: {source}</source>
         <translation>Von: {source}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3661"/>
+        <location filename="../ui/observation_details_dialog.py" line="3792"/>
         <source>No image selected</source>
         <translation>Kein Bild ausgewählt</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3717"/>
+        <location filename="../ui/observation_details_dialog.py" line="3848"/>
         <source>Preview unavailable</source>
         <translation>Vorschau nicht verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3761"/>
+        <location filename="../ui/observation_details_dialog.py" line="3892"/>
         <source>Map</source>
         <translation>Karte</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5401"/>
-        <location filename="../ui/observation_details_dialog.py" line="5407"/>
-        <location filename="../ui/observation_details_dialog.py" line="5463"/>
+        <location filename="../ui/observation_details_dialog.py" line="5548"/>
+        <location filename="../ui/observation_details_dialog.py" line="5554"/>
+        <location filename="../ui/observation_details_dialog.py" line="5610"/>
         <source>Confirm Delete</source>
         <translation>Löschen bestätigen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5402"/>
+        <location filename="../ui/observation_details_dialog.py" line="5549"/>
         <source>Delete image?</source>
         <translation>Bild löschen?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5408"/>
+        <location filename="../ui/observation_details_dialog.py" line="5555"/>
         <source>Remove image from this observation?</source>
         <translation>Bild aus dieser Beobachtung entfernen?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3752"/>
+        <location filename="../ui/observation_details_dialog.py" line="3883"/>
         <source>No GPS data in selected image</source>
         <translation>Keine GPS-Daten im ausgewählten Bild</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3296"/>
-        <location filename="../ui/observation_details_dialog.py" line="3796"/>
+        <location filename="../ui/observation_details_dialog.py" line="3427"/>
+        <location filename="../ui/observation_details_dialog.py" line="3927"/>
         <source>Draft</source>
         <translation>Entwurf</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="3297"/>
-        <location filename="../ui/observation_details_dialog.py" line="3798"/>
+        <location filename="../ui/observation_details_dialog.py" line="3428"/>
+        <location filename="../ui/observation_details_dialog.py" line="3929"/>
         <source>Finished</source>
         <translation>Fertig</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4334"/>
+        <location filename="../ui/observation_details_dialog.py" line="4479"/>
         <source>Sweden</source>
         <translation>Schweden</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4335"/>
+        <location filename="../ui/observation_details_dialog.py" line="4480"/>
         <source>Norway</source>
         <translation>Norwegen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4341"/>
+        <location filename="../ui/observation_details_dialog.py" line="4486"/>
         <source>Country: {country}</source>
         <translation>Land: {country}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4351"/>
+        <location filename="../ui/observation_details_dialog.py" line="4496"/>
         <source>Reporting system: {target}</source>
         <translation>Meldesystem: {target}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4701"/>
-        <location filename="../ui/observation_details_dialog.py" line="4713"/>
-        <location filename="../ui/observation_details_dialog.py" line="4766"/>
+        <location filename="../ui/observation_details_dialog.py" line="4846"/>
+        <location filename="../ui/observation_details_dialog.py" line="4858"/>
+        <location filename="../ui/observation_details_dialog.py" line="4911"/>
         <source>Cloud media available. Downloading…</source>
         <translation>Cloud-Medien sind verfügbar. Werden heruntergeladen…</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4726"/>
+        <location filename="../ui/observation_details_dialog.py" line="4871"/>
         <source>Cloud media available on this observation.</source>
         <translation>Cloud-Medien sind für diese Beobachtung verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4747"/>
+        <location filename="../ui/observation_details_dialog.py" line="4892"/>
         <source>Cloud media could not be loaded for this observation.</source>
         <translation>Cloud-Medien konnten für diese Beobachtung nicht geladen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4775"/>
+        <location filename="../ui/observation_details_dialog.py" line="4920"/>
         <source>Downloading cloud media…</source>
         <translation>Cloud-Medien werden heruntergeladen…</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4781"/>
+        <location filename="../ui/observation_details_dialog.py" line="4926"/>
         <source>Downloading cloud media {current}/{total}: {message}</source>
         <translation>Cloud-Medien {current}/{total}: {message} werden heruntergeladen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4800"/>
+        <location filename="../ui/observation_details_dialog.py" line="4945"/>
         <source>Cloud media downloaded.</source>
         <translation>Cloud-Medien wurden heruntergeladen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4809"/>
+        <location filename="../ui/observation_details_dialog.py" line="4954"/>
         <source>Cloud media downloaded with warnings.</source>
         <translation>Cloud-Medien wurden mit Warnungen heruntergeladen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4821"/>
+        <location filename="../ui/observation_details_dialog.py" line="4966"/>
         <source>Cloud media download failed.</source>
         <translation>Herunterladen der Cloud-Medien fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="4834"/>
+        <location filename="../ui/observation_details_dialog.py" line="4979"/>
         <source>Cloud media download failed: {message}</source>
         <translation>Herunterladen der Cloud-Medien fehlgeschlagen: {message}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5165"/>
+        <location filename="../ui/observation_details_dialog.py" line="5312"/>
         <source>GPS</source>
         <translation>GPS</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5288"/>
+        <location filename="../ui/observation_details_dialog.py" line="5435"/>
         <source>Selected images will be edited</source>
         <translation>Ausgewählte Bilder werden bearbeitet</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5325"/>
+        <location filename="../ui/observation_details_dialog.py" line="5472"/>
         <source>Delete the cloud copy of this image?
 
 The local file stays on this computer. The cloud copy will be removed from Cloud on your next sync.</source>
@@ -9490,7 +9613,7 @@ The local file stays on this computer. The cloud copy will be removed from Cloud
 Die lokale Datei verbleibt auf diesem Computer. Die Cloud-Kopie wird bei Ihrer nächsten Synchronisierung aus der Cloud entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5331"/>
+        <location filename="../ui/observation_details_dialog.py" line="5478"/>
         <source>Delete the cloud copies of {count} images?
 
 The local files stay on this computer. The cloud copies will be removed from Cloud on your next sync.</source>
@@ -9499,161 +9622,161 @@ The local files stay on this computer. The cloud copies will be removed from Clo
 Die lokalen Dateien bleiben auf diesem Computer. Die Cloud-Kopien werden bei Ihrer nächsten Synchronisierung aus der Cloud entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5336"/>
+        <location filename="../ui/observation_details_dialog.py" line="5483"/>
         <source>Delete cloud copies</source>
         <translation>Cloud-Kopien löschen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5350"/>
+        <location filename="../ui/observation_details_dialog.py" line="5497"/>
         <source>Failed to queue cloud image deletion.</source>
         <translation>Das Löschen des Cloud-Images konnte nicht in die Warteschlange gestellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5359"/>
+        <location filename="../ui/observation_details_dialog.py" line="5506"/>
         <source>No cloud copies to delete.</source>
         <translation>Keine Cloud-Kopien zum Löschen.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5372"/>
+        <location filename="../ui/observation_details_dialog.py" line="5519"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Cloud-Kopie zum Löschen markiert. Synchronisieren, um die Änderung auf die Cloud anzuwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5376"/>
+        <location filename="../ui/observation_details_dialog.py" line="5523"/>
         <source>{count} cloud copies marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>{count} Cloud-Kopien zum Löschen markiert. Synchronisieren, um die Änderung auf die Cloud anzuwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5464"/>
+        <location filename="../ui/observation_details_dialog.py" line="5611"/>
         <source>Delete {count} selected image(s)?</source>
         <translation>{count} ausgewählte(s) Bild(er) löschen?</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5522"/>
+        <location filename="../ui/observation_details_dialog.py" line="5682"/>
         <source>Livsmedium</source>
         <translation>Lebensmedium</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5522"/>
+        <location filename="../ui/observation_details_dialog.py" line="5682"/>
         <source>Grows on</source>
         <translation>Wächst auf</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5528"/>
+        <location filename="../ui/observation_details_dialog.py" line="5688"/>
         <source>Namn:</source>
         <translation>Name:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5530"/>
-        <location filename="../ui/observation_details_dialog.py" line="5531"/>
+        <location filename="../ui/observation_details_dialog.py" line="5690"/>
+        <location filename="../ui/observation_details_dialog.py" line="5691"/>
         <source>Name:</source>
         <translation>Name:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6091"/>
+        <location filename="../ui/observation_details_dialog.py" line="6266"/>
         <source>Accepted concept: {name}</source>
         <translation>Akzeptiertes Konzept: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6094"/>
+        <location filename="../ui/observation_details_dialog.py" line="6269"/>
         <source>Linked concept: {name}</source>
         <translation>Verknüpftes Konzept: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6288"/>
+        <location filename="../ui/observation_details_dialog.py" line="6463"/>
         <source>Multiple assessments</source>
         <translation>Mehrere Beurteilungen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6486"/>
-        <location filename="../ui/observation_details_dialog.py" line="6515"/>
-        <location filename="../ui/observation_details_dialog.py" line="6699"/>
+        <location filename="../ui/observation_details_dialog.py" line="6661"/>
+        <location filename="../ui/observation_details_dialog.py" line="6690"/>
+        <location filename="../ui/observation_details_dialog.py" line="6889"/>
         <source>Select...</source>
         <translation>Auswählen...</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6715"/>
+        <location filename="../ui/observation_details_dialog.py" line="6906"/>
         <source>Clear selection</source>
         <translation>Auswahl aufheben</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="6728"/>
+        <location filename="../ui/observation_details_dialog.py" line="6919"/>
         <source>Level {n}:</source>
         <translation>Ebene {n}:</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5537"/>
-        <location filename="../ui/observation_details_dialog.py" line="5547"/>
+        <location filename="../ui/observation_details_dialog.py" line="5697"/>
+        <location filename="../ui/observation_details_dialog.py" line="5707"/>
         <source>e.g., Kantarell</source>
         <translation>z. B. Kantarell</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5539"/>
+        <location filename="../ui/observation_details_dialog.py" line="5699"/>
         <source>e.g., Pfifferling</source>
         <translation>z. B. Pfifferling</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5541"/>
+        <location filename="../ui/observation_details_dialog.py" line="5701"/>
         <source>e.g., Girolle</source>
         <translation>z. B. Girolle</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5543"/>
+        <location filename="../ui/observation_details_dialog.py" line="5703"/>
         <source>e.g., Rebozuelo</source>
         <translation>z. B. Rebozuelo</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5545"/>
+        <location filename="../ui/observation_details_dialog.py" line="5705"/>
         <source>e.g., Kantarel</source>
         <translation>z. B. Kantarel</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5549"/>
+        <location filename="../ui/observation_details_dialog.py" line="5709"/>
         <source>e.g., Kantarelli</source>
         <translation>z. B. Kantarelli</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5551"/>
+        <location filename="../ui/observation_details_dialog.py" line="5711"/>
         <source>e.g., Kurka</source>
         <translation>z. B. Kurka</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5553"/>
+        <location filename="../ui/observation_details_dialog.py" line="5713"/>
         <source>e.g., Cantarelo</source>
         <translation>z. B. Cantarelo</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5555"/>
+        <location filename="../ui/observation_details_dialog.py" line="5715"/>
         <source>e.g., Gallinaccio</source>
         <translation>z. B. Gallinaccio</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5556"/>
+        <location filename="../ui/observation_details_dialog.py" line="5716"/>
         <source>e.g., Chanterelle</source>
         <translation>z. B. Chanterelle</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5641"/>
+        <location filename="../ui/observation_details_dialog.py" line="5803"/>
         <source>Common-name language: {lang}</source>
         <translation>Sprache für Trivialnamen: {lang}</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="1174"/>
+        <location filename="../ui/observation_details_dialog.py" line="1324"/>
         <source>Link</source>
         <translation>Verknüpfen</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5801"/>
+        <location filename="../ui/observation_details_dialog.py" line="5976"/>
         <source>{name} is in the species database.</source>
         <translation>{name} ist in der Artendatenbank.</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5803"/>
+        <location filename="../ui/observation_details_dialog.py" line="5978"/>
         <source>the stored identifier</source>
         <translation>die gespeicherte Kennung</translation>
     </message>
     <message>
-        <location filename="../ui/observation_details_dialog.py" line="5805"/>
+        <location filename="../ui/observation_details_dialog.py" line="5980"/>
         <source>Matched by {identifier}. Link binds the observation to this database taxon; the name you entered is kept.</source>
         <translation>Über {identifier} gefunden. „Verknüpfen“ verbindet die Beobachtung mit diesem Taxon der Datenbank; der eingegebene Name bleibt erhalten.</translation>
     </message>
@@ -9689,218 +9812,218 @@ Die lokalen Dateien bleiben auf diesem Computer. Die Cloud-Kopien werden bei Ihr
 <context>
     <name>ObservationsTab</name>
     <message>
-        <location filename="../ui/observations_tab.py" line="2508"/>
+        <location filename="../ui/observations_tab.py" line="2512"/>
         <source>Edit</source>
         <translation>Bearb.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2563"/>
+        <location filename="../ui/observations_tab.py" line="2567"/>
         <source>Delete</source>
         <translation>Löschen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8248"/>
-        <location filename="../ui/observations_tab.py" line="8288"/>
-        <location filename="../ui/observations_tab.py" line="8294"/>
-        <location filename="../ui/observations_tab.py" line="12870"/>
+        <location filename="../ui/observations_tab.py" line="8275"/>
+        <location filename="../ui/observations_tab.py" line="8315"/>
+        <location filename="../ui/observations_tab.py" line="8321"/>
+        <location filename="../ui/observations_tab.py" line="12696"/>
         <source>Confirm Delete</source>
         <translation>Löschen bestätigen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8249"/>
-        <location filename="../ui/observations_tab.py" line="8289"/>
+        <location filename="../ui/observations_tab.py" line="8276"/>
+        <location filename="../ui/observations_tab.py" line="8316"/>
         <source>Delete image?</source>
         <translation>Bild löschen?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2575"/>
+        <location filename="../ui/observations_tab.py" line="2579"/>
         <source>Search observations...</source>
         <translation>Beobachtungen suchen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2533"/>
-        <location filename="../ui/observations_tab.py" line="5049"/>
+        <location filename="../ui/observations_tab.py" line="2537"/>
+        <location filename="../ui/observations_tab.py" line="5075"/>
         <source>Publish</source>
         <translation>Veroffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2856"/>
-        <location filename="../ui/observations_tab.py" line="3637"/>
-        <location filename="../ui/observations_tab.py" line="8128"/>
-        <location filename="../ui/observations_tab.py" line="8333"/>
-        <location filename="../ui/observations_tab.py" line="8437"/>
+        <location filename="../ui/observations_tab.py" line="2860"/>
+        <location filename="../ui/observations_tab.py" line="3642"/>
+        <location filename="../ui/observations_tab.py" line="8155"/>
+        <location filename="../ui/observations_tab.py" line="8360"/>
+        <location filename="../ui/observations_tab.py" line="8464"/>
         <source>Ready.</source>
         <translation>Bereit.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7556"/>
+        <location filename="../ui/observations_tab.py" line="7583"/>
         <source>ID</source>
         <translation>ID</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2522"/>
+        <location filename="../ui/observations_tab.py" line="2526"/>
         <source>Plate</source>
         <translation>Tafel</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7595"/>
+        <location filename="../ui/observations_tab.py" line="7622"/>
         <source>Genus</source>
         <translation>Gattung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7596"/>
+        <location filename="../ui/observations_tab.py" line="7623"/>
         <source>Species</source>
         <translation>Art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7598"/>
+        <location filename="../ui/observations_tab.py" line="7625"/>
         <source>Date</source>
         <translation>Datum</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7599"/>
+        <location filename="../ui/observations_tab.py" line="7626"/>
         <source>Location</source>
         <translation>Ort</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7601"/>
+        <location filename="../ui/observations_tab.py" line="7628"/>
         <source>Map</source>
         <translation>Karte</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2589"/>
-        <location filename="../ui/observations_tab.py" line="2707"/>
+        <location filename="../ui/observations_tab.py" line="2593"/>
+        <location filename="../ui/observations_tab.py" line="2711"/>
         <source>Images</source>
         <translation>Bilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4016"/>
+        <location filename="../ui/observations_tab.py" line="4031"/>
         <source>Checking links.</source>
         <translation>Links werden gepruft.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4270"/>
+        <location filename="../ui/observations_tab.py" line="4296"/>
         <source>{count} to review</source>
         <translation>{count} zu prüfen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4576"/>
+        <location filename="../ui/observations_tab.py" line="4602"/>
         <source>Could not check pending image uploads: {error}</source>
         <translation>Ausstehende Bild-Uploads konnten nicht gepruft werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4609"/>
+        <location filename="../ui/observations_tab.py" line="4635"/>
         <source>1 image added to a published observation. Uploading...</source>
         <translation>1 Bild wurde zu einer veroffentlichten Beobachtung hinzugefugt. Wird hochgeladen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4615"/>
+        <location filename="../ui/observations_tab.py" line="4641"/>
         <source>{count} images added to published observations. Uploading...</source>
         <translation>{count} Bilder wurden zu veroffentlichten Beobachtungen hinzugefugt. Wird hochgeladen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4626"/>
-        <location filename="../ui/observations_tab.py" line="11348"/>
+        <location filename="../ui/observations_tab.py" line="4652"/>
+        <location filename="../ui/observations_tab.py" line="11167"/>
         <source>Upload unavailable: {error}</source>
         <translation>Upload nicht verfugbar: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4693"/>
+        <location filename="../ui/observations_tab.py" line="4719"/>
         <source>Uploaded {count} pending image(s) to Artsobservasjoner (web).</source>
         <translation>{count} ausstehende(s) Bild(er) zu Artsobservasjoner (Web) hochgeladen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4703"/>
+        <location filename="../ui/observations_tab.py" line="4729"/>
         <source>Uploaded {ok}/{total} pending image(s). Some uploads failed: {error}</source>
         <translation>{ok}/{total} ausstehende(s) Bild(er) hochgeladen. Einige Uploads sind fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4715"/>
+        <location filename="../ui/observations_tab.py" line="4741"/>
         <source>Pending image upload failed: {error}</source>
         <translation>Upload ausstehender Bilder fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4816"/>
+        <location filename="../ui/observations_tab.py" line="4842"/>
         <source>AP: Artportalen web</source>
         <translation>AP: Artportalen Web</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4808"/>
+        <location filename="../ui/observations_tab.py" line="4834"/>
         <source>Ao link shown only after the observation is publicly published.</source>
         <translation>Ao-Link wird erst angezeigt, wenn die Beobachtung öffentlich veröffentlicht ist.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4868"/>
+        <location filename="../ui/observations_tab.py" line="4894"/>
         <source>Checking links failed: {error}</source>
         <translation>Linkprufung fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4875"/>
+        <location filename="../ui/observations_tab.py" line="4901"/>
         <source>No Artsobs links to check.</source>
         <translation>Keine Artsobs-Links zum Prufen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4928"/>
+        <location filename="../ui/observations_tab.py" line="4954"/>
         <source>Checking links finished.</source>
         <translation>Linkprufung abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4935"/>
+        <location filename="../ui/observations_tab.py" line="4961"/>
         <source>Checking links finished. Cleared Artsobs ID for {count} dead link(s).</source>
         <translation>Linkprufung abgeschlossen. Artsobs-ID fur {count} tote(n) Link(s) entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4942"/>
+        <location filename="../ui/observations_tab.py" line="4968"/>
         <source>Checking links finished. Missing: {dead} of {total}.</source>
         <translation>Linkprufung abgeschlossen. Fehlend: {dead} von {total}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4951"/>
+        <location filename="../ui/observations_tab.py" line="4977"/>
         <source>Checking links finished. All {total} links found.</source>
         <translation>Linkprufung abgeschlossen. Alle {total} Links gefunden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4962"/>
+        <location filename="../ui/observations_tab.py" line="4988"/>
         <source>Dead Artsobs links</source>
         <translation>Tote Artsobs-Links</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5018"/>
+        <location filename="../ui/observations_tab.py" line="5044"/>
         <source>Upload unavailable</source>
         <translation>Upload nicht verfugbar</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5020"/>
+        <location filename="../ui/observations_tab.py" line="5046"/>
         <source>Upload helpers unavailable: {error}</source>
         <translation>Upload-Helfer nicht verfugbar: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5024"/>
+        <location filename="../ui/observations_tab.py" line="5050"/>
         <source>No publish targets configured</source>
         <translation>Keine Veroffentlichungsziele konfiguriert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5033"/>
+        <location filename="../ui/observations_tab.py" line="5059"/>
         <source>No publish targets enabled</source>
         <translation>Keine Veröffentlichungsziele aktiviert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5052"/>
+        <location filename="../ui/observations_tab.py" line="5078"/>
         <source>Publish directly to {target}.</source>
         <translation>Direkt zu {target} veröffentlichen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5098"/>
+        <location filename="../ui/observations_tab.py" line="5124"/>
         <source>selected service</source>
         <translation>ausgewählten Dienst</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5255"/>
+        <location filename="../ui/observations_tab.py" line="5281"/>
         <source>Switch Reporting System</source>
         <translation>Meldesystem wechseln</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5257"/>
+        <location filename="../ui/observations_tab.py" line="5283"/>
         <source>Publishing to {target} will switch {count} selected observation(s) to that reporting system.
 
 This will affect biotope/substrate choices when you edit them.
@@ -9913,183 +10036,185 @@ Dies wirkt sich auf die Biotop- und Substrat-Auswahl beim Bearbeiten aus.
 Fortfahren?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5595"/>
-        <location filename="../ui/observations_tab.py" line="5663"/>
-        <location filename="../ui/observations_tab.py" line="5754"/>
-        <location filename="../ui/observations_tab.py" line="5909"/>
+        <location filename="../ui/observations_tab.py" line="5621"/>
+        <location filename="../ui/observations_tab.py" line="5689"/>
+        <location filename="../ui/observations_tab.py" line="5781"/>
+        <location filename="../ui/observations_tab.py" line="5936"/>
         <source>Select one or more observations to publish.</source>
         <translation>Wahlen Sie eine oder mehrere Beobachtungen zum Veroffentlichen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5650"/>
-        <location filename="../ui/observations_tab.py" line="5669"/>
-        <location filename="../ui/observations_tab.py" line="5677"/>
+        <location filename="../ui/observations_tab.py" line="5676"/>
+        <location filename="../ui/observations_tab.py" line="5695"/>
+        <location filename="../ui/observations_tab.py" line="5703"/>
         <source>the selected service</source>
         <translation>den ausgewählten Dienst</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5676"/>
+        <location filename="../ui/observations_tab.py" line="5702"/>
         <source>Publishing to {targets} will switch the selected observations to that reporting system.</source>
         <translation>Die Veröffentlichung an {targets} wechselt die ausgewählten Beobachtungen zu diesem Meldesystem.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5668"/>
+        <location filename="../ui/observations_tab.py" line="5694"/>
         <source>Publishing to {targets} is disabled for observations that already have an ID in that service.</source>
         <translation>Die Veröffentlichung an {targets} ist für Beobachtungen deaktiviert, die bereits eine ID in diesem Dienst haben.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5710"/>
+        <location filename="../ui/observations_tab.py" line="5736"/>
         <source>available services</source>
         <translation>verfügbare Dienste</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5717"/>
+        <location filename="../ui/observations_tab.py" line="5743"/>
         <source>Select a single observation to generate a plate.</source>
         <translation>Eine einzelne Beobachtung auswählen, um eine Tafel zu erzeugen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5722"/>
+        <location filename="../ui/observations_tab.py" line="5748"/>
         <source>Could not load observation.</source>
         <translation>Beobachtung konnte nicht geladen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5776"/>
+        <location filename="../ui/observations_tab.py" line="5803"/>
         <source>Publishing disabled: the selection does not match this reporting system.</source>
         <translation>Veröffentlichung deaktiviert: die Auswahl stimmt nicht mit diesem Meldesystem überein.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5784"/>
-        <location filename="../ui/observations_tab.py" line="5921"/>
+        <location filename="../ui/observations_tab.py" line="5811"/>
+        <location filename="../ui/observations_tab.py" line="5948"/>
         <source>Publishing disabled: selection contains an observation already uploaded to this service.</source>
         <translation>Veröffentlichung deaktiviert: die Auswahl enthält eine Beobachtung, die bereits an diesen Dienst hochgeladen wurde.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7550"/>
+        <location filename="../ui/observations_tab.py" line="7577"/>
         <source>Navn</source>
         <translation>Name</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7551"/>
+        <location filename="../ui/observations_tab.py" line="7578"/>
         <source>Name</source>
         <translation>Name</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7560"/>
+        <location filename="../ui/observations_tab.py" line="7587"/>
         <source>Sporer</source>
         <translation>Sporen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7560"/>
+        <location filename="../ui/observations_tab.py" line="7587"/>
         <source>Spores</source>
         <translation>Sporen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9452"/>
+        <location filename="../ui/observations_tab.py" line="9269"/>
         <source>Adding watermark {current}/{total}...</source>
         <translation>Wasserzeichen wird hinzugefügt {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10629"/>
+        <location filename="../ui/observations_tab.py" line="10447"/>
         <source>Watermark was skipped because profile name is missing.</source>
         <translation>Wasserzeichen wurde übersprungen, weil der Profilname fehlt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10674"/>
+        <location filename="../ui/observations_tab.py" line="10492"/>
         <source>Adding watermark...</source>
         <translation>Wasserzeichen wird hinzugefügt...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10690"/>
+        <location filename="../ui/observations_tab.py" line="10508"/>
         <source>Could not add watermark to images.</source>
         <translation>Wasserzeichen konnte Bildern nicht hinzugefügt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11442"/>
+        <location filename="../ui/observations_tab.py" line="11261"/>
         <source>Upload failed: this observation is set to {target}, not {service}.</source>
         <translation>Upload fehlgeschlagen: Diese Beobachtung ist auf {target} gesetzt, nicht auf {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11452"/>
+        <location filename="../ui/observations_tab.py" line="11271"/>
         <source>Upload failed: this observation already has an ID in {service}.</source>
         <translation>Upload fehlgeschlagen: Diese Beobachtung hat bereits eine ID in {service}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11475"/>
+        <location filename="../ui/observations_tab.py" line="11294"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images.</source>
         <translation>Artsobservasjoner erlaubt bis zu 10 Bilder pro Beobachtung. Sie haben {count} Bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11504"/>
+        <location filename="../ui/observations_tab.py" line="11323"/>
         <source>Not logged in to Artsobservasjoner (session expired and no saved credentials). Log in via Settings -&gt; Online publishing.</source>
         <translation>Nicht bei Artsobservasjoner angemeldet (Sitzung abgelaufen und keine gespeicherten Zugangsdaten). Melden Sie sich über Einstellungen -&gt; Online-Veröffentlichung an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11529"/>
+        <location filename="../ui/observations_tab.py" line="11348"/>
         <source>Upload failed: could not resolve an Artportalen taxon id from genus/species.</source>
         <translation>Upload fehlgeschlagen: Artportalen-Taxon-ID konnte aus Gattung/Art nicht ermittelt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11538"/>
+        <location filename="../ui/observations_tab.py" line="11357"/>
         <source>Upload failed: could not load Artportalen login helper ({error}).</source>
         <translation>Upload fehlgeschlagen: Der Artportalen-Anmeldehelfer konnte nicht geladen werden ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11545"/>
+        <location filename="../ui/observations_tab.py" line="11364"/>
         <source>Not logged in to Artportalen. Log in via Settings -&gt; Online publishing.</source>
         <translation>Nicht bei Artportalen angemeldet. Melden Sie sich über Einstellungen -&gt; Online-Veröffentlichung an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12123"/>
+        <location filename="../ui/observations_tab.py" line="11936"/>
         <source>Uploaded to {target} (ID {id}).</source>
         <translation>Zu {target} hochgeladen (ID {id}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2868"/>
+        <location filename="../ui/observations_tab.py" line="2872"/>
         <source>Choose a publish target.</source>
         <translation>Wahlen Sie ein Veroffentlichungsziel.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2597"/>
+        <location filename="../ui/observations_tab.py" line="2601"/>
         <source>Show thumbnail</source>
         <translation>Vorschaubild anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2606"/>
+        <location filename="../ui/observations_tab.py" line="2610"/>
         <source>Last cloud import</source>
         <translation>Letzter Cloud-Import</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2608"/>
+        <location filename="../ui/observations_tab.py" line="2612"/>
         <source>Only show starred observations from the last Sporely Cloud import</source>
         <translation>Nur markierte Beobachtungen aus dem letzten Sporely-Cloud-Import anzeigen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2514"/>
+        <location filename="../ui/observations_tab.py" line="2518"/>
         <source>Edit selected observation (⌘E / double-click)</source>
         <translation>Ausgewahlte Beobachtung bearbeiten (⌘E / Doppelklick)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2527"/>
+        <location filename="../ui/observations_tab.py" line="2531"/>
         <source>Generate a species plate for selected observation</source>
         <translation>Artentafel fur ausgewahlte Beobachtung erstellen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3873"/>
+        <location filename="../ui/observations_tab.py" line="3878"/>
+        <location filename="../ui/observations_tab.py" line="4257"/>
+        <location filename="../ui/observations_tab.py" line="12415"/>
         <source>Sporely Cloud sync already running...</source>
         <translation>Sporely Cloud-Synchronisierung läuft bereits...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3906"/>
+        <location filename="../ui/observations_tab.py" line="3911"/>
         <source>Preparing Sporely Cloud sync...</source>
         <translation>Sporely Cloud-Synchronisierung wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4072"/>
+        <location filename="../ui/observations_tab.py" line="4095"/>
         <source>Unknown species</source>
         <translation>Unbekannte Art</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4075"/>
+        <location filename="../ui/observations_tab.py" line="4098"/>
         <source>{species}
 Date: {date}
 Location: {location}</source>
@@ -10098,7 +10223,7 @@ Datum: {date}
 Ort: {location}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4111"/>
+        <location filename="../ui/observations_tab.py" line="4134"/>
         <source>Cloud observation {cloud_id} was deleted.
 
 {details}
@@ -10115,515 +10240,526 @@ Soll die Desktop-Beobachtung ebenfalls gelöscht werden?
 Wählen Sie Nein, um sie nur lokal zu behalten und die Cloud-Verknüpfung zu entfernen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4125"/>
-        <location filename="../ui/observations_tab.py" line="4134"/>
+        <location filename="../ui/observations_tab.py" line="4148"/>
+        <location filename="../ui/observations_tab.py" line="4157"/>
         <source>Cloud Observation Deleted</source>
         <translation>Cloud-Beobachtung gelöscht</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4120"/>
+        <location filename="../ui/observations_tab.py" line="4143"/>
         <source>{count} observations remain in this review.</source>
         <translation>{count} Beobachtungen verbleiben in dieser Prüfung.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4274"/>
+        <location filename="../ui/observations_tab.py" line="4300"/>
         <source>{count} other issue(s)</source>
         <translation>{count} sonstige(s) Problem(e)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4278"/>
+        <location filename="../ui/observations_tab.py" line="4304"/>
         <source>{count} blocked</source>
         <translation>{count} blockiert</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4289"/>
+        <location filename="../ui/observations_tab.py" line="4315"/>
         <source>{count} cloud deletion(s) to review.</source>
         <translation>{count} Cloud-Löschung(en) zu prüfen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4301"/>
+        <location filename="../ui/observations_tab.py" line="4327"/>
         <source>Cloud sync finished with {count} issue(s).</source>
         <translation>Cloud-Synchronisierung mit {count} Problem(en) abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4306"/>
+        <location filename="../ui/observations_tab.py" line="4332"/>
         <source>Cloud sync finished: {count} deleted cloud observation(s) need review.</source>
         <translation>Cloud-Synchronisierung abgeschlossen: {count} gelöschte Cloud-Beobachtung(en) müssen geprüft werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4318"/>
-        <location filename="../ui/observations_tab.py" line="12555"/>
-        <location filename="../ui/observations_tab.py" line="12576"/>
+        <location filename="../ui/observations_tab.py" line="4344"/>
+        <location filename="../ui/observations_tab.py" line="12371"/>
+        <location filename="../ui/observations_tab.py" line="12392"/>
+        <location filename="../ui/observations_tab.py" line="12418"/>
         <source>Sporely Cloud already up to date.</source>
         <translation>Sporely Cloud ist bereits auf dem neuesten Stand.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3969"/>
-        <location filename="../ui/observations_tab.py" line="4507"/>
+        <location filename="../ui/observations_tab.py" line="3984"/>
+        <location filename="../ui/observations_tab.py" line="4533"/>
         <source>Sporely Cloud Sync</source>
         <translation>Sporely Cloud-Synchronisierung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2584"/>
+        <location filename="../ui/observations_tab.py" line="2588"/>
         <source>Table</source>
         <translation>Tabelle</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7600"/>
+        <location filename="../ui/observations_tab.py" line="7627"/>
         <source>Status</source>
         <translation>Status</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7602"/>
+        <location filename="../ui/observations_tab.py" line="7629"/>
         <source>External</source>
         <translation>Extern</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2817"/>
+        <location filename="../ui/observations_tab.py" line="2821"/>
         <source>Cancel cloud sync</source>
         <translation>Brechen Sie die Cloud-Synchronisierung ab</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1629"/>
+        <location filename="../ui/observations_tab.py" line="1633"/>
         <source>Open location in Google Maps</source>
         <translation>Standort in Google Maps öffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1630"/>
+        <location filename="../ui/observations_tab.py" line="1634"/>
         <source>Agricultural &amp; land-use maps</source>
         <translation>Landwirtschafts- und Landnutzungskarten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1631"/>
+        <location filename="../ui/observations_tab.py" line="1635"/>
         <source>Species occurrence map (Artsdatabanken)</source>
         <translation>Artenfundkarte (Artsdatabanken)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1632"/>
+        <location filename="../ui/observations_tab.py" line="1636"/>
         <source>Aerial imagery of Norway</source>
         <translation>Luftbilder von Norwegen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1633"/>
+        <location filename="../ui/observations_tab.py" line="1637"/>
         <source>iNaturalist — nearby observations</source>
         <translation>iNaturalist — Beobachtungen in der Nähe</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1633"/>
+        <location filename="../ui/observations_tab.py" line="1637"/>
         <source>Observations near this location</source>
         <translation>Beobachtungen in der Nähe dieses Ortes</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1638"/>
+        <location filename="../ui/observations_tab.py" line="1642"/>
         <source>Species page on iNaturalist</source>
         <translation>Artseite auf iNaturalist</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1640"/>
+        <location filename="../ui/observations_tab.py" line="1644"/>
         <source>Species page on GBIF</source>
         <translation>Artseite auf GBIF</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2498"/>
+        <location filename="../ui/observations_tab.py" line="2502"/>
         <source>New (N)</source>
         <translation>Neu (N)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2717"/>
-        <location filename="../ui/observations_tab.py" line="8489"/>
+        <location filename="../ui/observations_tab.py" line="2721"/>
+        <location filename="../ui/observations_tab.py" line="8516"/>
         <source>Keep image in Sporely Cloud</source>
         <translation>Bild in Sporely Cloud behalten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3015"/>
-        <location filename="../ui/observations_tab.py" line="8386"/>
+        <location filename="../ui/observations_tab.py" line="3019"/>
+        <location filename="../ui/observations_tab.py" line="8413"/>
         <source>Select a different observation to move the photos to.</source>
         <translation>Wählen Sie eine andere Beobachtung aus, zu der die Fotos verschoben werden sollen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3585"/>
+        <location filename="../ui/observations_tab.py" line="3590"/>
         <source>Cloud sign-in is required. Click Sync now to sign in again.</source>
         <translation>Cloud-Anmeldung erforderlich. Klicke auf Jetzt synchronisieren, um dich erneut anzumelden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3595"/>
-        <location filename="../ui/observations_tab.py" line="3943"/>
+        <location filename="../ui/observations_tab.py" line="3600"/>
+        <location filename="../ui/observations_tab.py" line="3948"/>
         <source>Cloud sign-in is required.</source>
         <translation>Cloud-Anmeldung erforderlich.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3601"/>
-        <location filename="../ui/observations_tab.py" line="3630"/>
+        <location filename="../ui/observations_tab.py" line="3606"/>
+        <location filename="../ui/observations_tab.py" line="3635"/>
         <source>Logged in, click Sync now to sync.</source>
         <translation>Wenn Sie angemeldet sind, klicken Sie zum Synchronisieren auf Jetzt synchronisieren.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3603"/>
+        <location filename="../ui/observations_tab.py" line="3608"/>
         <source>Sign in again, then click Sync now to retry uploads.</source>
         <translation>Melden Sie sich erneut an und klicken Sie dann auf „Jetzt synchronisieren“, um den Upload erneut zu versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3657"/>
+        <location filename="../ui/observations_tab.py" line="3662"/>
         <source>This version of Sporely can no longer upload. Please install the latest version.</source>
         <translation>Diese Version von Sporely kann nicht mehr hochladen. Bitte installiere die neueste Version.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3661"/>
+        <location filename="../ui/observations_tab.py" line="3666"/>
         <source>Sporely Cloud is not ready for this version yet. Uploads are paused; downloads still work.</source>
         <translation>Sporely Cloud ist für diese Version noch nicht bereit. Uploads sind pausiert; Downloads funktionieren weiterhin.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3740"/>
+        <location filename="../ui/observations_tab.py" line="3745"/>
         <source>Cancelling cloud sync...</source>
         <translation>Cloud-Synchronisierung wird abgebrochen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3902"/>
+        <location filename="../ui/observations_tab.py" line="3907"/>
         <source>Preparing Download from Cloud...</source>
         <translation>Download aus Sporely Cloud wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3904"/>
+        <location filename="../ui/observations_tab.py" line="3909"/>
         <source>Preparing Sporely Cloud metadata sync...</source>
         <translation>Sporely Cloud-Metadatensynchronisierung wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3956"/>
-        <location filename="../ui/observations_tab.py" line="4511"/>
+        <location filename="../ui/observations_tab.py" line="3961"/>
+        <location filename="../ui/observations_tab.py" line="4537"/>
         <source>Cloud sync blocked: this database is linked to another account.</source>
         <translation>Cloud-Synchronisierung blockiert: Diese Datenbank ist mit einem anderen Konto verknüpft.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4037"/>
+        <location filename="../ui/observations_tab.py" line="3964"/>
+        <source>Sporely Cloud is not ready for this version yet. Sync is paused until the cloud is updated; your local data is unchanged.</source>
+        <translation>Sporely Cloud ist für diese Version noch nicht bereit. Die Synchronisierung ist pausiert, bis die Cloud aktualisiert ist; deine lokalen Daten sind unverändert.</translation>
+    </message>
+    <message>
+        <location filename="../ui/observations_tab.py" line="3969"/>
+        <source>This database has not been upgraded for Sporely Cloud sync yet. Restart Sporely to upgrade it; your local data is unchanged.</source>
+        <translation>Diese Datenbank wurde noch nicht für die Synchronisierung mit Sporely Cloud aktualisiert. Starte Sporely neu, um sie zu aktualisieren; deine lokalen Daten sind unverändert.</translation>
+    </message>
+    <message>
+        <location filename="../ui/observations_tab.py" line="4052"/>
         <source>Cloud sync applied automatic changes with {n} error(s).</source>
         <translation>Die Cloud-Synchronisierung hat automatische Änderungen mit {n}-Fehlern vorgenommen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4186"/>
+        <location filename="../ui/observations_tab.py" line="4209"/>
         <source>Cloud sync cancelled.</source>
         <translation>Cloud-Synchronisierung abgebrochen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4264"/>
+        <location filename="../ui/observations_tab.py" line="4290"/>
         <source>Cloud sync complete.</source>
         <translation>Cloud-Synchronisierung abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4373"/>
+        <location filename="../ui/observations_tab.py" line="4399"/>
         <source>{count} reference change(s) need a newer Sporely version to upload; they stay saved here.</source>
         <translation>{count} Referenzänderung(en) benötigen eine neuere Sporely-Version zum Hochladen; sie bleiben hier gespeichert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4397"/>
+        <location filename="../ui/observations_tab.py" line="4423"/>
         <source>Downloaded {images} image(s); updated {observations} observation(s).</source>
         <translation>{images} Bild(er) heruntergeladen; {observations} Beobachtung(en) aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4402"/>
+        <location filename="../ui/observations_tab.py" line="4428"/>
         <source>No cloud changes made.</source>
         <translation>Keine Cloud-Änderungen vorgenommen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4403"/>
+        <location filename="../ui/observations_tab.py" line="4429"/>
         <source>{count} cloud change(s) made.</source>
         <translation>{count} Cloud-Änderung(en) vorgenommen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4407"/>
+        <location filename="../ui/observations_tab.py" line="4433"/>
         <source>{count} observation(s) need review.</source>
         <translation>{count} Beobachtung(en) müssen geprüft werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4410"/>
+        <location filename="../ui/observations_tab.py" line="4436"/>
         <source>{count} error(s).</source>
         <translation>{count} Fehler.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4452"/>
+        <location filename="../ui/observations_tab.py" line="4478"/>
         <source>Blocked cloud write attempts (defence in depth — nothing reached the network):</source>
         <translation>Blockierte Cloud-Schreibversuche (zusätzlicher Schutz – nichts erreichte das Netzwerk):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4461"/>
+        <location filename="../ui/observations_tab.py" line="4487"/>
         <source>Observations that need review (cloud/local differences kept as-is):</source>
         <translation>Zu prüfende Beobachtungen (Unterschiede zwischen Cloud und lokaler Kopie wurden beibehalten):</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4469"/>
+        <location filename="../ui/observations_tab.py" line="4495"/>
         <source>Errors:</source>
         <translation>Fehler:</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4479"/>
+        <location filename="../ui/observations_tab.py" line="4505"/>
         <source>Download from Cloud</source>
         <translation>Aus Sporely Cloud herunterladen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4747"/>
+        <location filename="../ui/observations_tab.py" line="4773"/>
         <source>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>Image added to published observation. Click Refresh db to upload the new image. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4754"/>
+        <location filename="../ui/observations_tab.py" line="4780"/>
         <source>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</source>
         <translation>{count} images added to published observations. Click Refresh db to upload the new images. If needed, log in to Artsobservasjoner (web) first.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4790"/>
+        <location filename="../ui/observations_tab.py" line="4816"/>
         <source>▲: Artsobservasjoner link is no longer available</source>
         <translation>▲: Artsobservasjoner-Link ist nicht mehr verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4802"/>
+        <location filename="../ui/observations_tab.py" line="4828"/>
         <source>MAo: Artsobservasjoner mobile app</source>
         <translation>MAo: Artsobservasjoner Mobil-App</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4806"/>
+        <location filename="../ui/observations_tab.py" line="4832"/>
         <source>Ao: Artsobservasjoner web</source>
         <translation>Ao: Artsobservasjoner Web</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4810"/>
+        <location filename="../ui/observations_tab.py" line="4836"/>
         <source>Ao link appears after link check.</source>
         <translation>Ao-Link erscheint nach der Linkprüfung.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4822"/>
+        <location filename="../ui/observations_tab.py" line="4848"/>
         <source>iNat: iNaturalist observation</source>
         <translation>iNat: iNaturalist-Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4828"/>
+        <location filename="../ui/observations_tab.py" line="4854"/>
         <source>MO: Mushroom Observer observation</source>
         <translation>MO: Mushroom Observer-Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4968"/>
+        <location filename="../ui/observations_tab.py" line="4994"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5061"/>
-        <location filename="../ui/observations_tab.py" line="5100"/>
-        <location filename="../ui/observations_tab.py" line="5704"/>
+        <location filename="../ui/observations_tab.py" line="5087"/>
+        <location filename="../ui/observations_tab.py" line="5126"/>
+        <location filename="../ui/observations_tab.py" line="5730"/>
         <source>Both</source>
         <translation>Beide</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5350"/>
+        <location filename="../ui/observations_tab.py" line="5376"/>
         <source>Update iNaturalist…</source>
         <translation>iNaturalist aktualisieren …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5353"/>
+        <location filename="../ui/observations_tab.py" line="5379"/>
         <source>Publish to iNaturalist</source>
         <translation>Auf iNaturalist veröffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5358"/>
+        <location filename="../ui/observations_tab.py" line="5384"/>
         <source>Check the linked iNaturalist observation, then add the selected images or offer to republish if the link is stale.</source>
         <translation>Prüfe die verknüpfte iNaturalist-Beobachtung und füge dann die ausgewählten Bilder hinzu oder biete eine erneute Veröffentlichung an, falls die Verknüpfung veraltet ist.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5629"/>
+        <location filename="../ui/observations_tab.py" line="5655"/>
         <source>Publish to Artsobservasjoner and iNaturalist in one pass.</source>
         <translation>In einem Durchgang auf Artsobservasjoner und iNaturalist veröffentlichen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5698"/>
+        <location filename="../ui/observations_tab.py" line="5724"/>
         <source>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</source>
         <translation>Publish directly to {target}. Saved login will be used automatically if available; otherwise Publish opens Online publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5708"/>
+        <location filename="../ui/observations_tab.py" line="5734"/>
         <source>Choose where to publish: {targets}. Saved logins will be used automatically when available.</source>
         <translation>Choose where to publish: {targets}. Saved logins will be used automatically when available.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5764"/>
-        <location filename="../ui/observations_tab.py" line="5935"/>
+        <location filename="../ui/observations_tab.py" line="5791"/>
+        <location filename="../ui/observations_tab.py" line="5962"/>
         <source>Open Online publishing and log in before publishing.</source>
         <translation>Open Online publishing and log in before publishing.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5803"/>
+        <location filename="../ui/observations_tab.py" line="5830"/>
         <source>Publishing {current}/{total}...</source>
         <translation>Veroffentliche {current}/{total}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5841"/>
+        <location filename="../ui/observations_tab.py" line="5868"/>
         <source>Publishing to {target} was cancelled.</source>
         <translation>Die Veröffentlichung auf {target} wurde abgebrochen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5848"/>
+        <location filename="../ui/observations_tab.py" line="5875"/>
         <source>Published {count} observations to {target}, with warnings.</source>
         <translation>{count} Beobachtungen auf {target} veröffentlicht, mit Warnungen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5857"/>
+        <location filename="../ui/observations_tab.py" line="5884"/>
         <source>Published {count} observations to {target}.</source>
         <translation>{count} Beobachtung(en) zu {target} veroffentlicht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5868"/>
+        <location filename="../ui/observations_tab.py" line="5895"/>
         <source>Published {ok}/{total} observations to {target}. Failed: {failed_count}.</source>
         <translation>{ok}/{total} Beobachtungen zu {target} veroffentlicht. Fehlgeschlagen: {failed_count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5877"/>
+        <location filename="../ui/observations_tab.py" line="5904"/>
         <source>Publishing to {target} failed for all selected observations.</source>
         <translation>Veroffentlichen zu {target} ist fur alle ausgewahlten Beobachtungen fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6464"/>
+        <location filename="../ui/observations_tab.py" line="6491"/>
         <source>Recent cloud import {id}</source>
         <translation>Kürzlicher Cloud-Import {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6467"/>
+        <location filename="../ui/observations_tab.py" line="6494"/>
         <source>Cloud observation {id}</source>
         <translation>Cloud-Beobachtung {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6469"/>
+        <location filename="../ui/observations_tab.py" line="6496"/>
         <source>Observation {id}</source>
         <translation>Beobachtung {id}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6571"/>
+        <location filename="../ui/observations_tab.py" line="6598"/>
         <source>Refreshed db.</source>
         <translation>Datenbank aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7371"/>
+        <location filename="../ui/observations_tab.py" line="7398"/>
         <source>Same date/time</source>
         <translation>Same date/time</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7374"/>
+        <location filename="../ui/observations_tab.py" line="7401"/>
         <source>Same taxon</source>
         <translation>Same taxon</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7377"/>
+        <location filename="../ui/observations_tab.py" line="7404"/>
         <source>Same location</source>
         <translation>Same location</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7380"/>
+        <location filename="../ui/observations_tab.py" line="7407"/>
         <source>Shared image filename</source>
         <translation>Shared image filename</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7380"/>
+        <location filename="../ui/observations_tab.py" line="7407"/>
         <source>Shared image filenames</source>
         <translation>Shared image filenames</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7423"/>
+        <location filename="../ui/observations_tab.py" line="7450"/>
         <source>Possible Duplicate Observation</source>
         <translation>Possible Duplicate Observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7431"/>
+        <location filename="../ui/observations_tab.py" line="7458"/>
         <source>A similar observation already exists. Do you still want to create a new observation?</source>
         <translation>A similar observation already exists. Do you still want to create a new observation?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7439"/>
+        <location filename="../ui/observations_tab.py" line="7466"/>
         <source>Date: {value}</source>
         <translation>Date: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7441"/>
-        <location filename="../ui/observations_tab.py" line="7483"/>
+        <location filename="../ui/observations_tab.py" line="7468"/>
+        <location filename="../ui/observations_tab.py" line="7510"/>
         <source>Location: {value}</source>
         <translation>Location: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7445"/>
+        <location filename="../ui/observations_tab.py" line="7472"/>
         <source>Taxon: {value}</source>
         <translation>Taxon: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7471"/>
+        <location filename="../ui/observations_tab.py" line="7498"/>
         <source>#{id}  {date}  {label}</source>
         <translation>#{id}  {date}  {label}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7473"/>
+        <location filename="../ui/observations_tab.py" line="7500"/>
         <source>Unknown date</source>
         <translation>Unknown date</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7474"/>
+        <location filename="../ui/observations_tab.py" line="7501"/>
         <source>Unnamed observation</source>
         <translation>Unnamed observation</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7485"/>
+        <location filename="../ui/observations_tab.py" line="7512"/>
         <source>Images: {count}</source>
         <translation>Images: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7487"/>
+        <location filename="../ui/observations_tab.py" line="7514"/>
         <source>Match: {value}</source>
         <translation>Match: {value}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7520"/>
+        <location filename="../ui/observations_tab.py" line="7547"/>
         <source>Create Anyway</source>
         <translation>Create Anyway</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7522"/>
+        <location filename="../ui/observations_tab.py" line="7549"/>
         <source>Go Back</source>
         <translation>Go Back</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7555"/>
+        <location filename="../ui/observations_tab.py" line="7582"/>
         <source>Photo</source>
         <translation>Photo</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7603"/>
+        <location filename="../ui/observations_tab.py" line="7630"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7604"/>
+        <location filename="../ui/observations_tab.py" line="7631"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7605"/>
+        <location filename="../ui/observations_tab.py" line="7632"/>
         <source>Mount</source>
         <translation>Medium</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7606"/>
+        <location filename="../ui/observations_tab.py" line="7633"/>
         <source>Stain</source>
         <translation>Färbung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7607"/>
+        <location filename="../ui/observations_tab.py" line="7634"/>
         <source>Condition</source>
         <translation>Zustand</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="7608"/>
+        <location filename="../ui/observations_tab.py" line="7635"/>
         <source>Source</source>
         <translation>Quelle</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8125"/>
+        <location filename="../ui/observations_tab.py" line="8152"/>
         <source>Selected images will be edited</source>
         <translation>Ausgewählte Bilder werden bearbeitet</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8157"/>
+        <location filename="../ui/observations_tab.py" line="8184"/>
         <source>Delete the cloud copy of this image?
 
 The local file stays on this computer. The cloud copy will be removed from Cloud on your next sync.</source>
@@ -10632,7 +10768,7 @@ The local file stays on this computer. The cloud copy will be removed from Cloud
 Die lokale Datei verbleibt auf diesem Computer. Die Cloud-Kopie wird bei Ihrer nächsten Synchronisierung aus der Cloud entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8163"/>
+        <location filename="../ui/observations_tab.py" line="8190"/>
         <source>Delete the cloud copies of {count} images?
 
 The local files stay on this computer. The cloud copies will be removed from Cloud on your next sync.</source>
@@ -10641,187 +10777,186 @@ The local files stay on this computer. The cloud copies will be removed from Clo
 Die lokalen Dateien bleiben auf diesem Computer. Die Cloud-Kopien werden bei Ihrer nächsten Synchronisierung aus der Cloud entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8168"/>
+        <location filename="../ui/observations_tab.py" line="8195"/>
         <source>Delete cloud copies</source>
         <translation>Cloud-Kopien löschen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8183"/>
+        <location filename="../ui/observations_tab.py" line="8210"/>
         <source>Failed to queue cloud image deletion.</source>
         <translation>Das Löschen des Cloud-Images konnte nicht in die Warteschlange gestellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8196"/>
+        <location filename="../ui/observations_tab.py" line="8223"/>
         <source>No cloud copies to delete.</source>
         <translation>Keine Cloud-Kopien zum Löschen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8215"/>
+        <location filename="../ui/observations_tab.py" line="8242"/>
         <source>Cloud copy marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>Cloud-Kopie zum Löschen markiert. Synchronisieren, um die Änderung auf die Cloud anzuwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8219"/>
+        <location filename="../ui/observations_tab.py" line="8246"/>
         <source>{count} cloud copies marked for deletion. Sync to apply the change to Cloud.</source>
         <translation>{count} Cloud-Kopien zum Löschen markiert. Synchronisieren, um die Änderung auf die Cloud anzuwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8238"/>
+        <location filename="../ui/observations_tab.py" line="8265"/>
         <source>Cloud images cannot be deleted from the local gallery.</source>
         <translation>Cloud-Bilder können nicht aus der lokalen Galerie gelöscht werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8255"/>
-        <location filename="../ui/observations_tab.py" line="8314"/>
+        <location filename="../ui/observations_tab.py" line="8282"/>
+        <location filename="../ui/observations_tab.py" line="8341"/>
         <source>Image deleted.</source>
         <translation>Bild geloscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8295"/>
+        <location filename="../ui/observations_tab.py" line="8322"/>
         <source>Delete {count} selected images?</source>
         <translation>{count} ausgewählte Bilder löschen?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8307"/>
+        <location filename="../ui/observations_tab.py" line="8334"/>
         <source>selected image</source>
         <translation>ausgewähltes Bild</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8317"/>
+        <location filename="../ui/observations_tab.py" line="8344"/>
         <source>{count} images deleted.</source>
         <translation>{count} Bilder gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8359"/>
+        <location filename="../ui/observations_tab.py" line="8386"/>
         <source>Select observation to move the selected photos to.</source>
         <translation>Beobachtung auswählen, zu der die ausgewählten Fotos verschoben werden sollen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8407"/>
+        <location filename="../ui/observations_tab.py" line="8434"/>
         <source>Could not move selected images: {error}</source>
         <translation>Ausgewählte Bilder konnten nicht verschoben werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8441"/>
+        <location filename="../ui/observations_tab.py" line="8468"/>
         <source>Moved {count} images to observation {obs_id}, but could not keep which ones are checked. Check them again under the image strip.</source>
         <translation>{count} Bilder zu Beobachtung {obs_id} verschoben, aber die Auswahl der angehakten Bilder ging verloren. Hake sie unter der Bildleiste erneut an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="8449"/>
+        <location filename="../ui/observations_tab.py" line="8476"/>
         <source>Moved {count} images to observation {obs_id}.</source>
         <translation>{count} Bilder zu Beobachtung {obs_id} verschoben.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9062"/>
-        <location filename="../ui/observations_tab.py" line="9082"/>
-        <location filename="../ui/observations_tab.py" line="9258"/>
+        <location filename="../ui/observations_tab.py" line="9084"/>
+        <source>Preparing upload of image {image}...</source>
+        <translation>Bereite den Upload von Bild {image} vor...</translation>
+    </message>
+    <message>
+        <location filename="../ui/observations_tab.py" line="9089"/>
+        <location filename="../ui/observations_tab.py" line="9106"/>
         <source>Could not prepare image {index} for cloud upload.</source>
         <translation>Bild {index} konnte nicht für den Cloud-Upload vorbereitet werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9278"/>
-        <source>Could not save image {index} for cloud upload.</source>
-        <translation>Bild {index} konnte nicht für den Cloud-Upload gespeichert werden.</translation>
-    </message>
-    <message>
-        <location filename="../ui/observations_tab.py" line="9761"/>
+        <location filename="../ui/observations_tab.py" line="9578"/>
         <source>Preparing annotated image {current}/{total}...</source>
         <translation>Annotiertes Bild {current}/{total} wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10079"/>
+        <location filename="../ui/observations_tab.py" line="9897"/>
         <source>Preparing measure plot image...</source>
         <translation>Messplot-Bild wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10091"/>
-        <location filename="../ui/observations_tab.py" line="10224"/>
+        <location filename="../ui/observations_tab.py" line="9909"/>
+        <location filename="../ui/observations_tab.py" line="10042"/>
         <source>Rendering measure plot image...</source>
         <translation>Messplot-Bild wird gerendert...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10119"/>
+        <location filename="../ui/observations_tab.py" line="9937"/>
         <source>Collecting measurement data...</source>
         <translation>Messdaten werden gesammelt...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10166"/>
+        <location filename="../ui/observations_tab.py" line="9984"/>
         <source>Length (μm)</source>
         <translation>Länge (µm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10167"/>
+        <location filename="../ui/observations_tab.py" line="9985"/>
         <source>Width (μm)</source>
         <translation>Breite (µm)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10217"/>
+        <location filename="../ui/observations_tab.py" line="10035"/>
         <source>Length</source>
         <translation>Länge</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10218"/>
+        <location filename="../ui/observations_tab.py" line="10036"/>
         <source>Width</source>
         <translation>Breite</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10267"/>
+        <location filename="../ui/observations_tab.py" line="10085"/>
         <source>Preparing thumbnail gallery image...</source>
         <translation>Vorschaubild-Galerie wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10468"/>
+        <location filename="../ui/observations_tab.py" line="10286"/>
         <source>Composing thumbnail gallery image...</source>
         <translation>Vorschaubild-Galerie wird zusammengesetzt...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10636"/>
+        <location filename="../ui/observations_tab.py" line="10454"/>
         <source>Preparing annotated images...</source>
         <translation>Annotierte Bilder werden vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10664"/>
-        <location filename="../ui/observations_tab.py" line="10668"/>
+        <location filename="../ui/observations_tab.py" line="10482"/>
+        <location filename="../ui/observations_tab.py" line="10486"/>
         <source>No annotated images were generated; original images were used.</source>
         <translation>Es wurden keine annotierten Bilder erstellt; Originalbilder wurden verwendet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10695"/>
+        <location filename="../ui/observations_tab.py" line="10513"/>
         <source>Preparing measure plot...</source>
         <translation>Messplot wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10710"/>
+        <location filename="../ui/observations_tab.py" line="10528"/>
         <source>Could not generate measure plot image.</source>
         <translation>Messplot-Bild konnte nicht erstellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10715"/>
+        <location filename="../ui/observations_tab.py" line="10533"/>
         <source>Preparing thumbnail gallery...</source>
         <translation>Vorschaubild-Galerie wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10750"/>
+        <location filename="../ui/observations_tab.py" line="10568"/>
         <source>Could not generate thumbnail gallery image.</source>
         <translation>Vorschaubild-Galeriebild konnte nicht erstellt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10777"/>
+        <location filename="../ui/observations_tab.py" line="10595"/>
         <source>Media files prepared.</source>
         <translation>Mediendateien vorbereitet.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11021"/>
+        <location filename="../ui/observations_tab.py" line="10839"/>
         <source>Upload failed: could not check the linked {service} observation. The existing link was kept.</source>
         <translation>Hochladen fehlgeschlagen: Die verknüpfte {service}-Beobachtung konnte nicht geprüft werden. Die bestehende Verknüpfung bleibt erhalten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11063"/>
+        <location filename="../ui/observations_tab.py" line="10881"/>
         <source>Add images to iNaturalist</source>
         <translation>Bilder zu iNaturalist hinzufügen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11065"/>
+        <location filename="../ui/observations_tab.py" line="10883"/>
         <source>Add the {count} selected image(s) to the existing iNaturalist observation {id}?
 
 Only the images in your current publishing selection are sent. Sporely does not track which images were already uploaded, so any image you published before will be added again as a duplicate.
@@ -10834,7 +10969,7 @@ Nur die Bilder deiner aktuellen Veröffentlichungsauswahl werden gesendet. Spore
 Sonst wird an der iNaturalist-Beobachtung nichts geändert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11142"/>
+        <location filename="../ui/observations_tab.py" line="10960"/>
         <source>This removes the stored iNaturalist link from Sporely only. It does not delete or modify anything on iNaturalist: the observation and its photos stay exactly as they are.
 
 Afterwards Sporely treats the find as unpublished, so publishing again would create a new iNaturalist observation.</source>
@@ -10843,246 +10978,246 @@ Afterwards Sporely treats the find as unpublished, so publishing again would cre
 Danach behandelt Sporely den Fund als unveröffentlicht; eine erneute Veröffentlichung erstellt also eine neue iNaturalist-Beobachtung.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11352"/>
+        <location filename="../ui/observations_tab.py" line="11171"/>
         <source>Upload failed: observation not found.</source>
         <translation>Upload fehlgeschlagen: Beobachtung nicht gefunden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11371"/>
+        <location filename="../ui/observations_tab.py" line="11190"/>
         <source>Upload failed: this observation is missing GPS coordinates.</source>
         <translation>Upload fehlgeschlagen: Diese Beobachtung hat keine GPS-Koordinaten.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11436"/>
+        <location filename="../ui/observations_tab.py" line="11255"/>
         <source>Upload failed: no uploader is configured for the selected target.</source>
         <translation>Upload fehlgeschlagen: Fur das ausgewahlte Ziel ist kein Uploader konfiguriert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11376"/>
+        <location filename="../ui/observations_tab.py" line="11195"/>
         <source>Upload failed: observation date is missing.</source>
         <translation>Upload fehlgeschlagen: Beobachtungsdatum fehlt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11496"/>
+        <location filename="../ui/observations_tab.py" line="11315"/>
         <source>Upload failed: could not load Artsobservasjoner login helper ({error}).</source>
         <translation>Upload fehlgeschlagen: Artsobservasjoner-Anmeldehilfe konnte nicht geladen werden ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11581"/>
+        <location filename="../ui/observations_tab.py" line="11400"/>
         <source>Upload failed: could not load iNaturalist OAuth helper ({error}).</source>
         <translation>Upload fehlgeschlagen: iNaturalist-OAuth-Helfer konnte nicht geladen werden ({error}).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11587"/>
+        <location filename="../ui/observations_tab.py" line="11406"/>
         <source>Not logged in to iNaturalist. Log in via Settings -&gt; Online publishing.</source>
         <translation>Nicht bei iNaturalist angemeldet. Melden Sie sich über Einstellungen -&gt; Online-Veröffentlichung an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11621"/>
+        <location filename="../ui/observations_tab.py" line="11440"/>
         <source>Not logged in to Mushroom Observer. Log in via Settings -&gt; Online publishing.</source>
         <translation>Nicht bei Mushroom Observer angemeldet. Melden Sie sich uber Einstellungen -&gt; Online-Veroffentlichung an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4969"/>
+        <location filename="../ui/observations_tab.py" line="4995"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2547"/>
+        <location filename="../ui/observations_tab.py" line="2551"/>
         <source>Sync now</source>
         <translation>Jetzt synchronisieren</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2552"/>
+        <location filename="../ui/observations_tab.py" line="2556"/>
         <source>Sync with cloud now (R)</source>
         <translation>Jetzt mit der Cloud synchronisieren (R)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11754"/>
+        <location filename="../ui/observations_tab.py" line="11573"/>
         <source>Preparing media for upload...</source>
         <translation>Medien fur den Upload werden vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11775"/>
+        <location filename="../ui/observations_tab.py" line="11594"/>
         <source>Upload failed: no images are available for this observation.</source>
         <translation>Upload fehlgeschlagen: Fur diese Beobachtung sind keine Bilder verfugbar.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11871"/>
+        <location filename="../ui/observations_tab.py" line="11684"/>
         <source>Connecting to {target}...</source>
         <translation>Verbinde mit {target}...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11929"/>
-        <location filename="../ui/observations_tab.py" line="11942"/>
+        <location filename="../ui/observations_tab.py" line="11742"/>
+        <location filename="../ui/observations_tab.py" line="11755"/>
         <source>Uploading: {step}</source>
         <translation>Lade hoch: {step}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11960"/>
+        <location filename="../ui/observations_tab.py" line="11773"/>
         <source>Upload cancelled.</source>
         <translation>Upload abgebrochen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11978"/>
+        <location filename="../ui/observations_tab.py" line="11791"/>
         <source>Upload failed: {error}</source>
         <translation>Upload fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12074"/>
+        <location filename="../ui/observations_tab.py" line="11887"/>
         <source>Added {done} of {total} images to {target} observation {id}. An image failed to upload, so any images after it were not attempted. The observation&apos;s other details and its earlier photos are unchanged.</source>
         <translation>{done} von {total} Bildern zur {target}-Beobachtung {id} hinzugefügt. Ein Bild konnte nicht hochgeladen werden, daher wurden die folgenden Bilder nicht versucht. Die übrigen Angaben und früheren Fotos der Beobachtung sind unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12106"/>
-        <location filename="../ui/observations_tab.py" line="12132"/>
+        <location filename="../ui/observations_tab.py" line="11919"/>
+        <location filename="../ui/observations_tab.py" line="11945"/>
         <source>Upload completed with warnings: {warning}</source>
         <translation>Upload mit Warnungen abgeschlossen: {warning}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12139"/>
+        <location filename="../ui/observations_tab.py" line="11952"/>
         <source>Upload completed.</source>
         <translation>Upload abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12917"/>
-        <location filename="../ui/observations_tab.py" line="12928"/>
+        <location filename="../ui/observations_tab.py" line="12743"/>
+        <location filename="../ui/observations_tab.py" line="12754"/>
         <source>Deleting observations...</source>
         <translation>Beobachtungen werden gelöscht...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12936"/>
+        <location filename="../ui/observations_tab.py" line="12762"/>
         <source>cloud observation</source>
         <translation>Cloud-Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12938"/>
+        <location filename="../ui/observations_tab.py" line="12764"/>
         <source>Deleting cloud observation {current}/{total}: {name}</source>
         <translation>Cloud-Beobachtung {current}/{total} wird gelöscht: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12967"/>
+        <location filename="../ui/observations_tab.py" line="12793"/>
         <source>observation</source>
         <translation>Beobachtung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12971"/>
+        <location filename="../ui/observations_tab.py" line="12797"/>
         <source>Deleting observation {current}/{total}: {name}</source>
         <translation>Beobachtung {current}/{total} wird gelöscht: {name}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12994"/>
+        <location filename="../ui/observations_tab.py" line="12820"/>
         <source>Deleting local images for {name}: {current}/{total}</source>
         <translation>Lokale Bilder für {name} werden gelöscht: {current}/{total}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13059"/>
+        <location filename="../ui/observations_tab.py" line="12885"/>
         <source>Finishing delete...</source>
         <translation>Löschen wird abgeschlossen...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13087"/>
+        <location filename="../ui/observations_tab.py" line="12913"/>
         <source>Observation deleted with {count} cleanup issue(s).</source>
         <translation>Beobachtung geloscht mit {count} Bereinigungsproblem(en).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13092"/>
+        <location filename="../ui/observations_tab.py" line="12918"/>
         <source>Cloud observation deleted.</source>
         <translation>Cloud-Beobachtung gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13094"/>
+        <location filename="../ui/observations_tab.py" line="12920"/>
         <source>Observation deleted.</source>
         <translation>Beobachtung geloscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13097"/>
+        <location filename="../ui/observations_tab.py" line="12923"/>
         <source>Deleted {count} observations with {issues} cleanup issue(s).</source>
         <translation>{count} Beobachtungen geloscht mit {issues} Bereinigungsproblem(en).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13106"/>
+        <location filename="../ui/observations_tab.py" line="12932"/>
         <source>Deleted {count} observations.</source>
         <translation>{count} Beobachtungen geloscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13120"/>
-        <location filename="../ui/observations_tab.py" line="13153"/>
+        <location filename="../ui/observations_tab.py" line="12946"/>
+        <location filename="../ui/observations_tab.py" line="12979"/>
         <source>cloud {id}: not logged in to Sporely Cloud</source>
         <translation>cloud {id}: nicht bei Sporely Cloud angemeldet</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13037"/>
-        <location filename="../ui/observations_tab.py" line="13133"/>
-        <location filename="../ui/observations_tab.py" line="13160"/>
+        <location filename="../ui/observations_tab.py" line="12863"/>
+        <location filename="../ui/observations_tab.py" line="12959"/>
+        <location filename="../ui/observations_tab.py" line="12986"/>
         <source>cloud {id}: {error}</source>
         <translation>cloud {id}: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13143"/>
+        <location filename="../ui/observations_tab.py" line="12969"/>
         <source>cloud observation: invalid row data</source>
         <translation>cloud-Beobachtung: ungültige Zeilendaten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13147"/>
+        <location filename="../ui/observations_tab.py" line="12973"/>
         <source>cloud observation: missing id</source>
         <translation>cloud-Beobachtung: fehlende id</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="13282"/>
+        <location filename="../ui/observations_tab.py" line="13108"/>
         <source>Missing image files detected ({count}). Relink or remove them.</source>
         <translation>Fehlende Bilddateien erkannt ({count}). Neu verknupfen oder entfernen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11745"/>
-        <location filename="../ui/observations_tab.py" line="11953"/>
+        <location filename="../ui/observations_tab.py" line="11564"/>
+        <location filename="../ui/observations_tab.py" line="11766"/>
         <source>Preparing upload...</source>
         <translation>Upload wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2503"/>
-        <location filename="../ui/observations_tab.py" line="2858"/>
+        <location filename="../ui/observations_tab.py" line="2507"/>
+        <location filename="../ui/observations_tab.py" line="2862"/>
         <source>Create a new observation</source>
         <translation>Neue Beobachtung erstellen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2859"/>
+        <location filename="../ui/observations_tab.py" line="2863"/>
         <source>Edit selected observation</source>
         <translation>Ausgewaehlte Beobachtung bearbeiten</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2569"/>
-        <location filename="../ui/observations_tab.py" line="2860"/>
+        <location filename="../ui/observations_tab.py" line="2573"/>
+        <location filename="../ui/observations_tab.py" line="2864"/>
         <source>Delete selected observation(s)</source>
         <translation>Ausgewaehlte Beobachtung(en) loeschen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2859"/>
+        <location filename="../ui/observations_tab.py" line="2863"/>
         <source>Select an observation to edit</source>
         <translation>Eine Beobachtung zum Bearbeiten auswaehlen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2860"/>
+        <location filename="../ui/observations_tab.py" line="2864"/>
         <source>Select one or more observations to delete</source>
         <translation>Eine oder mehrere Beobachtungen zum Loeschen auswaehlen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2861"/>
+        <location filename="../ui/observations_tab.py" line="2865"/>
         <source>Sync with cloud now</source>
         <translation>Jetzt mit der Cloud synchronisieren</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3581"/>
+        <location filename="../ui/observations_tab.py" line="3586"/>
         <source>observation ID</source>
         <translation>Beobachtungs-ID</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3581"/>
+        <location filename="../ui/observations_tab.py" line="3586"/>
         <source>observation IDs</source>
         <translation>Beobachtungs-IDs</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3609"/>
+        <location filename="../ui/observations_tab.py" line="3614"/>
         <source>Cloud sync blocked for {blocked_ids}.
 Cloud sync pending for {pending_ids}.
 Open Sync now to review the error details, then click Sync now to retry uploads.</source>
@@ -11091,181 +11226,175 @@ Cloud-Synchronisierung steht für {pending_ids} aus.
 Öffnen Sie „Jetzt synchronisieren“, um die Fehlerdetails zu überprüfen, und klicken Sie dann auf „Jetzt synchronisieren“, um den Upload erneut zu versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3619"/>
+        <location filename="../ui/observations_tab.py" line="3624"/>
         <source>Cloud sync blocked for {blocked_ids}.
 Open Sync now to review the error details.</source>
         <translation>Cloud-Synchronisierung für {blocked_ids} blockiert.
 Öffnen Sie jetzt Sync, um die Fehlerdetails zu überprüfen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3588"/>
-        <location filename="../ui/observations_tab.py" line="3625"/>
+        <location filename="../ui/observations_tab.py" line="3593"/>
+        <location filename="../ui/observations_tab.py" line="3630"/>
         <source>Cloud sync pending for {pending_ids}.
 {action}</source>
         <translation>Cloud-Synchronisierung steht für {pending_ids} aus.
 {action}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3632"/>
+        <location filename="../ui/observations_tab.py" line="3637"/>
         <source>Sign in, then click Sync now to retry uploads.</source>
         <translation>Melden Sie sich an und klicken Sie dann auf „Jetzt synchronisieren“, um den Upload erneut zu versuchen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3958"/>
+        <location filename="../ui/observations_tab.py" line="3973"/>
         <source>Cloud sync failed because WebP support is required for cloud media uploads.</source>
         <translation>Die Cloud-Synchronisierung ist fehlgeschlagen, da WebP-Unterstützung für Cloud-Medien-Uploads erforderlich ist.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3962"/>
+        <location filename="../ui/observations_tab.py" line="3977"/>
         <source>Cloud sync failed while pushing local observations to Sporely Cloud.</source>
         <translation>Die Cloud-Synchronisierung ist beim Übertragen lokaler Beobachtungen an Sporely Cloud fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3964"/>
+        <location filename="../ui/observations_tab.py" line="3979"/>
         <source>Cloud sync failed while pulling observations from Sporely Cloud.</source>
         <translation>Beim Abrufen von Beobachtungen aus Sporely Cloud ist die Cloud-Synchronisierung fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3599"/>
-        <location filename="../ui/observations_tab.py" line="3965"/>
+        <location filename="../ui/observations_tab.py" line="3604"/>
+        <location filename="../ui/observations_tab.py" line="3980"/>
         <source>Cloud sync failed.</source>
         <translation>Die Cloud-Synchronisierung ist fehlgeschlagen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="3954"/>
+        <location filename="../ui/observations_tab.py" line="3959"/>
         <source>Cloud sync sign-in failed. Please sign in again.</source>
         <translation>Cloud-Synchronisierung fehlgeschlagen. Bitte melde dich erneut an.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4127"/>
+        <location filename="../ui/observations_tab.py" line="4150"/>
         <source>Apply this choice to all remaining deleted cloud observations</source>
         <translation>Wenden Sie diese Auswahl auf alle verbleibenden gelöschten Cloud-Beobachtungen an</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4129"/>
+        <location filename="../ui/observations_tab.py" line="4152"/>
         <source>Delete local copy</source>
         <translation>Lokale Kopie löschen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4130"/>
+        <location filename="../ui/observations_tab.py" line="4153"/>
         <source>Keep local only (Unlink)</source>
         <translation>Nur lokal behalten (Verknüpfung aufheben)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4282"/>
+        <location filename="../ui/observations_tab.py" line="4308"/>
         <source>{count} will retry</source>
         <translation>{count} wird es erneut versuchen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4296"/>
+        <location filename="../ui/observations_tab.py" line="4322"/>
         <source>Cloud sync finished with {count} retryable issue(s).</source>
         <translation>Cloud-Synchronisierung mit {count} wiederholbaren Problemen abgeschlossen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4312"/>
+        <location filename="../ui/observations_tab.py" line="4338"/>
         <source>Cloud sync blocked.</source>
         <translation>Cloud-Synchronisierung blockiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4315"/>
+        <location filename="../ui/observations_tab.py" line="4341"/>
         <source>Cloud sync needs retry.</source>
         <translation>Die Cloud-Synchronisierung muss erneut versucht werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4366"/>
+        <location filename="../ui/observations_tab.py" line="4392"/>
         <source>{count} reference change(s) are waiting because another of your devices with an older Sporely version synced recently. They upload automatically once that device is updated and syncs, or up to 30 days after it last synced. The changes stay saved here.</source>
         <translation>{count} Referenzänderung(en) warten, weil ein anderes deiner Geräte mit einer älteren Sporely-Version kürzlich synchronisiert hat. Sie werden automatisch hochgeladen, sobald dieses Gerät aktualisiert ist und synchronisiert, spätestens 30 Tage nach seiner letzten Synchronisierung. Die Änderungen bleiben hier gespeichert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4611"/>
+        <location filename="../ui/observations_tab.py" line="4637"/>
         <source>1 image added to a published observation. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>1 Bild zu veröffentlichter Beobachtung hinzugefügt. Bei Artsobservasjoner (web) anmelden und dann auf «Db aktualisieren» klicken.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="4618"/>
+        <location filename="../ui/observations_tab.py" line="4644"/>
         <source>{count} images added to published observations. Log in to Artsobservasjoner (web), then click Refresh db.</source>
         <translation>{count} Bilder zu veröffentlichten Beobachtungen hinzugefügt. Bei Artsobservasjoner (web) anmelden und dann auf «Db aktualisieren» klicken.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5352"/>
+        <location filename="../ui/observations_tab.py" line="5378"/>
         <source>Publish / update iNaturalist…</source>
         <translation>iNaturalist veröffentlichen / aktualisieren …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5363"/>
+        <location filename="../ui/observations_tab.py" line="5389"/>
         <source>Publish unlinked finds as new iNaturalist observations; check the linked observations and then add the selected images or offer to republish if a link is stale.</source>
         <translation>Unverknüpfte Funde als neue iNaturalist-Beobachtungen veröffentlichen; verknüpfte Beobachtungen prüfen und dann die ausgewählten Bilder hinzufügen oder eine erneute Veröffentlichung anbieten, falls eine Verknüpfung veraltet ist.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5367"/>
+        <location filename="../ui/observations_tab.py" line="5393"/>
         <source>Publish the selected find(s) as new iNaturalist observations.</source>
         <translation>Ausgewählte Funde als neue iNaturalist-Beobachtungen veröffentlichen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5636"/>
+        <location filename="../ui/observations_tab.py" line="5662"/>
         <source>Unavailable: the selection already has an iNaturalist ID. Use the individual iNaturalist action to add images to a linked observation or to repair a stale link.</source>
         <translation>Nicht verfügbar: Die Auswahl hat bereits eine iNaturalist-ID. Nutze die iNaturalist-Aktion für einzelne Beobachtungen, um Bilder zu einer verknüpften Beobachtung hinzuzufügen oder eine veraltete Verknüpfung zu reparieren.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="5648"/>
+        <location filename="../ui/observations_tab.py" line="5674"/>
         <source>Unavailable: the selection already has a publication ID in {targets}. Use the individual publishing actions instead.</source>
         <translation>Nicht verfügbar: Die Auswahl hat bereits eine Veröffentlichungs-ID in {targets}. Nutze stattdessen die Veröffentlichungsaktionen für einzelne Beobachtungen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="6518"/>
+        <location filename="../ui/observations_tab.py" line="6545"/>
         <source>Open map service</source>
         <translation>Kartendienst oeffnen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="9051"/>
-        <location filename="../ui/observations_tab.py" line="9246"/>
-        <source>Preparing upload {current}/{total}...</source>
-        <translation>Upload wird vorbereitet {current}/{total}...</translation>
-    </message>
-    <message>
-        <location filename="../ui/observations_tab.py" line="10283"/>
+        <location filename="../ui/observations_tab.py" line="10101"/>
         <source>measurement thumbnails</source>
         <translation>Messungs-Miniaturbilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10285"/>
+        <location filename="../ui/observations_tab.py" line="10103"/>
         <source>spore thumbnails</source>
         <translation>Sporen-Miniaturbilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10287"/>
+        <location filename="../ui/observations_tab.py" line="10105"/>
         <source>thumbnails</source>
         <translation>Miniaturbilder</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10388"/>
-        <location filename="../ui/observations_tab.py" line="10450"/>
+        <location filename="../ui/observations_tab.py" line="10206"/>
+        <location filename="../ui/observations_tab.py" line="10268"/>
         <source>Rendering thumbnail gallery {current}/{total} {item_label} for this observation...</source>
         <translation>Miniaturgalerie {current}/{total} {item_label} für diese Beobachtung wird gerendert...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10572"/>
-        <location filename="../ui/observations_tab.py" line="10755"/>
+        <location filename="../ui/observations_tab.py" line="10390"/>
+        <location filename="../ui/observations_tab.py" line="10573"/>
         <source>Preparing plate image...</source>
         <translation>Plattenbild wird vorbereitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10582"/>
+        <location filename="../ui/observations_tab.py" line="10400"/>
         <source>Rendering plate image...</source>
         <translation>Plattenbild wird gerendert...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="10770"/>
+        <location filename="../ui/observations_tab.py" line="10588"/>
         <source>Could not generate plate image.</source>
         <translation>Plattenbild konnte nicht erzeugt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11034"/>
+        <location filename="../ui/observations_tab.py" line="10852"/>
         <source>Republish to iNaturalist</source>
         <translation>Erneut auf iNaturalist veröffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11036"/>
+        <location filename="../ui/observations_tab.py" line="10854"/>
         <source>The linked iNaturalist observation {id} no longer exists.
 
 Publish this find as a new iNaturalist observation?
@@ -11278,152 +11407,152 @@ Diesen Fund als neue iNaturalist-Beobachtung veröffentlichen?
 Die gespeicherte Verknüpfung in Sporely wird nur ersetzt, wenn die neue Beobachtung erfolgreich erstellt wird.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11095"/>
+        <location filename="../ui/observations_tab.py" line="10913"/>
         <source>Clear iNaturalist link…</source>
         <translation>iNaturalist-Verknüpfung entfernen …</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11100"/>
+        <location filename="../ui/observations_tab.py" line="10918"/>
         <source>Remove Sporely&apos;s stored iNaturalist link. Nothing on iNaturalist is changed.</source>
         <translation>Die in Sporely gespeicherte iNaturalist-Verknüpfung entfernen. Auf iNaturalist wird nichts geändert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11104"/>
+        <location filename="../ui/observations_tab.py" line="10922"/>
         <source>Unavailable: none of the selected observations has a stored iNaturalist link.</source>
         <translation>Nicht verfügbar: Keine der ausgewählten Beobachtungen hat eine gespeicherte iNaturalist-Verknüpfung.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11135"/>
+        <location filename="../ui/observations_tab.py" line="10953"/>
         <source>Clear Sporely&apos;s link to iNaturalist observation {ids}?</source>
         <translation>Die Sporely-Verknüpfung zur iNaturalist-Beobachtung {ids} entfernen?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11139"/>
+        <location filename="../ui/observations_tab.py" line="10957"/>
         <source>Clear Sporely&apos;s links to {count} iNaturalist observations ({ids})?</source>
         <translation>Die Sporely-Verknüpfungen zu {count} iNaturalist-Beobachtungen ({ids}) entfernen?</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11150"/>
+        <location filename="../ui/observations_tab.py" line="10968"/>
         <source>Clear iNaturalist link</source>
         <translation>iNaturalist-Verknüpfung entfernen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11159"/>
+        <location filename="../ui/observations_tab.py" line="10977"/>
         <source>None of the selected observations has a stored iNaturalist link.</source>
         <translation>Keine der ausgewählten Beobachtungen hat eine gespeicherte iNaturalist-Verknüpfung.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11193"/>
+        <location filename="../ui/observations_tab.py" line="11011"/>
         <source>Could not clear the iNaturalist link: {error}</source>
         <translation>Die iNaturalist-Verknüpfung konnte nicht entfernt werden: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11199"/>
+        <location filename="../ui/observations_tab.py" line="11017"/>
         <source>Cleared the stored iNaturalist link for {count} observation(s). Nothing on iNaturalist was changed.</source>
         <translation>Gespeicherte iNaturalist-Verknüpfung für {count} Beobachtung(en) entfernt. Auf iNaturalist wurde nichts geändert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11469"/>
+        <location filename="../ui/observations_tab.py" line="11288"/>
         <source>Artsobservasjoner allows up to 10 images per observation. You have {count} images, including generated plot, gallery, or plate images (Settings - Online publishing).</source>
         <translation>Artsobservasjoner erlaubt bis zu 10 Bilder pro Beobachtung. Sie haben {count} Bilder, einschließlich generierter Plot-, Galerie- oder Plattenbilder (Einstellungen - Online-Veröffentlichung).</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11558"/>
+        <location filename="../ui/observations_tab.py" line="11377"/>
         <source>Upload failed: missing iNaturalist Client ID.</source>
         <translation>Upload fehlgeschlagen: fehlende iNaturalist Client-ID.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="11785"/>
+        <location filename="../ui/observations_tab.py" line="11604"/>
         <source>Upload failed: no images are selected to add to the existing {service} observation.</source>
         <translation>Hochladen fehlgeschlagen: Es sind keine Bilder zum Hinzufügen zur bestehenden {service}-Beobachtung ausgewählt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12002"/>
+        <location filename="../ui/observations_tab.py" line="11815"/>
         <source>Upload failed: could not add images to the existing {service} observation {id}. The existing link and its photos are unchanged.</source>
         <translation>Hochladen fehlgeschlagen: Bilder konnten nicht zur bestehenden {service}-Beobachtung {id} hinzugefügt werden. Die bestehende Verknüpfung und ihre Fotos sind unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12085"/>
+        <location filename="../ui/observations_tab.py" line="11898"/>
         <source>Published to {target} (ID {id}), but image upload failed. The observation exists without those images.</source>
         <translation>Auf {target} veröffentlicht (ID {id}), aber das Hochladen der Bilder ist fehlgeschlagen. Die Beobachtung existiert ohne diese Bilder.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12098"/>
+        <location filename="../ui/observations_tab.py" line="11911"/>
         <source>Observation published, but image upload failed. Images remain pending.</source>
         <translation>Die Beobachtung wurde veröffentlicht, aber der Bild-Upload ist fehlgeschlagen. Bilder bleiben ausstehend.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12114"/>
+        <location filename="../ui/observations_tab.py" line="11927"/>
         <source>Added {count} image(s) to {target} observation {id}.</source>
         <translation>{count} Bild(er) zur {target}-Beobachtung {id} hinzugefügt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12466"/>
+        <location filename="../ui/observations_tab.py" line="12281"/>
         <source>Images updated.</source>
         <translation>Bilder aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12693"/>
+        <location filename="../ui/observations_tab.py" line="12519"/>
         <source>Processing images...</source>
         <translation>Bilder werden verarbeitet...</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12699"/>
+        <location filename="../ui/observations_tab.py" line="12525"/>
         <source>Processing Images</source>
         <translation>Bilder werden verarbeitet</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12712"/>
+        <location filename="../ui/observations_tab.py" line="12538"/>
         <source>Processing image {current}/{total}</source>
         <translation>Bild {current}/{total} wird verarbeitet</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12743"/>
+        <location filename="../ui/observations_tab.py" line="12569"/>
         <source>Observation imported from cloud.</source>
         <translation>Beobachtung aus der Cloud importiert.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12745"/>
+        <location filename="../ui/observations_tab.py" line="12571"/>
         <source>Observation created.</source>
         <translation>Beobachtung erstellt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12770"/>
+        <location filename="../ui/observations_tab.py" line="12596"/>
         <source>No spore annotations to export. Measure spores first to create training data.</source>
         <translation>Keine Sporenannotationen zum Exportieren. Messen Sie zuerst Sporen, um Trainingsdaten zu erstellen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12775"/>
+        <location filename="../ui/observations_tab.py" line="12601"/>
         <source>Select an output directory for ML export.</source>
         <translation>Wahlen Sie ein Ausgabeverzeichnis fur den ML-Export.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12783"/>
+        <location filename="../ui/observations_tab.py" line="12609"/>
         <source>ML export cancelled.</source>
         <translation>ML-Export abgebrochen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12792"/>
+        <location filename="../ui/observations_tab.py" line="12618"/>
         <source>Export complete. Images: {images}, annotations: {annotations}, skipped: {skipped}.</source>
         <translation>Export abgeschlossen. Bilder: {images}, Annotationen: {annotations}, ubersprungen: {skipped}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12799"/>
+        <location filename="../ui/observations_tab.py" line="12625"/>
         <source>Warnings: {count}.</source>
         <translation>Warnungen: {count}.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12804"/>
+        <location filename="../ui/observations_tab.py" line="12630"/>
         <source>Export failed: {error}</source>
         <translation>Export fehlgeschlagen: {error}</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12815"/>
+        <location filename="../ui/observations_tab.py" line="12641"/>
         <source>Wait for Sporely Cloud sync to finish before deleting observations.</source>
         <translation>Warten Sie, bis die Sporely Cloud-Synchronisierung abgeschlossen ist, bevor Sie Beobachtungen löschen.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12841"/>
+        <location filename="../ui/observations_tab.py" line="12667"/>
         <source>Delete cloud observation &apos;{species}&apos;?
 
 This will remove it from Sporely Cloud and delete its synced cloud images.</source>
@@ -11432,7 +11561,7 @@ This will remove it from Sporely Cloud and delete its synced cloud images.</sour
 Dadurch wird sie aus Sporely Cloud entfernt und ihre synchronisierten Cloud-Bilder werden gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12849"/>
+        <location filename="../ui/observations_tab.py" line="12675"/>
         <source>Delete observation &apos;{species}&apos;?
 
 This will also delete all associated images and measurements.</source>
@@ -11441,7 +11570,7 @@ This will also delete all associated images and measurements.</source>
 Dadurch werden auch alle zugehörigen Bilder und Messungen gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12855"/>
+        <location filename="../ui/observations_tab.py" line="12681"/>
         <source>Delete {count} observations?
 
 Local observations will also delete their images and measurements.
@@ -11452,7 +11581,7 @@ Lokale Beobachtungen löschen auch ihre Bilder und Messungen.
 Cloud-Beobachtungen werden aus Sporely Cloud entfernt.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12861"/>
+        <location filename="../ui/observations_tab.py" line="12687"/>
         <source>Delete {count} cloud observations?
 
 This will remove them from Sporely Cloud and delete their synced cloud images.</source>
@@ -11461,7 +11590,7 @@ This will remove them from Sporely Cloud and delete their synced cloud images.</
 Dadurch werden sie aus Sporely Cloud entfernt und ihre synchronisierten Cloud-Bilder werden gelöscht.</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="12866"/>
+        <location filename="../ui/observations_tab.py" line="12692"/>
         <source>Delete {count} observations?
 
 This will also delete all associated images and measurements.</source>
@@ -11471,76 +11600,22 @@ Dadurch werden auch alle zugehörigen Bilder und Messungen gelöscht.</translati
     </message>
 </context>
 <context>
-    <name>PhotoCard</name>
+    <name>PhotoThumb</name>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="439"/>
-        <source>Unavailable</source>
-        <translation>Nicht verfügbar</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="470"/>
+        <source>Loading…</source>
+        <extracomment>Word pairs compared at most for one value, so that the window never stalls.</extracomment>
+        <translation>Wird geladen…</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="445"/>
-        <source>No counterpart</source>
-        <translation>Kein Gegenstück</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="449"/>
-        <source>Microscope</source>
-        <translation>Mikroskop</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="449"/>
-        <source>Field</source>
-        <translation>Feld</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="451"/>
-        <source>{type} image {position}</source>
-        <translation>{type} Bild {position}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="452"/>
-        <source>unknown</source>
-        <translation>unbekannt</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="456"/>
-        <source>local image #{id}</source>
-        <translation>lokales Bild #{id}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="458"/>
-        <source>cloud image {id}</source>
-        <translation>Wolkenbild {id}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="468"/>
-        <source>Measurements: {count}</source>
-        <translation>Maße: {count}</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="484"/>
-        <source>Loading thumbnail…</source>
-        <translation>Miniaturansicht wird geladen…</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="489"/>
+        <location filename="../ui/cloud_conflict_dialog.py" line="475"/>
         <source>Authentication expired</source>
-        <translation>Authentifizierung abgelaufen</translation>
+        <translation>Anmeldung abgelaufen</translation>
     </message>
     <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="491"/>
-        <source>Local file unavailable</source>
-        <translation>Lokale Datei nicht verfügbar</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="493"/>
-        <source>Cloud thumbnail unavailable</source>
-        <translation>Cloud-Miniaturansicht nicht verfügbar</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="500"/>
-        <source>Unsupported image data</source>
-        <translation>Nicht unterstützte Bilddaten</translation>
+        <location filename="../ui/cloud_conflict_dialog.py" line="477"/>
+        <source>Photo not available</source>
+        <translation>Foto nicht verfügbar</translation>
     </message>
 </context>
 <context>
@@ -12453,17 +12528,17 @@ Dadurch werden auch alle zugehörigen Bilder und Messungen gelöscht.</translati
         <translation>Angegebene Statistiken verworfen. Die gemessenen Werte sind unverändert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4529"/>
+        <location filename="../ui/main_window.py" line="4583"/>
         <source>Save</source>
         <translation>Speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4531"/>
+        <location filename="../ui/main_window.py" line="4585"/>
         <source>Delete</source>
         <translation>Löschen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4534"/>
+        <location filename="../ui/main_window.py" line="4588"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -12548,12 +12623,12 @@ Dadurch werden auch alle zugehörigen Bilder und Messungen gelöscht.</translati
         <translation>Unbenannte Referenz</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4563"/>
+        <location filename="../ui/main_window.py" line="4617"/>
         <source>Delete Reference</source>
         <translation>Delete Reference</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="4564"/>
+        <location filename="../ui/main_window.py" line="4618"/>
         <source>Delete the selected stored reference?</source>
         <translation>Delete the selected stored reference?</translation>
     </message>
@@ -13428,32 +13503,32 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
 <context>
     <name>ScaleBarImportDialog</name>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="775"/>
+        <location filename="../ui/image_import_dialog.py" line="782"/>
         <source>Scale bar</source>
         <translation>Skalabalken</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="794"/>
+        <location filename="../ui/image_import_dialog.py" line="801"/>
         <source>Scale bar length:</source>
         <translation>Länge des Skalabalkens:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="797"/>
+        <location filename="../ui/image_import_dialog.py" line="804"/>
         <source>Custom scale:</source>
         <translation>Benutzerdefinierte Skala:</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="806"/>
+        <location filename="../ui/image_import_dialog.py" line="813"/>
         <source>Select scale bar endpoints</source>
         <translation>Endpunkte der Skalaleiste auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="810"/>
+        <location filename="../ui/image_import_dialog.py" line="817"/>
         <source>Apply scale</source>
         <translation>Skala anwenden</translation>
     </message>
     <message>
-        <location filename="../ui/image_import_dialog.py" line="815"/>
+        <location filename="../ui/image_import_dialog.py" line="822"/>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
@@ -13461,425 +13536,425 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
 <context>
     <name>SettingsHubDialog</name>
     <message>
-        <location filename="../ui/main_window.py" line="994"/>
+        <location filename="../ui/main_window.py" line="1040"/>
         <source>Preferences</source>
         <translation>Einstellungen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1033"/>
+        <location filename="../ui/main_window.py" line="1079"/>
         <source>Database</source>
         <translation>Datenbank</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1034"/>
+        <location filename="../ui/main_window.py" line="1080"/>
         <source>Online publishing</source>
         <translation>Online-Veröffentlichung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1163"/>
+        <location filename="../ui/main_window.py" line="1209"/>
         <source>Your profile is used for Sporely Cloud, contributor labels, and image watermarks. When you sign in, the local profile email follows your Sporely Cloud account email.</source>
         <translation>Dein Profil wird für Sporely Cloud, Mitwirkenden-Labels und Bildwasserzeichen verwendet. Wenn du dich anmeldest, folgt die lokale Profil-E-Mail der E-Mail deines Sporely-Cloud-Kontos.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1175"/>
+        <location filename="../ui/main_window.py" line="1221"/>
         <source>Change profile photo</source>
         <translation>Profilfoto ändern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1183"/>
+        <location filename="../ui/main_window.py" line="1229"/>
         <source>@username</source>
         <translation>@benutzername</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1187"/>
+        <location filename="../ui/main_window.py" line="1233"/>
         <source>Short bio</source>
         <translation>Kurzbiografie</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1192"/>
+        <location filename="../ui/main_window.py" line="1238"/>
         <source>Username</source>
         <translation>Benutzername</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1193"/>
+        <location filename="../ui/main_window.py" line="1239"/>
         <source>Display name</source>
         <translation>Anzeigename</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1253"/>
+        <location filename="../ui/main_window.py" line="1299"/>
         <source>Sync log</source>
         <translation>Synchronisierungsprotokoll</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1323"/>
+        <location filename="../ui/main_window.py" line="1369"/>
         <source>Language change will apply after restart.</source>
         <translation>Die Sprachänderung wird nach einem Neustart wirksam.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2089"/>
-        <location filename="../ui/main_window.py" line="2092"/>
+        <location filename="../ui/main_window.py" line="2135"/>
+        <location filename="../ui/main_window.py" line="2138"/>
         <source>Could not read profile photo.</source>
         <translation>Profilfoto konnte nicht gelesen werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2106"/>
+        <location filename="../ui/main_window.py" line="2152"/>
         <source>Could not encode profile photo.</source>
         <translation>Profilfoto konnte nicht codiert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1035"/>
+        <location filename="../ui/main_window.py" line="1081"/>
         <source>Language</source>
         <translation>Sprache</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1032"/>
+        <location filename="../ui/main_window.py" line="1078"/>
         <source>Profile &amp; Cloud</source>
         <translation>Profil und Cloud</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1036"/>
+        <location filename="../ui/main_window.py" line="1082"/>
         <source>Appearance</source>
         <translation>Erscheinungsbild</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1194"/>
+        <location filename="../ui/main_window.py" line="1240"/>
         <source>Email</source>
         <translation>E-Mail</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1195"/>
+        <location filename="../ui/main_window.py" line="1241"/>
         <source>Bio</source>
         <translation>Bio</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1078"/>
+        <location filename="../ui/main_window.py" line="1124"/>
         <source>Save</source>
         <translation>Speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1075"/>
+        <location filename="../ui/main_window.py" line="1121"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1196"/>
+        <location filename="../ui/main_window.py" line="1242"/>
         <source>Default sharing</source>
         <translation>Standardfreigabe</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1197"/>
+        <location filename="../ui/main_window.py" line="1243"/>
         <source>Cloud sign-in</source>
         <translation>Cloud-Anmeldung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1205"/>
+        <location filename="../ui/main_window.py" line="1251"/>
         <source>Cloud sync</source>
         <translation>Cloud-Synchronisierung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1212"/>
+        <location filename="../ui/main_window.py" line="1258"/>
         <source>Not signed in.</source>
         <translation>Nicht angemeldet.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1225"/>
+        <location filename="../ui/main_window.py" line="1271"/>
         <source>Sync now</source>
         <translation>Jetzt synchronisieren</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1331"/>
+        <location filename="../ui/main_window.py" line="1377"/>
         <source>English</source>
         <translation>Englisch</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1332"/>
+        <location filename="../ui/main_window.py" line="1378"/>
         <source>Norwegian</source>
         <translation>Norwegisch</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1333"/>
+        <location filename="../ui/main_window.py" line="1379"/>
         <source>Swedish</source>
         <translation>Schwedisch</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1334"/>
+        <location filename="../ui/main_window.py" line="1380"/>
         <source>German</source>
         <translation>Deutsch</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1343"/>
+        <location filename="../ui/main_window.py" line="1389"/>
         <source>UI language:</source>
         <translation>UI-Sprache:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1344"/>
+        <location filename="../ui/main_window.py" line="1390"/>
         <source>Vernacular names:</source>
         <translation>Trivialnamen:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1360"/>
+        <location filename="../ui/main_window.py" line="1406"/>
         <source>Color theme:</source>
         <translation>Farbthema:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1362"/>
+        <location filename="../ui/main_window.py" line="1408"/>
         <source>Auto (follow system)</source>
         <translation>Auto (System folgen)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1363"/>
+        <location filename="../ui/main_window.py" line="1409"/>
         <source>Light</source>
         <translation>Hell</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1364"/>
+        <location filename="../ui/main_window.py" line="1410"/>
         <source>Dark</source>
         <translation>Dunkel</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1498"/>
+        <location filename="../ui/main_window.py" line="1544"/>
         <source>Camera connected</source>
         <translation>Kamera verbunden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1503"/>
+        <location filename="../ui/main_window.py" line="1549"/>
         <source>Log only</source>
         <translation>Nur Protokoll</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1560"/>
+        <location filename="../ui/main_window.py" line="1606"/>
         <source>Advanced RAW processing</source>
         <translation>Erweiterte RAW-Verarbeitung</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1592"/>
+        <location filename="../ui/main_window.py" line="1638"/>
         <source>Dark cutoff:</source>
         <translation>Dunkler Cutoff:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1620"/>
+        <location filename="../ui/main_window.py" line="1666"/>
         <source>Bright cutoff:</source>
         <translation>Heller Cutoff:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2156"/>
+        <location filename="../ui/main_window.py" line="2202"/>
         <source>Could not update profile photo.</source>
         <translation>Profilfoto konnte nicht aktualisiert werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2356"/>
+        <location filename="../ui/main_window.py" line="2402"/>
         <source>Cloud sync needs review.</source>
         <translation>Die Cloud-Synchronisierung muss überprüft werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2367"/>
+        <location filename="../ui/main_window.py" line="2413"/>
         <source>Sign in to sync cloud metadata and images.</source>
         <translation>Melden Sie sich an, um Cloud-Metadaten und Bilder zu synchronisieren.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1624"/>
+        <location filename="../ui/main_window.py" line="1670"/>
         <source>Prefer RAW</source>
         <translation>RAW bevorzugen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1037"/>
+        <location filename="../ui/main_window.py" line="1083"/>
         <source>Image import</source>
         <translation>Bildimport</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1237"/>
+        <location filename="../ui/main_window.py" line="1283"/>
         <source>Download from Cloud</source>
         <translation>Aus Sporely Cloud herunterladen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1240"/>
+        <location filename="../ui/main_window.py" line="1286"/>
         <source>Pull cloud observations and images to this device. No local changes are uploaded.</source>
         <translation>Beobachtungen und Bilder aus Sporely Cloud auf dieses Gerät herunterladen. Lokale Änderungen werden nicht hochgeladen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1301"/>
+        <location filename="../ui/main_window.py" line="1347"/>
         <source>Ask before making observations, spore data or attached references public</source>
         <translation>Nachfragen, bevor Beobachtungen, Sporendaten oder angehängte Referenzen öffentlich werden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1305"/>
+        <location filename="../ui/main_window.py" line="1351"/>
         <source>Showing a more precise location on a public observation always asks.</source>
         <translation>Bevor eine öffentliche Beobachtung einen genaueren Fundort zeigt, wird immer nachgefragt.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1369"/>
+        <location filename="../ui/main_window.py" line="1415"/>
         <source>Observations table columns:</source>
         <translation>Spalten der Beobachtungstabelle:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1378"/>
+        <location filename="../ui/main_window.py" line="1424"/>
         <source>Toggle columns shown in the Observations table. Hover an item to see what it contains.</source>
         <translation>Wähle die Spalten aus, die in der Beobachtungstabelle angezeigt werden. Fahre mit der Maus über einen Eintrag, um seinen Inhalt zu sehen.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1493"/>
+        <location filename="../ui/main_window.py" line="1539"/>
         <source>Live lab</source>
         <translation>Live-Labor</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1520"/>
+        <location filename="../ui/main_window.py" line="1566"/>
         <source>Choose the microscope capture folder</source>
         <translation>Ordner für Mikroskopaufnahmen auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1526"/>
+        <location filename="../ui/main_window.py" line="1572"/>
         <source>Browse</source>
         <translation>Durchsuchen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1538"/>
+        <location filename="../ui/main_window.py" line="1584"/>
         <source>Files and SD card</source>
         <translation>Dateien und SD-Karte</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1541"/>
+        <location filename="../ui/main_window.py" line="1587"/>
         <source>Resize new microscope images to optimal sampling</source>
         <translation>Neue Mikroskopbilder auf optimale Abtastung verkleinern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1550"/>
+        <location filename="../ui/main_window.py" line="1596"/>
         <source>Downsamples to the objective&apos;s ideal sampling (a share of the Nyquist limit, set per objective in Calibrate objective). Applies to images added in Images › Files and SD card.</source>
         <translation>Verkleinert auf die ideale Abtastung des Objektivs (ein Anteil der Nyquist-Grenze, pro Objektiv in „Objektiv kalibrieren“ eingestellt). Gilt für Bilder, die in Bilder › Dateien und SD-Karte hinzugefügt werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1629"/>
+        <location filename="../ui/main_window.py" line="1675"/>
         <source>Use camera JPEG</source>
         <translation>Kamera-JPEG verwenden</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1633"/>
+        <location filename="../ui/main_window.py" line="1679"/>
         <source>RAW source:</source>
         <translation>RAW-Quelle:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1637"/>
+        <location filename="../ui/main_window.py" line="1683"/>
         <source>Auto-save RAW</source>
         <translation>RAW automatisch speichern</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1642"/>
+        <location filename="../ui/main_window.py" line="1688"/>
         <source>Review RAW</source>
         <translation>RAW überprüfen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1646"/>
+        <location filename="../ui/main_window.py" line="1692"/>
         <source>Capture mode:</source>
         <translation>Aufnahmemodus:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="1678"/>
+        <location filename="../ui/main_window.py" line="1724"/>
         <source>Choose microscope capture folder</source>
         <translation>Ordner für Mikroskopaufnahmen auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2125"/>
+        <location filename="../ui/main_window.py" line="2171"/>
         <source>Sign in to Sporely Cloud before changing your profile photo.</source>
         <translation>Melde dich bei Sporely Cloud an, bevor du dein Profilfoto änderst.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2130"/>
+        <location filename="../ui/main_window.py" line="2176"/>
         <source>Choose profile photo</source>
         <translation>Profilfoto auswählen</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2132"/>
+        <location filename="../ui/main_window.py" line="2178"/>
         <source>Images (*.jpg *.jpeg *.png *.webp *.heic *.heif);;All files (*.*)</source>
         <translation>Bilder (*.jpg *.jpeg *.png *.webp *.heic *.heif);;Alle Dateien (*.*)</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2154"/>
+        <location filename="../ui/main_window.py" line="2200"/>
         <source>Profile photo updated.</source>
         <translation>Profilfoto aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2245"/>
+        <location filename="../ui/main_window.py" line="2291"/>
         <source>Profile email is the signed-in Sporely Cloud account.</source>
         <translation>Die Profil-E-Mail ist das angemeldete Sporely-Cloud-Konto.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2350"/>
+        <location filename="../ui/main_window.py" line="2396"/>
         <source>Syncing cloud metadata and media…</source>
         <translation>Cloud-Metadaten und Medien werden synchronisiert…</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2352"/>
+        <location filename="../ui/main_window.py" line="2398"/>
         <source>Sign in to use cloud sync.</source>
         <translation>Melden Sie sich an, um die Cloud-Synchronisierung zu verwenden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2354"/>
-        <location filename="../ui/main_window.py" line="2436"/>
+        <location filename="../ui/main_window.py" line="2400"/>
+        <location filename="../ui/main_window.py" line="2482"/>
         <source>Last sync: {timestamp}</source>
         <translation>Letzte Synchronisierung: {timestamp}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2358"/>
+        <location filename="../ui/main_window.py" line="2404"/>
         <source>Ready to sync.</source>
         <translation>Bereit zur Synchronisierung.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2362"/>
-        <location filename="../ui/main_window.py" line="2438"/>
+        <location filename="../ui/main_window.py" line="2408"/>
+        <location filename="../ui/main_window.py" line="2484"/>
         <source>Errors: {count}</source>
         <translation>Fehler: {count}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2390"/>
+        <location filename="../ui/main_window.py" line="2436"/>
         <source>Cloud sync is not available right now.</source>
         <translation>Die Cloud-Synchronisierung ist derzeit nicht verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2407"/>
+        <location filename="../ui/main_window.py" line="2453"/>
         <source>Cloud sync is already running or could not start.</source>
         <translation>Die Cloud-Synchronisierung läuft bereits oder konnte nicht gestartet werden.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2432"/>
+        <location filename="../ui/main_window.py" line="2478"/>
         <source>Status: {status}</source>
         <translation>Status: {status}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2434"/>
+        <location filename="../ui/main_window.py" line="2480"/>
         <source>Summary: {summary}</source>
         <translation>Zusammenfassung: {summary}</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2441"/>
+        <location filename="../ui/main_window.py" line="2487"/>
         <source>Raw sync errors:</source>
         <translation>Raw-Synchronisierungsfehler:</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2444"/>
+        <location filename="../ui/main_window.py" line="2490"/>
         <source>No cloud sync details are available yet.</source>
         <translation>Es sind noch keine Details zur Cloud-Synchronisierung verfügbar.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2518"/>
+        <location filename="../ui/main_window.py" line="2564"/>
         <source>Your Sporely Cloud session expired. Please sign in again.</source>
         <translation>Ihre Sporely-Cloud-Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2520"/>
+        <location filename="../ui/main_window.py" line="2566"/>
         <source>That username is already taken. Please choose a different one.</source>
         <translation>Dieser Benutzername ist bereits vergeben. Bitte wählen Sie eine andere aus.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2521"/>
+        <location filename="../ui/main_window.py" line="2567"/>
         <source>The local profile was saved, but Sporely Cloud was not updated.</source>
         <translation>Das lokale Profil wurde gespeichert, aber Sporely Cloud wurde nicht aktualisiert.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2542"/>
+        <location filename="../ui/main_window.py" line="2588"/>
         <source>Sporely Cloud session needs sign-in.  Sign in again, then click Sync now.</source>
         <translation>Sporely Cloud-Sitzung erfordert Anmeldung. Melden Sie sich erneut an und klicken Sie dann auf „Jetzt synchronisieren“.</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.py" line="2593"/>
+        <location filename="../ui/main_window.py" line="2639"/>
         <source>Saved on this computer only: your Sporely Cloud profile has not loaded yet, so nothing was sent. Reopen Preferences to load it.</source>
         <translation>Nur auf diesem Computer gespeichert: Dein Sporely-Cloud-Profil wurde noch nicht geladen, daher wurde nichts gesendet. Öffne die Einstellungen erneut, um es zu laden.</translation>
     </message>
@@ -14668,7 +14743,7 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
         <translation>Vorschau</translation>
     </message>
     <message>
-        <location filename="../ui/zoomable_image_widget.py" line="2282"/>
+        <location filename="../ui/zoomable_image_widget.py" line="2289"/>
         <source>Load an image to begin</source>
         <translation>Lade ein Bild, um zu beginnen</translation>
     </message>
@@ -14885,49 +14960,49 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
 <context>
     <name>_ObservationImageBrowser</name>
     <message>
-        <location filename="../ui/observations_tab.py" line="1891"/>
+        <location filename="../ui/observations_tab.py" line="1895"/>
         <source>Previous image (←)</source>
         <translation>Vorheriges Bild (←)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1905"/>
+        <location filename="../ui/observations_tab.py" line="1909"/>
         <source>Next image (→)</source>
         <translation>Nächstes Bild (→)</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1925"/>
-        <location filename="../ui/observations_tab.py" line="2008"/>
+        <location filename="../ui/observations_tab.py" line="1929"/>
+        <location filename="../ui/observations_tab.py" line="2012"/>
         <source>No image selected</source>
         <translation>Kein Bild ausgewählt</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1937"/>
+        <location filename="../ui/observations_tab.py" line="1941"/>
         <source>Upload to cloud / publish this image</source>
         <translation>In die Cloud hochladen / dieses Bild veröffentlichen</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="1990"/>
-        <location filename="../ui/observations_tab.py" line="2096"/>
+        <location filename="../ui/observations_tab.py" line="1994"/>
+        <location filename="../ui/observations_tab.py" line="2100"/>
         <source>No image available</source>
         <translation>Kein Bild verfügbar</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2112"/>
+        <location filename="../ui/observations_tab.py" line="2116"/>
         <source>Failed to load image</source>
         <translation>Bild konnte nicht geladen werden</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2159"/>
+        <location filename="../ui/observations_tab.py" line="2163"/>
         <source>No stain</source>
         <translation>Keine Färbung</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2175"/>
+        <location filename="../ui/observations_tab.py" line="2179"/>
         <source>Objective</source>
         <translation>Objektiv</translation>
     </message>
     <message>
-        <location filename="../ui/observations_tab.py" line="2180"/>
+        <location filename="../ui/observations_tab.py" line="2184"/>
         <source>Contrast</source>
         <translation>Kontrast</translation>
     </message>
@@ -15298,7 +15373,7 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
 <context>
     <name>parent</name>
     <message>
-        <location filename="../ui/main_window.py" line="4481"/>
+        <location filename="../ui/main_window.py" line="4535"/>
         <source>Add reference data</source>
         <translation>Referenzdaten hinzufügen</translation>
     </message>
@@ -15341,58 +15416,9 @@ Kopien, die andere Nutzer bereits erstellt haben, und was andere bereits herunte
 <context>
     <name>tab</name>
     <message>
-        <location filename="../ui/edit_page.py" line="965"/>
+        <location filename="../ui/edit_page.py" line="972"/>
         <source>Both</source>
         <translation>Beide</translation>
-    </message>
-</context>
-<context>
-    <name>widget</name>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="511"/>
-        <source>Same</source>
-        <translation>Dasselbe</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="512"/>
-        <source>Only on this device</source>
-        <translation>Nur auf diesem Gerät</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="513"/>
-        <source>Only on Sporely Cloud</source>
-        <translation>Nur auf Sporely Cloud</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="514"/>
-        <source>Metadata differs</source>
-        <translation>Metadaten unterscheiden sich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="515"/>
-        <source>Measurements differ</source>
-        <translation>Die Maße weichen ab</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="516"/>
-        <source>Values differ</source>
-        <translation>Die Werte sind unterschiedlich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="517"/>
-        <source>Possible match — review required</source>
-        <translation>Mögliche Übereinstimmung – Überprüfung erforderlich</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="518"/>
-        <source>Identity conflict — automatic resolution unavailable</source>
-        <translation>Identitätskonflikt – automatische Lösung nicht verfügbar</translation>
-    </message>
-    <message>
-        <location filename="../ui/cloud_conflict_dialog.py" line="519"/>
-        <location filename="../ui/cloud_conflict_dialog.py" line="521"/>
-        <source>Unavailable</source>
-        <translation>Nicht verfügbar</translation>
     </message>
 </context>
 </TS>

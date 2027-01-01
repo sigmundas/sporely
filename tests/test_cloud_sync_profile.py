@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +21,7 @@ def _isolate_legacy_profile_contract(monkeypatch):
 
 
 class _ProfiledClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, remote_images, remote_measurements, payload: bytes = b'cloud-bytes'):
         super().__init__('access-token', 'user-id')
         self._remote_images = [dict(row or {}) for row in remote_images]
@@ -176,91 +178,8 @@ def test_cloud_sync_profiler_records_media_metrics_and_snapshot_fetches(monkeypa
     with cloud_sync._cloud_sync_profile_scope(profiler):
         client.download_image_file('bucket/image-1.jpg', download_path)
         cloud_sync._profile_generate_all_sizes(str(download_path), 123)
-        client.pull_bulk_image_metadata(['cloud-obs-1'])
-        cloud_sync._store_remote_snapshot(
-            client,
-            'cloud-obs-1',
-            remote={'id': 'cloud-obs-1'},
-            remote_images=None,
-            remote_measurements=None,
-        )
 
     assert profiler.download_image_file_calls == 1
     assert profiler.download_image_file_bytes == len(b'cloud-bytes')
     assert profiler.generate_all_sizes_calls == 1
-    assert profiler.pull_bulk_image_metadata_calls == 1
-    assert profiler.pull_bulk_image_metadata_rows == len(remote_images)
-    assert profiler.pull_measurements_for_images_calls == 1
-    assert profiler.pull_measurements_for_images_rows == len(remote_measurements)
-    assert profiler.store_remote_snapshot_fetch_images_count == 1
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 1
 
-
-def test_store_remote_snapshot_uses_prefetched_rows_without_fallback_fetches(monkeypatch):
-    profiler = cloud_sync.CloudSyncProfiler()
-    remote_images = [
-        {
-            'id': 'cloud-image-1',
-            'desktop_id': 101,
-            'observation_id': 'cloud-obs-1',
-            'storage_path': 'bucket/image-1.jpg',
-            'original_filename': 'image-1.jpg',
-            'image_type': 'field',
-            'sort_order': 0,
-            'original_storage_path': 'bucket/originals/image-1.tif',
-        },
-        {
-            'id': 'cloud-image-2',
-            'desktop_id': None,
-            'observation_id': 'cloud-obs-1',
-            'storage_path': 'bucket/image-2.jpg',
-            'original_filename': 'image-2.jpg',
-            'image_type': 'field',
-            'sort_order': 1,
-            'original_storage_path': None,
-        },
-    ]
-    remote_measurements = [
-        {
-            'id': 'cloud-measurement-1',
-            'desktop_id': 201,
-            'image_id': 'cloud-image-1',
-            'length_um': 12.3,
-            'width_um': 4.5,
-        },
-        {
-            'id': 'cloud-measurement-2',
-            'desktop_id': None,
-            'image_id': 'cloud-image-2',
-            'length_um': 6.7,
-            'width_um': 8.9,
-        },
-    ]
-    snapshot_payload = {}
-
-    client = _ProfiledClient(remote_images, remote_measurements)
-    monkeypatch.setattr(
-        cloud_sync,
-        '_store_cloud_observation_snapshot',
-        lambda cloud_id, snapshot: snapshot_payload.update({'cloud_id': cloud_id, 'snapshot': snapshot}),
-    )
-
-    with cloud_sync._cloud_sync_profile_scope(profiler):
-        cloud_sync._store_remote_snapshot(
-            client,
-            'cloud-obs-1',
-            remote={'id': 'cloud-obs-1', 'desktop_id': 1, 'date': '2026-05-01'},
-            remote_images=remote_images,
-            remote_measurements=remote_measurements,
-        )
-
-    assert profiler.store_remote_snapshot_fetch_images_count == 0
-    assert profiler.store_remote_snapshot_fetch_measurements_count == 0
-    snapshot = json.loads(snapshot_payload['snapshot'])
-    assert snapshot_payload['cloud_id'] == 'cloud-obs-1'
-    assert len(snapshot['images']) == 2
-    assert len(snapshot['measurements']) == 2
-    assert snapshot['images'][0]['id'] == 'cloud-image-1'
-    assert snapshot['images'][1]['id'] == 'cloud-image-2'
-    assert snapshot['images'][0]['original_storage_path'] == 'bucket/originals/image-1.tif'
-    assert 'original_storage_path' not in snapshot['images'][1]

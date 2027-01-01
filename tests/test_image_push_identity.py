@@ -29,6 +29,9 @@ import pytest
 
 from utils import cloud_sync
 
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
+
 
 # ---------------------------------------------------------------------------
 # Fake user-scoped PostgREST image store
@@ -94,10 +97,10 @@ def _make_client(monkeypatch, remote_rows: list[dict], *, user: str = "user-123"
     calls: dict[str, list] = {"patch": [], "post": [], "cloud": cloud}
     monkeypatch.setattr(client, "_get", cloud.get)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
 
-    def _fake_post(path, payload):
+    def _fake_post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": "new-cloud-image-id"}]
 
@@ -107,7 +110,6 @@ def _make_client(monkeypatch, remote_rows: list[dict], *, user: str = "user-123"
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_apply_image_sample_fields_to_push_payload", lambda *a, **kw: None)
     monkeypatch.setattr(cloud_sync, "_explicit_image_restore_source", lambda image_id: "")
     monkeypatch.setattr(cloud_sync, "_clear_explicit_image_restore_source", lambda image_id: None)
@@ -139,7 +141,7 @@ def test_local_cloud_id_valid_remote_desktop_id_null(monkeypatch):
     """Rule A: verified direct link wins even when remote desktop_id is NULL."""
     client, calls = _make_client(
         monkeypatch,
-        [{"id": "img-200", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
+        [{"id": "img-200", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
     )
 
     cloud_id = client.push_image_metadata(_local_img(42, cloud_id="img-200"), OBS_CLOUD_ID, "")
@@ -165,7 +167,7 @@ def test_local_cloud_id_valid_ignores_a_desktop_id_match_elsewhere(monkeypatch):
     client, calls = _make_client(
         monkeypatch,
         [
-            {"id": "img-200", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
+            {"id": "img-200", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
             {"id": "img-201", "desktop_id": 42, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None},
         ],
     )
@@ -173,7 +175,10 @@ def test_local_cloud_id_valid_ignores_a_desktop_id_match_elsewhere(monkeypatch):
     cloud_id = client.push_image_metadata(_local_img(42, cloud_id="img-200"), OBS_CLOUD_ID, "")
 
     assert cloud_id == "img-200"
-    assert [p for p, _ in calls["patch"]] == [f"observation_images?id=eq.img-200&user_id=eq.{USER}"]
+    # S4/R1: conditional on the row read (its D6 row_version).
+    assert [p for p, _ in calls["patch"]] == [
+        f"observation_images?id=eq.img-200&user_id=eq.{USER}&row_version=eq.1"
+        f"&observation_id=eq.{OBS_CLOUD_ID}&deleted_at=is.null"]
     assert all("desktop_id" not in body for _, body in calls["patch"])
     assert calls["post"] == []
     assert _desktop_id_lookups(calls) == []
@@ -252,7 +257,7 @@ def test_remote_row_trusted_when_ids_match(monkeypatch):
     """Caller-supplied remote_row is trusted (no extra GET) when both ids match."""
     client, calls = _make_client(monkeypatch, [])
     # No rows in the fake store; resolver must trust remote_row for direct leg.
-    remote_row = {"id": "img-800", "observation_id": OBS_CLOUD_ID, "desktop_id": None, "deleted_at": None}
+    remote_row = {"id": "img-800", "row_version": 1, "observation_id": OBS_CLOUD_ID, "desktop_id": None, "deleted_at": None}
 
     cloud_id = client.push_image_metadata(
         _local_img(55, cloud_id="img-800"),
@@ -275,11 +280,11 @@ def test_remote_row_trusted_when_ids_match(monkeypatch):
 
 def test_remote_row_not_trusted_when_obs_id_mismatches(monkeypatch):
     """remote_row with wrong observation_id falls back to independent GET."""
-    remote_row = {"id": "img-800", "observation_id": "cloud-obs-WRONG", "desktop_id": None, "deleted_at": None}
+    remote_row = {"id": "img-800", "row_version": 1, "observation_id": "cloud-obs-WRONG", "desktop_id": None, "deleted_at": None}
     # Provide the actual row in the store so independent GET succeeds
     client, calls = _make_client(
         monkeypatch,
-        [{"id": "img-800", "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
+        [{"id": "img-800", "row_version": 1, "desktop_id": None, "user_id": USER, "observation_id": OBS_CLOUD_ID, "deleted_at": None}],
     )
 
     cloud_id = client.push_image_metadata(
@@ -345,8 +350,10 @@ def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
     existing rows take the three-way path, not the no-baseline refusal."""
     import json
+    from tests.sync_state_helpers import linked_observation_for
     from utils.cloud_sync_impl import baseline as _baseline_mod
 
+    linked_observation_for(str(obs_cloud_id))
     _baseline_mod._store_cloud_observation_snapshot(str(obs_cloud_id), json.dumps({
         "schema_version": 2, "observation": {"id": str(obs_cloud_id)},
         "images": [{"id": str(i)} for i in image_ids], "measurements": [],

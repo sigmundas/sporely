@@ -57,7 +57,6 @@ Observation-level helpers in `utils/cloud_sync.py` that wrap these primitives:
 | `_stamp_observation_synced` | `_set_observation_sync_state(dirty=False)`. |
 | `_clear_observation_dirty_if_no_real_changes` | Writes `synced` and clears errors when `_local_has_real_changes_since_snapshot` is false. **Does not store a snapshot.** |
 | `_set_observation_conflict_review_pending` | `dirty` + review marker. |
-| `_clear_observation_conflict_review_pending` | Clears the marker only. |
 | `_set_observation_sync_blocked` / `_set_observation_privacy_blocked` | **`sync_status='blocked'`** with error code and reason. (The stage brief lists the privacy writer as writing `dirty`. The code writes `blocked`.) |
 | `_set_observation_plan_image_retryable` | `dirty` + `image_too_large_for_plan` error, clears blocked reason. |
 | `_set_observation_sync_error_detail_only` | Error code and message only. Status and marker are unchanged. |
@@ -224,7 +223,7 @@ Per candidate (existing local row):
 | `resolve_conflict_keep_cloud` | apply fields, images and measurements locally → stamp `synced` → signature → snapshot | A measurement `failed` raises before the stamp. Image application warnings do **not** block the stamp. A snapshot failure after the stamp leaves the row `synced` with the old baseline. |
 | `resolve_conflict_merge` | apply remote images → push obs → **stamp `synced`** → images → snapshot | Image failure: dirty + raise. No measurement push. A privacy limit gives `blocked`. |
 | `resolve_conflict_plan` | drift check → operations → mosaic (best-effort, recorded) → **snapshot → signature → stamp** | A snapshot failure raises `PartialConflictPlanError` before the stamp, so the conflict stays unsealed. **This is the only path that already has the target order.** |
-| `finalize_sync_candidates` | runs `resolve_conflict_plan` for automatic decisions, rereads, and calls `_clear_observation_conflict_review_pending` when nothing manual remains | It does not write `sync_status` or the snapshot itself. |
+| `finalize_sync_candidates` | runs `resolve_conflict_plan` for automatic decisions, rereads, and reports a candidate that is still marked but has nothing manual to decide | It does not write `sync_status`, the marker or the snapshot itself: `resolve_conflict_plan` clears the marker when it settles everything and keeps it for a conflict it left. |
 
 ### 1.7 Other writers
 
@@ -589,7 +588,7 @@ Remote writes reachable on that path:
 | Write | Path / guard | Changes `updated_at` without a semantic change? | Invariant 18 test |
 | --- | --- | --- | --- |
 | Calibration PATCH/POST, reference image | `push_calibrations`; semantic no-op detection | no (guarded) | `test_cloud_calibration_sync.py::test_push_calibrations_treats_semantically_equivalent_remote_rows_as_no_op`, `…::test_push_calibration_reference_image_quiet_for_fast_no_op` |
-| Image tombstone soft-delete | `_push_pending_image_tombstones`; only pending tombstones | no (only explicit intent) | `test_cloud_sync_fast_path.py::test_push_all_fast_path_flushes_image_tombstones_without_dirty_observations` |
+| Image tombstone soft-delete | `push_photo_tombstones` (per-row versioned child operations); only pending tombstones | no (only explicit intent) | `test_cloud_sync_fast_path.py::test_push_all_fast_path_flushes_image_tombstones_without_dirty_observations` |
 | Observation PATCH / image metadata PATCH | only for dirty rows; the pending-image scan can re-dirty when `sync_images=True` and the scan is due | no: `push_observation` skips normalized-equal PATCHes | `test_cloud_metadata_sync.py::test_push_all_skips_noop_patch_and_clears_dirty_state_after_normalized_match`, `test_cloud_visibility_phase7.py::test_push_observation_skips_noop_patch_when_remote_matches_after_normalization`. Image-metadata PATCH skip **unverified** |
 | Measurement restore `deleted_at=NULL`, measurement push, mosaic | `_reconcile_missing_spore_measurements`; local candidate scan, only when candidates exist | no | `test_spore_summary_sync.py::test_measurement_reconcile_is_noop_when_all_measurements_have_cloud_ids`; `test_cloud_sync_fast_path.py::test_push_all_fast_path_runs_lightweight_spore_reconciliation` |
 | Spore summary upsert | `_reconcile_missing_spore_summaries`; only for missing/stale context hashes | no | `test_cloud_sync_fast_path.py::test_push_all_fast_path_runs_lightweight_spore_reconciliation` (call, not writes); **write-free assertion unverified** |

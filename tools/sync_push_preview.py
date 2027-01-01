@@ -9,11 +9,10 @@ Calibrations are compared with the cloud's list during a real sync, so only
 their local count is shown. ``images_without_cloud_id`` is an upper bound:
 storage-intent rules can exclude some of them.
 
-``mosaic`` predicts the spore-mosaic step with the pusher's own signature
-helpers: ``rebuild`` (stored signature missing or stale: render, upload and
-replace the cloud mosaic), ``unchanged`` (skipped, provided the cloud mosaic
-row still exists; not checked offline) or null (no public eligible
-measurements, no mosaic).
+``mosaic`` predicts the spore-mosaic job from the job's own inputs:
+``unchanged`` (its verified output is for these inputs), ``compare`` (the last
+mosaic uploaded was for these inputs: accepted if the cloud still serves it),
+``rebuild`` (rendered and replaced) or null (no public spores: no mosaic).
 
 ``image_creates`` and ``measurements_without_cloud_id`` predict the child
 rows a push would create, with the pusher's own predicates and in its order.
@@ -69,10 +68,7 @@ from utils.cloud_sync_impl.image_policy import (  # noqa: E402
     microscope_image_requires_owner_sync_anchor,
     microscope_image_requires_public_spore_anchor,
 )
-from utils.cloud_sync_impl.mosaic_signature import (  # noqa: E402
-    _current_local_mosaic_signature,
-    _load_local_mosaic_signature,
-)
+from utils.cloud_sync_impl.job_inputs import load_job_inputs  # noqa: E402
 from utils.cloud_sync_impl.observation_delete import pending_observation_deletes  # noqa: E402
 
 
@@ -119,11 +115,13 @@ for obs_id in sorted(after):
     images = conn.execute(
         "SELECT image_type, cloud_id IS NULL AS new FROM images WHERE observation_id = ?",
         (obs_id,)).fetchall()
-    signature = _current_local_mosaic_signature(obs_id) if row["cloud_id"] else ""
-    if not signature:
+    inputs = load_job_inputs(conn.cursor(), obs_id) if row["cloud_id"] else None
+    if inputs is None or not inputs.mosaic_rows():
         mosaic = None
-    elif signature == _load_local_mosaic_signature(obs_id):
+    elif "mosaic" not in inputs.owed():
         mosaic = "unchanged"
+    elif inputs.mosaic_evidence.partition(":")[0] == inputs.digests["mosaic"]:
+        mosaic = "compare"
     else:
         mosaic = "rebuild"
         report["mosaic_rebuilds"].append(obs_id)

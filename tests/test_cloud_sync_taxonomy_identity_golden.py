@@ -249,14 +249,14 @@ class _FakeSettingsDB:
 
 
 def _persisted_snapshot(snapshot: str) -> dict:
-    """Store and reload ``snapshot`` through the production snapshot helpers."""
-    fake = _FakeSettingsDB()
-    # The snapshot store lives in an owner (Stage S4); patch every same-object binding.
-    with patch_facade_object(cloud_sync, "SettingsDB", fake):
-        cloud_sync._store_cloud_observation_snapshot("1184", snapshot)
-        stored = dict(fake.values)
+    """Store and reload ``snapshot`` through the production snapshot helpers
+    (B2: the baseline table, so no settings key is part of the golden)."""
+    cloud_sync._store_cloud_observation_snapshot("1184", snapshot)
+    try:
         loaded = cloud_sync._load_cloud_observation_snapshot("1184")
-    return {"stored_settings": stored, "loaded": loaded}
+    finally:
+        cloud_sync._clear_cloud_observation_snapshot("1184")
+    return {"loaded": loaded}
 
 
 def _compute_case(case: dict) -> dict:
@@ -272,9 +272,11 @@ def _compute_case(case: dict) -> dict:
         "baseline_identity_key": _baseline_out(cloud_sync._baseline_identity_key(baseline)),
         "classify_identity_sync_change": {
             "identification_locally_owned=False": cloud_sync._classify_identity_sync_change(
-                local, remote, baseline, identification_locally_owned=False),
+                local, remote, baseline, identification_locally_owned=False,
+                release_resolves_tuple=cloud_sync._installed_release_resolves_tuple),
             "identification_locally_owned=True": cloud_sync._classify_identity_sync_change(
-                local, remote, baseline, identification_locally_owned=True),
+                local, remote, baseline, identification_locally_owned=True,
+                release_resolves_tuple=cloud_sync._installed_release_resolves_tuple),
         },
         "remote_identity_changed_since": cloud_sync._remote_identity_changed_since(remote, baseline),
         "compare_payload_identity": {

@@ -197,6 +197,21 @@ def _prune_main_database(
             "observation_reference_use_cloud_remote_tombstone_markers",
         ):
             connection.execute(f"DELETE FROM {table}")
+        # Sync-integrity B2 sync state: never exported (a profile from before
+        # B2 has no such tables).
+        for table in (
+            "observation_sync_baselines", "observation_sync_intents",
+            "observation_sync_reviews", "observation_sync_meta",
+            "observation_sync_create_markers", "child_sync_baselines",
+            "observation_sync_child_ops",
+            "observation_sync_job_outputs", "sync_pending_file_installs",
+            "sync_kept_local_photos", "sync_kept_local_measurements", "sync_photo_media_signatures",
+            "measurement_tombstones",
+        ):
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,),
+            ).fetchone():
+                connection.execute(f"DELETE FROM {table}")
         connection.commit()
         connection.execute("VACUUM")
 

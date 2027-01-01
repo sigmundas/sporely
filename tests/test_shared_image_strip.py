@@ -14,10 +14,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
-from database.models import ImageDB, ObservationDB
+from database.models import (
+    CLOUD_IMAGE_STATE_DELETE_PENDING,
+    CLOUD_IMAGE_STATE_UPLOADED,
+    ImageDB,
+    ObservationDB,
+)
+from database.schema import get_connection
 from tools.review_ui.live_lab_harness import FakeRawpy, create_observation, isolation_patches, prepare_profile
 from ui.styles import STAGING_BORDER
+from utils import cloud_sync
 
 IMAGES = 12
 
@@ -135,6 +143,55 @@ def test_height_and_scroll_carry_over(qtbot, window):
     assert abs(strip.height() - height) <= 4
     assert bar.value() > 0  # still scrolled to the chosen image, not back to the start
     assert strip.selected_keys() == {chosen}
+
+
+def test_cloud_checkboxes_near_the_end_do_not_scroll_the_strip(qtbot, window):
+    """Unchecking an uploaded photo changes its cloud badge. The
+    thumbnails are not rebuilt: the strip stays where it is on both pages, and a
+    quick second click at another spot reaches the photo shown there."""
+    images = window.ids_for_test["images"]
+    connection = get_connection()
+    connection.executemany("UPDATE images SET cloud_id = ? WHERE id = ?", [(f"cloud-{i}", i) for i in images])
+    connection.commit()
+    connection.close()
+    for image_id in images:
+        cloud_sync.set_image_cloud_selected(image_id, True)
+    strip = _strip(window)
+    window.observations_tab.refresh_publish_checkbox_state()
+    strip.select_image(images[-2])
+    window.resize(900, 900)
+    bar = strip._scroll.horizontalScrollBar()
+    viewport = strip._scroll.viewport()
+    clicked = images[-3:-1]  # their checkboxes are in view at both positions
+
+    def _states():
+        return [strip._items[images.index(image_id)]["cloud_state"] for image_id in clicked]
+
+    for page in ("observations_tab", "measure_tab"):
+        _to(qtbot, window, page)
+        qtbot.waitUntil(lambda: len(strip._frames) == IMAGES, timeout=5000)
+        qtbot.wait(300)
+        for from_end in (0, 30):
+            bar.setValue(bar.maximum() - from_end)
+            position = bar.value()
+            assert position > 300
+            frames = list(strip._frames)
+            spots = []
+            for image_id in clicked:
+                checkbox = strip._frame_for_key(image_id).publish_checkbox
+                spots.append(checkbox.mapTo(viewport, checkbox.rect().center()))
+            for expected in (CLOUD_IMAGE_STATE_DELETE_PENDING, CLOUD_IMAGE_STATE_UPLOADED):
+                for spot in spots:  # quick clicks at fixed places in the strip
+                    target = viewport.childAt(spot)
+                    qtbot.mouseClick(target, Qt.LeftButton, pos=target.mapFrom(viewport, spot))
+                    QApplication.processEvents()
+                    assert bar.value() == position
+                assert _states() == [expected, expected]
+                qtbot.wait(300)  # deferred layout, scroll and centre timers
+                assert bar.value() == position
+                assert strip._frames == frames
+                assert strip.selected_keys() == {images[-2]}
+                assert strip._frame_for_key(images[-2])._thumbnail_selected
 
 
 def test_view_does_not_write_while_measure_holds_the_strip(qtbot, window):

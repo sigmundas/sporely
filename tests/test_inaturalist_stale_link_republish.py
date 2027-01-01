@@ -275,7 +275,7 @@ def _build_env(
         _preferred_publish_uploader_key=lambda obs, uploader_key: "inat",
         _collect_artsobs_image_paths=lambda observation_id: list(base_paths),
         _prepare_publish_media_assets=_fake_prepare,
-        _publish_spore_stats_text=lambda observation_id, obs, spore_stats=None: None,
+        _publish_spore_stats_text=lambda observation_id, obs: None,
         _resolve_inaturalist_taxon_id=lambda obs: None,
         _render_publish_cell=lambda row, obs: recorded["rendered"].append(dict(obs)),
         _update_publish_controls=lambda: None,

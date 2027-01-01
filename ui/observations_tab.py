@@ -87,7 +87,6 @@ from database.models import (
     CLOUD_IMAGE_STATE_DELETED,
     CLOUD_IMAGE_STATE_NONE,
     CLOUD_IMAGE_STATE_UPLOADED,
-    update_observation_sync_state,
 )
 from database.vernacular_db import VernacularDB
 from database.taxon_lookup import (
@@ -126,6 +125,7 @@ from utils.mo_keys import credentials as mo_credentials
 from utils.thumbnail_generator import get_thumbnail_path, generate_all_sizes
 from utils.image_utils import cleanup_import_temp_file, load_oriented_pixmap
 from utils.exif_reader import get_image_metadata
+from utils.cloud_sync_impl.sync_commit import commit_sync_result, read_guard
 from utils.cloud_sync_impl.reconciliation.location_provenance import (
     IMAGE_EXIF_LOCATION_PAIR,
     LOCATION_PROVENANCE_FIELDS,
@@ -141,6 +141,7 @@ from utils.image_metadata_merge import merge_image_lab_metadata
 from utils.ml_export import export_coco_format, get_export_summary
 from utils.local_image_ingest import RawRenderingUnavailableError, prepare_local_ingest_image
 from utils.artsdatabanken_link import concept_link_from_name_id
+from utils.observation_note import shared_note_text
 from utils.taxon_identity import (
     IDENTITY_COLUMNS,
     TaxonIdentity,
@@ -203,10 +204,14 @@ from utils.sync_client_identity import (
     UPLOAD_BLOCK_SETTING,
     UPLOAD_BLOCK_UPGRADE_REQUIRED,
 )
+from utils.client_activity import report_client_activity_in_background
 from utils.cloud_sync import (
     ACCOUNT_MISMATCH_MESSAGE,
+    CHILD_VERSIONS_MISSING_MESSAGE,
+    SYNC_MIGRATION_MISSING_MESSAGE,
     AccountMismatchError,
-    CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY,
+    SyncBusyError,
+    exclusive_sync,
     CloudSyncError,
     SporelyCloudClient,
     cloud_observation_uses_privacy_slot,
@@ -239,6 +244,7 @@ from utils.cloud_sync import (
     unlink_local_observation_from_cloud,
 )
 from .cloud_conflict_dialog import CloudConflictDialog
+from .database_settings_dialog import keep_database_folder
 from .adaptive_choice_selector import objective_color, objective_short_label, stain_color
 from .image_gallery_widget import ImageGalleryWidget, _microscope_tag_from_image
 from .splitter_state import (
@@ -462,23 +468,6 @@ def normalize_location_precision(value: str | None, fallback: str = LOCATION_PRE
 _running_cloud_workers: list[QThread] = []
 
 
-def _cloud_sync_prepare_skip_ids(observation: dict | None) -> set[int]:
-    """Local image ids the upload-preparation step should skip.
-
-    Populated by the remote-first association pass in cloud_sync so that a
-    metadata-only association of an already-uploaded image does not encode a
-    temporary WebP upload candidate.
-    """
-    skip_ids: set[int] = set()
-    raw = (observation or {}).get(CLOUD_SYNC_SKIP_PREPARE_IMAGE_IDS_KEY)
-    for value in raw or []:
-        try:
-            skip_ids.add(int(value))
-        except (TypeError, ValueError):
-            continue
-    return skip_ids
-
-
 def _track_worker(worker: QThread) -> None:
     _running_cloud_workers.append(worker)
     def _on_finished() -> None:
@@ -525,14 +514,16 @@ class _CloudAutoSyncWorker(QThread):
         self._child_safety_pull = bool(child_safety_pull) and not self._pull_only
         self.prepare_requested.connect(self._handle_prepare_request)
 
-    def _prepare_images(self, observation: dict, progress_cb=None):
+    def _prepare_images(self, observation: dict, image_row: dict, progress_cb=None):
+        """One photo's upload preparation, run on the GUI thread."""
         if not callable(self._prepare_images_cb):
-            return [], None, []
+            return None, None, []
         request = {
             "observation": dict(observation or {}),
+            "image_row": dict(image_row or {}),
             "progress_cb": progress_cb,
             "event": threading.Event(),
-            "result": ([], None, []),
+            "result": (None, None, []),
             "error": None,
         }
         self.prepare_requested.emit(request)
@@ -540,7 +531,7 @@ class _CloudAutoSyncWorker(QThread):
         error = request.get("error")
         if error is not None:
             raise error
-        return request.get("result") or ([], None, [])
+        return request.get("result") or (None, None, [])
 
     def _handle_prepare_request(self, request: object) -> None:
         if not isinstance(request, dict):
@@ -549,6 +540,7 @@ class _CloudAutoSyncWorker(QThread):
         try:
             request["result"] = self._prepare_images_cb(
                 request.get("observation") or {},
+                request.get("image_row") or {},
                 progress_cb=request.get("progress_cb"),
             )
         except KeyboardInterrupt as exc:
@@ -600,6 +592,13 @@ class _CloudAutoSyncWorker(QThread):
             )
             if self.isInterruptionRequested():
                 raise KeyboardInterrupt
+            if not self._pull_only:
+                # Daily activity, best effort on a daemon thread; Download
+                # from Cloud stays a zero-write mode.
+                try:
+                    report_client_activity_in_background(client, "sync")
+                except Exception:
+                    pass
             if "skipped" not in result:
                 result["skipped"] = False
             emit_start = time.perf_counter()
@@ -608,6 +607,11 @@ class _CloudAutoSyncWorker(QThread):
             _cloud_sync_completion_timing("worker sync_finished emit returned", emit_start)
         except KeyboardInterrupt:
             self.sync_finished.emit({"pushed": 0, "pulled": 0, "errors": [], "skipped": True, "cancelled": True})
+        except SyncBusyError:
+            # Another sync entry point (a media download, the conflict
+            # dialog's Apply, a second app instance) holds the sync lock:
+            # nothing was read or written.
+            self.sync_finished.emit({"pushed": 0, "pulled": 0, "errors": [], "skipped": True, "busy": True})
         except AccountMismatchError:
             self.error.emit(ACCOUNT_MISMATCH_MESSAGE)
         except Exception as exc:
@@ -3465,7 +3469,8 @@ class ObservationsTab(QWidget):
             "habitat_nin2_note": raw.get("habitat_nin2_note"),
             "habitat_substrate_note": raw.get("habitat_substrate_note"),
             "habitat_grows_on_note": raw.get("habitat_grows_on_note"),
-            "open_comment": raw.get("open_comment") or raw.get("notes"),
+            "notes": raw.get("notes"),
+            "open_comment": raw.get("open_comment"),
             "private_comment": raw.get("private_comment"),
             "interesting_comment": bool(raw.get("interesting_comment", False)),
             "gps_latitude": raw.get("gps_latitude"),
@@ -3881,7 +3886,7 @@ class ObservationsTab(QWidget):
         # new run starts at 0% instead of appearing stuck at 99–100%.
         self._reset_status_progress()
         self._cloud_sync_worker = _CloudAutoSyncWorker(
-            prepare_images_cb=self.prepare_cloud_sync_image_uploads if sync_images and not pull_only else None,
+            prepare_images_cb=self.prepare_cloud_sync_image_upload if sync_images and not pull_only else None,
             materialize_remote_images=materialize_remote_images,
             sync_images=sync_images and not pull_only,
             full_pull=full_pull or pull_only,
@@ -3954,6 +3959,16 @@ class ObservationsTab(QWidget):
             return self.tr("Cloud sync sign-in failed. Please sign in again.")
         if text == ACCOUNT_MISMATCH_MESSAGE:
             return self.tr("Cloud sync blocked: this database is linked to another account.")
+        if text == CHILD_VERSIONS_MISSING_MESSAGE:
+            return self.tr(
+                "Sporely Cloud is not ready for this version yet. Sync is paused until the cloud "
+                "is updated; your local data is unchanged."
+            )
+        if text == SYNC_MIGRATION_MISSING_MESSAGE:
+            return self.tr(
+                "This database has not been upgraded for Sporely Cloud sync yet. Restart Sporely to "
+                "upgrade it; your local data is unchanged."
+            )
         if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in text.lower():
             return self.tr("Cloud sync failed because WebP support is required for cloud media uploads.")
         if is_image_too_large_for_plan_error(text):
@@ -4023,14 +4038,14 @@ class ObservationsTab(QWidget):
         entries = [dict(row or {}) for row in (conflicts or []) if row]
         if not entries:
             return False
-        # Shared final gate: automatic decisions are applied and only
-        # candidates with genuine manual conflicts reach the dialog.
+        # Shared final gate: only candidates with a choice to make reach the
+        # dialog (one-sided work is the ordinary sync's).
         from utils.cloud_sync import finalize_sync_candidates, SporelyCloudClient
         gate_client = SporelyCloudClient.from_stored_credentials()
         if gate_client is not None:
             manual_entries, gate_errors = finalize_sync_candidates(
                 gate_client, entries,
-                prepare_images_cb=self.prepare_cloud_sync_image_uploads,
+                prepare_images_cb=self.prepare_cloud_sync_image_upload,
             )
             if gate_errors:
                 self.set_status_message(
@@ -4052,7 +4067,7 @@ class ObservationsTab(QWidget):
         dialog = CloudConflictDialog(
             self,
             conflicts=entries,
-            prepare_images_cb=self.prepare_cloud_sync_image_uploads,
+            prepare_images_cb=self.prepare_cloud_sync_image_upload,
         )
         # Turn B: the dialog now runs its per-conflict apply worker inline.
         # By the time exec() returns, dialog.decisions is a log of what was
@@ -4060,9 +4075,17 @@ class ObservationsTab(QWidget):
         dialog.exec()
 
         if dialog.decisions:
-            # At least one plan was applied — refresh so the UI drops stale
-            # rows.  No second worker needed; the writes already happened.
+            # At least one resolution was applied locally (R4: Apply writes
+            # nothing to the cloud). The ordinary sync sends the choices; a row
+            # the cloud changed since the comparison comes back as a review.
             self.refresh_observations(show_status=False)
+            self._start_cloud_sync(
+                show_status=True,
+                run_refresh_flow=False,
+                sync_images=True,
+                materialize_remote_images=True,
+                full_pull=False,
+            )
             return True
 
         return False
@@ -4229,7 +4252,10 @@ class ObservationsTab(QWidget):
                 blocked_messages.append(message)
         deleted_count = len(deleted_remote)
         if result.get("skipped"):
-            if self._cloud_sync_show_status:
+            if result.get("busy") and self._cloud_sync_show_status:
+                self._set_status_progress_cancel_visible(False)
+                self._set_status_progress(self.tr("Sporely Cloud sync already running..."), 0, 1)
+            elif self._cloud_sync_show_status:
                 self._set_status_progress_visible(False)
                 self._set_status_progress_cancel_visible(False)
                 self._reset_status_progress()
@@ -5732,6 +5758,7 @@ class ObservationsTab(QWidget):
         dlg = SpeciesPlateDialog(obs, parent=self)
         dlg.exec()
 
+    @keep_database_folder()
     def _publish_selected_observations(
         self,
         uploader_key: str,
@@ -8922,72 +8949,6 @@ class ObservationsTab(QWidget):
                 return path
         return None
 
-    def _collect_cloud_sync_image_rows(
-        self,
-        observation_id: int,
-        *,
-        explicit_media_upload_selection: set[int] | None = None,
-    ) -> list[dict]:
-        """Return canonical local images eligible for cloud sync (bytes OR metadata).
-
-        Includes rows that already have ``cloud_id`` so the downstream code can
-        still emit metadata-only patches for them. External-publish exclusions
-        are intentionally ignored. Rows the shared predicate would otherwise
-        reject entirely (duplicate, missing file, wrong type, generated cloud
-        stub, cache row) are omitted; rows in that "ineligible for byte upload
-        but still already-synced" grey zone remain because they still need
-        metadata patches.
-
-        The microscope-no-measurements filter applies only to rows that lack a
-        cloud_id — the intent is to stop first-time byte upload of the backlog,
-        not to strand microscope images that were already uploaded.
-        """
-        from utils.cloud_sync import (
-            PENDING_REASON_ALREADY_SYNCED,
-            PENDING_REASON_EXCLUDED,
-            PENDING_REASON_PENDING_UPLOAD,
-            _cloud_sync_debug_enabled,
-            _cloud_explicit_media_upload_selection,
-            _measurement_counts_for_observation_images,
-            explain_pending_cloud_image_decision,
-        )
-
-        images = ImageDB.get_images_for_observation(observation_id)
-        excluded_ids: set[int] = set()
-        if explicit_media_upload_selection is None:
-            explicit_media_upload_selection = _cloud_explicit_media_upload_selection(observation_id)
-        measurement_counts = _measurement_counts_for_observation_images(int(observation_id))
-        ordered: list[dict] = []
-        seen_paths: set[str] = set()
-        for image in images:
-            decision = explain_pending_cloud_image_decision(
-                dict(image),
-                seen_paths=seen_paths,
-                excluded_ids=excluded_ids,
-                image_measurement_counts=measurement_counts,
-                explicit_media_upload_selection=explicit_media_upload_selection,
-            )
-            reason = decision.get("reason") or ""
-            if reason == PENDING_REASON_EXCLUDED and _cloud_sync_debug_enabled():
-                print(
-                    f"[cloud_sync] Observation {observation_id}: image "
-                    f"{int(image.get('id') or 0)} skip byte prep reason=unchecked"
-                )
-            # Rows already on cloud need metadata patches; rows scheduled to
-            # upload their bytes need both. Everything else is filtered out.
-            if reason in {PENDING_REASON_ALREADY_SYNCED, PENDING_REASON_PENDING_UPLOAD}:
-                # Record the path in seen_paths so a later duplicate path is
-                # rejected as expected — the helper only mutates seen_paths on
-                # the "pending" branch, so track it explicitly here for the
-                # already-synced branch too.
-                if reason == PENDING_REASON_ALREADY_SYNCED:
-                    filepath = str(image.get("filepath") or image.get("original_filepath") or "").strip()
-                    if filepath:
-                        from utils.cloud_sync import _cloud_publish_path_key
-                        seen_paths.add(_cloud_publish_path_key(filepath))
-                ordered.append(image)
-        return ordered
-
     @staticmethod
     def _is_main_gui_thread() -> bool:
         app = QCoreApplication.instance()
@@ -9014,122 +8975,16 @@ class ObservationsTab(QWidget):
     def _cloud_sync_upload_policy(self) -> dict:
         return build_cloud_upload_policy(self._cloud_sync_remote_profile(), upload_mode="full")
 
-    def _prepare_cloud_sync_image_uploads_threadsafe(
-        self,
-        observation: dict,
-        progress_cb=None,
-        upload_policy: dict | None = None,
-    ) -> tuple[list[dict], object | None, list[str]]:
-        from utils.cloud_sync import _explicit_image_restore_source
-
-        policy = upload_policy or self._cloud_sync_upload_policy()
-        upload_mode = str(policy.get("uploadMode") or "full")
-        obs = observation or {}
-        observation_id = obs.get("id")
-        if not observation_id:
-            return [], None, []
-
-        skip_ids = _cloud_sync_prepare_skip_ids(obs)
-        selected_images = [
-            dict(image_row or {})
-            for image_row in self._collect_cloud_sync_image_rows(int(observation_id))
-            if int((image_row or {}).get("id") or 0) not in skip_ids
-        ]
-        if not selected_images:
-            return [], None, []
-
-        temp_dir = Path(tempfile.mkdtemp(prefix=f"sporely_cloud_{int(observation_id)}_"))
-        prepared: list[dict] = []
-        warnings: list[str] = []
-        total = len(selected_images)
-
-        for idx, image_row in enumerate(selected_images, start=1):
-            if progress_cb:
-                progress_cb(
-                    _format_cloud_sync_observation_status(
-                        obs,
-                        self.tr("Preparing upload {current}/{total}...").format(
-                            current=idx,
-                            total=total,
-                        ),
-                    ),
-                    idx,
-                    max(1, total),
-                )
-            source_path = str(image_row.get("filepath") or image_row.get("original_filepath") or "").strip()
-            if not source_path or not Path(source_path).exists():
-                warnings.append(
-                    self.tr("Could not prepare image {index} for cloud upload.").format(index=idx)
-                )
-                continue
-            try:
-                upload_path, source_width, source_height, stored_width, stored_height, encoding_format, encoding_quality = (
-                    self._prepare_clean_cloud_image_file(
-                        source_path=source_path,
-                        temp_dir=temp_dir,
-                        image_id=int(image_row.get("id") or idx),
-                        upload_policy=policy,
-                    )
-                )
-            except Exception as exc:
-                if IMAGE_TOO_LARGE_FOR_PLAN_MESSAGE.lower() in str(exc).lower():
-                    self._cleanup_publish_temp_dir(temp_dir)
-                    raise
-                if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in str(exc).lower():
-                    self._cleanup_publish_temp_dir(temp_dir)
-                    raise
-                warnings.append(
-                    self.tr("Could not prepare image {index} for cloud upload.").format(index=idx)
-                )
-                continue
-
-            prepared.append(
-                {
-                    "image_row": image_row,
-                    "upload_path": str(upload_path),
-                    "cloud_upload_meta": _cloud_sync_image_upload_meta(
-                        obs,
-                        image_row,
-                        source_path=source_path,
-                        upload_path=str(upload_path),
-                        source_width=source_width,
-                        source_height=source_height,
-                        stored_width=stored_width,
-                        stored_height=stored_height,
-                        encoding_format=encoding_format,
-                        encoding_quality=encoding_quality,
-                        upload_mode=upload_mode,
-                        policy=policy,
-                    ),
-                }
-            )
-            try:
-                resized = int(stored_width) != int(source_width) or int(stored_height) != int(source_height)
-            except Exception:
-                resized = False
-            prepare_reason = (
-                "explicit_tombstone_reupload"
-                if _explicit_image_restore_source(int(image_row.get("id") or 0))
-                else "new_or_changed_bytes"
-            )
-            print(
-                f'[cloud_sync] Observation {obs.get("id")}: prepared upload candidate image '
-                f'{int(image_row.get("id") or idx)} '
-                f'reason={prepare_reason} '
-                f'(resized={resized}, encoding_format={encoding_format}, '
-                f'encoding_quality={encoding_quality}, upload_path={upload_path})'
-            )
-            _increment_sync_summary(_cloud_sync_current_summary(), 'images_prepared_local')
-
-        if not prepared:
-            self._cleanup_publish_temp_dir(temp_dir)
-            return [], None, warnings
-
-        return (
-            prepared,
-            lambda: self._cleanup_publish_temp_dir(temp_dir),
-            warnings,
-        )
+    def _cloud_sync_upload_policy_for_run(self) -> dict:
+        """The plan's upload policy, read once per sync run (one photo is
+        prepared at a time; the plan does not change between them)."""
+        cached = getattr(self, "_cloud_sync_upload_policy_cached", None)
+        now = time.monotonic()
+        if isinstance(cached, tuple) and now - cached[0] < 300:
+            return cached[1]
+        policy = self._cloud_sync_upload_policy()
+        self._cloud_sync_upload_policy_cached = (now, policy)
+        return policy
 
     @classmethod
     def _prepare_clean_cloud_image_file(
@@ -9203,123 +9058,85 @@ class ObservationsTab(QWidget):
 
             raise CloudSyncError(IMAGE_TOO_LARGE_FOR_PLAN_MESSAGE)
 
-    def prepare_cloud_sync_image_uploads(
+    def prepare_cloud_sync_image_upload(
         self,
         observation: dict,
+        image_row: dict,
         progress_cb=None,
         upload_policy: dict | None = None,
-    ) -> tuple[list[dict], object | None, list[str]]:
-        policy = upload_policy or self._cloud_sync_upload_policy()
+    ) -> tuple[dict | None, object | None, list[str]]:
+        """Prepare one photo's cloud upload file (the sync decided that this
+        photo's bytes are sent: R2b). Returns ``(item, cleanup, warnings)``;
+        ``item`` is ``None`` when the photo could not be prepared."""
+        from utils.cloud_sync import _explicit_image_restore_source
+
+        policy = upload_policy or self._cloud_sync_upload_policy_for_run()
         upload_mode = str(policy.get("uploadMode") or "full")
-        if not self._is_main_gui_thread():
-            return self._prepare_cloud_sync_image_uploads_threadsafe(
-                observation,
-                progress_cb=progress_cb,
-                upload_policy=policy,
-            )
-
         obs = observation or {}
-        observation_id = obs.get("id")
-        if not observation_id:
-            return [], None, []
-
-        skip_ids = _cloud_sync_prepare_skip_ids(obs)
-        selected_images = [
-            dict(image_row or {})
-            for image_row in self._collect_cloud_sync_image_rows(int(observation_id))
-            if int((image_row or {}).get("id") or 0) not in skip_ids
-        ]
-        if not selected_images:
-            return [], None, []
-
-        temp_dir = Path(tempfile.mkdtemp(prefix=f"sporely_cloud_{int(observation_id)}_"))
-        prepared: list[dict] = []
-        warnings: list[str] = []
-        total = len(selected_images)
-
-        for idx, image_row in enumerate(selected_images, start=1):
-            self._yield_background_sync_ui()
-            if progress_cb:
-                progress_cb(
-                    _format_cloud_sync_observation_status(
-                        obs,
-                        self.tr("Preparing upload {current}/{total}...").format(
-                            current=idx,
-                            total=total,
-                        ),
-                    ),
-                    idx,
-                    max(1, total),
-                )
-            self._yield_background_sync_ui()
-            source_path = str(image_row.get("filepath") or image_row.get("original_filepath") or "")
-            if not source_path or not Path(source_path).exists():
-                warnings.append(
-                    self.tr("Could not prepare image {index} for cloud upload.").format(index=idx)
-                )
-                continue
-            try:
-                upload_path, source_width, source_height, stored_width, stored_height, encoding_format, encoding_quality = (
-                    self._prepare_clean_cloud_image_file(
-                        source_path=source_path,
-                        temp_dir=temp_dir,
-                        image_id=int(image_row.get("id") or idx),
-                        upload_policy=policy,
-                    )
-                )
-            except Exception as exc:
-                if IMAGE_TOO_LARGE_FOR_PLAN_MESSAGE.lower() in str(exc).lower():
-                    self._cleanup_publish_temp_dir(temp_dir)
-                    raise
-                if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in str(exc).lower():
-                    self._cleanup_publish_temp_dir(temp_dir)
-                    raise
-                warnings.append(
-                    self.tr("Could not save image {index} for cloud upload.").format(index=idx)
-                )
-                continue
-            prepared.append(
-                {
-                    "image_row": image_row,
-                    "upload_path": str(upload_path),
-                    "cloud_upload_meta": _cloud_sync_image_upload_meta(
-                        obs,
-                        image_row,
-                        source_path=source_path,
-                        upload_path=str(upload_path),
-                        source_width=source_width,
-                        source_height=source_height,
-                        stored_width=stored_width,
-                        stored_height=stored_height,
-                        encoding_format=encoding_format,
-                        encoding_quality=encoding_quality,
-                        upload_mode=upload_mode,
-                        policy=policy,
-                    ),
-                }
+        image_row = dict(image_row or {})
+        image_id = int(image_row.get("id") or 0)
+        if not obs.get("id") or image_id <= 0:
+            return None, None, []
+        self._yield_background_sync_ui()
+        if progress_cb:
+            progress_cb(
+                _format_cloud_sync_observation_status(
+                    obs, self.tr("Preparing upload of image {image}...").format(image=image_id),
+                ),
             )
-            try:
-                resized = int(stored_width) != int(source_width) or int(stored_height) != int(source_height)
-            except Exception:
-                resized = False
-            print(
-                f'[cloud_sync] Observation {obs.get("id")}: prepared upload candidate image '
-                f'{int(image_row.get("id") or idx)} '
-                f'(resized={resized}, encoding_format={encoding_format}, '
-                f'encoding_quality={encoding_quality}, upload_path={upload_path})'
+        source_path = str(image_row.get("filepath") or image_row.get("original_filepath") or "").strip()
+        if not source_path or not Path(source_path).exists():
+            return None, None, [self.tr("Could not prepare image {index} for cloud upload.").format(index=image_id)]
+        temp_dir = Path(tempfile.mkdtemp(prefix=f"sporely_cloud_{int(obs.get('id'))}_{image_id}_"))
+        try:
+            upload_path, source_width, source_height, stored_width, stored_height, encoding_format, encoding_quality = (
+                self._prepare_clean_cloud_image_file(
+                    source_path=source_path,
+                    temp_dir=temp_dir,
+                    image_id=image_id,
+                    upload_policy=policy,
+                )
             )
-            _increment_sync_summary(_cloud_sync_current_summary(), 'images_prepared_local')
-            self._yield_background_sync_ui()
-
-        if not prepared:
+        except Exception as exc:
             self._cleanup_publish_temp_dir(temp_dir)
-            return [], None, warnings
-
-        return (
-            prepared,
-            lambda: self._cleanup_publish_temp_dir(temp_dir),
-            warnings,
+            if IMAGE_TOO_LARGE_FOR_PLAN_MESSAGE.lower() in str(exc).lower():
+                raise
+            if WEBP_REQUIRED_FOR_CLOUD_MEDIA_UPLOAD_MESSAGE.lower() in str(exc).lower():
+                raise
+            return None, None, [self.tr("Could not prepare image {index} for cloud upload.").format(index=image_id)]
+        try:
+            resized = int(stored_width) != int(source_width) or int(stored_height) != int(source_height)
+        except Exception:
+            resized = False
+        prepare_reason = (
+            "explicit_tombstone_reupload" if _explicit_image_restore_source(image_id) else "new_or_changed_bytes"
         )
+        print(
+            f'[cloud_sync] Observation {obs.get("id")}: prepared upload candidate image {image_id} '
+            f'reason={prepare_reason} (resized={resized}, encoding_format={encoding_format}, '
+            f'encoding_quality={encoding_quality}, upload_path={upload_path})'
+        )
+        _increment_sync_summary(_cloud_sync_current_summary(), 'images_prepared_local')
+        self._yield_background_sync_ui()
+        item = {
+            "image_row": image_row,
+            "upload_path": str(upload_path),
+            "cloud_upload_meta": _cloud_sync_image_upload_meta(
+                obs,
+                image_row,
+                source_path=source_path,
+                upload_path=str(upload_path),
+                source_width=source_width,
+                source_height=source_height,
+                stored_width=stored_width,
+                stored_height=stored_height,
+                encoding_format=encoding_format,
+                encoding_quality=encoding_quality,
+                upload_mode=upload_mode,
+                policy=policy,
+            ),
+        }
+        return item, (lambda: self._cleanup_publish_temp_dir(temp_dir)), []
 
     # Sporely Cloud image-storage desired state: the strip's checkbox. Since
     # 2026-11-15 publishing reads the same selection (`_shared_image_ids`);
@@ -9985,10 +9802,8 @@ class ObservationsTab(QWidget):
             self._publish_measurement_has_gallery_data(measurement)
             for measurement in category_measurements
         )
-        spore_stats = MeasurementDB.get_statistics_for_observation(
-            observation_id,
-            measurement_category="spores",
-        )
+        # (Published as text: nothing kept only on this device.)
+        spore_stats = MeasurementDB.shared_spore_statistics(observation_id)
         return {
             "has_any_measurements": bool(all_measurements),
             "has_overlay_measurements": has_overlay_measurements,
@@ -9997,14 +9812,17 @@ class ObservationsTab(QWidget):
             "spore_stats": spore_stats,
         }
 
-    def _publish_spore_stats_text(self, observation_id: int, obs: dict, spore_stats: dict | None = None) -> str:
-        stats_text = self._localize_spore_stats_for_publish(obs.get("spore_statistics"))
+    def _publish_spore_stats_text(self, observation_id: int, obs: dict) -> str:
+        # (Read now: ``obs`` was read before the photos were prepared.)
+        conn = get_connection()
+        try:
+            outgoing = MeasurementDB.outgoing_spore_statistics(conn.cursor(), int(observation_id))
+        finally:
+            conn.close()
+        stats_text = self._localize_spore_stats_for_publish(outgoing)
         if stats_text:
             return stats_text
-        stats = spore_stats if isinstance(spore_stats, dict) else MeasurementDB.get_statistics_for_observation(
-            observation_id,
-            measurement_category="spores",
-        )
+        stats = MeasurementDB.shared_spore_statistics(observation_id)
         if not stats:
             return ""
         parent = self.window()
@@ -11307,6 +11125,7 @@ class ObservationsTab(QWidget):
         self._accepted_taxon_pair_cache = mapping
         return mapping
 
+    @keep_database_folder()
     def upload_observation_to_artsobs(
         self,
         observation_id: int,
@@ -11804,17 +11623,11 @@ class ObservationsTab(QWidget):
                 # the append independent of local metadata it never sends.
                 observation_payload = None
             else:
-                spore_stats = self._publish_spore_stats_text(
-                    observation_id,
-                    obs,
-                    spore_stats=measurement_availability.get("spore_stats"),
-                )
-                legacy_notes = (obs.get("notes") or "").strip()
-                open_comment = (obs.get("open_comment") or "").strip()
+                spore_stats = self._publish_spore_stats_text(observation_id, obs)
                 private_comment = (obs.get("private_comment") or "").strip()
                 interesting_comment = bool(obs.get("interesting_comment", 0))
                 open_comment_text = compose_publish_notes(
-                    open_comment or legacy_notes,
+                    shared_note_text(obs),
                     spore_stats if include_spore_stats else None,
                     sporely_public_observation_url(obs),
                     uploader_key=uploader.key,
@@ -12179,7 +11992,7 @@ class ObservationsTab(QWidget):
             habitat_nin2_note=data.get('habitat_nin2_note'),
             habitat_substrate_note=data.get('habitat_substrate_note'),
             habitat_grows_on_note=data.get('habitat_grows_on_note'),
-            notes=None,
+            notes=data.get('notes'),
             open_comment=data.get('open_comment'),
             private_comment=data.get('private_comment'),
             interesting_comment=1 if data.get('interesting_comment') else 0,
@@ -12274,6 +12087,8 @@ class ObservationsTab(QWidget):
                 obs_id,
                 **observation_updates,
             )
+            if "notes" in observation_updates:
+                dialog.note_saved()
         self.schedule_metadata_cloud_sync(obs_id)
         return taxonomy_changed
 
@@ -12509,36 +12324,37 @@ class ObservationsTab(QWidget):
         if not cloud_id:
             return
         synced_at = datetime.now().isoformat()
-        conn = get_connection()
-        try:
-            cursor = conn.cursor()
-            update_observation_sync_state(
-                cursor,
-                int(local_observation_id),
-                cloud_id=cloud_id,
-                sync_status='synced',
-                synced_at=synced_at,
-                clear_sync_error_state=True,
-            )
-            conn.commit()
-        finally:
-            conn.close()
 
-        conn = get_connection()
-        try:
+        def _link_images(cursor) -> None:
             for result in image_results or []:
                 cloud_image_id = str(getattr(result, "cloud_image_id", None) or "").strip()
                 local_image_id = getattr(result, "image_id", None)
                 if not cloud_image_id or not local_image_id:
                     continue
-                conn.execute(
+                cursor.execute(
                     "UPDATE images SET cloud_id = ?, synced_at = ? "
                     "WHERE id = ? AND observation_id = ?",
                     (cloud_image_id, synced_at, int(local_image_id), int(local_observation_id)),
                 )
-            conn.commit()
-        finally:
-            conn.close()
+
+        # One guarded commit (sync-integrity B2): the observation link, its
+        # image links and the settled state together.
+        guard = read_guard(int(local_observation_id))
+        if guard is None:
+            return
+        # Child work is settled only when every imported image has its cloud
+        # row; an unmatched image stays pending for the next media sync.
+        all_images_linked = all(
+            str(getattr(result, "cloud_image_id", None) or "").strip()
+            for result in (image_results or [])
+        )
+        commit_sync_result(
+            guard,
+            install_cloud_id=cloud_id,
+            apply=_link_images,
+            settle=True,
+            settle_children=all_images_linked,
+        )
 
     def cloud_row_on_this_desktop(self, row_data: dict) -> bool:
         """A stale inbox row: this desktop holds the cloud row already (by cloud id or sync key)."""
@@ -12588,9 +12404,19 @@ class ObservationsTab(QWidget):
         if prepared is None:
             return None
         obs_data, ai_state, confirmed_precision = prepared
-        return self.create_observation_from_prepared(
-            obs_data, ai_state, image_results, cloud_row=row_data, confirmed_precision=confirmed_precision,
-        )
+        # Written under the sync lock: a pull may have imported the row since.
+        try:
+            with exclusive_sync():
+                if not self.cloud_row_on_this_desktop(row_data):
+                    return self.create_observation_from_prepared(
+                        obs_data, ai_state, image_results, cloud_row=row_data, confirmed_precision=confirmed_precision,
+                    )
+        except SyncBusyError:
+            self.set_status_message(self.tr("Sporely Cloud sync already running..."), level="warning")
+            return None
+        self.refresh_observations()
+        self.set_status_message(self.tr("Sporely Cloud already up to date."), level="info")
+        return None
 
     def create_new_observation(self, initial_image_paths: list[str] | None = None):
         """Ny observasjon: Bilder › Files and SD card for a not-yet-saved observation.

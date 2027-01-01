@@ -11,9 +11,12 @@ from dataclasses import replace
 from database.models import ObservationDB
 from utils.taxon_identity import TaxonIdentity
 
+from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
+
 from utils.cloud_sync_impl.reconciliation.identity import (
     _identification_key,
     _local_identity_is_claim,
+    _local_identity_resolves_remote_tuple,
     _local_identity_sync_key,
     _remote_identity_claim,
     _remote_name_snapshot,
@@ -182,15 +185,23 @@ IDENTITY_APPLY_UNCHANGED = 'unchanged'
 IDENTITY_APPLY_CONFLICT = 'conflict'
 
 
+#: The local proof resolves the cloud's own provider tuple: nothing written,
+#: the observation stays pending so the push upgrades the cloud row.
+IDENTITY_APPLY_UPGRADE_PENDING = 'upgrade_pending'
+
+
 def _apply_remote_identity_to_local(
     local_id: int,
     remote: dict,
     *,
     local_before: dict | None = None,
+    cursor=None,
     fail_closed_on_local_claim: bool = False,
     absence_is_evidence: bool = False,
 ) -> str:
     """Write the cloud row's identity onto a local observation.
+
+    A sync-owned write (B2), on the guarded transaction's ``cursor``.
 
     Returns ``'unchanged'`` without writing when the row carries no identity
     information or nothing would change, ``'applied'`` after a write, and
@@ -206,6 +217,22 @@ def _apply_remote_identity_to_local(
     that the cloud CLEARED its identity since the baseline; otherwise a cloud
     row without identity clears local identity only when genus/species changed.
     """
+    if cursor is None:
+        from database.schema import get_connection
+        import sqlite3
+
+        conn = get_connection()
+        conn.row_factory = sqlite3.Row
+        try:
+            outcome = _apply_remote_identity_to_local(
+                local_id, remote, local_before=local_before, cursor=conn.cursor(),
+                fail_closed_on_local_claim=fail_closed_on_local_claim,
+                absence_is_evidence=absence_is_evidence,
+            )
+            conn.commit()
+            return outcome
+        finally:
+            conn.close()
     claim = _remote_identity_claim(remote)
     if claim is None:
         return IDENTITY_APPLY_UNCHANGED
@@ -219,9 +246,19 @@ def _apply_remote_identity_to_local(
         if claim.kind == 'sporely' and TaxonIdentity.from_row(local_row).is_cloud_selected_unverified:
             columns = _local_identity_columns_for_remote_claim(claim, remote)
             if TaxonIdentity.from_row(columns).is_proven_sporely:
-                ObservationDB.update_observation(int(local_id), allow_nulls=True, **columns)
+                ObservationDB.apply_sync_owned_observation_values(cursor, int(local_id), allow_nulls=True, **columns)
                 return IDENTITY_APPLY_APPLIED
         return IDENTITY_APPLY_UNCHANGED
+    if (
+        fail_closed_on_local_claim
+        and _local_identity_resolves_remote_tuple(
+            local_row, remote, claim, release_resolves_tuple=_installed_release_resolves_tuple,
+        )
+    ):
+        # The desktop resolved the cloud's own provider tuple: keep the
+        # stronger local proof; the push upgrades the cloud row (the same
+        # `local_only` the classifier gives the push).
+        return IDENTITY_APPLY_UPGRADE_PENDING
     if fail_closed_on_local_claim and claim.key and _local_identity_is_claim(local_row):
         return IDENTITY_APPLY_CONFLICT
     # A cloud row with no identity is not evidence that local evidence is
@@ -234,7 +271,7 @@ def _apply_remote_identity_to_local(
     ):
         return IDENTITY_APPLY_UNCHANGED
     columns = _local_identity_columns_for_remote_claim(claim, remote)
-    ObservationDB.update_observation(int(local_id), allow_nulls=True, **columns)
+    ObservationDB.apply_sync_owned_observation_values(cursor, int(local_id), allow_nulls=True, **columns)
     if claim.kind == 'sporely' and columns.get('sporely_taxon_id') is None:
         print(
             f'[cloud_sync] identity pull: obs {local_id} cloud Sporely '

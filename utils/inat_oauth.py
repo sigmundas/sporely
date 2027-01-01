@@ -186,13 +186,14 @@ class INatOAuthClient:
 
         url = self.build_authorization_url(state, code_challenge)
         callback_server = LoopbackCallbackServer(self.redirect_uri)
-        if open_browser:
-            print("Opening browser for iNaturalist login. (If it does not open automatically, ensure xdg-utils is installed on Linux.)")
-            if not webbrowser.open(url, new=2):
-                raise RuntimeError("Could not open a web browser for iNaturalist login.")
-        callback = callback_server.wait_for_callback(
-            timeout=timeout, tick_callback=tick_callback, expected_state=state
-        )
+        with callback_server:  # holds the port from here, before the browser opens
+            if open_browser:
+                print("Opening browser for iNaturalist login. (If it does not open automatically, ensure xdg-utils is installed on Linux.)")
+                if not webbrowser.open(url, new=2):
+                    raise RuntimeError("Could not open a web browser for iNaturalist login.")
+            callback = callback_server.wait_for_callback(
+                timeout=timeout, tick_callback=tick_callback, expected_state=state
+            )
         if callback.error:
             desc = callback.error_description or callback.error
             raise RuntimeError(f"Authorization failed: {desc}")

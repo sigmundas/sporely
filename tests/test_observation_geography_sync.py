@@ -6,15 +6,14 @@ Covers the required behavior in the desktop observation geography sync fix:
 - Country normalization rule shared across every entry point.
 - Save/load of country_code + region_id via ObservationDB.
 - Snapshot round-trip and casing-insensitive conflict detection.
-- Push payload construction with three-state PATCH semantics:
-    * absent  → preserve cloud value
-    * null    → clear cloud value
-    * code    → replace cloud value
+- What a linked save sends (D3: ``save_observation``'s ``p_location``, D0 §5)
+  and the resulting cloud geography.
 - Coordinate-change invalidation (with and without a fresh geocode).
 - region_id preserve-only behavior on desktop pushes.
 """
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state, push_diff_fields  # noqa: E402
 import json
 import sqlite3
 from pathlib import Path
@@ -23,6 +22,12 @@ import pytest
 
 from database import models, schema
 from database.reverse_location_lookup import normalize_country_code
+from tests.test_cloud_sync_remote_only_adoption import (
+    _is_dirty,
+    _local,
+    _sync,
+    env,  # noqa: F401  (fixture)
+)
 from utils import cloud_sync
 
 
@@ -73,6 +78,7 @@ def test_incremental_migration_adds_country_code_and_region_id_without_data_loss
         VALUES (1, '2026-05-01', 'Legacy meadow', 63.4, 10.4);
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
 
@@ -192,6 +198,7 @@ def _init_country_sync_db(tmp_path):
         );
         """
     )
+    migrate_sync_state(conn)
     conn.commit()
     conn.close()
     return db_path
@@ -345,250 +352,179 @@ def test_resolved_country_normalizes_and_never_defaults_to_no():
 
 
 # ---------------------------------------------------------------------------
-# 9–15. Push payload construction & PATCH semantics
+# 9–15. What a desktop save sends for the geography (D3)
 # ---------------------------------------------------------------------------
+#
+# D3: a linked observation's point and country travel only as the
+# ``p_location`` operation of ``save_observation`` (D0 §5); ``region_id`` is
+# never sent. These tests drive the real ``sync_all`` against the real
+# SQLite schema with the shared in-memory cloud and its save double
+# (``tests/save_observation_server.py``), and check both the request and the
+# resulting cloud row.
+
+_ANNOTATE_KEYS = {"op", "at", "country_code"}
+
+
+def _write_local_raw(local_id, **fields):
+    """Store values exactly as given (bypassing the model's normalization),
+    as a legacy row would hold them."""
+    conn = schema.get_connection()
+    try:
+        sets = ", ".join(f"{column} = ?" for column in fields)
+        conn.execute(f"UPDATE observations SET {sets} WHERE id = ?", (*fields.values(), local_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _saves(cloud) -> list[dict]:
+    return [params for name, params in cloud.rpcs if name == "save_observation"]
+
+
+def _linked_with_geography(env, **cloud_geography):
+    """``env``'s synced observation at (63.4, 10.4) with the cloud geography
+    pulled locally and in the baseline; the RPC log is cleared."""
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(cloud_id, gps_latitude=63.4, gps_longitude=10.4, **cloud_geography)
+    assert _sync(cloud)["errors"] == []
+    local = _local(local_id)
+    for column, value in cloud_geography.items():
+        assert local[column] == value, column
+    assert not _is_dirty(local_id)
+    cloud.rpcs.clear()
+    cloud.patches.clear()
+    return cloud, local_id, cloud_id
+
+
+def _sync_one_save(cloud) -> dict:
+    assert _sync(cloud)["errors"] == []
+    [save] = _saves(cloud)
+    assert "region_id" not in save["p_changes"]
+    assert "region_id" not in (save.get("p_location") or {})
+    assert cloud.patches == [], "no observation PATCH beside the save"
+    return save
+
+
+def test_local_lowercase_country_is_sent_as_uppercase(env):
+    """Test 9 — casing normalization applies to the outbound country."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code=None)
+    models.ObservationDB.update_observation(local_id, notes="edit")
+    _write_local_raw(local_id, country_code="no")  # legacy lowercase in the local DB
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"] == {
+        "op": "annotate_point", "at": {"latitude": 63.4, "longitude": 10.4}, "country_code": "NO",
+    }
+    assert cloud.rows[cloud_id]["country_code"] == "NO"
+
+
+def test_unknown_local_country_with_unchanged_coords_omits_country_key(env):
+    """Test 10 — offline sync must not erase a cloud country_code."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id=None)
+    models.ObservationDB.update_observation(
+        local_id, country_code=None, notes="updated", allow_nulls=True,  # offline: no lookup ran
+    )
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_changes"] == {"notes": "updated"}
+    assert "p_location" not in save, "no location operation: the cloud country is kept"
+    assert cloud.rows[cloud_id]["country_code"] == "NO"
+
+
+def test_pulled_region_id_survives_unrelated_metadata_edit(env):
+    """Test 11 — desktop push does not clobber a cloud region_id."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id="cloud-region-42")
+    models.ObservationDB.update_observation(local_id, notes="new note")
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_changes"] == {"notes": "new note"}
+    assert "p_location" not in save
+    assert cloud.rows[cloud_id]["region_id"] == "cloud-region-42"
+    assert cloud.rows[cloud_id]["country_code"] == "NO"
+
+
+def test_desktop_push_never_sends_region_id_even_when_local_has_one(env):
+    """Test 12 — region_id is preserve-only on normal desktop sync."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id=None)
+    models.ObservationDB.update_observation(local_id, notes="some edit")
+    _write_local_raw(local_id, region_id="should-not-be-sent")  # a fabricated local value
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_changes"] == {"notes": "some edit"}
+    location = save.get("p_location")
+    assert location is None or set(location) <= _ANNOTATE_KEYS and location.get("country_code") == "NO"
+    assert cloud.rows[cloud_id]["region_id"] is None
+    assert cloud.rows[cloud_id]["country_code"] == "NO"
+
+
+def test_coord_change_with_geocode_success_sends_new_country_and_clears_region(env):
+    """Test 13 — coord change + fresh country → new country_code, region_id NULL."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id="old-region-99")
+    models.ObservationDB.update_observation(
+        local_id, gps_latitude=55.7, gps_longitude=12.6, country_code="dk", region_id=None, allow_nulls=True,
+    )
+
+    save = _sync_one_save(cloud)
+
+    location = save["p_location"]
+    assert location["op"] == "set_point"
+    assert (location["latitude"], location["longitude"]) == (55.7, 12.6)
+    assert location["country_code"] == "DK"
+    row = cloud.rows[cloud_id]
+    assert (row["gps_latitude"], row["gps_longitude"]) == (55.7, 12.6)
+    assert row["country_code"] == "DK"
+    assert row["region_id"] is None, "the move clears the stale cloud region"
+
+
+def test_coord_change_with_failed_geocode_clears_both(env):
+    """Test 14 — coord change + no valid country → both NULL on the cloud."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id="old-region-99")
+    models.ObservationDB.update_observation(
+        local_id, gps_latitude=45.0, gps_longitude=0.0, country_code=None, region_id=None,
+        allow_nulls=True,  # geocode never returned
+    )
+
+    save = _sync_one_save(cloud)
+
+    location = save["p_location"]
+    assert location["op"] == "set_point"
+    assert (location["latitude"], location["longitude"]) == (45.0, 0.0)
+    assert location.get("country_code") is None
+    row = cloud.rows[cloud_id]
+    assert (row["country_code"], row["region_id"]) == (None, None)
 
 
 class _RecordingClient:
-    """Minimal SporelyCloudClient stub that captures PATCH / POST payloads."""
+    """Minimal SporelyCloudClient stub that captures the creation POST."""
 
-    def __init__(self, existing_cloud_id: str | None):
-        self._existing = existing_cloud_id
+    def __init__(self):
         self.user_id = "user-123"
-        self.patches: list[tuple[str, dict]] = []
         self.posts: list[tuple[str, dict]] = []
-        self.selected_taxon_syncs: list[str] = []
 
-    def get_observation(self, cloud_id):
-        return {"id": cloud_id} if self._existing and str(cloud_id) == str(self._existing) else None
-
-    # Use the real canonical identity resolver and create step so these
-    # payload-shape tests exercise the production PATCH/POST routing: a row
-    # linked by its verified cloud_id is PATCHed, an unlinked row is created.
+    # The real create step: an unlinked row is created.
     _resolve_existing_observation_for_push = (
         cloud_sync.SporelyCloudClient._resolve_existing_observation_for_push
     )
     _create_observation = cloud_sync.SporelyCloudClient._create_observation
 
-    def _patch(self, path, payload):
-        self.patches.append((path, dict(payload)))
+    def get_observation(self, cloud_id):
+        return None
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         self.posts.append((path, dict(payload)))
-        return [{"id": self._existing or "cloud-new"}]
-
-    # Taxonomy identity is forwarded through its own guarded RPC after the
-    # observation PATCH; it is outside these geography payload tests.
-    def _sync_observation_selected_taxon(self, cloud_id, obs, *, remote_obs, baseline_obs=None):
-        self.selected_taxon_syncs.append(str(cloud_id))
-
-
-def _install_snapshot(monkeypatch, cloud_id, remote_baseline):
-    """Simulate a stored snapshot for ``cloud_id`` derived from ``remote_baseline``."""
-    snapshot_text = cloud_sync._cloud_observation_snapshot(remote_baseline, [], [])
-    monkeypatch.setattr(
-        cloud_sync,
-        "_load_cloud_observation_snapshot",
-        lambda cid, _snap=snapshot_text, _target=str(cloud_id): _snap if str(cid) == _target else "",
-    )
-
-
-def _run_push(monkeypatch, obs, remote_obs, existing_cloud_id="cloud-1"):
-    client = _RecordingClient(existing_cloud_id=existing_cloud_id)
-    linked = {**dict(obs), "cloud_id": existing_cloud_id} if existing_cloud_id else dict(obs)
-    cloud_sync.SporelyCloudClient.push_observation(client, linked, remote_obs=dict(remote_obs))
-    return client
-
-
-def test_local_lowercase_country_is_sent_as_uppercase(monkeypatch):
-    """Test 9 — casing normalization applies in outbound payloads."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": None,
-        "region_id": None,
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "no",  # legacy lowercase in local DB
-        "region_id": None,
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert payload["country_code"] == "NO"
-
-
-def test_unknown_local_country_with_unchanged_coords_omits_country_key(monkeypatch):
-    """Test 10 — offline sync must not erase a cloud country_code."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": None,
-        "notes": "orig",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": None,  # user is offline
-        "region_id": None,
-        "notes": "updated",  # unrelated edit forces a real diff
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    # Country key intentionally omitted → cloud value preserved.
-    assert "country_code" not in payload
-    # region_id is preserve-only from the desktop.
-    assert "region_id" not in payload
-
-
-def test_pulled_region_id_survives_unrelated_metadata_edit(monkeypatch):
-    """Test 11 — desktop push does not clobber a cloud region_id."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "cloud-region-42",
-        "notes": "baseline",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "cloud-region-42",
-        "notes": "new note",
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert "region_id" not in payload
-
-
-def test_desktop_push_never_sends_region_id_even_when_local_has_one(monkeypatch):
-    """Test 12 — region_id is preserve-only on normal desktop sync."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": None,
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "should-not-be-sent",  # desktop must not push a fabricated value
-        "notes": "some edit",
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert "region_id" not in payload
-
-
-def test_coord_change_with_geocode_success_sends_new_country_and_clears_region(monkeypatch):
-    """Test 13 — coord change + fresh country → new country_code, region_id NULL."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "old-region-99",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 55.7,  # moved to Denmark
-        "gps_longitude": 12.6,
-        "country_code": "dk",
-        "region_id": None,
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert payload["country_code"] == "DK"
-    # Explicit NULL clears the stale cloud region tied to old coords.
-    assert "region_id" in payload
-    assert payload["region_id"] is None
-
-
-def test_coord_change_with_failed_geocode_clears_both(monkeypatch):
-    """Test 14 — coord change + no valid country → both explicitly NULL."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "old-region-99",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
-
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 45.0,
-        "gps_longitude": 0.0,
-        "country_code": None,  # geocode never returned
-        "region_id": None,
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert "country_code" in payload and payload["country_code"] is None
-    assert "region_id" in payload and payload["region_id"] is None
+        return [{"id": "cloud-new"}]
 
 
 def test_new_observation_post_sends_country_but_never_region(monkeypatch):
     """Test 15 — POST for a brand-new observation carries a valid country, never a region."""
-    client = _RecordingClient(existing_cloud_id=None)
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
+    client = _RecordingClient()
     obs = {
         "id": 42,
         "sync_key": "3d6f0a1b-2c4e-4f8a-9b7c-5d6e7f8a9b0c",
@@ -606,6 +542,18 @@ def test_new_observation_post_sends_country_but_never_region(monkeypatch):
     _, payload = client.posts[0]
     assert payload["country_code"] == "NO"
     assert "region_id" not in payload
+
+
+def test_push_observation_refuses_a_linked_row():
+    """D3: ``push_observation`` only creates; a linked row's fields are saved
+    with ``save_observation`` (no PATCH path is left to shape geography)."""
+    client = _RecordingClient()
+    with pytest.raises(cloud_sync.CloudSyncError, match="save_observation"):
+        cloud_sync.SporelyCloudClient.push_observation(
+            client, {"id": 1, "cloud_id": "cloud-1", "country_code": "NO"},
+            remote_obs={"id": "cloud-1", "country_code": "NO"},
+        )
+    assert client.posts == []
 
 
 # ---------------------------------------------------------------------------
@@ -658,7 +606,7 @@ def test_conflict_detects_real_country_change():
         "region_id": None,
         "date": "2026-05-01",
     }
-    diff = cloud_sync._observation_push_diff_fields(local, remote)
+    diff = push_diff_fields(local, remote)
     assert "country_code" in diff
 
 
@@ -678,7 +626,7 @@ def test_conflict_ignores_casing_difference():
         "region_id": "same-region",
         "date": "2026-05-01",
     }
-    diff = cloud_sync._observation_push_diff_fields(local, remote)
+    diff = push_diff_fields(local, remote)
     assert "country_code" not in diff
     assert "region_id" not in diff
 
@@ -688,51 +636,30 @@ def test_conflict_ignores_casing_difference():
 # ---------------------------------------------------------------------------
 
 
-def test_offline_geocode_roundtrip_preserves_cloud_country_and_region(monkeypatch):
+def test_offline_geocode_roundtrip_preserves_cloud_country_and_region(env):
     """Test 20 — an offline unrelated edit must not erase cloud country/region.
 
     Simulates the classic offline scenario:
       * Cloud row has country_code=NO, region_id=cloud-region-42.
-      * Baseline snapshot recorded those values with the same coords.
+      * Baseline recorded those values with the same coords.
       * Desktop is offline (no reverse geocode ran), so local country_code is
         NULL and coords are unchanged.
-      * User edits an unrelated field (notes) and pushes.
+      * User edits an unrelated field (notes) and syncs.
 
-    The push must:
-      * Preserve cloud country_code by omitting it from the payload.
-      * Preserve cloud region_id by omitting it from the payload.
-      * Still send the notes change.
+    The save must send the notes change and no location operation, and the
+    cloud keeps its country and region.
     """
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": "NO",
-        "region_id": "cloud-region-42",
-        "notes": "cloud original",
-        "sharing_scope": "public",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id="cloud-region-42")
+    models.ObservationDB.update_observation(
+        local_id, country_code=None, region_id=None, notes="user edited note", allow_nulls=True,
+    )
 
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.4,
-        "gps_longitude": 10.4,
-        "country_code": None,  # offline, no lookup ran
-        "region_id": None,
-        "notes": "user edited note",
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
+    save = _sync_one_save(cloud)
 
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert "country_code" not in payload, "offline push must not clobber cloud country"
-    assert "region_id" not in payload, "offline push must not clobber cloud region"
-    assert payload.get("notes") == "user edited note"
+    assert save["p_changes"] == {"notes": "user edited note"}
+    assert "p_location" not in save, "offline save must not touch cloud geography"
+    row = cloud.rows[cloud_id]
+    assert (row["country_code"], row["region_id"]) == ("NO", "cloud-region-42")
 
 
 # ---------------------------------------------------------------------------
@@ -740,35 +667,21 @@ def test_offline_geocode_roundtrip_preserves_cloud_country_and_region(monkeypatc
 # ---------------------------------------------------------------------------
 
 
-def test_serialization_noise_in_coords_does_not_erase_geography(monkeypatch):
-    """Float rounding through JSON must not trip the coord-change branch."""
-    remote = {
-        "id": "cloud-1",
-        "desktop_id": 1,
-        "date": "2026-05-01",
-        "gps_latitude": 63.425816,
-        "gps_longitude": 10.412362,
-        "country_code": "NO",
-        "region_id": "cloud-region-42",
-    }
-    _install_snapshot(monkeypatch, "cloud-1", remote)
+def test_serialization_noise_in_coords_does_not_erase_geography(env):
+    """Sub-tolerance coordinate noise is not a move: no set_point, so the
+    server's move rule never clears the cloud country and region."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="NO", region_id="cloud-region-42")
+    models.ObservationDB.update_observation(local_id, notes="edit")
+    # Noise below the 1e-6 comparison tolerance, as a float round trip leaves it.
+    _write_local_raw(local_id, gps_latitude=63.4 + 4e-7)
 
-    obs = {
-        "id": 1,
-        "date": "2026-05-01",
-        # Tiny noise below _OBSERVATION_FLOAT_ABS_TOL — treated as unchanged.
-        "gps_latitude": 63.42581600000000001,
-        "gps_longitude": 10.412362,
-        "country_code": None,
-        "region_id": None,
-        "notes": "edit",
-        "sharing_scope": "public",
-    }
-    client = _run_push(monkeypatch, obs, remote)
-    assert len(client.patches) == 1
-    _, payload = client.patches[0]
-    assert "country_code" not in payload
-    assert "region_id" not in payload
+    save = _sync_one_save(cloud)
+
+    assert save["p_changes"] == {"notes": "edit"}
+    assert "p_location" not in save
+    row = cloud.rows[cloud_id]
+    assert (row["gps_latitude"], row["gps_longitude"]) == (63.4, 10.4)
+    assert (row["country_code"], row["region_id"]) == ("NO", "cloud-region-42")
 
 
 # ---------------------------------------------------------------------------
@@ -907,3 +820,45 @@ def test_no_cached_coordinates_is_treated_as_a_move():
     ObservationDetailsDialog._schedule_location_lookup(dialog)
 
     assert dialog._location_country_code == ""
+
+
+@pytest.mark.parametrize("status", ["denied", "skipped"])
+def test_a_country_edit_without_a_point_keeps_the_recorded_no_location_outcome(env, status):
+    """Codex contract review: a country sent for a cloud row without a point
+    is a no-point ``set_point``, which writes the pair it carries. It carries
+    the cloud's recorded no-location outcome, never NULLs over it."""
+    cloud, local_id, cloud_id = env
+    cloud.edit_from_other_device(
+        cloud_id, gps_latitude=None, gps_longitude=None,
+        location_source="none", location_status=status, country_code=None,
+    )
+    assert _sync(cloud)["errors"] == []
+    cloud.rpcs.clear()
+    cloud.patches.clear()
+    models.ObservationDB.update_observation(local_id, country_code="NO", allow_nulls=True)
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"] == {
+        "op": "set_point", "latitude": None, "longitude": None, "altitude": None,
+        "accuracy": None, "source": "none", "status": status, "country_code": "NO",
+    }
+    row = cloud.rows[cloud_id]
+    assert (row["location_source"], row["location_status"]) == ("none", status)
+    assert row["country_code"] == "NO"
+
+
+def test_a_country_change_takes_the_cleared_region_locally(env):
+    """Codex challenge of the contract fixes: a changed country clears the
+    region on the server (D0 §5.1, §5.2); the acknowledgement applies that
+    companion locally, so the desktop never keeps the old country's region."""
+    cloud, local_id, cloud_id = _linked_with_geography(env, country_code="SE", region_id="region-se")
+    models.ObservationDB.update_observation(local_id, country_code="NO", allow_nulls=True)
+
+    save = _sync_one_save(cloud)
+
+    assert save["p_location"]["op"] == "annotate_point" and save["p_location"]["country_code"] == "NO"
+    assert cloud.rows[cloud_id]["region_id"] is None
+    local = _local(local_id)
+    assert local["country_code"] == "NO" and local["region_id"] is None
+    assert not _is_dirty(local_id)

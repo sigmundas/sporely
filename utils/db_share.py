@@ -1111,6 +1111,10 @@ def import_database_bundle(
                 )
                 if "sync_status" in data or "sync_status" in observation_table_columns:
                     data["sync_status"] = "local"
+                # B2 sync state belongs to this library's own binding.
+                for state_column in ("sync_edit_seq", "sync_link_generation", "sync_held", "sync_child_pending"):
+                    if state_column in data:
+                        data[state_column] = 0
                 if "portable_cloud_identity_pending" in observation_table_columns:
                     data["portable_cloud_identity_pending"] = 1
                 columns = [k for k in data.keys()]

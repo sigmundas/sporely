@@ -364,7 +364,7 @@ def test_cloud_client_rpc_wrappers_use_exact_stage3_parameters(
     client = SporelyCloudClient.__new__(SporelyCloudClient)
     calls = []
     monkeypatch.setattr(
-        client, "_rpc", lambda name, body: calls.append((name, body)) or {"ok": True}
+        client, "_rpc", lambda name, body, **_write_kw: calls.append((name, body)) or {"ok": True}
     )
 
     result = getattr(client, method)({"id": "entity-1"}, 7, **extra)
@@ -498,7 +498,7 @@ def test_pull_only_blocks_reference_writes_through_generic_rpc():
         def __init__(self):
             self.calls = []
 
-        def _rpc(self, name, payload=None):
+        def _rpc(self, name, payload=None, **_write_kw):
             self.calls.append((name, payload))
             return {"status": "created", "row": {}}
 
@@ -517,7 +517,7 @@ def test_pull_only_blocks_reference_writes_through_generic_rpc():
 
 def test_pull_only_generic_rpc_allows_only_named_read_contracts():
     class RpcClient:
-        def _rpc(self, name, payload=None):
+        def _rpc(self, name, payload=None, **_write_kw):
             return {"name": name, "payload": payload}
 
     client = PullOnlyCloudClient(RpcClient())

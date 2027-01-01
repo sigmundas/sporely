@@ -22,6 +22,7 @@ from __future__ import annotations
 import pytest
 
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_reads  # noqa: E402
 from utils.cloud_sync import (
     _IMG_PUSH_COLS,
     _SNAPSHOT_IMG_FIELDS,
@@ -33,6 +34,9 @@ from utils.cloud_sync import (
     _remote_image_payload,
     _split_legacy_sample_type_into_source,
 )
+
+# (Direct calls of the child writers, outside a push: conftest.)
+pytestmark = pytest.mark.usefixtures("direct_child_writes")
 
 
 # ---------------------------------------------------------------------------
@@ -76,14 +80,6 @@ def test_local_image_snapshot_diff_detects_sample_source_change():
     assert baseline["sample_source"] == "Hymenium"
     assert current["sample_source"] == "Stipe"
     assert changes["metadata_changed_keys"] == ["cloud:cloud-image-42"]
-
-
-def test_image_metadata_only_fields_include_sample_source():
-    """sample_source is a descriptive tag — it must patch via metadata-only
-    sync, not force a byte re-upload."""
-    from utils.cloud_sync import _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_source" in _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_type" in _IMAGE_METADATA_ONLY_FIELDS
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +139,7 @@ def test_split_never_puts_spore_print_back_on_condition():
 
 
 class _FakeCloudClient:
+    get_observation_child_inventory = inventory_from_reads
     def __init__(self, *, supports_sample_source: bool, remote_sample_source: str | None = None):
         self._supports_sample_source = supports_sample_source
         self._remote_sample_source = remote_sample_source
@@ -478,16 +475,6 @@ def test_metadata_only_microscope_anchor_null_local_omits_sample_source():
     assert payload["sample_type"] is None
 
 
-def test_metadata_only_field_list_carries_sample_source():
-    """The classifier that decides "metadata-only image sync" (no byte upload,
-    just a PATCH) must include sample_source. Otherwise a lone sample_source
-    change on a microscope anchor would force a byte re-upload attempt on
-    a row whose local file isn't slated for cloud storage."""
-    from utils.cloud_sync import _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_source" in _IMAGE_METADATA_ONLY_FIELDS
-    assert "sample_type" in _IMAGE_METADATA_ONLY_FIELDS
-
-
 def test_local_media_signature_includes_sample_source_for_signature_drift_detection():
     """The local media signature must include sample_source so a local edit
     to that column triggers the dirty-detection path. Verified via SQL by
@@ -518,16 +505,15 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: True)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}),
     )
     monkeypatch.setattr(
         client,
         "_post",
-        lambda path, payload: posted.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-new"}],
+        lambda path, payload, **_write_kw: posted.append({"path": path, "payload": dict(payload)}) or [{"id": "cloud-new"}],
     )
 
     cloud_id = client.push_image_metadata(
@@ -546,7 +532,7 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
         # No storage_path — metadata-only anchor. push_image_metadata still
         # emits the PATCH; the caller is responsible for gating byte upload.
         "",
-        remote_row={"id": "cloud-3124", "observation_id": "cloud-obs-631"},
+        remote_row={"id": "cloud-3124", "row_version": 1, "observation_id": "cloud-obs-631"},
     )
 
     assert cloud_id == "cloud-3124"
@@ -555,7 +541,7 @@ def test_push_image_metadata_patches_sample_source_without_uploading_bytes(monke
     assert len(posted) == 0
 
     body = patched[0]["payload"]
-    assert body["deleted_at"] is None
+    assert "deleted_at" not in body        # S4: a live row only; never restored by a metadata write
     assert body["sample_type"] == "Fresh"
     assert body["sample_source"] == "hymenium", (
         f"PATCH must carry lowercase cloud canonical; got {body.get('sample_source')!r}"
@@ -577,18 +563,17 @@ def test_push_image_metadata_drops_sample_source_when_cloud_lacks_column(monkeyp
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *a, **kw: None)
     monkeypatch.setattr(
         client,
         "_patch",
-        lambda path, payload: patched.append({"path": path, "payload": dict(payload)}) or [],
+        lambda path, payload, **_write_kw: patched.append({"path": path, "payload": dict(payload)}),
     )
 
     client.push_image_metadata(
         {"id": 871, "filepath": "/tmp/x.jpg", "sort_order": 0, "sample_source": "Hymenium"},
         "cloud-obs-631",
         "",
-        remote_row={"id": "cloud-3124", "observation_id": "cloud-obs-631"},
+        remote_row={"id": "cloud-3124", "row_version": 1, "observation_id": "cloud-obs-631"},
     )
     assert len(patched) == 1
     assert "sample_source" not in patched[0]["payload"]
@@ -597,8 +582,10 @@ def _store_image_baseline(obs_cloud_id, image_ids):
     """A stored sync baseline that knows these linked images, so pushes of
     existing rows take the three-way path, not the no-baseline refusal."""
     import json
+    from tests.sync_state_helpers import linked_observation_for
     from utils.cloud_sync_impl import baseline as _baseline_mod
 
+    linked_observation_for(str(obs_cloud_id))
     _baseline_mod._store_cloud_observation_snapshot(str(obs_cloud_id), json.dumps({
         "schema_version": 2, "observation": {"id": str(obs_cloud_id)},
         "images": [{"id": str(i)} for i in image_ids], "measurements": [],

@@ -6,6 +6,8 @@ data. One observation with a microscope image, selected, so Edit is enabled.
 """
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 
 from ..context import ReviewContext
@@ -69,11 +71,13 @@ def _rail(context: ReviewContext, *, size: tuple[int, int], open_drawer: bool) -
     return window
 
 
-def _staged(context: ReviewContext, *, theme_dark: bool = False) -> QWidget:
+def _staged(
+    context: ReviewContext, *, theme_dark: bool = False, size=(1500, 950), click_unsaved: bool = False,
+) -> QWidget:
     """Mål's shared strip with two unsaved images first (stage 9c's staged section)."""
     from database.models import ImageDB
 
-    window = _window(context, page="measure_tab", size=(1500, 950))
+    window = _window(context, page="measure_tab", size=size)
     profile = review_profile(context)
     observation_id = int(window.active_observation_id)
     for n in range(4):
@@ -87,6 +91,9 @@ def _staged(context: ReviewContext, *, theme_dark: bool = False) -> QWidget:
     ]
     window.measure_gallery.set_staged_items(observation_id, staged)
     _settle(0.5)
+    if click_unsaved:
+        QTest.mouseClick(window.measure_gallery._frames[1], Qt.LeftButton)
+        _settle(0.3)
     return window
 
 
@@ -181,6 +188,8 @@ def _images_files(context: ReviewContext, *, size: tuple[int, int] = (1500, 950)
         editor._select_image(index)
     else:
         editor._select_image(len(editor.import_results) - 1)
+        if state == "new-microscope":
+            QTest.mouseClick(editor.micro_radio, Qt.LeftButton)
         if state == "info":
             editor._toggle_info_drawer()
     _settle(0.6)
@@ -406,6 +415,17 @@ def register_mode_bar_scenarios(registry: ScenarioRegistry) -> None:
     )
     registry.register(
         ReviewScenario(
+            id="images.files-new-microscope",
+            group="mode-bar",
+            title="Bilder › Files and SD card, a new photo made a microscope photo (nb)",
+            description="No AI crop rectangle: that is only for field photos.",
+            build=lambda context: _images_files(context, state="new-microscope"),
+            viewport=(1500, 950),
+            locale="nb_NO",
+        )
+    )
+    registry.register(
+        ReviewScenario(
             id="images.files-info",
             group="mode-bar",
             title="Bilder › Files and SD card, Info drawer (nb)",
@@ -451,6 +471,23 @@ def register_mode_bar_scenarios(registry: ScenarioRegistry) -> None:
                 build=lambda context: _staged(context),
                 viewport=(1500, 950),
                 locale="nb_NO",
+                theme=theme,
+            )
+        )
+    for suffix, locale, theme, size in (
+        ("", "nb_NO", "light", (1500, 950)),
+        ("-small-dark-de", "de_DE", "dark", (1100, 720)),
+        ("-sv", "sv_SE", "light", (1100, 720)),
+    ):
+        registry.register(
+            ReviewScenario(
+                id=f"image-strip.unsaved-clicked{suffix}",
+                group="mode-bar",
+                title=f"Mål: an unsaved photo in the strip was clicked ({locale[:2]}, {theme})",
+                description="The image area says it must be saved first and offers the page where that is done.",
+                build=lambda context, size=size: _staged(context, size=size, click_unsaved=True),
+                viewport=size,
+                locale=locale,
                 theme=theme,
             )
         )

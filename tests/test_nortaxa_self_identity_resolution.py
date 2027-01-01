@@ -408,114 +408,208 @@ def test_artsorakel_scientific_name_id_is_the_prediction_id():
 
 
 # ── Sync consequence ─────────────────────────────────────────────────────────
+#
+# D3: the identity reaches the cloud only as ``save_observation``'s
+# ``p_identity`` (D0 §4). The server owns the release decision: a concept its
+# active release lacks is answered ``preserved_unresolved`` (a non-Sporely
+# tuple with the ``external_unresolved`` fallback) or ``refused``; the desktop
+# keeps its proven identity and records the settled pair
+# (``utils/cloud_sync_impl/identity_refusals.py``). Real ``sync_all`` against
+# the D0 server fake (harness in ``test_live_provider_identity_resolution``).
+
+#: The scoped cloud release: COL concepts only, no NorTaxa-only concept.
+CLOUD_RELEASE = {7821, 40673}
+_TUPLE_52330 = {"source_system": "nortaxa", "namespace": "nortaxa_taxon_id",
+                "external_id": "52330", "raw_external_id": "NBIC:52330"}
+_SET_624659 = {"action": "set_sporely", "sporely_taxon_id": 624659, "genus": "Panaeolina",
+               "species": "foenisecii", "common_name": None, "provider": _TUPLE_52330,
+               "fallback": "external_unresolved"}
 
 
-def _refusing_client(code="22023",
-                     message="sporely_taxon_id 624659 is missing from the active taxonomy-v2 release"):
-    """The push client, with the guarded RPC refusing the concept like the server."""
-    from tests.test_live_provider_identity_resolution import _push_client
-    from utils.cloud_sync_impl.errors import CloudWriteRejectedError
-
-    client = _push_client()
-
-    def rpc(name, payload):
-        client.rpcs.append((name, dict(payload)))
-        if payload.get("p_sporely_taxon_id") is not None:
-            raise CloudWriteRejectedError(
-                f"RPC {name} failed", status_code=400, code=code, message=message)
-    client._rpc = rpc
-    return client
-
-
-_RESOLVED_PAYLOAD = {
-    "p_sporely_taxon_id": 624659, "p_identity_state": "sporely_v2", "p_source_system": "nortaxa",
-    "p_namespace": "nortaxa_taxon_id", "p_external_id": "52330", "p_raw_external_id": "NBIC:52330",
-    "p_write_name": False, "p_genus": None, "p_species": None, "p_common_name": None}
-
-
-def _self_resolved_row():
-    resolved = _provider("NBIC:52330", "Panaeolina foenisecii").resolved_to(
+def _self_resolved():
+    return _provider("NBIC:52330", "Panaeolina foenisecii").resolved_to(
         624659, provenance=f"taxonomy_v2:tax-2026.10.07-01:{SELF}")
-    return {"id": 1, "cloud_id": "917", "date": "2026-10-18", "genus": "Panaeolina",
-            "species": "foenisecii", **resolved.to_row()}
 
 
-def test_a_concept_missing_from_the_cloud_release_preserves_its_tuple_instead_of_failing():
-    """The scoped cloud release lacks every NorTaxa-only concept. The refusal
-    must not fail the observation's push; the row's own NorTaxa tuple is kept
-    in the cloud as external_unresolved, and the name is not touched."""
-    client = _refusing_client()
-    remote = {"id": 917, "genus": "Panaeolina", "species": "foenisecii",
-              "selected_sporely_taxon_id": None, "taxon_identity_state": None}
-    client.push_observation(_self_resolved_row(), remote_obs=remote)
-    assert client.rpcs == [
-        ("set_observation_identification_v2", {**_RESOLVED_PAYLOAD, "p_observation_id": 917}),
-        ("set_observation_identification_v2", {
-            "p_observation_id": 917, "p_sporely_taxon_id": None,
-            "p_identity_state": "external_unresolved", "p_source_system": "nortaxa",
-            "p_namespace": "nortaxa_taxon_id", "p_external_id": "52330",
-            "p_raw_external_id": "NBIC:52330", "p_write_name": False,
-            "p_genus": None, "p_species": None, "p_common_name": None}),
-    ]
+@pytest.fixture
+def cloud(tmp_path, monkeypatch, artifact):
+    """A synced desktop whose installed release is the synthetic artifact,
+    and a cloud whose release lacks 624659."""
+    from tests.test_live_provider_identity_resolution import _cloud_class, sync_profile
+
+    sync_profile(tmp_path, monkeypatch, artifact=artifact)
+    fake = _cloud_class()(first_id=917)
+    fake.saves.release_taxa = set(CLOUD_RELEASE)
+    return fake
 
 
-def test_a_tuple_the_cloud_already_holds_is_not_rewritten():
-    client = _refusing_client()
-    remote = {"id": 917, "genus": "Panaeolina", "species": "foenisecii",
-              "selected_sporely_taxon_id": None, "taxon_identity_state": "external_unresolved",
-              "taxon_identity_source_system": "nortaxa", "taxon_identity_namespace": "nortaxa_taxon_id",
-              "taxon_identity_external_id": "52330", "taxon_identity_raw_external_id": "NBIC:52330"}
-    client.push_observation(_self_resolved_row(), remote_obs=remote)
-    assert [name for name, _ in client.rpcs] == ["set_observation_identification_v2"]
+def _refusal_record(cloud_id):
+    from utils.cloud_sync_impl.identity_refusals import _load_identity_release_refusal
+
+    return _load_identity_release_refusal(cloud_id)
 
 
-def test_a_picker_selected_concept_missing_from_the_cloud_stays_local_without_failing():
-    client = _refusing_client()
+def _local_identity(local_id) -> TaxonIdentity:
+    from database import models
+
+    return TaxonIdentity.from_row(models.ObservationDB.get_observation(local_id))
+
+
+def test_a_concept_missing_from_the_cloud_release_preserves_its_tuple_instead_of_failing(cloud):
+    """The scoped cloud release lacks every NorTaxa-only concept. The desktop
+    sends its concept with the tuple and the fallback; the server keeps the
+    tuple as external_unresolved; the push does not fail, the name is not
+    touched, the local proven identity stays, and the settled pair is
+    recorded so the next sync sends nothing."""
+    from tests.test_live_provider_identity_resolution import commit_identity, linked_observation, run_sync
+
+    local_id, cloud_id = linked_observation(cloud, name="Panaeolina foenisecii", date="2026-10-18")
+    since = len(cloud.rpcs)
+    commit_identity(local_id, _self_resolved())
+    assert run_sync(cloud)["errors"] == []
+
+    assert cloud.identity_saves(since) == [_SET_624659]
+    row = cloud.rows[cloud_id]
+    assert (row["selected_sporely_taxon_id"], row["taxon_identity_state"], row["taxon_identity_source_system"],
+            row["taxon_identity_namespace"], row["taxon_identity_external_id"],
+            row["taxon_identity_raw_external_id"]) == (
+        None, "external_unresolved", "nortaxa", "nortaxa_taxon_id", "52330", "NBIC:52330")
+    assert (row["genus"], row["species"]) == ("Panaeolina", "foenisecii")
+    local = _local_identity(local_id)
+    assert (local.sporely_taxon_id, local.identity_proof) == (624659, PROOF_EXTERNAL_ID_RESOLUTION)
+    assert _refusal_record(cloud_id) == {"local": "sporely:624659|nortaxa:nortaxa_taxon_id:52330",
+                                         "cloud": "external:nortaxa:nortaxa_taxon_id:52330"}
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.sent_saves(since) == []
+    assert cloud.identity_outside_save() == [] and cloud.other_rpcs() == []
+
+
+def test_a_tuple_the_cloud_already_holds_is_not_rewritten(cloud):
+    """The cloud already holds the tuple unresolved: the desktop's concept is
+    offered once, the server preserves what is there, and the row is not
+    written (its version does not move)."""
+    from tests.test_live_provider_identity_resolution import commit_identity, linked_observation, run_sync
+
+    local_id, cloud_id = linked_observation(cloud, name="Panaeolina foenisecii", date="2026-10-18")
+    cloud.edit_elsewhere(cloud_id, selected_sporely_taxon_id=None, taxon_identity_state="external_unresolved",
+                         taxon_identity_source_system="nortaxa", taxon_identity_namespace="nortaxa_taxon_id",
+                         taxon_identity_external_id="52330", taxon_identity_raw_external_id="NBIC:52330")
+    assert run_sync(cloud)["errors"] == []
+    before = dict(cloud.rows[cloud_id])
+    since = len(cloud.rpcs)
+    commit_identity(local_id, _self_resolved())
+    assert run_sync(cloud)["errors"] == []
+
+    assert cloud.identity_saves(since) == [_SET_624659]
+    assert cloud.rows[cloud_id] == before
+    assert _refusal_record(cloud_id)["cloud"] == "external:nortaxa:nortaxa_taxon_id:52330"
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.sent_saves(since) == []
+
+
+def test_a_picker_selected_concept_missing_from_the_cloud_stays_local_without_failing(cloud):
+    """A picker selection carries no provider tuple to fall back to: the
+    server refuses it, the push does not fail, nothing is written to the
+    cloud row, and the selection stays local, recorded as refused."""
+    from tests.test_live_provider_identity_resolution import commit_identity, linked_observation, run_sync
+
+    local_id, cloud_id = linked_observation(cloud, name="Panaeolina foenisecii", date="2026-10-18")
+    before = dict(cloud.rows[cloud_id])
+    since = len(cloud.rpcs)
     picked = TaxonIdentity.from_taxonomy_v2_artifact(624659, scientific_name="Panaeolina foenisecii",
                                                      rank="species")
-    row = {"id": 1, "cloud_id": "917", "date": "2026-10-18", "genus": "Panaeolina",
-           "species": "foenisecii", **picked.to_row()}
-    remote = {"id": 917, "genus": "Panaeolina", "species": "foenisecii",
-              "selected_sporely_taxon_id": None, "taxon_identity_state": None}
-    client.push_observation(row, remote_obs=remote)
-    assert [name for name, _ in client.rpcs] == ["set_observation_selected_taxon_v2"]
+    commit_identity(local_id, picked)
+    assert run_sync(cloud)["errors"] == []
+
+    sent, name_only = cloud.identity_saves(since)
+    assert (sent["action"], sent["sporely_taxon_id"]) == ("set_sporely", 624659)
+    assert "fallback" not in sent and sent["provider"]["source_system"] == "sporely"
+    # After the refusal the rest goes at the same version: here only the
+    # name, as a plain-name identity (the cloud holds no concept to clear).
+    assert name_only == {"action": "clear", "genus": "Panaeolina", "species": "foenisecii", "common_name": None}
+    assert cloud.rows[cloud_id] == before
+    local = _local_identity(local_id)
+    assert (local.sporely_taxon_id, local.identity_proof) == (624659, PROOF_TAXONOMY_V2_ARTIFACT)
+    assert _refusal_record(cloud_id) == {"local": "sporely:624659", "cloud": ""}
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.identity_saves(since) == []
 
 
-def test_a_new_observation_preserves_its_tuple_once_after_the_create():
-    """The create path (``push_observation`` for a new row) syncs identity with
-    ``remote_obs=None`` right after the insert; the refusal must not fail it."""
-    client = _refusing_client()
-    client._sync_observation_selected_taxon("917", _self_resolved_row(), remote_obs=None)
-    assert [name for name, _ in client.rpcs] == [
-        "set_observation_identification_v2", "set_observation_identification_v2"]
+def test_a_new_observation_preserves_its_tuple_once_after_the_create(cloud):
+    """A new observation is created without its identity; the identity
+    follows as one versioned save at version 1 (D0 §10), and the server's
+    preserved_unresolved does not fail the create."""
+    from database import models
+    from tests.test_live_provider_identity_resolution import run_sync
+
+    local_id = models.ObservationDB.create_observation(
+        date="2026-10-18", genus="Panaeolina", species="foenisecii", **_self_resolved().to_row())
+    assert run_sync(cloud)["errors"] == []
+
+    cloud_id = str(models.ObservationDB.get_observation(local_id)["cloud_id"])
+    (post,) = cloud.posts
+    assert post.get("selected_sporely_taxon_id") is None and post.get("taxon_identity_external_id") is None
+    saves = cloud.sent_saves()
+    assert [s["p_identity"] for s in saves] == [_SET_624659]
+    assert saves[0]["p_expected_row_version"] == 1
+    row = cloud.rows[cloud_id]
+    assert (row["selected_sporely_taxon_id"], row["taxon_identity_state"], row["taxon_identity_external_id"]) == (
+        None, "external_unresolved", "52330")
+    assert _local_identity(local_id).sporely_taxon_id == 624659
+    since = len(cloud.rpcs)
+    assert run_sync(cloud)["errors"] == []
+    assert cloud.sent_saves(since) == []
 
 
-@pytest.mark.parametrize("code, message", [
-    ("42501", "observation not found or caller does not own it"),
-    ("22023", "an external_unresolved identity cannot carry a selected_sporely_taxon_id"),
+@pytest.mark.parametrize("status, code, hint, message", [
+    (403, "42501", "not_owner", "observation not found or caller does not own it"),
+    (400, "22023", "invalid_identity", "an external_unresolved identity cannot carry a selected_sporely_taxon_id"),
 ])
-def test_any_other_refusal_still_fails_the_push(code, message):
+def test_any_other_refusal_still_fails_the_push(cloud, status, code, hint, message):
+    """Only the release decision is an answer the push survives; any other
+    rejection of the identity save fails the observation's push: an error
+    is reported, the cloud row is not written and the row is not synced."""
+    from database import models
+    from tests.test_live_provider_identity_resolution import commit_identity, linked_observation, run_sync
     from utils.cloud_sync_impl.errors import CloudWriteRejectedError
 
-    client = _refusing_client(code=code, message=message)
-    remote = {"id": 917, "genus": "Panaeolina", "species": "foenisecii",
-              "selected_sporely_taxon_id": None, "taxon_identity_state": None}
-    with pytest.raises(CloudWriteRejectedError):
-        client.push_observation(_self_resolved_row(), remote_obs=remote)
-    assert [name for name, _ in client.rpcs] == ["set_observation_identification_v2"]
+    local_id, cloud_id = linked_observation(cloud, name="Panaeolina foenisecii", date="2026-10-18")
+    before = dict(cloud.rows[cloud_id])
+    commit_identity(local_id, _self_resolved())
+    sent = []
+
+    def rejecting(request):
+        sent.append(request.params())
+        raise CloudWriteRejectedError("RPC save_observation failed", status_code=status, code=code,
+                                      message=message, hint=hint)
+    cloud.save_observation_rpc = rejecting
+
+    result = run_sync(cloud)
+    assert [p["p_identity"] for p in sent] == [_SET_624659]
+    assert result["errors"], result
+    assert cloud.rows[cloud_id] == before
+    assert models.ObservationDB.get_observation(local_id)["sync_status"] != "synced"
+    assert _refusal_record(cloud_id) == {}
 
 
-def test_a_self_resolved_identity_pushes_its_own_concept_id_through_the_rpc():
+def test_a_self_resolved_identity_sends_its_own_concept_id_in_the_save(cloud):
     """With its NorTaxa tuple and the verbatim Artsorakel value, so another
     desktop can verify it (``_verified_cloud_selection``)."""
-    from tests.test_live_provider_identity_resolution import _push_client
+    from tests.test_live_provider_identity_resolution import commit_identity, linked_observation, run_sync
 
-    resolved = _provider("NBIC:52330", "Panaeolina foenisecii").resolved_to(
-        624659, provenance=f"taxonomy_v2:tax-2026.10.07-01:{SELF}")
-    row = {"id": 1, "cloud_id": "917", "date": "2026-10-18", "genus": "Panaeolina",
-           "species": "foenisecii", **resolved.to_row()}
-    remote = {"id": 917, "genus": "Panaeolina", "species": "foenisecii",
-              "selected_sporely_taxon_id": None, "taxon_identity_state": None}
-    client = _push_client()
-    client.push_observation(row, remote_obs=remote)
-    assert client.rpcs == [("set_observation_identification_v2", {**_RESOLVED_PAYLOAD, "p_observation_id": 917})]
+    cloud.saves.release_taxa = None  # a cloud release holding the concept
+    local_id, cloud_id = linked_observation(cloud, name="Panaeolina foenisecii", date="2026-10-18")
+    since = len(cloud.rpcs)
+    commit_identity(local_id, _self_resolved())
+    assert run_sync(cloud)["errors"] == []
+
+    assert cloud.identity_saves(since) == [_SET_624659]
+    row = cloud.rows[cloud_id]
+    assert (row["selected_sporely_taxon_id"], row["taxon_identity_state"], row["taxon_identity_source_system"],
+            row["taxon_identity_namespace"], row["taxon_identity_external_id"],
+            row["taxon_identity_raw_external_id"]) == (
+        624659, "sporely_v2", "nortaxa", "nortaxa_taxon_id", "52330", "NBIC:52330")
+    assert _refusal_record(cloud_id) == {}

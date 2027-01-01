@@ -1,4 +1,4 @@
-"""Local spore-mosaic signature: compute, load, store, clear and currency check.
+"""The digest of the public spore mosaic's local inputs (``job_inputs``).
 
 The signature records local mosaic inputs only; it never proves remote upload
 completeness, and publication selection is not part of it.
@@ -12,10 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import sqlite3
 from pathlib import Path
 
-from database.schema import get_connection, get_images_dir
+from database.schema import get_images_dir
 
 
 def _canonical_signature_value(value):
@@ -171,144 +170,3 @@ def _local_spore_mosaic_signature(
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'))
     return hashlib.sha1(canonical.encode('utf-8')).hexdigest()
-
-
-def _load_spore_mosaic_eligible_rows(cursor, obs_local_id: int) -> list[dict]:
-    """The measurement rows that feed the public spore mosaic.
-
-    Single source of the eligibility query, shared by the mosaic pusher and by
-    `_current_local_mosaic_signature`, so the rows a signature is computed over
-    can never drift from the rows the mosaic is rendered from. The cursor's
-    connection must use `sqlite3.Row`.
-    """
-    cursor.execute(
-        '''
-        SELECT m.id, m.image_id, m.length_um, m.width_um, m.measurement_type,
-               m.p1_x, m.p1_y, m.p2_x, m.p2_y,
-               m.p3_x, m.p3_y, m.p4_x, m.p4_y,
-               m.gallery_rotation, m.cloud_id,
-               i.cloud_id                 AS image_cloud_id,
-               i.filepath                 AS image_filepath,
-               i.scale_microns_per_pixel  AS scale_microns_per_pixel,
-               i.resample_scale_factor    AS resample_scale_factor
-        FROM spore_measurements m
-        JOIN images i ON i.id = m.image_id
-        WHERE i.observation_id = ?
-          AND i.image_type = 'microscope'
-          AND i.cloud_id IS NOT NULL
-          AND m.cloud_id IS NOT NULL
-          AND m.length_um IS NOT NULL
-          AND m.width_um  IS NOT NULL
-          AND m.p1_x IS NOT NULL AND m.p1_y IS NOT NULL
-          AND m.p2_x IS NOT NULL AND m.p2_y IS NOT NULL
-          AND (
-            m.measurement_type IS NULL
-            OR m.measurement_type = ''
-            OR lower(m.measurement_type) IN ('manual', 'spore', 'spores')
-          )
-        ORDER BY m.id
-        ''',
-        (obs_local_id,),
-    )
-    return [dict(r) for r in cursor.fetchall()]
-
-
-def _current_local_mosaic_signature(obs_local_id: int) -> str:
-    """The mosaic signature the pusher would compute right now, or ''.
-
-    Mirrors the pusher's own gates: a non-public observation or one with no
-    eligible measurements has no mosaic, hence no signature.
-    """
-    if obs_local_id <= 0:
-        return ''
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            'SELECT spore_data_visibility FROM observations WHERE id = ?',
-            (obs_local_id,),
-        )
-        obs_row = cursor.fetchone()
-        if obs_row is None:
-            return ''
-        observation_row = dict(obs_row)
-        visibility = str(observation_row.get('spore_data_visibility') or 'public').strip().lower()
-        if visibility != 'public':
-            return ''
-        rows = _load_spore_mosaic_eligible_rows(cursor, obs_local_id)
-    finally:
-        conn.close()
-    if not rows:
-        return ''
-    return _local_spore_mosaic_signature(obs_local_id, rows, observation_row)
-
-
-def _local_mosaic_signature_is_current(obs_local_id: int) -> bool:
-    """True when the stored mosaic signature matches the current inputs."""
-    try:
-        stored = _load_local_mosaic_signature(obs_local_id)
-        return bool(stored) and _current_local_mosaic_signature(obs_local_id) == stored
-    except Exception:
-        return False
-
-
-def _load_local_mosaic_signature(obs_local_id: int) -> str:
-    """Read the cached signature from `observations.mosaic_signature`.
-
-    Missing column (older DB that hasn't run init/migration) is treated as
-    "no cached signature" so the mosaic pusher still rebuilds cleanly.
-    """
-    if obs_local_id <= 0:
-        return ''
-    conn = get_connection()
-    try:
-        cursor = conn.execute(
-            'SELECT mosaic_signature FROM observations WHERE id = ?',
-            (int(obs_local_id),),
-        )
-        row = cursor.fetchone()
-    except sqlite3.OperationalError:
-        return ''
-    finally:
-        conn.close()
-    if row is None:
-        return ''
-    return str(row[0] or '').strip()
-
-
-def _store_local_mosaic_signature(obs_local_id: int, signature: str) -> None:
-    """Persist the freshly-computed signature.
-
-    Only called on successful mosaic upload + tile rewrite so partial
-    failures never poison the cache.
-    """
-    if obs_local_id <= 0 or not signature:
-        return
-    conn = get_connection()
-    try:
-        conn.execute(
-            'UPDATE observations SET mosaic_signature = ? WHERE id = ?',
-            (str(signature).strip(), int(obs_local_id)),
-        )
-        conn.commit()
-    except sqlite3.OperationalError:
-        pass
-    finally:
-        conn.close()
-
-
-def _clear_local_mosaic_signature(obs_local_id: int) -> None:
-    if obs_local_id <= 0:
-        return
-    conn = get_connection()
-    try:
-        conn.execute(
-            'UPDATE observations SET mosaic_signature = NULL WHERE id = ?',
-            (int(obs_local_id),),
-        )
-        conn.commit()
-    except sqlite3.OperationalError:
-        pass
-    finally:
-        conn.close()

@@ -637,6 +637,23 @@ class ImageGalleryWidget(QGroupBox):
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render_next_batch)
+        # The short retries below reuse one timer each, owned by the gallery.
+        # A QTimer.singleShot(ms > 0, callable) creates a Python QTimer that
+        # deletes itself after it fires. Chains of them (dozens at once while
+        # thumbnails render) were the object being destroyed in every native
+        # abort of the Linux test run (heap corruption caught in
+        # Shiboken::Object::destroy). These timers also stop with the
+        # gallery, so no retry reaches a deleted scroll bar.
+        self._center_retry_timer = QTimer(self)
+        self._center_retry_timer.setSingleShot(True)
+        self._center_retry_timer.setInterval(16)
+        self._center_retry_timer.timeout.connect(self._retry_center_request)
+        self._center_retry: tuple[int, object, int] | None = None
+        self._scroll_follow_timer = QTimer(self)
+        self._scroll_follow_timer.setSingleShot(True)
+        self._scroll_follow_timer.timeout.connect(self._on_scroll_follow_tick)
+        self._scroll_follow: tuple[str, int | None, bool] | None = None
+        self._scroll_follow_retries = 0
         self._observation_load_generation = 0
         self._observation_loaders: set[_ObservationGalleryLoader] = set()
         self._content = QWidget(self)
@@ -780,6 +797,10 @@ class ImageGalleryWidget(QGroupBox):
         """The observation whose images the strip shows, if it shows one."""
         return self._shown_observation_id
 
+    def shown_items(self) -> list[dict]:
+        """The photos in the strip's order, unsaved ones first."""
+        return list(self._items)
+
     def set_staged_items(
         self, observation_id: int, items: Iterable[dict], *, render: bool = True, source: str = "live",
     ) -> None:
@@ -913,7 +934,19 @@ class ImageGalleryWidget(QGroupBox):
         self._center_request_key = key
         QTimer.singleShot(0, lambda gen=generation, requested_key=key: self._center_on_key_if_current(gen, requested_key))
 
+    def _schedule_center_retry(self, generation: int, key, retries: int) -> None:
+        # One pending retry is enough: a newer request has a newer generation.
+        self._center_retry = (generation, key, retries)
+        self._center_retry_timer.start()
+
+    def _retry_center_request(self) -> None:
+        request, self._center_retry = self._center_retry, None
+        if request is not None:
+            self._center_on_key_if_current(*request)
+
     def _center_on_key_if_current(self, generation: int, key, retries: int = 3) -> None:
+        if not isValid(self):
+            return  # queued before the gallery was deleted
         if generation != self._center_request_generation or key != self._center_request_key:
             return
         if not self._scroll:
@@ -926,10 +959,7 @@ class ImageGalleryWidget(QGroupBox):
             # will land on scroll=0 whenever the target isn't in the first
             # batch.
             if retries > 0:
-                QTimer.singleShot(
-                    16,
-                    lambda gen=generation, k=key, r=retries - 1: self._center_on_key_if_current(gen, k, r),
-                )
+                self._schedule_center_retry(generation, key, retries - 1)
             return
         scrollbar = self._scroll.horizontalScrollBar()
         viewport = self._scroll.viewport()
@@ -954,10 +984,7 @@ class ImageGalleryWidget(QGroupBox):
         frame_geometry = _layout_geometry(frame)
         if frame_geometry.width() <= 0 and retries > 0:
             # Layout hasn't settled yet — try again shortly.
-            QTimer.singleShot(
-                16,
-                lambda gen=generation, k=key, r=retries - 1: self._center_on_key_if_current(gen, k, r),
-            )
+            self._schedule_center_retry(generation, key, retries - 1)
             return
         index = self._index_for_key(key)
         previous_frame = self._frames[index - 1] if index is not None and index > 0 and index - 1 < len(self._frames) else None
@@ -1001,7 +1028,7 @@ class ImageGalleryWidget(QGroupBox):
             0,
             lambda sb=scrollbar, t=target: (
                 sb.setValue(max(int(sb.minimum()), min(int(sb.maximum()), int(t))))
-                if sb is not None else None
+                if sb is not None and isValid(sb) else None
             ),
         )
 
@@ -1711,11 +1738,12 @@ class ImageGalleryWidget(QGroupBox):
         previous_id = self._selected_id
         previous_frame = self._frame_for_key(previous_id) if previous_id is not None else None
         new_frame = self._frame_for_key(image_id) if image_id is not None else None
-        was_multi = len(self._selected_keys) > 1
+        # Several photos, or an unsaved one (its key is its path, not an id).
+        others_marked = bool(self._selected_keys - {previous_id})
         self._selected_id = image_id
         self._selected_keys = set(current_keys)
         self._last_clicked_index = self._index_for_key(image_id)
-        if was_multi:
+        if others_marked:
             self._apply_selection_styles()  # unmark every frame of the old selection
         elif previous_frame is not None and previous_id != image_id:
             self._set_frame_selected_state(previous_frame, False)
@@ -1822,6 +1850,52 @@ class ImageGalleryWidget(QGroupBox):
             return
         self._render_next_batch()
 
+    def _update_cloud_badge(self, frame: QFrame, item: dict) -> None:
+        """Show the item's cloud state on its thumbnail, replacing the badge there."""
+        old_badge = getattr(frame, "cloud_badge", None)
+        if old_badge is not None:
+            frame.cloud_badge_layout.removeWidget(old_badge)
+            old_badge.hide()
+            old_badge.deleteLater()
+        frame.cloud_badge = None
+        if not self._cloud_badge_visible(item):
+            return
+        badge = QLabel()
+        badge.setFixedSize(26, 26)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet("QLabel { background-color: transparent; border: none; }")
+        badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        if self._cloud_state_for_item(item) == CLOUD_IMAGE_STATE_DELETE_PENDING:
+            badge.setPixmap(_cloud_delete_pending_icon().pixmap(QSize(24, 24)))
+            badge.setToolTip(
+                self.tr(
+                    "Cloud copy marked for deletion. "
+                    "Sync to apply the change to Cloud."
+                )
+            )
+        else:
+            badge.setPixmap(_cloud_status_icon().pixmap(QSize(24, 24)))
+            badge.setToolTip(self.tr("Uploaded to Sporely Cloud"))
+        frame.cloud_badge_layout.addWidget(badge, 0, 0, alignment=Qt.AlignTop | Qt.AlignHCenter)
+        # Just above the photo: on small thumbnails the buttons overlap the badge.
+        badge.lower()
+        frame.cloud_badge_layout.itemAt(0).widget().lower()  # the photo
+        frame.cloud_badge = badge
+
+    def _refresh_cloud_badges(self, items: list[dict]) -> None:
+        """Update these photos' badges and checkboxes on the thumbnails already
+        shown, so the strip neither scrolls nor flickers. A photo a running
+        render has not reached yet is drawn by that render."""
+        frames = {getattr(frame, "image_key", None): frame for frame in self._frames}
+        for item in items:
+            frame = frames.get(self._item_key(item))
+            if frame is None:
+                continue
+            self._update_cloud_badge(frame, item)
+            checkbox = getattr(frame, "publish_checkbox", None)
+            if checkbox is not None:
+                checkbox.setChecked(self._resolve_publish_checked_state(item))
+
     def _render_next_batch(self) -> None:
         generation = self._render_generation
         end_index = min(len(self._items), self._render_index + self._render_batch_size)
@@ -1884,35 +1958,50 @@ class ImageGalleryWidget(QGroupBox):
     ) -> None:
         if mode is None or self._scroll is None:
             return
-        scrollbar = self._scroll.horizontalScrollBar()
-        if scrollbar is None:
-            return
-
-        def _apply(retries: int = 8):
-            try:
-                current_max = int(scrollbar.maximum())
-                follow_end = mode == "new_at_end" or (mode == "preserve" and stick_to_end)
-                if follow_end:
-                    target = current_max
-                elif mode == "preserve":
-                    target = int(snapshot if snapshot is not None else scrollbar.value())
-                else:
-                    return
-                clamped = max(int(scrollbar.minimum()), min(int(scrollbar.maximum()), target))
-                scrollbar.setValue(clamped)
-                if follow_end and retries > 0:
-                    # Thumbnail/layout updates can change the range after an
-                    # apparently stable tick. Keep following the right edge
-                    # briefly instead of stopping at the first stable value.
-                    QTimer.singleShot(16, lambda remaining=retries - 1: _apply(remaining))
-            except RuntimeError:
-                pass
-
+        # The latest request replaces one still being followed, except that a
+        # refresh during a reveal of the right edge keeps following it.
+        following = self._scroll_follow if self._scroll_follow_timer.isActive() else None
+        if following is not None and mode == "preserve" and self._follows_end(following):
+            stick_to_end = True
+        self._scroll_follow = (mode, snapshot, bool(stick_to_end))
+        self._scroll_follow_retries = 8
         # Immediate best-effort; then re-apply on the next event-loop tick
         # so the scrollbar range has had a chance to grow as Qt lays out
         # the freshly-added frames.
-        _apply()
-        QTimer.singleShot(0, _apply)
+        self._apply_scroll_follow()
+        self._scroll_follow_timer.start(0)
+
+    @staticmethod
+    def _follows_end(request: tuple[str, int | None, bool]) -> bool:
+        mode, _snapshot, stick_to_end = request
+        return mode == "new_at_end" or (mode == "preserve" and stick_to_end)
+
+    def _apply_scroll_follow(self) -> bool:
+        """Set the scroll position the pending request asks for; True while it follows the end."""
+        request = self._scroll_follow
+        scrollbar = self._scroll.horizontalScrollBar() if self._scroll is not None else None
+        if request is None or scrollbar is None:
+            return False
+        mode, snapshot, _stick_to_end = request
+        follow_end = self._follows_end(request)
+        if follow_end:
+            target = int(scrollbar.maximum())
+        elif mode == "preserve":
+            target = int(snapshot if snapshot is not None else scrollbar.value())
+        else:
+            return False
+        scrollbar.setValue(max(int(scrollbar.minimum()), min(int(scrollbar.maximum()), target)))
+        return follow_end
+
+    def _on_scroll_follow_tick(self) -> None:
+        if self._apply_scroll_follow() and self._scroll_follow_retries > 0:
+            # Thumbnail/layout updates can change the range after an
+            # apparently stable tick. Keep following the right edge
+            # briefly instead of stopping at the first stable value.
+            self._scroll_follow_retries -= 1
+            self._scroll_follow_timer.start(16)
+        else:
+            self._scroll_follow = None
 
     def eventFilter(self, obj, event):
         if (
@@ -2044,41 +2133,11 @@ class ImageGalleryWidget(QGroupBox):
             number_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             image_layout.addWidget(number_label, 0, 0, alignment=Qt.AlignTop | Qt.AlignLeft)
 
-        cloud_badge = None
-        cloud_badge_visible = self._cloud_badge_visible(item)
+        frame.cloud_badge_layout = image_layout
+        self._update_cloud_badge(frame, item)
         microscope_tag_text = str(item.get("microscope_tag_text") or "").strip() or None
         microscope_tag_color = item.get("microscope_tag_color")
         gps_tag_text = item.get("gps_tag_text")
-        if cloud_badge_visible:
-            top_center = QWidget()
-            top_center.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            top_center_layout = QVBoxLayout(top_center)
-            top_center_layout.setContentsMargins(0, 0, 0, 0)
-            top_center_layout.setSpacing(2)
-
-            if cloud_badge_visible:
-                item_cloud_state = ImageGalleryWidget._cloud_state_for_item(item)
-                cloud_badge = QLabel()
-                cloud_badge.setFixedSize(26, 26)
-                cloud_badge.setAlignment(Qt.AlignCenter)
-                cloud_badge.setStyleSheet(
-                    "QLabel { background-color: transparent; border: none; }"
-                )
-                cloud_badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-                if item_cloud_state == CLOUD_IMAGE_STATE_DELETE_PENDING:
-                    cloud_badge.setPixmap(_cloud_delete_pending_icon().pixmap(QSize(24, 24)))
-                    cloud_badge.setToolTip(
-                        self.tr(
-                            "Cloud copy marked for deletion. "
-                            "Sync to apply the change to Cloud."
-                        )
-                    )
-                else:
-                    cloud_badge.setPixmap(_cloud_status_icon().pixmap(QSize(24, 24)))
-                    cloud_badge.setToolTip(self.tr("Uploaded to Sporely Cloud"))
-                top_center_layout.addWidget(cloud_badge, 0, Qt.AlignHCenter)
-
-            image_layout.addWidget(top_center, 0, 0, alignment=Qt.AlignTop | Qt.AlignHCenter)
 
         center_badge = str(item.get("center_badge") or "").strip()
         if center_badge:
@@ -2306,7 +2365,6 @@ class ImageGalleryWidget(QGroupBox):
         frame.raw_halo_color = item.get("raw_halo_color")
         frame.thumb_label = thumb_label
         frame.publish_checkbox = publish_checkbox
-        frame.cloud_badge = cloud_badge
         frame._thumbnail_index_text = str(image_num) if image_num is not None else None
         selection_overlay = QWidget(frame)
         selection_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -2458,6 +2516,7 @@ class ImageGalleryWidget(QGroupBox):
         updated = 0
         publish_changed = False
         before = self._publish_state_snapshot()
+        updated_items: list[dict] = []
         for item in self._items:
             item_id = item.get("id")
             try:
@@ -2473,8 +2532,8 @@ class ImageGalleryWidget(QGroupBox):
                 self._publish_checked_by_key[key_int] = False
                 publish_changed = True
             updated += 1
-        if updated:
-            self._render()
+            updated_items.append(item)
+        self._refresh_cloud_badges(updated_items)
         if publish_changed:
             self._emit_publish_change(before)
         return updated
@@ -2498,7 +2557,7 @@ class ImageGalleryWidget(QGroupBox):
             if target is None or image_id in target:
                 item_ids.add(image_id)
         states = ImageDB.get_image_cloud_states(item_ids)
-        changed = 0
+        changed: list[dict] = []
         for item in self._items:
             try:
                 image_id = int(item.get("id"))
@@ -2526,10 +2585,9 @@ class ImageGalleryWidget(QGroupBox):
                 item.get("cloud_tombstone_synced"),
             )
             if before != after:
-                changed += 1
-        if changed:
-            self._render()
-        return changed
+                changed.append(item)
+        self._refresh_cloud_badges(changed)
+        return len(changed)
 
     def center_on_key(self, key) -> None:
         self._queue_center_on_key(key)

@@ -35,6 +35,12 @@ def test_authorize_does_not_print_the_authorization_url(monkeypatch, capsys, tmp
         def __init__(self, redirect_uri):
             pass
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc_info):
+            pass
+
         def wait_for_callback(self, timeout=180, tick_callback=None, expected_state=None):
             return OAuthCallbackPayload(code="dummy-code", state=expected_state)
 
@@ -60,6 +66,12 @@ def test_authorize_fails_fast_when_no_browser_can_be_opened(monkeypatch, tmp_pat
 
     class FakeServer:
         def __init__(self, redirect_uri):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc_info):
             pass
 
         def wait_for_callback(self, **kwargs):

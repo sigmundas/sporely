@@ -12,7 +12,7 @@ class FakeR2Client:
     def __init__(self):
         self.uploaded_keys = {}
 
-    def put_bytes(self, data, key, content_type=None, cache_control=None):
+    def put_bytes(self, data, key, content_type=None, cache_control=None, **_write_kw):
         self.uploaded_keys[key] = {
             "data": bytes(data),
             "content_type": content_type,
@@ -39,7 +39,7 @@ class FakeAdminClient:
     def _get_r2(self):
         return self.r2
 
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         self.patches.append((path, payload))
 
 
@@ -203,7 +203,7 @@ def test_repair_rows_reuploads_missing_objects_into_r2(monkeypatch):
             "supabase_thumb": {"status": "missing_404"},
         }
 
-    def fake_put_bytes(data, key, content_type=None, cache_control=None):
+    def fake_put_bytes(data, key, content_type=None, cache_control=None, **_write_kw):
         uploaded_keys.add(key)
         r2.uploaded_keys[key] = {
             "data": bytes(data),

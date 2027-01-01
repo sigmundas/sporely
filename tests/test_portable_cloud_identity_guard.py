@@ -11,19 +11,22 @@ def _client(monkeypatch):
         calls["get"].append(path)
         raise AssertionError(f"portable identity guard allowed reverse lookup: {path}")
 
-    def post(path, payload):
+    def post(path, payload, **_write_kw):
         calls["post"].append((path, dict(payload)))
         return [{"id": f"new-{path}"}]
 
     monkeypatch.setattr(client, "_get", fail_reverse_lookup)
     monkeypatch.setattr(client, "_post", post)
     monkeypatch.setattr(
-        client, "_patch", lambda path, payload: calls["patch"].append((path, dict(payload)))
+        client, "_patch", lambda path, payload, **_write_kw: calls["patch"].append((path, dict(payload)))
     )
     return client, calls
 
 
 def test_portable_observation_guard_forces_new_cloud_identity(monkeypatch):
+    # A payload-shape test of a synthetic row (no local row to hold a create
+    # marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
     client, calls = _client(monkeypatch)
     observation = {
         "id": 91,
@@ -47,13 +50,15 @@ def test_portable_observation_guard_forces_new_cloud_identity(monkeypatch):
 
 
 def test_portable_image_guard_applies_to_child_identity(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_ai_crop_custom", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_upload_metadata", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_storage_exif_safe", lambda: False)
     monkeypatch.setattr(client, "_observation_images_support_sample_source", lambda: False)
-    monkeypatch.setattr(client, "_set_observation_media_keys", lambda *args: None)
     monkeypatch.setattr(cloud_sync, "_apply_image_sample_fields_to_push_payload", lambda *args, **kwargs: None)
     monkeypatch.setattr(cloud_sync, "_explicit_image_restore_source", lambda _image_id: "")
     monkeypatch.setattr(cloud_sync, "committed_parent_cloud_id", lambda table, row: "new-observation")
@@ -79,6 +84,9 @@ def test_portable_image_guard_applies_to_child_identity(monkeypatch):
 def test_portable_measurement_guard_ignores_desktop_cache_and_posts_without_reverse_id(
     monkeypatch,
 ):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(client, "_measurement_supports_media_keys", lambda: False)
     monkeypatch.setattr(cloud_sync, "committed_parent_cloud_id", lambda table, row: "new-cloud-image")
@@ -110,24 +118,10 @@ def test_portable_measurement_guard_ignores_desktop_cache_and_posts_without_reve
     assert "desktop_id" not in calls["post"][0][1]
 
 
-def test_portable_image_guard_selects_only_verified_direct_cache_identity():
-    # desktop_id is retired as an identity: an unlinked image has no listed
-    # candidate at all, and a linked one only its verified cloud_id row.
-    direct_match = {"id": "fresh-image", "desktop_id": None}
-    desktop_collision = {"id": "unrelated", "desktop_id": 92}
-    existing_by_id = {"fresh-image": direct_match, "unrelated": desktop_collision}
-
-    assert cloud_sync._select_remote_image_identity_candidate(
-        local_cloud_id="",
-        existing_by_id=existing_by_id,
-    ) is None
-    assert cloud_sync._select_remote_image_identity_candidate(
-        local_cloud_id="fresh-image",
-        existing_by_id=existing_by_id,
-    ) == direct_match
-
-
 def test_portable_image_guard_applies_to_public_spore_metadata_anchor(monkeypatch):
+    from tests.sync_state_helpers import stub_child_create_records
+
+    stub_child_create_records(monkeypatch)  # S4b: a payload test, not the create record
     client, calls = _client(monkeypatch)
     monkeypatch.setattr(
         cloud_sync, "microscope_image_requires_public_spore_anchor", lambda _id: True

@@ -44,3 +44,12 @@ def _format_cloud_sync_observation_status(obs: dict | None, message: str) -> str
         prefix = 'Observation'
     text = str(message or '').strip()
     return f'{prefix}: {text}' if text else prefix
+
+
+def _format_review_needed_error(local_id: int, cloud_id: str, reasons: list[str] | None = None) -> str:
+    reason_text = ', '.join(str(reason or '').strip() for reason in (reasons or []) if str(reason or '').strip())
+    base = (
+        f"cloud {str(cloud_id or '').strip() or '?'}: needs review before applying remaining "
+        f"cloud changes to local observation {int(local_id)}"
+    )
+    return f'{base} ({reason_text})' if reason_text else base

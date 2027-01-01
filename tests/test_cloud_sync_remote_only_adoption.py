@@ -51,6 +51,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self.user_id = USER_ID
         # A server with the sync_key schema: the upload readiness probe passes.
         self._sync_identity_ready = True
+        self._child_versions_ready = True   # D6 option B (R1)
         self.rows: dict[str, dict] = {}
         self.patches: list[dict] = []
         self.posts: list[dict] = []
@@ -58,11 +59,21 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self._next_id = 900
 
     # ── reads ────────────────────────────────────────────────────────────
+        # D3: save_observation over these rows; writes keep row_version.
+        from tests.save_observation_server import make_versioned_fake
+
+        make_versioned_fake(self, lambda: list(self.rows.values()), user_id=USER_ID)
+
     def fetch_current_user_id(self):
         return USER_ID
 
     def list_remote_observations(self):
         return [copy.deepcopy(row) for row in self.rows.values()]
+
+    def get_observation_child_inventory(self, cloud_id):
+        from tests.sync_state_helpers import inventory_from_reads
+
+        return inventory_from_reads(self, cloud_id)
 
     def get_observation(self, cloud_id):
         row = self.rows.get(str(cloud_id or "").strip())
@@ -80,21 +91,21 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
     def pull_image_metadata(self, obs_cloud_id, include_deleted_for_sync=False):
         return []
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         return []
 
     def pull_measurements_for_images(self, image_cloud_ids):
         return []
 
     # ── writes ───────────────────────────────────────────────────────────
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         cloud_id = path.split("id=eq.", 1)[1].split("&", 1)[0]
         self.patches.append(copy.deepcopy(payload))
         row = self.rows[cloud_id]
         row.update({k: v for k, v in payload.items() if k != "user_id"})
         row["updated_at"] = _now_text()
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         assert path == "observations", path
         self.posts.append(copy.deepcopy(payload))
         cloud_id = str(self._next_id)
@@ -104,7 +115,7 @@ class _FakeCloud(cloud_sync.SporelyCloudClient):
         self.rows[cloud_id] = row
         return [copy.deepcopy(row)]
 
-    def _rpc(self, function_name, payload=None):
+    def _rpc(self, function_name, payload=None, **_write_kw):
         self.rpcs.append((function_name, dict(payload or {})))
         return None
 
@@ -140,8 +151,8 @@ def env(tmp_path, monkeypatch):
     # Subsystems outside observation metadata (their own suites cover them).
     from utils import reference_cloud_sync
 
-    monkeypatch.setattr(cloud_sync, "_push_summary_for_current_observation", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_summaries", lambda *a, **k: 0)
+    from tests.sync_state_helpers import jobs_done
+    monkeypatch.setattr(cloud_sync, "run_jobs", jobs_done)
     monkeypatch.setattr(cloud_sync, "_reconcile_missing_spore_measurements", lambda *a, **k: 0)
     monkeypatch.setattr(
         reference_cloud_sync, "sync_reference_library",
@@ -149,7 +160,6 @@ def env(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(cloud_sync, "push_calibrations", lambda *a, **k: {"pushed": 0, "total": 0, "errors": []})
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: None)
 
     cloud = _FakeCloud()
     local_id = models.ObservationDB.create_observation(
@@ -290,17 +300,20 @@ def test_both_sides_changed_is_still_a_blocked_review_not_a_cloud_win(env, monke
 
 
 def test_failed_push_after_adoption_converges_on_the_next_sync(env, monkeypatch):
-    """Adoption commits before the PATCH. If the PATCH fails, local and cloud
-    already agree on the adopted value, which three-way reads as shared."""
+    """D3: the save fails (a refusal that records no receipt); nothing was
+    written. The pull applies the cloud-only note; the local habitat edit
+    stays pending and the next sync sends it."""
     cloud, local_id, cloud_id = env
     cloud.edit_from_other_device(cloud_id, notes="notes B")
     _edit_locally(local_id, habitat="Habitat A2")
-    real_patch = cloud._patch
+    real_save = cloud.save_observation_rpc
 
-    def _failing_patch(path, payload):
-        raise cloud_sync.CloudSyncError("PATCH observations failed: 500")
+    def _failing_save(request):
+        raise cloud_sync.CloudWriteRejectedError(
+            "RPC save_observation: 500", status_code=500, code="XX000", message="internal error",
+        )
 
-    monkeypatch.setattr(cloud, "_patch", _failing_patch)
+    monkeypatch.setattr(cloud, "save_observation_rpc", _failing_save)
     result = _sync(cloud)
     assert result["errors"], "the failure is reported"
     assert cloud.rows[cloud_id]["habitat"] == "Habitat A"
@@ -309,7 +322,7 @@ def test_failed_push_after_adoption_converges_on_the_next_sync(env, monkeypatch)
     assert _is_dirty(local_id), "the local habitat edit is still pending"
     assert _local(local_id)["habitat"] == "Habitat A2"
 
-    monkeypatch.setattr(cloud, "_patch", real_patch)
+    monkeypatch.setattr(cloud, "save_observation_rpc", real_save)
     result = _sync(cloud)
     assert result["errors"] == []
     assert cloud.rows[cloud_id]["notes"] == "notes B"
@@ -375,4 +388,6 @@ def test_ordinary_adoption_leaves_a_proven_local_identity_alone(env):
     identity = TaxonIdentity.from_row(local)
     assert identity.is_proven_sporely and identity.sporely_taxon_id == 83668
     assert {k: local[k] for k in proven.to_row()} == proven.to_row()
-    assert len(cloud.rpcs) == rpcs_before, "matching cloud selection: no RPC"
+    assert not [p for _n, p in cloud.rpcs[rpcs_before:] if "p_identity" in p], (
+        "matching cloud selection: no identity operation"
+    )

@@ -341,6 +341,9 @@ def _rebase_and_validate_assets(database: Path, staging: Path, images_root: Path
                 raise ArchiveValidationError(f"secret database setting present in backup: {key}")
             if policy in {SettingPolicy.MACHINE_SPECIFIC, SettingPolicy.REGENERABLE, SettingPolicy.EXCLUDE}:
                 connection.execute("DELETE FROM settings WHERE key=?", (key,))
+        # A restore sends no measurement deletion the backup had queued.
+        connection.execute("DELETE FROM measurement_tombstones")
+        connection.execute("DELETE FROM observation_sync_child_ops WHERE op = 'delete'")
         connection.commit()
 
 

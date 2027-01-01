@@ -1,32 +1,10 @@
-"""Shared remote reads of images and measurements used by push and pull.
+"""Grouping cloud measurements by their photo's observation.
 
 Relocated verbatim from ``utils/cloud_sync.py`` (the compatibility facade)
 in Stage S3 of the cloud-sync extraction.
 """
 
 from __future__ import annotations
-
-
-def _pull_remote_images_for_sync(client: "SporelyCloudClient", cloud_id: str) -> list[dict]:
-    """Fetch cloud image rows including deleted ones so tombstones can be recorded."""
-    cloud_value = str(cloud_id or '').strip()
-    if not cloud_value:
-        return []
-    return [
-        dict(row or {})
-        for row in (client.pull_image_metadata(cloud_value, include_deleted_for_sync=True) or [])
-    ]
-
-
-def _pull_remote_measurements_for_images(
-    client: "SporelyCloudClient",
-    image_cloud_ids: list[str],
-) -> list[dict]:
-    fetcher = getattr(client, 'pull_measurements_for_images', None)
-    if not callable(fetcher):
-        return []
-    rows = fetcher(image_cloud_ids)
-    return [dict(row or {}) for row in (rows or [])]
 
 
 def _group_remote_measurements_by_observation(

@@ -122,71 +122,11 @@ def _preserve_unedited_remote_image_values(
         payload.pop('original_filename', None)
 
 
-# float8 columns the cloud returns at 15 significant digits (DBL_DIG): a value
-# the desktop sent with 16-17 digits comes back as its 15-digit form. Equality
-# at that precision is representation equality, not a tolerance: any real edit
-# to a scale differs far above 1e-15 relative.
-_IMAGE_CLOUD_FLOAT8_FIELDS = frozenset({'scale_microns_per_pixel', 'resample_scale_factor'})
-
-
-def _cloud_float8_equal(a, b) -> bool:
-    if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
-        return a == b
-    try:
-        return float(f'{float(a):.15g}') == float(f'{float(b):.15g}')
-    except (TypeError, ValueError):
-        return a == b
-
-
-def _image_value_equivalent(key: str, local, remote) -> bool:
-    """Whether one image field holds the same value on both sides once the
-    cloud's own representation is applied (float8 digits, NULL flag columns)."""
-    if local == remote:
-        return True
-    if key in _IMAGE_CLOUD_FLOAT8_FIELDS:
-        return _cloud_float8_equal(local, remote)
-    if key in ('gps_source', 'ai_crop_is_custom'):
-        # Local flag columns default to 0 where the cloud holds NULL.
-        return bool(local) == bool(remote)
-    return False
-
-
 def _is_metadata_only_anchor_row(remote_row: dict | None) -> bool:
     row = dict(remote_row or {})
     return (
         str(row.get('image_type') or '').strip().lower() == 'microscope'
         and not _normalize_cloud_media_key(row.get('storage_path'))
-    )
-
-
-def _image_field_same(key: str, a, b) -> bool:
-    """Exact equality, except a float8 field compared in the cloud's precision.
-    The baselined three-way comparisons use this (and nothing broader)."""
-    return a == b or (key in _IMAGE_CLOUD_FLOAT8_FIELDS and _cloud_float8_equal(a, b))
-
-
-def _image_payloads_same(a: dict, b: dict) -> bool:
-    return set(a) == set(b) and all(_image_field_same(k, a[k], b[k]) for k in a)
-
-
-def _no_baseline_image_values_equivalent(
-    key: str, local, remote, *, remote_row: dict | None, local_is_anchor_source: bool = False,
-) -> bool:
-    """The no-baseline comparison: equal after the push's own normalization.
-
-    Beyond ``_image_value_equivalent``: a metadata-only anchor is created
-    without ``captured_at`` (``anchors._METADATA_ONLY_IMG_FIELDS``), so when
-    the local image is that anchor's source (bytes not desired,
-    ``local_is_anchor_source``) and the cloud row has no bytes, its cloud
-    NULL is a fill, not a disagreement. Every other difference stays an
-    owner decision. Sample fields are compared after
-    ``_apply_pushed_sample_fields`` on BOTH sides (callers do this).
-    """
-    if _image_value_equivalent(key, local, remote):
-        return True
-    return (
-        key == 'captured_at' and remote is None and local is not None
-        and local_is_anchor_source and _is_metadata_only_anchor_row(remote_row)
     )
 
 

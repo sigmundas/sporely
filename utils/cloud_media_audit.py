@@ -383,6 +383,13 @@ def load_local_inventory(db_path: Path, filters: AuditFilters) -> dict[str, Any]
             f"SELECT key, value FROM settings WHERE {' OR '.join(setting_clauses)}",
             tuple(setting_params), unavailable,
         )
+        # The acknowledged media signature is per photo since R2c (§10.5 (c)):
+        # an observation with any acknowledged photo has one.
+        settings += [{"key": f"sporely_cloud_local_media_sig_obs_{_int(row.get('observation_id'))}", "value": "1"}
+                     for row in _optional_rows(
+                         conn, "sync_photo_media_signatures",
+                         f"SELECT DISTINCT observation_id FROM sync_photo_media_signatures "
+                         f"WHERE observation_id IN ({obs_marks})", tuple(observation_ids), unavailable)]
     finally:
         conn.close()
     return {

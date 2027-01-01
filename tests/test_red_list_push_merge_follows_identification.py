@@ -1,30 +1,23 @@
 """A cloud Red List belongs to the cloud's identification, not to the row.
 
-``_merge_cloud_selected_ai_fields`` fills local NULL AI-selection and Red List
-fields from the remote row before a push, because an older desktop row may
-simply not have pulled those columns yet. ``_adopt_merge_filled_ai_fields_locally``
-then writes the filled values into the local row so the snapshot and the
-local columns agree.
+Before D3 the push filled local NULL AI-selection and Red List fields from the
+remote row (the AI gap-fill) and adopted them locally, and
+had to skip that fill after a desktop re-identification so the old taxon's
+category never leaked onto the new one (the observation-917 class of leak).
 
-That gap-filling is only sound while local and cloud describe the SAME
-identification. After the owner re-identifies an observation on the desktop,
-the dialog clears the Red List (``_clear_red_list_for_identity_change``) and
-the local NULL is an explicit "the new taxon has no stored assessment". Filling
-it from the cloud copies the OLD taxon's category onto the new identification,
-pushes it back, and adopts it locally — the same cross-taxon leak as the
-observation-917 dialog fallback, via sync.
-
-These tests drive the exact two calls ``push_all`` / ``push_observation_to_cloud``
-make, against a real schema.
+D3 (deletion item 11) replaces the fill with minimal payloads: a save carries
+only the units the user changed, a taxon replacement carries its assessment
+(the user's, or an explicit clear; D0 §4.4), and a cloud-only Red List is
+applied locally from the acknowledged row. These tests keep the three
+invariants on the save request the desktop builds, against a real schema.
 """
 from __future__ import annotations
-
-import sqlite3
 
 import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from utils.cloud_sync_impl.push_payloads import _analyze_observation_field_changes
 
 
 @pytest.fixture
@@ -39,35 +32,29 @@ def real_db(tmp_path, monkeypatch):
     return db_path
 
 
-def _local_red_list(db_path, obs_id):
-    conn = sqlite3.connect(db_path)
-    try:
-        return conn.execute(
-            "SELECT red_list_category, red_list_categories_json FROM observations WHERE id = ?",
-            (obs_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-
-
-def _push_merge_sequence(local_id):
-    """What the push path does: merge the payload, then adopt filled fields."""
-    local_obs = models.ObservationDB.get_observation(local_id)
-    merged = cloud_sync._merge_cloud_selected_ai_fields(local_obs, _REMOTE)
-    cloud_sync._adopt_merge_filled_ai_fields_locally(local_id, local_obs, merged)
-    return merged
-
-
 # The cloud row still carries the previous identification and ITS Red List.
-_REMOTE = {
-    "id": "cloud-917",
+_CLOUD_IDENTITY = {
     "genus": "Pholiotina",
     "species": "vexans",
     "common_name": "vrang ringerlehatt",
     "species_guess": "Pholiotina vexans",
-    "red_list_category": "LC",
-    "red_list_categories_json": {"NO": "LC"},
 }
+
+
+def _save_plan(local_id):
+    """The save the push builds when the cloud row differs from the local row
+    only by the cloud identity and its Red List, against a baseline of the
+    same identity synced before the Red List columns were pulled."""
+    local = models.ObservationDB.get_observation(local_id)
+    baseline = {**cloud_sync._observation_push_payload(local, local=True), **_CLOUD_IDENTITY,
+                "id": "917", "notes": None}
+    remote = {**baseline, "id": "917", "row_version": 4,
+              "red_list_category": "LC", "red_list_categories_json": {"NO": "LC"}}
+    changes = _analyze_observation_field_changes(local, remote, baseline)
+    classification = cloud_sync.classify_units(changes)
+    send = classification.units(cloud_sync.DECISION_SEND)
+    request, carried = cloud_sync.build_save_request(local, remote, send, baseline_obs=baseline)
+    return classification, request, carried
 
 
 def test_reidentified_observation_does_not_inherit_the_old_taxons_red_list(real_db):
@@ -81,18 +68,21 @@ def test_reidentified_observation_does_not_inherit_the_old_taxons_red_list(real_
         red_list_categories_json=None,
     )
 
-    merged = _push_merge_sequence(local_id)
+    classification, request, carried = _save_plan(local_id)
 
-    assert merged.get("red_list_category") in (None, ""), \
-        "the push must not send the previous identification's Red List"
-    assert merged.get("red_list_categories_json") in (None, "")
-    assert _local_red_list(real_db, local_id) == (None, None), \
-        "the old taxon's Red List must not be adopted into the local row"
+    assert "identity" in carried
+    # The taxon replacement carries an explicit assessment clear, never the
+    # previous identification's category.
+    assert request.changes["red_list_category"] is None
+    assert request.changes["red_list_categories_json"] is None
+    assert models.ObservationDB.get_observation(local_id)["red_list_category"] is None, \
+        "the old taxon's Red List is not adopted into the local row"
 
 
-def test_same_identification_still_backfills_a_not_yet_pulled_red_list(real_db):
-    """The merge's original purpose survives: an unrelated desktop edit on a
-    row that never pulled the Red List columns must not wipe the cloud value."""
+def test_same_identification_never_wipes_a_not_yet_pulled_red_list(real_db):
+    """An unrelated desktop edit on a row that never pulled the Red List
+    columns sends only that edit; the cloud's Red List is a cloud-only change
+    the acknowledgement applies locally."""
     local_id = models.ObservationDB.create_observation(
         date="2026-09-15",
         genus="Pholiotina",
@@ -102,10 +92,12 @@ def test_same_identification_still_backfills_a_not_yet_pulled_red_list(real_db):
         notes="unrelated desktop edit",
     )
 
-    merged = _push_merge_sequence(local_id)
+    classification, request, carried = _save_plan(local_id)
 
-    assert merged["red_list_category"] == "LC"
-    assert _local_red_list(real_db, local_id)[0] == "LC"
+    assert carried == {"notes"}
+    assert set(request.changes) == {"notes"}
+    assert request.identity is None
+    assert classification.decisions["assessment"] == cloud_sync.DECISION_APPLY_REMOTE
 
 
 def test_identification_comparison_ignores_case_and_whitespace(real_db):
@@ -113,9 +105,14 @@ def test_identification_comparison_ignores_case_and_whitespace(real_db):
         date="2026-09-15",
         genus=" pholiotina ",
         species="Vexans",
+        common_name="vrang ringerlehatt",
         species_guess="Pholiotina vexans",
     )
 
-    merged = _push_merge_sequence(local_id)
+    classification, request, _carried = _save_plan(local_id)
 
-    assert merged["red_list_category"] == "LC"
+    # The name text travels (the server compares it exactly, D0 §4.4), and
+    # with it the cloud's own assessment of the same taxon, never a clear.
+    assert request.identity["action"] == "clear"
+    assert request.changes["red_list_category"] == "LC"
+    assert request.changes["red_list_categories_json"] == {"NO": "LC"}

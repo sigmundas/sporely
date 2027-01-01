@@ -69,3 +69,25 @@ def _initialized_isolated_app_data():
     assert str(schema.SETTINGS_PATH).startswith(str(_TEST_APP_DATA_DIR))
     schema.init_database()
     yield
+
+
+class _CloudRowsNoNarrowerThanLocal(dict):
+    """Every observation's cloud row as already private (unless a test notes
+    another): nothing local is narrower, so the privacy hold (V8) lets a
+    direct child write go."""
+
+    def get(self, observation_id, _default=None):
+        return super().get(observation_id) or {"visibility": "private", "location_public": False, "spore_data_visibility": "private"}
+
+
+@pytest.fixture
+def direct_child_writes():
+    """For tests that call a child writer outside a push. A push reads the
+    cloud observation first and compares with it; without that read every
+    child write is held. A push inside such a test still uses its own reads
+    (its own guard holder)."""
+    from database import observation_sync_state as state
+
+    token = state.set_child_write_guard({"guard": None, "cloud_rows": _CloudRowsNoNarrowerThanLocal()})
+    yield
+    state.reset_child_write_guard(token)

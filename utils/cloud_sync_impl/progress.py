@@ -34,6 +34,15 @@ from utils.cloud_sync_impl.errors import (
     privacy_slot_limit_user_message,
     summarize_image_too_large_for_plan_error,
 )
+from utils.cloud_sync_impl.sync_summary import (  # noqa: F401  (re-exported to its readers)
+    _CLOUD_SYNC_SUMMARY_CONTEXT,
+    _SYNC_SUMMARY_KEYS,
+    _cloud_sync_current_summary,
+    _cloud_sync_summary_scope,
+    _increment_sync_summary,
+    _new_sync_summary,
+    _sync_summary_value,
+)
 
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -47,12 +56,6 @@ _CLOUD_SYNC_DEBUG_ENV = 'SPORELY_DEBUG_CLOUD_SYNC'
 
 _CLOUD_SYNC_PROFILE_CONTEXT: ContextVar['CloudSyncProfiler | None'] = ContextVar(
     'cloud_sync_profiler',
-    default=None,
-)
-
-
-_CLOUD_SYNC_SUMMARY_CONTEXT: ContextVar[dict[str, int] | None] = ContextVar(
-    'cloud_sync_summary',
     default=None,
 )
 
@@ -93,13 +96,6 @@ def _cloud_sync_current_profiler() -> 'CloudSyncProfiler | None':
         return None
 
 
-def _cloud_sync_current_summary() -> dict[str, int] | None:
-    try:
-        return _CLOUD_SYNC_SUMMARY_CONTEXT.get()
-    except Exception:
-        return None
-
-
 @contextmanager
 def _cloud_sync_profile_scope(profiler: 'CloudSyncProfiler'):
     token = _CLOUD_SYNC_PROFILE_CONTEXT.set(profiler)
@@ -108,18 +104,6 @@ def _cloud_sync_profile_scope(profiler: 'CloudSyncProfiler'):
     finally:
         try:
             _CLOUD_SYNC_PROFILE_CONTEXT.reset(token)
-        except Exception:
-            pass
-
-
-@contextmanager
-def _cloud_sync_summary_scope(sync_summary: dict[str, int]):
-    token = _CLOUD_SYNC_SUMMARY_CONTEXT.set(sync_summary)
-    try:
-        yield sync_summary
-    finally:
-        try:
-            _CLOUD_SYNC_SUMMARY_CONTEXT.reset(token)
         except Exception:
             pass
 
@@ -157,13 +141,8 @@ class CloudSyncProfiler:
     download_image_file_bytes: int = 0
     generate_all_sizes_calls: int = 0
     generate_all_sizes_duration_ms: float = 0.0
-    pull_bulk_image_metadata_calls: int = 0
-    pull_bulk_image_metadata_rows: int = 0
     pull_measurements_for_images_calls: int = 0
     pull_measurements_for_images_rows: int = 0
-    store_remote_snapshot_fetch_images_count: int = 0
-    store_remote_snapshot_fetch_measurements_count: int = 0
-    retry_missing_cloud_media_branch_runs: int = 0
     original_upload_calls: int = 0
     original_upload_bytes: int = 0
     original_upload_skipped_disabled: int = 0
@@ -219,13 +198,6 @@ class CloudSyncProfiler:
         except Exception:
             pass
 
-    def record_pull_bulk_image_metadata(self, row_count: int) -> None:
-        try:
-            self.pull_bulk_image_metadata_calls += 1
-            self.pull_bulk_image_metadata_rows += max(0, int(row_count))
-        except Exception:
-            pass
-
     def record_pull_measurements_for_images(self, row_count: int) -> None:
         try:
             self.pull_measurements_for_images_calls += 1
@@ -233,20 +205,6 @@ class CloudSyncProfiler:
         except Exception:
             pass
 
-    def record_store_remote_snapshot_fetch(self, *, images: bool = False, measurements: bool = False) -> None:
-        try:
-            if images:
-                self.store_remote_snapshot_fetch_images_count += 1
-            if measurements:
-                self.store_remote_snapshot_fetch_measurements_count += 1
-        except Exception:
-            pass
-
-    def record_retry_missing_cloud_media_branch(self) -> None:
-        try:
-            self.retry_missing_cloud_media_branch_runs += 1
-        except Exception:
-            pass
 
     def record_original_upload_success(self, bytes_uploaded: int = 0) -> None:
         try:
@@ -337,20 +295,9 @@ class CloudSyncProfiler:
                         'calls': self.generate_all_sizes_calls,
                         'duration_ms': round(self.generate_all_sizes_duration_ms, 3),
                     },
-                    'pull_bulk_image_metadata': {
-                        'calls': self.pull_bulk_image_metadata_calls,
-                        'rows': self.pull_bulk_image_metadata_rows,
-                    },
                     'pull_measurements_for_images': {
                         'calls': self.pull_measurements_for_images_calls,
                         'rows': self.pull_measurements_for_images_rows,
-                    },
-                    'store_remote_snapshot': {
-                        'fetched_images': self.store_remote_snapshot_fetch_images_count,
-                        'fetched_measurements': self.store_remote_snapshot_fetch_measurements_count,
-                    },
-                    'retry_missing_cloud_media': {
-                        'branch_runs': self.retry_missing_cloud_media_branch_runs,
                     },
                     'original_upload': {
                         'calls': self.original_upload_calls,
@@ -411,7 +358,7 @@ class CloudSyncProfiler:
 def summarize_blocked_write_attempts(attempts) -> str:
     """Compress a raw list of blocked writer names into ``name ×N`` groups.
 
-    A single leaky path (e.g. ``set_image_storage_path``) can fire hundreds of
+    A single leaky path (e.g. ``push_image_metadata``) can fire hundreds of
     times per run; printing the name once with a count is what the user
     actually reads.
     """
@@ -716,56 +663,6 @@ def _extend_progress_total(
     return _progress_done(state), _progress_total(state)
 
 
-_SYNC_SUMMARY_KEYS = (
-    'observations_checked',
-    'observations_redirtied_pending_local_images',
-    'observations_patched',
-    'observations_skipped_noop',
-    'observations_deleted_remote',
-    'images_checked',
-    'images_prepared_local',
-    'images_uploaded',
-    'images_skipped_already_synced',
-    'images_cloud_id_repaired',
-    'images_deleted_remote',
-    'measurements_checked',
-    'measurements_patched',
-    'measurements_skipped_noop',
-    'calibrations_pushed',
-    'calibrations_pulled',
-    'calibrations_skipped_noop',
-    'calibrations_conflicts',
-    'calibration_reference_images_uploaded',
-    'calibration_remote_lookups',
-    'storage_quota_delta_rpc_calls',
-    'remote_media_downloads',
-    'remote_media_materializations',
-)
-
-
-def _new_sync_summary() -> dict[str, int]:
-    return {key: 0 for key in _SYNC_SUMMARY_KEYS}
-
-
-def _sync_summary_value(sync_summary: dict | None, key: str) -> int:
-    try:
-        return max(0, int((sync_summary or {}).get(key, 0) or 0))
-    except Exception:
-        return 0
-
-
-def _increment_sync_summary(sync_summary: dict | None, key: str, amount: int = 1) -> None:
-    if not isinstance(sync_summary, dict):
-        return
-    try:
-        increment = max(0, int(amount))
-    except Exception:
-        increment = 0
-    if increment <= 0:
-        return
-    sync_summary[key] = _sync_summary_value(sync_summary, key) + increment
-
-
 def _append_identity_bits(bits: list[str], summary: dict, prefix: str) -> None:
     """Create-identity outcomes of child rows, worded as for observations."""
     adopted = _sync_summary_value(summary, f'{prefix}_adopted')
@@ -961,7 +858,12 @@ def summarize_sync_change_activity(result: dict | None) -> dict:
     # ``deleted_remote_rows`` (cloud observations deleted elsewhere, awaiting local
     # review) is surfaced by its own notification branch, so it is reported here
     # but not folded into ``any_real_change``.
-    any_real_change = bool(real_remote_change or real_local_change)
+    # ``cloud_writes`` counts what the write boundary sent (``sync_writer``): it
+    # overlaps the counters above and covers the writes none of them names
+    # (photo details, mosaics, summaries, cover keys), so it decides
+    # ``any_real_change`` but is not added to ``real_remote_change``.
+    cloud_writes = _value('cloud_writes')
+    any_real_change = bool(real_remote_change or real_local_change or cloud_writes)
 
     return {
         'observations_metadata_patched': observations_metadata_patched,
@@ -982,6 +884,7 @@ def summarize_sync_change_activity(result: dict | None) -> dict:
         'reference_pulled': reference_pulled,
         'real_remote_change': real_remote_change,
         'real_local_change': real_local_change,
+        'cloud_writes': cloud_writes,
         'any_real_change': any_real_change,
     }
 
@@ -1000,6 +903,7 @@ _SYNC_SUMMARY_OBSERVATION_REFRESH_KEYS = (
     'calibration_reference_images_uploaded',
     'remote_media_downloads',
     'remote_media_materializations',
+    'cloud_writes',
 )
 
 

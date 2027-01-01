@@ -292,6 +292,6 @@ def test_cloud_sync_never_pushes_snapshot_columns() -> None:
     from utils import cloud_sync
     for column in ("scientific_name_snapshot", "taxon_rank_snapshot",
                    "sporely_taxon_id"):
-        assert column not in cloud_sync._OBS_PUSH_COLS, column
-        assert column not in cloud_sync._SNAPSHOT_OBS_FIELDS, column
-        assert column not in cloud_sync._CONFLICT_COMPARE_FIELDS, column
+        assert column not in cloud_sync.PUSH_PAYLOAD_COLUMNS, column
+        assert column not in cloud_sync.SNAPSHOT_OBSERVATION_FIELDS, column
+        assert column not in cloud_sync.CONFLICT_DIALOG_FIELDS, column

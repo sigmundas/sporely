@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 
+from utils.cloud_sync_impl.reconciliation.compare import (
+    PHOTO,
+    rows_same,
+)
 from utils.cloud_sync_impl.reconciliation.values import (
     _SNAPSHOT_IMG_FIELDS,
     _normalize_sync_key_value,
@@ -85,7 +89,8 @@ def _analyze_image_changes(
     metadata_changed_keys = [
         key
         for key in shared_keys
-        if _image_metadata_payload(current_map[key]) != _image_metadata_payload(baseline_map[key])
+        if not rows_same(
+            PHOTO, _image_metadata_payload(current_map[key]), _image_metadata_payload(baseline_map[key]))
     ]
 
     return {

@@ -53,6 +53,7 @@ def test_load_image_record_merges_existing_and_ingest_lab_metadata(monkeypatch, 
 
     fake_self = SimpleNamespace()
     fake_self._flush_measure_image_note = lambda: None
+    fake_self._hide_unsaved_photo_message = lambda: None
     fake_self.current_image_id = 0
     fake_self._save_current_image_measure_session_view = lambda: None
     fake_self._save_current_image_measure_view_settings = lambda: None

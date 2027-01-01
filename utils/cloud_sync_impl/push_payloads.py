@@ -15,6 +15,9 @@ from database.models import ObservationDB
 from database.reverse_location_lookup import normalize_country_code
 from utils.publish_targets import normalize_publish_target
 
+import utils.cloud_sync_impl.reconciliation.compare as compare
+from utils.cloud_sync_impl.identity_refusals import identity_refused_by_cloud_release
+from utils.cloud_sync_impl.installed_taxonomy import _installed_release_resolves_tuple
 from utils.cloud_sync_impl.reconciliation.identity import (
     _classify_identity_sync_change,
     _local_identity_sync_key,
@@ -36,11 +39,13 @@ from utils.cloud_sync_impl.reconciliation.values import (
     _normalize_observation_int_value,
     _normalize_observation_json_value,
     _normalize_snapshot_value,
-    _observation_field_values_match,
     _OBSERVATION_FLOAT_FIELDS,
     _OBSERVATION_INT_FIELDS,
     _sharing_scope_to_cloud_visibility,
-    _SNAPSHOT_OBS_FIELDS,
+)
+from utils.cloud_sync_impl.reconciliation.fields import (
+    CLASSIFIED_OBSERVATION_FIELDS,
+    PUSH_PAYLOAD_COLUMNS,
 )
 
 
@@ -54,37 +59,13 @@ from utils.cloud_sync_impl.reconciliation.values import (
 #   `captured_at`, `gps_altitude`, `gps_accuracy`, and the stored
 #   `observation_identifications` table.
 # - Avoid user-facing conflicts for harmless reduced cloud media copies.
-# Observation columns we push to cloud (excludes local-only fields)
-_OBS_PUSH_COLS = [
-    'date', 'genus', 'species', 'common_name', 'species_guess',
-    'uncertain', 'unspontaneous', 'determination_method',
-    'location', 'gps_latitude', 'gps_longitude',
-    'location_public',
-    'is_draft', 'location_precision',
-    'ai_selected_service', 'ai_selected_taxon_id',
-    'ai_selected_scientific_name', 'ai_selected_probability',
-    'ai_selected_at',
-    # Red-list is pushable so a desktop-derived value (fallback from an AI
-    # prediction, or an explicit user pick) can round-trip to the cloud. Local
-    # NULL is protected from wiping cloud values by `_merge_cloud_selected_ai_fields`
-    # which fills in the remote value before push.
-    'red_list_category', 'red_list_categories_json',
-    'habitat', 'habitat_nin2_path', 'habitat_substrate_path',
-    'habitat_host_genus', 'habitat_host_species', 'habitat_host_common_name',
-    'habitat_nin2_note', 'habitat_substrate_note', 'habitat_grows_on_note',
-    'notes', 'open_comment', 'interesting_comment',
-    'publish_target', 'artsdata_id', 'artportalen_id',
-    'inaturalist_id', 'mushroomobserver_id',
-    'spore_statistics', 'auto_threshold',
-    'source_type', 'citation', 'data_provider', 'author',
-    'spore_data_visibility',
-    # Geography: `country_code` is normalized to NULL or ^[A-Z]{2}$ before
-    # sending. `region_id` is preserve-only from cloud — the desktop never
-    # invents it, and outgoing PATCH payloads intentionally omit this key so
-    # the cloud value survives. See `push_observation` for the patch shaping.
-    'country_code',
-    'region_id',
-]
+# The observation columns the push serializes come from the field registry
+# (``reconciliation.fields.PUSH_PAYLOAD_COLUMNS``). Red List is pushable so a
+# desktop-derived value can round-trip; a save sends only the units the user
+# changed (D3), so a local NULL never wipes an unchanged cloud value. `country_code` is normalized
+# to NULL or ^[A-Z]{2}$; `region_id` is preserve-only: serialized for
+# comparison; a write never carries it (a `set_point` clears it on the
+# server, D0 §5.1, and the POST drops it).
 
 
 def _normalize_observation_field_value(field: str, value):
@@ -127,7 +108,7 @@ def _normalize_observation_field_value(field: str, value):
 
 def _observation_push_payload(record: dict | None, *, local: bool) -> dict:
     row = dict(record or {})
-    payload = {col: row.get(col) for col in _OBS_PUSH_COLS}
+    payload = {col: row.get(col) for col in PUSH_PAYLOAD_COLUMNS}
     payload['date'] = _normalize_observation_field_value('date', payload.get('date'))
     scope_source = row.get('sharing_scope') if local else (row.get('visibility') or row.get('sharing_scope'))
     payload['visibility'] = _sharing_scope_to_cloud_visibility(scope_source, fallback='private')
@@ -163,9 +144,7 @@ def _observation_compare_payload(record: dict | None, *, local: bool) -> dict:
         'id',
         row.get('cloud_id') if local else row.get('id'),
     )
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in payload:
             payload[field] = _normalize_observation_field_value(field, row.get(field))
     genus = str(payload.get('genus') or '').strip()
@@ -184,21 +163,29 @@ def _observation_compare_payload(record: dict | None, *, local: bool) -> dict:
     return payload
 
 
+#: Snapshot marker: the stored ``species_guess`` is a guess even though it
+#: equals the stored name. Set only where a conflict plan kept an undecided
+#: guess beside a name that moved on (`_with_previous_observation_fields`);
+#: a fresh snapshot never carries it. Normalized payloads carry it too, so a
+#: second normalization keeps the guess.
+EXPLICIT_GUESS_SNAPSHOT_KEY = 'species_guess_explicit'
+
+
 def _baseline_observation_compare_payload(record: dict | None) -> dict:
     """Normalize a stored snapshot observation for fair comparison with live rows."""
     row = dict(record or {})
     payload = _observation_push_payload(row, local=False)
     payload['id'] = _normalize_observation_field_value('id', row.get('id'))
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         if field not in payload:
             payload[field] = _normalize_observation_field_value(field, row.get(field))
     genus = str(payload.get('genus') or '').strip()
     species = str(payload.get('species') or '').strip()
     species_guess = str(payload.get('species_guess') or '').strip()
     derived_guess = f'{genus} {species}'.strip() if genus and species else ''
-    if species_guess and derived_guess and species_guess == derived_guess:
+    if row.get(EXPLICIT_GUESS_SNAPSHOT_KEY):
+        payload[EXPLICIT_GUESS_SNAPSHOT_KEY] = True
+    elif species_guess and derived_guess and species_guess == derived_guess:
         payload['species_guess'] = None
     # Preserve whether the snapshot recorded an identity at all: a snapshot
     # from before identity joined change detection must stay "unknown".
@@ -289,16 +276,14 @@ def _analyze_observation_field_changes(local_obs: dict | None, remote_obs: dict 
     conflict_fields: list[str] = []
     shared_same_fields: list[str] = []
 
-    for field in _SNAPSHOT_OBS_FIELDS:
-        if field == 'id':
-            continue
+    for field in CLASSIFIED_OBSERVATION_FIELDS:
         baseline_value = baseline_payload.get(field)
         local_value = local_payload.get(field)
         remote_value = remote_payload.get(field)
-        local_changed = not _observation_field_values_match(field, local_value, baseline_value)
-        remote_changed = not _observation_field_values_match(field, remote_value, baseline_value)
+        local_changed = not compare.same_observation(field, local_value, baseline_value)
+        remote_changed = not compare.same_observation(field, remote_value, baseline_value)
         if local_changed and remote_changed:
-            if _observation_field_values_match(field, local_value, remote_value):
+            if compare.same_observation(field, local_value, remote_value):
                 shared_same_fields.append(field)
             else:
                 conflict_fields.append(field)
@@ -320,6 +305,8 @@ def _analyze_observation_field_changes(local_obs: dict | None, remote_obs: dict 
         identification_locally_owned=bool(
             {'genus', 'species'} & (set(local_only_fields) | set(conflict_fields))
         ),
+        release_resolves_tuple=_installed_release_resolves_tuple,
+        refused_by_cloud_release=identity_refused_by_cloud_release,
     )
     if identity_change == 'remote_only':
         remote_only_fields.append(TAXON_IDENTITY_SYNC_FIELD)

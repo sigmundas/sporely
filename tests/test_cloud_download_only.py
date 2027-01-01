@@ -8,6 +8,7 @@ and asserting the recording lists remain empty.
 """
 from __future__ import annotations
 
+from tests.sync_state_helpers import migrate_sync_state  # noqa: E402
 import shutil
 import sqlite3
 from pathlib import Path
@@ -16,6 +17,7 @@ import pytest
 
 from database import models, schema
 from utils import cloud_sync
+from tests.sync_state_helpers import inventory_from_photo_rows, inventory_from_reads  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +153,7 @@ def _create_download_only_db(db_path: Path) -> None:
             """
         )
         schema._ensure_image_tombstones_table(conn.cursor())
+        migrate_sync_state(conn)
         conn.commit()
     finally:
         conn.close()
@@ -234,6 +237,7 @@ def _insert_image_tombstone(db_path: Path, cloud_image_id: str) -> None:
 
 
 class _RecordingCloudClient:
+    get_observation_child_inventory = inventory_from_photo_rows
     """A cloud client that only supports reads and records every write.
 
     Any pull-only run should leave every list here empty. Write methods
@@ -286,7 +290,7 @@ class _RecordingCloudClient:
     def list_remote_calibrations(self):
         return []
 
-    def pull_bulk_image_metadata(self, obs_cloud_ids):
+    def cloud_photo_rows(self, obs_cloud_ids):
         wanted = {str(x) for x in (obs_cloud_ids or [])}
         return [dict(r) for r in self.remote_images if str(r.get("observation_id")) in wanted]
 
@@ -304,24 +308,24 @@ class _RecordingCloudClient:
         dest.write_bytes(b"cloud image bytes")
 
     # ---- writes (recorded; return None so callers don't crash) ---------
-    def _patch(self, path, payload):
+    def _patch(self, path, payload, **_write_kw):
         self.patched.append((str(path), dict(payload)))
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, **_write_kw):
         self.posted.append((str(path), dict(payload)))
         return []
 
-    def _delete(self, path):
+    def _delete(self, path, **_write_kw):
         self.deleted.append(str(path))
 
-    def _storage_remove(self, storage_paths):
+    def _storage_remove(self, storage_paths, **_write_kw):
         self.storage_removed.append([str(p) for p in (storage_paths or [])])
 
     def push_observation(self, obs, remote_obs=None, **kwargs):
         self.pushed_observations.append(dict(obs))
         return str(obs.get("id") or "cloud-obs-new")
 
-    def push_image_metadata(self, img, obs_cloud_id, storage_path):
+    def push_image_metadata(self, img, obs_cloud_id, storage_path, **_kw):
         self.pushed_image_metadata.append((dict(img), str(obs_cloud_id), str(storage_path)))
         return "cloud-image-new"
 
@@ -401,7 +405,6 @@ def _isolated_pull_helpers(monkeypatch):
     monkeypatch.setattr(cloud_sync, "_detect_deleted_remote_observations", lambda remote_obs: [])
     monkeypatch.setattr(cloud_sync, "update_app_settings", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_store_remote_snapshot", lambda *a, **k: None)
-    monkeypatch.setattr(cloud_sync, "_refresh_local_cloud_media_signature", lambda *a, **k: None)
     monkeypatch.setattr(cloud_sync, "_load_local_cloud_media_signature", lambda *a, **k: "")
     monkeypatch.setattr(cloud_sync, "_local_cloud_media_signature", lambda *a, **k: "")
     monkeypatch.setattr(cloud_sync, "_store_local_media_signature_if_equivalent", lambda *a, **k: None)
@@ -471,8 +474,8 @@ def test_pull_only_wrapper_delegates_allowlisted_reads():
         access_token = "tok"
         def list_remote_observations(self):
             return [{"id": "obs-1"}]
-        def pull_bulk_image_metadata(self, ids):
-            return [{"id": "img-1", "wanted": list(ids)}]
+        def get_observation_child_inventory(self, obs_cloud_id):
+            return {"observation": {"id": obs_cloud_id}, "complete": True, "images": [], "measurements": []}
         def download_image_file(self, storage_path, dest_path):
             return ("downloaded", storage_path, str(dest_path))
 
@@ -483,7 +486,7 @@ def test_pull_only_wrapper_delegates_allowlisted_reads():
     assert wrapper.is_pull_only is True
     # Allowlisted reads delegate.
     assert wrapper.list_remote_observations() == [{"id": "obs-1"}]
-    assert wrapper.pull_bulk_image_metadata(["a", "b"]) == [{"id": "img-1", "wanted": ["a", "b"]}]
+    assert wrapper.get_observation_child_inventory("7")["observation"] == {"id": "7"}
     assert wrapper.download_image_file("path", "/dev/null") == ("downloaded", "path", "/dev/null")
 
 
@@ -529,7 +532,8 @@ def test_pull_only_wrapper_blocks_unrecognized_callable_even_if_it_would_write()
     outer call and never reaches that internal write path.
     """
     class _RealClient:
-        def _patch(self, path, payload):
+        get_observation_child_inventory = inventory_from_reads
+        def _patch(self, path, payload, **_write_kw):
             # If this ever runs during the wrapper test the test fails —
             # it proves the wrapper leaked.
             raise AssertionError(f"cloud write reached the wrapped client: PATCH {path}")
@@ -750,7 +754,6 @@ def test_download_from_cloud_does_not_push_pending_tombstones(tmp_path, monkeypa
     # Skip pull_calibrations to keep the run focused; it's already read-only.
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
     # Stop the exif backfill from being reachable even in cache-hit form.
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
 
     result = cloud_sync.sync_all(wrapper, pull_only=True)
 
@@ -857,7 +860,6 @@ def test_sync_all_pull_only_records_zero_cloud_writes(tmp_path, monkeypatch, _is
 
     monkeypatch.setattr(cloud_sync, "ensure_database_linked_to_cloud_user", lambda c: "user-123")
     monkeypatch.setattr(cloud_sync, "pull_calibrations", lambda *a, **k: {"pulled": 0, "total": 0, "errors": []})
-    monkeypatch.setattr(cloud_sync, "_backfill_missing_exif_on_cloud_images", lambda: {"scanned": 0})
     # push_calibrations and push_all must not be invoked at all in pull_only;
     # blow up loudly if they are.
     def _explode(*a, **k):
@@ -893,6 +895,7 @@ def test_sync_all_pull_only_records_zero_cloud_writes(tmp_path, monkeypatch, _is
 
 
 class _PaginatingClient(cloud_sync.SporelyCloudClient):
+    get_observation_child_inventory = inventory_from_reads
     """SporelyCloudClient with ``_get`` served from staged in-memory tables.
 
     Each URL path is matched to a table of rows; the fake honours
@@ -987,59 +990,6 @@ def test_get_paginated_enforces_explicit_total_row_bound():
     assert len(client._calls) == 3
 
 
-def test_pull_bulk_image_metadata_pages_past_1000_row_cap():
-    # 100 observations, 15 images each → 1500 rows for a single batch.
-    obs_ids = [str(1000 + i) for i in range(100)]
-    rows = []
-    for obs_id in obs_ids:
-        for j in range(15):
-            rows.append({
-                "id": f"img-{obs_id}-{j}",
-                "observation_id": obs_id,
-                "storage_path": f"u/{obs_id}/{j}.webp",
-                "image_type": "field",
-                "deleted_at": None,
-            })
-    client = _PaginatingClient({"observation_images": rows})
-    result = client.pull_bulk_image_metadata(obs_ids)
-    assert len(result) == 1500, "pagination must return every image row, not just the first 1000"
-    # Every observation — including the tail ones that used to lose their
-    # images to the silent 1000-row truncation — is represented.
-    seen = {row["observation_id"] for row in result}
-    assert seen == set(obs_ids)
-
-
-def test_pull_bulk_image_metadata_tail_observation_receives_its_images():
-    # Obs 1099 is at the tail of the batch; its images are the highest ids and
-    # would previously be silently dropped when the batch exceeded 1000 rows.
-    obs_ids = [str(1000 + i) for i in range(100)]
-    rows = []
-    row_counter = 0
-    for obs_id in obs_ids:
-        count = 15 if obs_id != "1099" else 3
-        for j in range(count):
-            row_counter += 1
-            rows.append({
-                "id": f"img-{row_counter:04d}",
-                "observation_id": obs_id,
-                "storage_path": f"u/{obs_id}/{j}.webp",
-                "image_type": "field",
-                "deleted_at": None,
-            })
-    client = _PaginatingClient({"observation_images": rows})
-    result = client.pull_bulk_image_metadata(obs_ids)
-    tail_images = [row for row in result if row["observation_id"] == "1099"]
-    assert len(tail_images) == 3, (
-        "obs 1099 must receive its 3 images even though the batch total exceeds 1000"
-    )
-
-
-def test_pull_bulk_image_metadata_empty_when_no_ids():
-    client = _PaginatingClient({"observation_images": []})
-    assert client.pull_bulk_image_metadata([]) == []
-    assert client._calls == []
-
-
 def test_pull_measurements_for_images_pages_past_1000_row_cap():
     image_ids = [f"img-{i:03d}" for i in range(80)]
     rows = []
@@ -1074,26 +1024,6 @@ def test_list_remote_calibrations_pages_past_1000_row_cap():
     assert "order=created_at.asc,id.asc" in client._calls[0]
 
 
-def test_pull_bulk_image_metadata_page_2_failure_does_not_yield_page_1_only_snapshot():
-    obs_ids = [str(1000 + i) for i in range(100)]
-    rows = [
-        {"id": f"img-{i:04d}", "observation_id": obs_ids[i % 100], "image_type": "field", "deleted_at": None}
-        for i in range(1500)
-    ]
-    client = _PaginatingClient({"observation_images": rows})
-    original_get = client._get
-    call_count = {"n": 0}
-
-    def flaky_get(path):
-        call_count["n"] += 1
-        # First page for the batch succeeds, second page fails.
-        if call_count["n"] == 2:
-            raise cloud_sync.CloudSyncError("simulated failure on page 2")
-        return original_get(path)
-
-    client._get = flaky_get  # type: ignore[method-assign]
-    with pytest.raises(cloud_sync.CloudSyncError):
-        client.pull_bulk_image_metadata(obs_ids)
     # The caller MUST see the failure so it can abort the pull, rather than
     # persist a 1000-row-only snapshot and later interpret the missing rows
     # as "cloud removed local image files".

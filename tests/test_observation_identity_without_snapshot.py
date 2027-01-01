@@ -144,7 +144,7 @@ def test_unchanged_save_keeps_a_snapshotless_proven_identity(monkeypatch, qapp, 
 def test_unrelated_edit_keeps_a_snapshotless_proven_identity(monkeypatch, qapp, tmp_path):
     dialog = _open_dialog(monkeypatch, qapp, tmp_path, _observation())
     try:
-        dialog.open_comment_input.setPlainText("unrelated edit")
+        dialog.note_input.setPlainText("unrelated edit")
         qapp.processEvents()
         assert _identity(dialog.get_data()) == _REPAIRED_497
     finally:

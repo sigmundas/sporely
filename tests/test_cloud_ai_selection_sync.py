@@ -78,11 +78,7 @@ def test_migrate_database_adds_ai_selected_columns_idempotently(tmp_path, monkey
 def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> None:
     db_path = _init_fresh_database(tmp_path, monkeypatch)
     _patch_connection_helpers(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": [], "conflict": False, "imported": 0},
-    )
+    pass
 
     cloud_obs = {
         "id": "cloud-123",
@@ -162,12 +158,15 @@ def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> 
     client.user_id = "user-123"
     captured: dict[str, dict] = {}
 
-    def fake_post(path: str, payload: dict) -> list[dict]:
+    def fake_post(path: str, payload: dict, **_write_kw) -> list[dict]:
         captured["path"] = path
         captured["payload"] = dict(payload)
         return [{"id": "cloud-999"}]
 
     client._post = fake_post
+    # A payload-shape check of a synthetic row (the local row is linked, so
+    # it cannot hold a create marker, D0 §10): the marker store is stubbed.
+    monkeypatch.setattr(cloud_sync, "persist_create_marker", lambda *_args, **_kwargs: True)
 
     pushed_cloud_id = client.push_observation(
         {
@@ -233,11 +232,7 @@ def test_cloud_push_and_pull_carry_selected_ai_fields(tmp_path, monkeypatch) -> 
 def test_cloud_pull_backfills_taxonomy_from_selected_ai_scientific_name(tmp_path, monkeypatch) -> None:
     db_path = _init_fresh_database(tmp_path, monkeypatch)
     _patch_connection_helpers(monkeypatch, db_path)
-    monkeypatch.setattr(
-        cloud_sync,
-        "_import_remote_measurements_for_observation",
-        lambda *args, **kwargs: {"warnings": [], "conflict": False, "imported": 0},
-    )
+    pass
 
     cloud_obs = {
         "id": "cloud-124",
@@ -367,14 +362,19 @@ def test_explicit_identification_nulls_are_not_restored_from_cloud() -> None:
         "red_list_categories_json": {"NO": "NT"},
     }
 
-    merged = cloud_sync._merge_cloud_selected_ai_fields(local, remote)
-    payload = cloud_sync._observation_push_payload(merged, local=True)
+    # The cloud row is the baseline: the desktop cleared the identification.
+    remote = {**remote, "id": "123", "row_version": 2}
+    changes = cloud_sync._analyze_observation_field_changes(local, remote, remote)
+    send = cloud_sync.classify_units(changes).units(cloud_sync.DECISION_SEND)
+    assert {"identity", "ai_selection", "assessment"} <= send
+    request, carried = cloud_sync.build_save_request(local, remote, send, baseline_obs=remote)
 
+    # The clear travels as one identity operation with an empty name, and the
+    # AI selection and assessment as explicit NULLs: nothing is restored from
+    # the cloud (D3: minimal payloads, no gap-filling).
+    assert {"identity", "ai_selection", "assessment"} <= carried
+    assert request.identity == {"genus": None, "species": None, "common_name": None, "action": "clear"}
     for field in (
-        "genus",
-        "species",
-        "common_name",
-        "species_guess",
         "ai_selected_service",
         "ai_selected_taxon_id",
         "ai_selected_scientific_name",
@@ -383,39 +383,8 @@ def test_explicit_identification_nulls_are_not_restored_from_cloud() -> None:
         "red_list_category",
         "red_list_categories_json",
     ):
-        assert payload[field] is None
-
-    client = cloud_sync.SporelyCloudClient.__new__(cloud_sync.SporelyCloudClient)
-    client.user_id = "user-123"
-    captured: dict[str, object] = {}
-
-    def fake_patch(path: str, patch_payload: dict) -> None:
-        captured["path"] = path
-        captured["payload"] = dict(patch_payload)
-
-    client._patch = fake_patch
-    # PATCH goes by the verified local cloud_id only.
-    client.push_observation(
-        {**merged, "cloud_id": "cloud-123"}, remote_obs={**remote, "id": "cloud-123"},
-    )
-
-    assert captured["path"] == "observations?id=eq.cloud-123"
-    patch_payload = captured["payload"]
-    assert isinstance(patch_payload, dict)
-    for field in (
-        "genus",
-        "species",
-        "common_name",
-        "species_guess",
-        "ai_selected_service",
-        "ai_selected_taxon_id",
-        "ai_selected_scientific_name",
-        "ai_selected_probability",
-        "ai_selected_at",
-        "red_list_category",
-        "red_list_categories_json",
-    ):
-        assert patch_payload[field] is None
+        assert field in request.changes and request.changes[field] is None, field
+    assert "species_guess" not in request.changes, "the guess is derived by the server (D0 §1.4)"
 
 
 def test_offline_pull_keeps_ai_clear_dirty_until_it_can_be_pushed() -> None:

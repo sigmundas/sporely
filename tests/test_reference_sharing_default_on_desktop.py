@@ -97,7 +97,7 @@ class FakeClient:
 def test_wrappers_send_exact_rpc_payloads(monkeypatch):
     client = cloud_sync.SporelyCloudClient("token", "user")
     sent = []
-    monkeypatch.setattr(client, "_rpc", lambda name, payload=None: sent.append((name, payload)) or {})
+    monkeypatch.setattr(client, "_rpc", lambda name, payload=None, **_write_kw: sent.append((name, payload)) or {})
     client.list_my_reference_sharing()
     client.stop_sharing_reference_set("s1")
     client.share_reference_set_again("s2")

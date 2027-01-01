@@ -99,9 +99,8 @@ def _push(monkeypatch, calibration):
             uploads.append((key, bytes(data)))
 
     monkeypatch.setattr(client, "_get_media_worker", lambda: RecordingWorker())
-    monkeypatch.setattr(client, "_get_r2", lambda: RecordingR2())
     monkeypatch.setattr(client, "fetch_cloud_plan_profile", lambda: {"cloud_plan": "free"})
-    monkeypatch.setattr(client, "_patch", lambda path, payload: patches.append((path, dict(payload))))
+    monkeypatch.setattr(client, "_patch", lambda path, payload, **_write_kw: patches.append((path, dict(payload))))
     warning = client.push_calibration_reference_image(
         calibration,
         cloud_row_id="cloud-cal-1",

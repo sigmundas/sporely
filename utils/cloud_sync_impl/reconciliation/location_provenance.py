@@ -5,7 +5,7 @@ The cloud stores ``observations.location_source`` / ``location_status``
 current coordinates. On the desktop the pair is a member of the coordinate
 bundle: it is stored as received from the cloud, invalidated locally when
 coordinates change without an attributed origin, and written to the cloud only
-through ``set_observation_location``. Contract:
+with the point, as the ``set_point`` operation of ``save_observation`` (D3). Contract:
 ``docs/supabase-sync-contract.md`` ("Private ingestion and location provenance").
 
 Pure code: no SQLite, settings, cloud client, I/O or Qt.
@@ -13,19 +13,44 @@ Pure code: no SQLite, settings, cloud client, I/O or Qt.
 
 from __future__ import annotations
 
-import math
+# Coordinate equality is the one comparator's (``compare``); these names are
+# the provenance rules' spelling of it.
+from utils.cloud_sync_impl.reconciliation.compare import (  # noqa: F401  (re-export)
+    _coordinate,
+    same_coordinate as coordinate_values_match,
+    same_point as coordinates_match,
+)
+from utils.cloud_sync_impl.reconciliation.fields import (
+    BUNDLE_POINT,
+    CLASSIFY_FIELD,
+    CLOUD_ONLY_BUNDLE,
+    OBSERVATION_FIELDS,
+)
 
 LOCATION_SOURCE_FIELD = 'location_source'
 LOCATION_STATUS_FIELD = 'location_status'
-LOCATION_PROVENANCE_FIELDS = (LOCATION_SOURCE_FIELD, LOCATION_STATUS_FIELD)
 
-#: Coordinate fields the desktop syncs.
-LOCATION_COORDINATE_FIELDS = ('gps_latitude', 'gps_longitude')
+# The location bundle's members come from the field registry (its point
+# bundle), in registry order.
+
+#: The provenance pair, (source, status).
+LOCATION_PROVENANCE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.value == 'provenance'
+)
+assert LOCATION_PROVENANCE_FIELDS == (LOCATION_SOURCE_FIELD, LOCATION_STATUS_FIELD)
+
+#: Coordinate fields the desktop syncs, (latitude, longitude).
+LOCATION_COORDINATE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.classify == CLASSIFY_FIELD
+)
+assert LOCATION_COORDINATE_FIELDS == ('gps_latitude', 'gps_longitude')
 
 #: Cloud bundle members the desktop does not store. They are read and kept in
 #: the baseline so a cloud change to them counts as a bundle change, but the
 #: desktop never has a local value (absence is not clearing intent).
-LOCATION_CLOUD_ONLY_BUNDLE_FIELDS = ('gps_altitude', 'gps_accuracy')
+LOCATION_CLOUD_ONLY_BUNDLE_FIELDS = tuple(
+    f.name for f in OBSERVATION_FIELDS if f.bundle == BUNDLE_POINT and f.ownership == CLOUD_ONLY_BUNDLE
+)
 
 #: Optional observation read/snapshot columns of the provenance migration.
 LOCATION_PROVENANCE_READ_FIELDS = LOCATION_PROVENANCE_FIELDS + LOCATION_CLOUD_ONLY_BUNDLE_FIELDS
@@ -40,36 +65,10 @@ _ABSENT_SOURCES = frozenset({'none', 'unknown'})
 #: Cloud column on ``observation_images``; preserve-only on the desktop.
 INGEST_METHOD_FIELD = 'ingest_method'
 
-#: Same tolerance as ``values._OBSERVATION_GPS_ABS_TOL`` (6 decimal places).
-_COORDINATE_ABS_TOL = 1e-6
-
 #: Pairs the desktop itself attributes (contract "Desktop requirements" 5).
 MANUAL_LOCATION_PAIR = ('manual', 'acquired')
 IMAGE_EXIF_LOCATION_PAIR = ('image_exif', 'acquired')
 CLEARED_LOCATION_PAIR = ('none', 'skipped')
-
-
-def _coordinate(value) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
-def coordinate_values_match(left, right) -> bool:
-    """NULL-safe coordinate equality within the sync GPS tolerance."""
-    left_value = _coordinate(left)
-    right_value = _coordinate(right)
-    if left_value is None or right_value is None:
-        return left_value is None and right_value is None
-    return math.isclose(left_value, right_value, rel_tol=0.0, abs_tol=_COORDINATE_ABS_TOL)
-
-
-def coordinates_match(left_lat, left_lon, right_lat, right_lon) -> bool:
-    return coordinate_values_match(left_lat, right_lat) and coordinate_values_match(left_lon, right_lon)
 
 
 def cloud_only_bundle_changed(remote: dict | None, baseline: dict | None) -> bool:

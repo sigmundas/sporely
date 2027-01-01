@@ -78,7 +78,7 @@ from utils.ui_language import set_running_ui_language
 from ui.main_window import MainWindow
 from ui.styles import cache_system_dark, _is_dark
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.2.0"
 
 
 # Publish the running version to the cloud-sync layer so structured spore
@@ -367,6 +367,13 @@ def main():
     if splash:
         splash.finish(window)
     window.start_update_check()
+    try:
+        # Best effort, on a daemon thread; no stored session sends nothing.
+        from utils.client_activity import report_stored_session_in_background
+
+        report_stored_session_in_background("startup")
+    except Exception:
+        pass
 
     _exec_started = True
     exit_code = app.exec()

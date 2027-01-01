@@ -1,5 +1,6 @@
 """Database settings dialog."""
 
+import contextlib
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QEvent, QT_TRANSLATE_NOOP, Signal
@@ -31,6 +32,21 @@ from database.schema import (
 )
 from database.database_tags import DatabaseTerms
 from .hint_status import HintBar, HintStatusController
+
+
+_publishing = 0
+
+
+@contextlib.contextmanager
+def keep_database_folder():
+    """Refuse a change of the folders for the block: a publish handles
+    events while it prepares and uploads, and reads the database again."""
+    global _publishing
+    _publishing += 1
+    try:
+        yield
+    finally:
+        _publishing -= 1
 
 
 def _same_file_path(first: Path, second: Path) -> bool:
@@ -354,8 +370,26 @@ class DatabaseSettingsDialog(QDialog):
         self.microscopeTagsChanged.emit()
 
     def _save_settings(self):
+        """Save the folders. Never during a sync or a publish: it would go on
+        in the other database."""
         if self._loading_settings:
             return
+        if _publishing:
+            self._load_settings()
+            QMessageBox.information(self, self.tr("Database Folder"), self.tr(
+                "Sporely is publishing. Change the folders when it has finished."))
+            return
+        from utils.cloud_sync import SyncBusyError, exclusive_sync
+
+        try:
+            with exclusive_sync(migrated=False) if get_database_path().exists() else contextlib.nullcontext():
+                self._save_folders()
+        except SyncBusyError:
+            self._load_settings()
+            QMessageBox.information(self, self.tr("Database Folder"), self.tr(
+                "Sporely Cloud is syncing. Change the folders when it has finished."))
+
+    def _save_folders(self):
         db_folder = self.db_path_input.text().strip()
         images_dir = self.images_dir_input.text().strip()
         previous_db = get_database_path()
@@ -384,6 +418,7 @@ class DatabaseSettingsDialog(QDialog):
                 new_db_path = DATABASE_PATH
             will_move_db = bool(
                 db_folder and old_db_path and Path(old_db_path).exists() and Path(old_db_path) != new_db_path
+                and not new_db_path.exists()    # (another database is opened, never overwritten)
             )
             if not will_move_db and not _same_file_path(previous_db, new_db_path):
                 # Another database: its owner must be checked again before sync.
@@ -399,9 +434,9 @@ class DatabaseSettingsDialog(QDialog):
                 target_dir.mkdir(parents=True, exist_ok=True)
                 new_db = target_dir / "mushrooms.db"
                 new_ref = target_dir / "reference_values.db"
-                if old_db_path and Path(old_db_path).exists() and Path(old_db_path) != new_db:
+                if will_move_db:
                     Path(old_db_path).replace(new_db)
-                if old_ref_path and Path(old_ref_path).exists() and Path(old_ref_path) != new_ref:
+                if will_move_db and old_ref_path and Path(old_ref_path).exists() and not new_ref.exists():
                     Path(old_ref_path).replace(new_ref)
             except Exception as exc:
                 if will_move_db:
@@ -419,4 +454,8 @@ class DatabaseSettingsDialog(QDialog):
         except Exception:
             pass
 
-        self._save_tag_settings()
+        if will_move_db or _same_file_path(previous_db, get_database_path()):
+            self._save_tag_settings()
+        else:
+            self._load_settings()       # another database has its own tags
+            self.microscopeTagsChanged.emit()

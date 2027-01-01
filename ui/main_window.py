@@ -49,13 +49,11 @@ from PySide6.QtCore import (
     QStandardPaths,
     QT_TRANSLATE_NOOP,
     QCoreApplication,
-    QSysInfo,
     QBuffer,
     QByteArray,
     QIODevice,
 )
 
-_ALT_LABEL = "⌥" if QSysInfo.productType() == "macos" else "Alt"
 
 # Camera import's icon in the mode bar (stage 9a).
 _SVG_CAMERA = b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"
@@ -216,6 +214,7 @@ from PIL import Image, ExifTags
 from database.models import ObservationDB, ImageDB, MeasurementDB, SettingsDB, ReferenceDB, CalibrationDB
 from database.models import ScaleChange, SpeciesDataAvailability
 from database.models import KEEP_FIELD
+from database.observation_sync_state import record_child_edits_for_measurements
 from database.reference_library import (
     MeasurementSet,
     MeasurementSetPreferenceRepository,
@@ -405,6 +404,26 @@ def _thumbnail_label_position(
     return text_x, text_y
 
 
+def _sign_in_error_text(exc: Exception) -> str:
+    """What to tell the user when a sign-in through the browser failed."""
+    from utils.oauth_loopback import CallbackPortInUseError
+
+    if isinstance(exc, CallbackPortInUseError) and not exc.held_by_program:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Sign-in needs port {port} on this computer, but the system does not let Sporely use it. "
+            "Another program may be using it. Restart the computer and try again.",
+        ).format(port=exc.port)
+    if isinstance(exc, CallbackPortInUseError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Sign-in needs port {port} on this computer, and another program is using it. "
+            "If another Sporely sign-in is waiting, finish or cancel it. Otherwise close the "
+            "program that uses the port, or restart the computer, and try again.",
+        ).format(port=exc.port)
+    return str(exc)
+
+
 class _CloudOAuthLoginWorker(QThread):
     ok   = Signal(object)   # OAuthSporelyCloudClient
     fail = Signal(str)      # error message
@@ -418,7 +437,7 @@ class _CloudOAuthLoginWorker(QThread):
         self._stop_requested = True
 
     def run(self) -> None:
-        from utils.sporely_cloud_auth import SporelyDesktopOAuthClient, OAuthError
+        from utils.sporely_cloud_auth import SporelyDesktopOAuthClient
         from utils.cloud_sync import OAuthSporelyCloudClient
 
         def _tick():
@@ -431,10 +450,8 @@ class _CloudOAuthLoginWorker(QThread):
             self.ok.emit(client)
         except InterruptedError:
             self.fail.emit("Sign-in cancelled.")
-        except OAuthError as e:
-            self.fail.emit(str(e))
         except Exception as e:
-            self.fail.emit(str(e))
+            self.fail.emit(_sign_in_error_text(e))
 
 
 class _CloudSignOutRelay(QObject):
@@ -962,10 +979,12 @@ class DatabaseBundleOptionsDialog(QDialog):
         }
 
 
-def build_sync_log_dialog(parent: QWidget, text: str) -> QDialog:
+def build_sync_log_dialog(parent: QWidget, text: str, actions=None) -> QDialog:
     """The Sync log: the last cloud sync's status, summary and errors.
 
     One builder for the main window and Preferanser (stage 10d1).
+    ``actions``: ``(label, callback)`` pairs shown as extra buttons; a click
+    runs the callback and closes the log.
     """
     dialog = QDialog(parent)
     dialog.setWindowTitle(QCoreApplication.translate("MainWindow", "Sync log"))
@@ -983,8 +1002,21 @@ def build_sync_log_dialog(parent: QWidget, text: str) -> QDialog:
 
     buttons = QDialogButtonBox(QDialogButtonBox.Ok, Qt.Horizontal, dialog)
     buttons.accepted.connect(dialog.accept)
+    for label, callback in actions or ():
+        button = buttons.addButton(label, QDialogButtonBox.ActionRole)
+        button.clicked.connect(lambda _checked=False, run=callback: (run(), dialog.accept()))
     layout.addWidget(buttons)
     return dialog
+
+
+def _create_uncertain_observation_ids() -> list[int]:
+    """Unlinked observations whose cloud create is uncertain (D0 §10)."""
+    try:
+        from utils.cloud_sync import create_uncertain_observation_ids
+
+        return list(create_uncertain_observation_ids())
+    except Exception:
+        return []
 
 
 class SettingsHubDialog(QDialog):
@@ -3959,6 +3991,12 @@ class ArtsobservasjonerSettingsDialog(QDialog):
             SettingsDB.set_setting("profile_email", str(email or "").strip())
             self._cloud_client = client
             self.set_hint(self.tr("Logged in to Sporely Cloud"), tone="success")
+            try:
+                from utils.client_activity import report_client_activity_in_background
+
+                report_client_activity_in_background(client, "sign_in")
+            except Exception:
+                pass
             settings_hub = self._settings_host()
             if settings_hub is not None and hasattr(settings_hub, "_on_cloud_login_changed"):
                 try:
@@ -4177,7 +4215,7 @@ class ArtsobservasjonerSettingsDialog(QDialog):
                 return
             except Exception as exc:
                 try:
-                    self._show_notice(self.tr("iNaturalist login failed."), "error", details=str(exc))
+                    self._show_notice(self.tr("iNaturalist login failed."), "error", details=_sign_in_error_text(exc))
                 except RuntimeError:
                     pass  # Preferanser closed while the browser was open
                 return
@@ -5155,7 +5193,8 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.observation_header_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         main_layout.addWidget(self.observation_header_label)
 
-        # Main tabbed interface (takes full width)
+        # The pages. The tab bar is hidden (the mode bar names them), so they
+        # carry no text.
         self.tab_widget = QTabWidget()
         self.tab_widget.setTabPosition(QTabWidget.North)
         self.tab_widget.currentChanged.connect(self.on_tab_changed)
@@ -5166,11 +5205,11 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.observations_tab.selection_count_changed.connect(self._on_multi_observation_selected)
         self.observations_tab.image_selected.connect(self.on_image_selected)
         self.observations_tab.observation_deleted.connect(self.on_observation_deleted)
-        self.tab_widget.addTab(self.observations_tab, self.tr("Observations ({alt}O)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.observations_tab, "")
 
         # Measure tab (includes control panel on left and stats panel on right)
         measure_tab = self.create_measure_tab()
-        self.tab_widget.addTab(measure_tab, self.tr("Measure ({alt}M)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(measure_tab, "")
 
         # Analysis tab
         gallery_tab = self.create_gallery_panel()
@@ -5179,7 +5218,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         self._reference_drawer_esc = QShortcut(QKeySequence(Qt.Key_Escape), gallery_tab)
         self._reference_drawer_esc.setContext(Qt.WidgetWithChildrenShortcut)
         self._reference_drawer_esc.activated.connect(self.reference_drawer.close_drawer)
-        self.tab_widget.addTab(gallery_tab, self.tr("Analysis ({alt}A)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(gallery_tab, "")
         self.refresh_gallery_filter_options()
 
         self.live_lab_tab = LiveLabTab(self)
@@ -5193,10 +5232,10 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.files_source_page.newObservationCreated.connect(self._on_new_observation_created)
         self.files_source_page.newShownChanged.connect(self._refresh_new_observation_header)
         self.live_lab_tab.sourceChanged.connect(lambda _source: self._refresh_new_observation_header())
-        self.tab_widget.addTab(self.live_lab_tab, self.tr("Live Lab ({alt}L)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.live_lab_tab, "")
 
         self.ingestion_hub_tab = IngestionHubTab(self)
-        self.tab_widget.addTab(self.ingestion_hub_tab, self.tr("Camera import ({alt}+C)").format(alt=_ALT_LABEL))
+        self.tab_widget.addTab(self.ingestion_hub_tab, "")
 
         # Stage 9g2: Rediger in place (appended, so the other pages keep their index).
         self.edit_page = EditObservationPage(self.observations_tab)
@@ -5204,7 +5243,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         self.edit_page.cloudImported.connect(self._on_cloud_observation_imported)
         self.edit_page.cloudShownChanged.connect(self._refresh_new_observation_header)
         self.edit_page.use_shared_strip(self.observations_tab.gallery_widget)  # stage 9g3c
-        self.tab_widget.addTab(self.edit_page, self.tr("Edit"))
+        self.tab_widget.addTab(self.edit_page, "")
         # A notice for a screen without a bar shows on the next screen with one.
         self.tab_widget.currentChanged.connect(self._show_pending_screen_notice)
         self.live_lab_tab.sourceChanged.connect(self._show_pending_screen_notice)
@@ -5212,7 +5251,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         # Stage 9a: a mode bar replaces the tab bar. The pages stay in
         # tab_widget, which remains the one source of truth for the page shown.
         self.tab_widget.tabBar().hide()
-        self.mode_bar = ModeBar(_ALT_LABEL, central)
+        self.mode_bar = ModeBar(central)
         self.mode_bar.bind_page(self.mode_bar.view_button, 0)
         self.mode_bar.bind_page(self.mode_bar.images_button, 3)
         self.mode_bar.bind_page(self.mode_bar.measure_button, 1)
@@ -5591,22 +5630,18 @@ class MainWindow(GeometryMixin, QMainWindow):
     def _cloud_sync_pending_count(self) -> int:
         return len(self._cloud_sync_pending_observation_ids())
 
-    def _cloud_sync_pending_observation_ids(self) -> list[int]:
+    def _cloud_sync_observation_ids(self, state: str) -> list[int]:
+        """Observation ids in one separately selectable sync state, through the
+        shared selector the sync uses (sync-integrity B2): ``pending``,
+        ``review``, ``child_pending`` or ``blocked``."""
         conn = None
         try:
+            from database.observation_sync_state import select_observation_ids
+
             conn = get_connection()
-            rows = conn.execute(
-                "SELECT id FROM observations WHERE cloud_id IS NULL OR sync_status = 'dirty' ORDER BY date DESC, id DESC"
-            ).fetchall()
-            ids: list[int] = []
-            for row in rows or []:
-                try:
-                    obs_id = int(row[0] if row is not None else 0)
-                except (TypeError, ValueError, IndexError):
-                    continue
-                if obs_id > 0:
-                    ids.append(obs_id)
-            return ids
+            ids = select_observation_ids(conn.cursor(), state)
+            conn.commit()  # a first use may have created the state
+            return [obs_id for obs_id in ids if obs_id > 0]
         except Exception:
             return []
         finally:
@@ -5616,30 +5651,19 @@ class MainWindow(GeometryMixin, QMainWindow):
             except Exception:
                 pass
 
+    def _cloud_sync_pending_observation_ids(self) -> list[int]:
+        return self._cloud_sync_observation_ids("pending")
+
     def _cloud_sync_blocked_observation_ids(self) -> list[int]:
-        conn = None
-        try:
-            conn = get_connection()
-            rows = conn.execute(
-                "SELECT id FROM observations WHERE sync_status = 'blocked' ORDER BY date DESC, id DESC"
-            ).fetchall()
-            ids: list[int] = []
-            for row in rows or []:
-                try:
-                    obs_id = int(row[0] if row is not None else 0)
-                except (TypeError, ValueError, IndexError):
-                    continue
-                if obs_id > 0:
-                    ids.append(obs_id)
-            return ids
-        except Exception:
-            return []
-        finally:
-            try:
-                if conn is not None:
-                    conn.close()
-            except Exception:
-                pass
+        return self._cloud_sync_observation_ids("blocked")
+
+    def _cloud_sync_review_observation_ids(self) -> list[int]:
+        """Observations waiting for the owner's conflict choice."""
+        return self._cloud_sync_observation_ids("review")
+
+    def _cloud_sync_child_pending_observation_ids(self) -> list[int]:
+        """Observations whose media waits for a sync that sends media."""
+        return self._cloud_sync_observation_ids("child_pending")
 
     @staticmethod
     def _format_cloud_sync_observation_ids(observation_ids: list[int] | tuple[int, ...], max_items: int = 8) -> str:
@@ -5833,7 +5857,21 @@ class MainWindow(GeometryMixin, QMainWindow):
         return "\n".join(lines)
 
     def _build_cloud_sync_details_dialog(self) -> QDialog:
-        return build_sync_log_dialog(self, self._cloud_sync_details_text())
+        actions = []
+        uncertain = _create_uncertain_observation_ids()
+        if uncertain:
+            # D0 §10: an upload whose answer was lost and whose cloud copy was
+            # not found is never repeated automatically; the user decides.
+            actions.append((self.tr("Upload again"), lambda ids=tuple(uncertain): self._recreate_uncertain_creates(ids)))
+        return build_sync_log_dialog(self, self._cloud_sync_details_text(), actions)
+
+    def _recreate_uncertain_creates(self, observation_ids) -> None:
+        try:
+            from utils.cloud_sync import recreate_uncertain_creates
+
+            recreate_uncertain_creates(observation_ids)
+        except Exception as exc:
+            QMessageBox.warning(self, self.tr("Upload again"), str(exc))
 
     def _show_cloud_sync_details_dialog(self) -> None:
         self._build_cloud_sync_details_dialog().exec()
@@ -6879,6 +6917,11 @@ class MainWindow(GeometryMixin, QMainWindow):
         image_layout.setSpacing(8)
         image_layout.insertWidget(0, self.measure_scale_section)
         image_layout.insertWidget(1, self.measure_toolbar)
+        for row in (self.measure_scale_section, self.measure_toolbar):
+            # Hidden while an unsaved photo's message shows; the image area stays put.
+            policy = row.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            row.setSizePolicy(policy)
         # No fixed minimum: the splitter keeps the pane at least as wide as its
         # layout needs, so the toolbar never overlaps itself (it follows the
         # button texts, e.g. Start/Stop measuring, and the language).
@@ -6999,6 +7042,24 @@ class MainWindow(GeometryMixin, QMainWindow):
         image_area_layout = QVBoxLayout(self.measure_image_area)
         image_area_layout.setContentsMargins(0, 0, 0, 0)
         image_area_layout.addWidget(self.image_label)
+        # In the photo's place when an unsaved one is clicked in the strip.
+        self.measure_unsaved_message = QWidget(self.image_label)
+        self.measure_unsaved_text = QLabel(
+            self.tr("This photo is not saved. Save it to the observation to measure it.")
+        )
+        self.measure_unsaved_text.setAlignment(Qt.AlignCenter)
+        self.measure_unsaved_text.setWordWrap(True)
+        self.measure_unsaved_btn = QPushButton(self.tr("Show in Images"))
+        self.measure_unsaved_btn.clicked.connect(self._open_unsaved_photo_in_images)
+        message_layout = QVBoxLayout(self.measure_unsaved_message)
+        message_layout.addStretch(1)
+        message_layout.addWidget(self.measure_unsaved_text)
+        message_layout.addSpacing(8)
+        message_layout.addWidget(self.measure_unsaved_btn, 0, Qt.AlignHCenter)
+        message_layout.addStretch(1)
+        photo_layout = QVBoxLayout(self.image_label)
+        photo_layout.addWidget(self.measure_unsaved_message)
+        self.measure_unsaved_message.hide()
         self.measure_image_splitter.addWidget(self.measure_image_area)
         self.measure_image_splitter.addWidget(self.measure_strip_slot)
         self.measure_image_splitter.setStretchFactor(0, 4)
@@ -7829,24 +7890,37 @@ class MainWindow(GeometryMixin, QMainWindow):
             else:
                 self._gallery_pan_recently_dragged = False
 
-    def _set_gallery_strip_height(self, force: bool = False):
-        if not hasattr(self, "gallery_splitter"):
-            return
+    def _gallery_strip_target_height(self) -> int:
+        """Height of the Analysis gallery pane that shows whole thumbnails:
+        the tallest tile, the horizontal scrollbar, frame and margins."""
         gallery_widget = self.gallery_splitter.widget(1)
         rendered_height = max(
             self._gallery_tile_metrics()["image_height"],
             int(getattr(self, "_gallery_render_max_height", 0)),
         )
         target_height = rendered_height + 8
-        if hasattr(self, "gallery_scroll") and self.gallery_scroll is not None:
-            target_height += int(self.gallery_scroll.frameWidth()) * 2
+        scroll = getattr(self, "gallery_scroll", None)
+        if scroll is not None:
+            target_height += int(scroll.frameWidth()) * 2
+            # Always reserve the scrollbar: it appears as soon as the tiles
+            # overflow, and must not cover their lower edge.
+            target_height += int(scroll.horizontalScrollBar().sizeHint().height())
         if gallery_widget and gallery_widget.layout() is not None:
             layout = gallery_widget.layout()
             target_height += layout.contentsMargins().top() + layout.contentsMargins().bottom()
             target_height += layout.spacing()
+        return max(GALLERY_MIN_HEIGHT, target_height)
+
+    def _set_gallery_strip_height(self, force: bool = False):
+        if not hasattr(self, "gallery_splitter"):
+            return
+        gallery_widget = self.gallery_splitter.widget(1)
+        target_height = self._gallery_strip_target_height()
         if gallery_widget:
             gallery_widget.setMaximumHeight(16777215)
-            gallery_widget.setMinimumHeight(GALLERY_MIN_HEIGHT)
+            # The plot gives way, not the thumbnails: the splitter cannot
+            # squeeze the strip below a whole tile (it can still collapse it).
+            gallery_widget.setMinimumHeight(target_height)
         if not force and bool(getattr(self, "_gallery_splitter_user_resized", False)):
             return
         sizes = self.gallery_splitter.sizes()
@@ -11570,6 +11644,8 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def load_image_record(self, image_data, display_name=None, refresh_table=True):
         """Load an image record into the viewer."""
+        self._hide_unsaved_photo_message()
+        self._left_unsaved_photo = None
         self._flush_measure_image_note()
         incoming_image_id = int(image_data.get("id") or 0)
         current_image_id = int(self.current_image_id or 0)
@@ -11726,6 +11802,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         (e.g. saving new RAW settings from Prepare Images) still cause the
         Measure gallery to rebuild.
         """
+        self._drop_stale_unsaved_photo_message()
         if not self.active_observation_id:
             self.observation_images = []
             self.current_image_index = -1
@@ -11791,12 +11868,15 @@ class MainWindow(GeometryMixin, QMainWindow):
             else:
                 self.current_image_index = 0 if self.observation_images else -1
         else:
-            self.current_image_index = 0 if self.observation_images else -1
+            self.current_image_index = 0 if self.observation_images and self._unsaved_photo is None else -1
 
         self.update_image_navigation_ui()
         if hasattr(self, "measure_gallery") and not preserve_selection and self._strip_on_measure():
             # (Selecting also centres the strip on the image.)
-            self.measure_gallery.select_image(self.current_image_id)
+            if self._unsaved_photo is not None:
+                self._mark_unsaved_photo_in_strip()
+            else:
+                self.measure_gallery.select_image(self.current_image_id)
         return gallery_changed
 
     def refresh_after_image_edit(
@@ -12083,18 +12163,27 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def goto_previous_image(self):
         """Navigate to the previous image."""
+        if self._unsaved_photo is not None:
+            self._step_across_unsaved_photos(-1)
+            return
         if self.current_image_index <= 0:
+            if self.current_image_id:
+                self._step_across_unsaved_photos(-1)  # unsaved photos come before the saved ones
             return
         self.goto_image_index(self.current_image_index - 1)
 
     def goto_next_image(self):
         """Navigate to the next image."""
+        if self._unsaved_photo is not None:
+            self._step_across_unsaved_photos(1)
+            return
         if self.current_image_index < 0 or self.current_image_index >= len(self.observation_images) - 1:
             return
         self.goto_image_index(self.current_image_index + 1)
 
-    def _on_measure_gallery_clicked(self, image_id, _filepath):
-        if not image_id:
+    def _on_measure_gallery_clicked(self, image_id, filepath):
+        if not isinstance(image_id, int) or image_id <= 0:
+            self._show_unsaved_photo_message(image_id, filepath)
             return
         for idx, image in enumerate(self.observation_images):
             if image.get("id") == image_id:
@@ -12104,6 +12193,142 @@ class MainWindow(GeometryMixin, QMainWindow):
                 if hasattr(self, "measure_gallery"):
                     self.measure_gallery.select_image(image_id)
                 return
+
+    # The unsaved photo Measure tells about instead of showing a photo: its
+    # strip ``item``, ``observation_id``, the ``known`` ids of the saved photos
+    # then, and the ``view_image_id`` View had open.
+    _unsaved_photo: dict | None = None
+    # The same, once it is saved or discarded: which photo to show next.
+    _left_unsaved_photo: dict | None = None
+
+    def _show_unsaved_photo_message(self, image_id, filepath: str) -> None:
+        """An unsaved photo in the strip was clicked: it has no row to measure on yet.
+
+        The message takes the photo's place, so no photo is open and nothing
+        can be measured on or changed for the one shown before. Unsaved photos
+        come from Files and SD card (no id, only a path) or are Live's captures
+        (a key of their own); the button opens that page.
+        """
+        observation_id = self.active_observation_id
+        if self._unsaved_photo is None:
+            self.abort_measurement(show_status=False)
+            self.clear_current_image_display()
+            self._reset_calibration_interaction_state()
+            self.load_measurement_lines()  # none: no photo is open
+            self.update_display_lines()
+            self.measurements_table.clearSelection()
+            self._clear_measurement_highlight()
+            self._reset_measure_prompt()
+            self.update_statistics()
+            if self.measure_drawer.is_open():
+                self.measure_drawer.close_drawer()
+        view_image_id = (
+            self._unsaved_photo["view_image_id"] if self._unsaved_photo is not None
+            else self._selected_observation_tab_image_id()
+        )
+        self.current_image_index = -1
+        self._left_unsaved_photo = None
+        self._unsaved_photo = {
+            "item": next(
+                (item for item in self.measure_gallery.staged_items(observation_id)
+                 if item.get("id") == image_id and item.get("filepath") == filepath),
+                {"id": image_id, "filepath": filepath},
+            ),
+            "observation_id": observation_id,
+            "known": {image.get("id") for image in self.observation_images},
+            "view_image_id": view_image_id,
+        }
+        if hasattr(self, "image_info_label"):
+            self.image_info_label.setText(f"{self.active_observation_name or ''}\n{Path(filepath or '').name}")
+        self._sync_unsaved_photo_message()
+        self.update_image_navigation_ui()
+        self._mark_unsaved_photo_in_strip()
+
+    def _hide_unsaved_photo_message(self) -> None:
+        if self._unsaved_photo is not None:
+            self._unsaved_photo = None
+            self._sync_unsaved_photo_message()
+
+    def _sync_unsaved_photo_message(self) -> None:
+        shown = self._unsaved_photo is not None
+        self.image_label.set_empty_text("" if shown else None)
+        self.measure_unsaved_message.setVisible(shown)
+        # These act on the photo shown, or tell about it; there is none.
+        self.measure_scale_section.setVisible(not shown)
+        self.measure_toolbar.setVisible(not shown)
+        self.measure_view_page.setEnabled(not shown)
+
+    def _mark_unsaved_photo_in_strip(self) -> None:
+        strip = self.measure_gallery
+        if self._unsaved_photo is not None and len(strip.selected_keys()) <= 1:
+            strip.select_paths([self._unsaved_photo["item"].get("filepath")], center=False)
+
+    def _drop_stale_unsaved_photo_message(self) -> None:
+        """The message goes when its photo is saved or discarded."""
+        if self._unsaved_photo is None:
+            return
+        shown = self._unsaved_photo["item"]
+        for item in self.measure_gallery.staged_items(self._unsaved_photo["observation_id"]):
+            same = (
+                item["result"] is shown["result"] if "result" in item and "result" in shown
+                else (item.get("id") or item.get("filepath")) == (shown.get("id") or shown.get("filepath"))
+            )
+            if same:
+                self._unsaved_photo["item"] = item  # its file may be a new one
+                return
+        self._left_unsaved_photo = self._unsaved_photo
+        self._hide_unsaved_photo_message()
+        if self.tab_widget.currentWidget() is self.measure_tab:
+            QTimer.singleShot(0, self, lambda: self._show_measure_image_for_selected_observation(None))
+
+    def _index_after_unsaved_photo(self) -> int:
+        """The photo to open when none is: the one just saved, else the first."""
+        left, self._left_unsaved_photo = self._left_unsaved_photo, None
+        if left is None or left["observation_id"] != self.active_observation_id:
+            return 0
+        ids = [image.get("id") for image in self.observation_images]
+        saved_id = getattr(left["item"].get("result"), "image_id", None)
+        if saved_id in ids:
+            return ids.index(saved_id)
+        # A Live capture: its new row, by file name when several were saved.
+        new = [idx for idx, image_id in enumerate(ids) if image_id not in left["known"]]
+        name = Path(left["item"].get("filepath") or "").stem
+        for idx in new:
+            image = self.observation_images[idx]
+            if name in {Path(str(image.get(key) or "")).stem for key in ("original_filepath", "filepath")}:
+                return idx
+        return new[0] if len(new) == 1 else 0
+
+    def _step_across_unsaved_photos(self, step: int) -> None:
+        """Previous/next from an unsaved photo, or into them, in the strip's order."""
+        items = self.measure_gallery.shown_items()
+        if self._unsaved_photo is not None:
+            shown = self._unsaved_photo["item"]
+            here = (shown.get("id"), shown.get("filepath"))
+            index = next((n for n, item in enumerate(items) if (item.get("id"), item.get("filepath")) == here), None)
+        else:
+            index = next((n for n, item in enumerate(items) if item.get("id") == self.current_image_id), None)
+        if index is not None and 0 <= index + step < len(items):
+            target = items[index + step]
+            self._on_measure_gallery_clicked(target.get("id"), target.get("filepath") or "")
+
+    def _open_unsaved_photo_in_images(self) -> None:
+        if self._unsaved_photo is not None:
+            item = self._unsaved_photo["item"]
+            self._show_unsaved_photo(self._unsaved_photo["observation_id"], item.get("id"), item.get("filepath") or "")
+
+    def _show_unsaved_photo(self, observation_id, image_id, filepath: str) -> None:
+        if image_id is None:
+            self.open_files_for_image(observation_id, filepath)
+            return
+        live = self.live_lab_tab
+        self.tab_widget.setCurrentWidget(live)
+        live.show_source(live.SOURCE_LIVE)
+        if live.holds_shared_strip():
+            # As a click on the capture there: Live shows it and saves it.
+            self.measure_gallery.select_image(image_id)
+            live._on_session_gallery_selection_changed(self.measure_gallery.selected_paths())
+            live._on_session_gallery_clicked(image_id, filepath)
 
     def _on_measure_gallery_items_reordered(self, ordered_keys) -> None:
         obs_id = int(getattr(self, "active_observation_id", 0) or 0)
@@ -12204,6 +12429,7 @@ class MainWindow(GeometryMixin, QMainWindow):
         if not confirmed:
             return
 
+        unsaved_shown = self._unsaved_photo is not None
         current_id = self.current_image_id
         ids = [img.get("id") for img in self.observation_images if img.get("id") is not None]
         next_id = None
@@ -12220,13 +12446,14 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.show_screen_notice(self.tr("Could not delete the image."), details=str(exc))
             return
 
-        if next_id:
+        if next_id and not unsaved_shown:
             next_image = ImageDB.get_image(next_id)
             if next_image:
                 self.load_image_record(next_image, display_name=self.active_observation_name, refresh_table=True)
                 return
 
-        self.clear_current_image_display()
+        if not unsaved_shown:  # an unsaved photo's message stays
+            self.clear_current_image_display()
         self.refresh_observation_images()
         self.update_measurements_table()
         self.update_statistics()
@@ -12276,6 +12503,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             image_id = int(browser.current_image_id() or 0)
         except Exception:
             return None
+        pending = self._unsaved_photo or self._left_unsaved_photo
+        if pending is not None and image_id == pending["view_image_id"]:
+            return None  # what View had open before the unsaved photo, not a new choice
         return image_id or None
 
     def _show_measure_image_for_selected_observation(self, target_image_id: int | None) -> None:
@@ -12294,8 +12524,10 @@ class MainWindow(GeometryMixin, QMainWindow):
                 if int(self.current_image_id or 0) != target_image_id:
                     self.goto_image_index(idx)
                 return
+        if self._unsaved_photo is not None:
+            return
         if not self.current_image_id and self.observation_images:
-            self.goto_image_index(0)
+            self.goto_image_index(self._index_after_unsaved_photo())
 
     def get_objective_name_for_storage(self):
         """Return the objective name to store with an image."""
@@ -12358,6 +12590,7 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def clear_current_image_display(self):
         """Clear the current image and overlays."""
+        self._hide_unsaved_photo_message()
         self._flush_measure_image_note()
         self._save_current_image_measure_session_view()
         self._save_current_image_measure_view_settings()
@@ -12575,6 +12808,8 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def _on_measure_button_clicked(self):
         """Handle measure mode button click."""
+        if self._unsaved_photo is not None:
+            return
         if self.measurement_active:
             self.stop_measurement()
         else:
@@ -12630,6 +12865,7 @@ class MainWindow(GeometryMixin, QMainWindow):
             'UPDATE spore_measurements SET measurement_type = ? WHERE id = ?',
             (new_type, measurement_id)
         )
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
         self.measurements_cache[row]["measurement_type"] = new_type
@@ -13914,7 +14150,7 @@ class MainWindow(GeometryMixin, QMainWindow):
                 new_points[3].x(), new_points[3].y(),
                 measurement_id,
             ))
-
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
 
@@ -14372,6 +14608,7 @@ class MainWindow(GeometryMixin, QMainWindow):
 
     def _refresh_unsaved_counts(self) -> None:
         """Unsaved images per observation, Live's captures and Files' new files together."""
+        self._drop_stale_unsaved_photo_message()
         panel = getattr(self, "observation_list_panel", None)
         if panel is None:
             return
@@ -14713,6 +14950,9 @@ class MainWindow(GeometryMixin, QMainWindow):
     def on_tab_changed(self, index):
         """Handle tab changes for analysis/measure."""
         _t0 = time.perf_counter()
+        if index != 1 and self._unsaved_photo is not None and self._strip_on_measure():
+            # A right-click may have marked another photo; it was not opened.
+            self._mark_unsaved_photo_in_strip()
         self._place_shared_strip(index)
         self._place_sync_progress(index)
         self._refresh_new_observation_header()
@@ -14768,6 +15008,9 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.measure_button.setEnabled(True)
         if index == 1 and hasattr(self, "measure_strip_slot"):
             self._resync_measure_strip()
+            if self._left_unsaved_photo is not None:
+                # No row is selected in the list: nothing above opened a photo.
+                self._show_measure_image_for_selected_observation(None)
         if index == 2:
             self.apply_gallery_settings()
             self.refresh_gallery_filter_options()
@@ -17977,6 +18220,7 @@ class MainWindow(GeometryMixin, QMainWindow):
             'UPDATE spore_measurements SET gallery_rotation = ? WHERE id = ?',
             (new_rotation, measurement_id)
         )
+        record_child_edits_for_measurements(cursor, [measurement_id])  # a user edit (sync B2)
         conn.commit()
         conn.close()
         self.schedule_gallery_refresh()
@@ -18547,18 +18791,19 @@ class MainWindow(GeometryMixin, QMainWindow):
         except Exception:
             return False
 
-    def prepare_cloud_sync_image_uploads(self, observation: dict, progress_cb=None):
+    def prepare_cloud_sync_image_upload(self, observation: dict, image_row: dict, progress_cb=None):
         if not hasattr(self, "observations_tab") or self.observations_tab is None:
-            return [], None, []
+            return None, None, []
         try:
-            return self.observations_tab.prepare_cloud_sync_image_uploads(
+            return self.observations_tab.prepare_cloud_sync_image_upload(
                 observation,
+                image_row,
                 progress_cb=progress_cb,
             )
         except Exception as exc:
             if "image too large for plan" in str(exc).lower():
                 raise
-            return [], None, [str(exc)]
+            return None, None, [str(exc)]
 
     def open_artsobservasjoner_settings_dialog(self):
         """Open online publishing settings dialog."""
@@ -18620,6 +18865,14 @@ class MainWindow(GeometryMixin, QMainWindow):
     def apply_vernacular_language_change(self):
         if hasattr(self, "observations_tab"):
             self.observations_tab.apply_vernacular_language_change()
+        # Rediger's form is embedded, not a top-level widget.
+        edit_page = getattr(self, "edit_page", None)
+        editor = edit_page.editor() if edit_page is not None else None
+        if editor is not None and hasattr(editor, "apply_vernacular_language_change"):
+            try:
+                editor.apply_vernacular_language_change()
+            except Exception:
+                pass
         for widget in QApplication.topLevelWidgets():
             if widget is self:
                 continue
@@ -20046,10 +20299,8 @@ class MainWindow(GeometryMixin, QMainWindow):
             self.stats_table.update_stats(stats)
 
         if self.active_observation_id:
-            obs_stats = MeasurementDB.get_statistics_for_observation(
-                self.active_observation_id,
-                measurement_category='spores'
-            )
+            # (The stored text goes to the cloud: nothing kept only here.)
+            obs_stats = MeasurementDB.shared_spore_statistics(self.active_observation_id)
             self._update_observation_spore_statistics(self.active_observation_id, obs_stats)
 
     def _update_observation_spore_statistics(self, observation_id: int, stats: dict) -> None:

@@ -766,6 +766,9 @@ class CloudflareMediaWorkerClient:
         # Called before every upload or delete; may raise to stop the write
         # (the owner's upload refusal). Downloads and probes never call it.
         self.before_write: Callable[[], None] | None = None
+        # The signed-in account every write ticket binds (set by the
+        # Sporely client that owns this Worker client).
+        self.account: str = ""
 
     @classmethod
     def from_access_token(
@@ -815,14 +818,20 @@ class CloudflareMediaWorkerClient:
         upload_meta: Mapping[str, object] | None = None,
         options: Mapping[str, object] | None = None,
         timeout: int = 120,
+        write: str | None = None,
     ) -> dict:
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(path)
+        from utils.cloud_sync_impl.sync_writer import file_digest
+
+        digest = file_digest(path)
         with path.open("rb") as handle:
             response = self._request(
                 "PUT",
                 key=key,
+                write=write,
+                data_digest=digest,
                 # Both callers upload observation-image media.
                 data=fault_upload_body(handle, table="observation_images"),
                 content_type=content_type or _content_type_for_path(path),
@@ -849,11 +858,13 @@ class CloudflareMediaWorkerClient:
         upload_meta: Mapping[str, object] | None = None,
         options: Mapping[str, object] | None = None,
         timeout: int = 120,
+        write: str | None = None,
     ) -> dict:
         payload = bytes(data)
         response = self._request(
             "PUT",
             key=key,
+            write=write,
             data=payload,
             content_type=content_type,
             cache_control=cache_control,
@@ -876,17 +887,20 @@ class CloudflareMediaWorkerClient:
         destination = Path(dest_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         response = self._request("GET", key=normalized, timeout=timeout, stream=True)
+        if response.status_code == 404:
+            raise CloudflareWorkerError("Worker download failed: the object is not stored", status_code=404)
         self._raise_for_status(response, "Worker download failed")
         content_type = str(response.headers.get("content-type") or "").strip().lower()
         if content_type and not content_type.startswith("image/") and content_type != "application/octet-stream":
             raise RuntimeError(f"Worker download returned non-image content ({content_type})")
         return _stream_response_to_file(response, destination, label="Worker download")
 
-    def delete_object(self, key: str, *, timeout: int = 120, ignore_missing: bool = True) -> dict | None:
+    def delete_object(self, key: str, *, timeout: int = 120, ignore_missing: bool = True,
+                      write: str = "media.delete") -> dict | None:
         normalized = normalize_media_key(key)
         if not normalized:
             return None
-        response = self._request("DELETE", key=normalized, timeout=timeout)
+        response = self._request("DELETE", key=normalized, timeout=timeout, write=write)
         if response.status_code == 404 and ignore_missing:
             return None
         return self._json_response(
@@ -922,9 +936,8 @@ class CloudflareMediaWorkerClient:
                 try:
                     future.result()
                 except Exception as exc:
-                    # Missing objects are fine; only surface genuine failures.
-                    if "404" in str(exc):
-                        continue
+                    # A missing object is already ``None`` (delete_object's
+                    # HTTP 404); every exception is a genuine failure.
                     errors.append(exc)
 
         if errors:
@@ -942,15 +955,22 @@ class CloudflareMediaWorkerClient:
         options: Mapping[str, object] | None = None,
         timeout: int = 120,
         stream: bool = False,
+        write: str | None = None,
+        data_digest: str | None = None,
     ) -> requests.Response:
         normalized = normalize_media_key(key)
         if not normalized:
             raise ValueError("Missing media key")
         url = f"{self.base_url}/upload/{self._encode_object_key(normalized)}"
-        if method.upper() in {"PUT", "POST", "DELETE"}:
+        writing = method.upper() in {"PUT", "POST", "DELETE"}
+        if writing:
             before_write = getattr(self, "before_write", None)
             if callable(before_write):
                 before_write()
+            if write is None:
+                from utils.cloud_sync_impl.sync_writer import WriteTicketError
+
+                raise WriteTicketError(f"Media {method.upper()} {normalized}: a write names its write path")
         headers = None
         if method.upper() in {"PUT", "POST"}:
             headers = _build_worker_upload_headers(
@@ -964,14 +984,33 @@ class CloudflareMediaWorkerClient:
         else:
             headers = {"Authorization": f"Bearer {self.access_token}"}
         safe_headers = _safe_sporely_request_headers(headers)
-        response = self._session.request(
-            method=method.upper(),
-            url=url,
-            headers=headers,
-            data=data,
-            timeout=timeout,
-            stream=stream,
-        )
+        if writing:
+            # One request under a ticket bound to the object key and the
+            # staged bytes; no redirect, no resend (sync_writer).
+            from utils.cloud_sync_impl.sync_writer import legacy_ticket, send_once
+
+            raw = None if data is None or not isinstance(data, (bytes, bytearray)) else bytes(data)
+            ticket = legacy_ticket(write, account=self.account, method=method.upper(), url=url,
+                                   data=raw, data_digest=data_digest if raw is None and data is not None else None,
+                                   object_key=normalized)
+            response = send_once(
+                self._session.request, ticket, method.upper(), url, account=self.account,
+                data=data, data_digest=data_digest if raw is None and data is not None else None,
+                object_key=normalized, headers=headers, timeout=timeout,
+            )
+        else:
+            if method.upper() not in {"GET", "HEAD"}:
+                from utils.cloud_sync_impl.sync_writer import WriteTicketError
+
+                raise WriteTicketError(f"Media {method.upper()} is neither a read nor a ticketed write")
+            response = self._session.request(
+                method=method.upper(),
+                url=url,
+                headers=headers,
+                data=data,
+                timeout=timeout,
+                stream=stream,
+            )
         try:
             setattr(response, "_sporely_request_url", url)
             setattr(response, "_sporely_request_method", method.upper())
