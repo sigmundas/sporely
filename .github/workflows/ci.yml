@@ -50,11 +50,13 @@ jobs:
 
       # tests/test_render_review_screenshots.py renders every review scenario
       # and is too slow for a per-PR check.
+      # `-n auto` (pytest-xdist) runs one worker per runner CPU. Each worker is
+      # its own process with its own isolated app data dir (tests/conftest.py).
       # A test still running after 10 minutes is stuck (the slowest take under
-      # 3): print where every thread is, which names the test, and stop.
+      # 3): print where every thread is, which names the test, and stop it.
       - name: Run tests
         run: >-
-          python -m pytest -q -rfE --tb=short -p no:cacheprovider tests database
+          python -m pytest -q -rfE --tb=short -p no:cacheprovider -n auto tests database
           -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true
           --ignore=tests/test_render_review_screenshots.py
 
